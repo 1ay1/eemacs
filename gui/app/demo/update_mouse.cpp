@@ -1,0 +1,308 @@
+// demo — mouse. mayag turns the pointer into gestures against the laid-out
+// tree; every gesture names a node, every node is a typed Target, and this
+// file is an exhaustive visit over them.
+
+#include "demo/reduce.hpp"
+
+namespace demo {
+
+namespace {
+
+template <class... F> struct overloaded : F... { using F::operator()...; };
+
+[[nodiscard]] Range line_range(const Text& t, int a, int b) {
+    if (a > b) std::swap(a, b);
+    const int last = t.line_count() - 1;
+    const Pos end = b < last ? Pos{b + 1, 0} : Pos{last, col_count(t.line(last))};
+    return {{a, 0}, end};
+}
+
+[[nodiscard]] std::optional<WindowId> window_of(const Target& t) {
+    return std::visit(overloaded{
+        [](const target::TextArea& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::Cursor& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::Gutter& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::ScrollBar& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::ModeLine& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::ModeLineSeg& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::HeaderCrumb& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::BufferTab& x) -> std::optional<WindowId> { return x.window; },
+        [](const auto&) -> std::optional<WindowId> { return std::nullopt; },
+    }, t);
+}
+
+void close_transients_for(Model& m, const Target& t) {
+    if (!std::holds_alternative<target::MenuTitle>(t) && !std::holds_alternative<target::MenuItem>(t)) {
+        m.open_menu.reset();
+        m.menu_sel.reset();
+    }
+    if (std::holds_alternative<overlay::Corfu>(m.overlay) && !std::holds_alternative<target::PopupItem>(t))
+        m.overlay = overlay::None{};
+    if (std::holds_alternative<overlay::Eldoc>(m.overlay)) m.overlay = overlay::None{};
+}
+
+} // namespace
+
+// ── press: point, grabs, menus ───────────────────────────────────────────
+Cmd update(Model& m, const Press& p) {
+    const auto t = decode(p.g.node);
+    if (!t) return {};
+    close_transients_for(m, *t);
+    m.grab = grab::None{};
+    std::visit(overloaded{
+        [&](const target::TextArea& x) {
+            m.selected = x.window;
+            Window* w = window(m, x.window);
+            if (!w) return;
+            if (p.g.button == mayag::MouseButton::right) { m.overlay = overlay::Context{}; return; }
+            const Pos pos = TextArea::pos_at(*w->vp.text, *w->vp.scroll, m.look, p.g.local);
+            if (p.g.button == mayag::MouseButton::middle) {
+                w->vp.point = pos;
+                message(m, "mouse-2: yank at click (UI demo)", echo::Severity::hint);
+                return;
+            }
+            w->vp.point = pos;
+            w->vp.mark.reset();
+            m.grab = grab::Select{x.window, pos};
+        },
+        [&](const target::Gutter& x) {
+            m.selected = x.window;
+            Window* w = window(m, x.window);
+            if (!w) return;
+            const Pos pos = TextArea::pos_at(*w->vp.text, *w->vp.scroll, m.look, p.g.local);
+            const Range r = line_range(*w->vp.text, pos.line, pos.line);
+            w->vp.mark = r.beg;
+            w->vp.point = r.end;
+            m.grab = grab::Select{x.window, r.beg};
+        },
+        [&](const target::ScrollBar& x) {
+            Window* w = window(m, x.window);
+            if (!w) return;
+            w->vp.scroll->scroll_to({0, ScrollBar::offset_for(*w->vp.scroll, p.g.local.y)});
+            m.grab = grab::Thumb{x.window};
+        },
+        [&](const target::Divider& x) { m.grab = grab::Seam{x.split, x.index, Axis::row}; },
+        [&](const target::ModeLine& x) {
+            m.selected = x.window;
+            if (const auto s = seam_below(m.tree, x.window)) m.grab = grab::Seam{s->split, s->index, Axis::column};
+        },
+        [&](const target::MenuTitle& x) {
+            m.open_menu = m.open_menu == x.menu ? std::nullopt : std::optional<MenuId>(x.menu);
+            m.menu_sel.reset();
+        },
+        [](const auto&) {},
+    }, *t);
+    return {};
+}
+
+// ── click: press + release on the same node, with a count ────────────────
+Cmd update(Model& m, const Click& c) {
+    const auto t = decode(c.g.node);
+    if (!t) return {};
+    const bool middle = c.g.button == mayag::MouseButton::middle;
+    return std::visit(overloaded{
+        [&](const target::TextArea& x) -> Cmd {
+            Window* w = window(m, x.window);
+            if (!w || c.g.button != mayag::MouseButton::left) return {};
+            const Pos pos = TextArea::pos_at(*w->vp.text, *w->vp.scroll, m.look, c.g.local);
+            if (c.g.count == 2) {
+                const Range r = word_at(*w->vp.text, pos);
+                w->vp.mark = r.beg;
+                w->vp.point = r.end;
+            } else if (c.g.count >= 3) {
+                const Range r = line_range(*w->vp.text, pos.line, pos.line);
+                w->vp.mark = r.beg;
+                w->vp.point = r.end;
+            }
+            return {};
+        },
+        [&](const target::CommandSearch&) { return run(m, Command::execute_command); },
+        [&](const target::MenuItem& x) { return activate_menu(m, x.menu, x.item); },
+        [&](const target::Tab& x) -> Cmd {
+            m.frame_tab = x.index;
+            return middle ? run(m, Command::close_tab) : Cmd{};
+        },
+        [&](const target::TabClose& x) { m.frame_tab = x.index; return run(m, Command::close_tab); },
+        [&](const target::TabNew&) { return run(m, Command::new_tab); },
+        [&](const target::BufferTab& x) -> Cmd {
+            m.selected = x.window;
+            Window* w = window(m, x.window);
+            if (!w || !w->tabs || x.index >= w->tabs->size()) return {};
+            if (const Buffer* b = buffer_named(m, (*w->tabs)[x.index].name)) show(*w, *b);
+            return {};
+        },
+        [&](const target::BufferTabClose& x) -> Cmd {
+            Window* w = window(m, x.window);
+            if (!w || !w->tabs || x.index >= w->tabs->size() || w->tabs->size() == 1) return {};
+            const bool was_current = w->current_tab == x.index;
+            w->tabs->erase(w->tabs->begin() + x.index);
+            if (was_current) {
+                const auto next = std::min<std::size_t>(x.index, w->tabs->size() - 1);
+                if (const Buffer* b = buffer_named(m, (*w->tabs)[next].name)) show(*w, *b);
+            } else if (w->current_tab > x.index) {
+                --w->current_tab;
+            }
+            return {};
+        },
+        [&](const target::HeaderCrumb& x) -> Cmd {
+            const Window* w = window(m, x.window);
+            if (!w) return {};
+            if (x.index < w->buffer.dirs.size()) {
+                std::string path;
+                for (std::size_t i = 0; i <= x.index; ++i) path += w->buffer.dirs[i] + "/";
+                message(m, "dired " + path + " (UI demo)", echo::Severity::hint);
+            } else {
+                message(m, "imenu: jump to a definition in " + w->buffer.name + " (UI demo)", echo::Severity::hint);
+            }
+            return {};
+        },
+        [&](const target::ModeLineSeg& x) -> Cmd {
+            m.selected = x.window;
+            switch (x.seg) {
+                case ModeSeg::buffer:      return run(m, Command::switch_buffer);
+                case ModeSeg::position:    return run(m, Command::toggle_line_numbers);
+                case ModeSeg::vc:          return run(m, Command::magit_status);
+                case ModeSeg::major_mode:  message(m, "describe-mode (UI demo)", echo::Severity::hint); return {};
+                case ModeSeg::diagnostics: message(m, "flymake-show-buffer-diagnostics (UI demo)", echo::Severity::hint); return {};
+                default: return {};
+            }
+        },
+        [&](const target::Divider& x) -> Cmd {
+            if (c.g.count >= 2)
+                if (Split* s = find_split(m.tree, x.split)) balance(*s);
+            return {};
+        },
+        [&](const target::WhichKeyEntry& x) -> Cmd {
+            const auto map = c_x_map();
+            m.keys.clear();
+            m.overlay = overlay::None{};
+            if (x.index < map.size() && map[x.index].command) return run(m, *map[x.index].command);
+            return {};
+        },
+        [&](const target::TransientSuffix& x) -> Cmd {
+            int i = 0;
+            for (const auto& g : magit_groups())
+                for (const auto& s : g.suffixes) {
+                    if (i++ != x.index) continue;
+                    if (s.argument) {
+                        const auto a = static_cast<std::size_t>(*s.argument);
+                        m.magit_args[a] = !m.magit_args[a];
+                    } else {
+                        m.overlay = overlay::None{};
+                        message(m, "magit: " + std::string(s.description) + " (UI demo)");
+                    }
+                }
+            return {};
+        },
+        [&](const target::PopupItem& x) -> Cmd {
+            if (x.index < corfu_items().size())
+                message(m, "Inserted \u2018" + corfu_items()[x.index].label + "\u2019", echo::Severity::success);
+            m.overlay = overlay::None{};
+            return {};
+        },
+        [&](const target::Candidate& x) -> Cmd {
+            if (!m.minibuffer) return {};
+            m.minibuffer->selected = x.index;
+            return c.g.count >= 2 ? accept(m) : Cmd{};
+        },
+        [&](const target::Minibuffer&) -> Cmd {
+            if (m.minibuffer) m.minibuffer->cursor = col_count(m.minibuffer->input);
+            return {};
+        },
+        [&](const auto&) -> Cmd { return {}; },
+    }, *t);
+}
+
+// ── drag: the press's grab decides what moves ────────────────────────────
+Cmd update(Model& m, const Drag& d) {
+    std::visit(overloaded{
+        [&](grab::Select& s) {
+            Window* w = window(m, s.window);
+            if (!w) return;
+            const Pos pos = TextArea::pos_at(*w->vp.text, *w->vp.scroll, m.look, d.g.local);
+            w->vp.mark = s.anchor;
+            w->vp.point = pos;
+            // autoscroll past the edges
+            const float vh = w->vp.scroll->viewport.y;
+            if (d.g.local.y < 0) w->vp.scroll->scroll_by({0, m.look.line_h});
+            else if (vh > 0 && d.g.local.y > vh) w->vp.scroll->scroll_by({0, -m.look.line_h});
+        },
+        [&](grab::Seam& s) {
+            Split* sp = find_split(m.tree, s.split);
+            if (!sp || !sp->extent || !sp->extent->ready()) return;
+            const auto r = sp->extent->rect();
+            const float now = s.axis == Axis::row ? d.g.travel.x() : d.g.travel.y();
+            const float extent = s.axis == Axis::row ? r.size.x : r.size.y;
+            nudge(*sp, s.index, now - s.last, extent, s.axis == Axis::row ? 160.0f : 90.0f);
+            s.last = now;
+        },
+        [&](grab::Thumb& t) {
+            Window* w = window(m, t.window);
+            if (w) w->vp.scroll->scroll_to({0, ScrollBar::offset_for(*w->vp.scroll, d.g.local.y)});
+        },
+        [](grab::None&) {},
+    }, m.grab);
+    return {};
+}
+
+// ── wheel: whatever is under the pointer scrolls ─────────────────────────
+Cmd update(Model& m, const Wheel& wh) {
+    const auto t = decode(wh.g.node);
+    if (!t) return {};
+    const int dir = wh.g.delta.y > 0 ? -1 : wh.g.delta.y < 0 ? 1 : 0;
+    if (std::holds_alternative<target::Candidate>(*t) || std::holds_alternative<target::Minibuffer>(*t)) {
+        if (!m.minibuffer || dir == 0) return {};
+        auto& mb = *m.minibuffer;
+        const int n = static_cast<int>(candidates(m).size());
+        if (n == 0) return {};
+        mb.selected = std::clamp(mb.selected + dir, 0, n - 1);
+        if (mb.selected < mb.offset) mb.offset = mb.selected;
+        if (mb.selected >= mb.offset + 10) mb.offset = mb.selected - 9;
+        return {};
+    }
+    if (std::holds_alternative<target::PopupItem>(*t)) {
+        if (auto* c = std::get_if<overlay::Corfu>(&m.overlay); c && dir != 0) {
+            const int n = static_cast<int>(corfu_items().size());
+            c->selected = std::clamp(c->selected + dir, 0, n - 1);
+            if (c->selected < c->offset) c->offset = c->selected;
+            if (c->selected >= c->offset + 8) c->offset = c->selected - 7;
+        }
+        return {};
+    }
+    if (std::holds_alternative<target::Tab>(*t) && dir != 0) {
+        const int n = static_cast<int>(m.frame_tabs.size());
+        m.frame_tab = (m.frame_tab + dir + n) % n;
+        return {};
+    }
+    if (const auto id = window_of(*t)) {
+        if (Window* w = window(m, *id)) {
+            w->vp.scroll->scroll_by(wh.g.delta);   // pixel-precise
+            if (std::holds_alternative<overlay::Corfu>(m.overlay)) m.overlay = overlay::None{};
+        }
+    }
+    return {};
+}
+
+// ── hover enter: menu tracking ───────────────────────────────────────────
+Cmd update(Model& m, const Enter& e) {
+    if (!m.open_menu) return {};
+    if (const auto mt = as<target::MenuTitle>(decode(e.node)); mt && mt->menu != *m.open_menu) {
+        m.open_menu = mt->menu;
+        m.menu_sel.reset();
+    }
+    return {};
+}
+
+// ── a click outside an overlay closes it ─────────────────────────────────
+Cmd update(Model& m, const Dismissed& d) {
+    const auto p = as<target::Popup>(decode(d.node));
+    if (!p) return {};
+    switch (p->layer) {
+        case Layer::menu:         m.open_menu.reset(); m.menu_sel.reset(); break;
+        case Layer::which_key:    m.keys.clear(); [[fallthrough]];
+        default:                  m.overlay = overlay::None{}; break;
+    }
+    return {};
+}
+
+} // namespace demo

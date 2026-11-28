@@ -1,0 +1,105 @@
+#pragma once
+// demo — a model + reducer that exercises every eemacs::gui widget.
+//
+// NOT the editor: the GUI's test bench. Sample buffers, a window tree,
+// menus, the minibuffer with vertico-style completion, corfu, which-key, a
+// magit transient, themes, and full mouse handling, so every widget can be
+// seen and poked — interactively, headlessly, and in tests.
+
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include <eemacs/gui/gui.hpp>
+
+namespace demo {
+
+using namespace eemacs::gui;
+
+struct Buffer {
+    BufferInfo                  info;
+    std::shared_ptr<const Text> text;
+    std::vector<FringeAt>       fringe;
+    std::vector<Decoration>     decorations;
+    std::vector<Diagnostic>     diagnostics;
+    Pos                         point{};
+};
+
+enum class Reading : std::uint8_t { command, buffer, theme };
+
+struct MinibufferState {
+    Reading     reading = Reading::command;
+    std::string input;
+    int         cursor = 0;
+    int         selected = 0;
+    int         offset = 0;
+};
+
+/// Exactly one transient surface is up at a time (besides menus).
+namespace overlay {
+struct None {};
+struct WhichKey { std::string prefix; };
+struct Magit {};
+struct Corfu { WindowId window; int selected = 0; int offset = 0; };
+struct Context { std::optional<mayag::Vec2> at; };   // nullopt: where the pointer is
+struct Eldoc { WindowId window; };
+} // namespace overlay
+using Overlay = std::variant<overlay::None, overlay::WhichKey, overlay::Magit, overlay::Corfu,
+                             overlay::Context, overlay::Eldoc>;
+
+/// What a press grabbed (drives the drags that follow).
+namespace grab {
+struct None {};
+struct Select { WindowId window; Pos anchor; };
+struct Seam { SplitId split; int index; Axis axis; float last = 0; };
+struct Thumb { WindowId window; };
+} // namespace grab
+using Grab = std::variant<grab::None, grab::Select, grab::Seam, grab::Thumb>;
+
+struct Model {
+    std::vector<Buffer>      buffers;
+    WindowNode               tree;
+    WindowId                 selected{1};
+    std::uint16_t            next_window = 10;
+    std::uint16_t            next_split = 10;
+
+    std::vector<std::string> frame_tabs{"main", "notes", "magit"};
+    int                      frame_tab = 0;
+
+    std::optional<MenuId>    open_menu;
+    std::optional<int>       menu_sel;
+    Overlay                  overlay = overlay::None{};
+    std::optional<MinibufferState> minibuffer;
+    EchoState                echo = echo::Message{echo::Severity::hint,
+        "Welcome to eemacs. M-x runs a command, C-x shows its keys, F10 opens the menus. Everything is clickable."};
+    std::string              keys;                 // pending prefix ("C-x")
+    std::vector<bool>        magit_args{true, false, false};
+
+    Grab                     grab = grab::None{};
+    std::size_t              theme = 0;
+    bool                     macro = false;
+    mayag::Vec2              size{1440, 900};
+
+    /// Derived per frame by view() (the measured font metrics), like a
+    /// ScrollState's viewport: recomputed every frame, never authoritative.
+    mutable Look             look{};
+};
+
+[[nodiscard]] Model initial_model();
+[[nodiscard]] Frame frame(const Model& m);
+[[nodiscard]] const EmacsTheme& current_theme(const Model& m);
+
+// ── shared helpers ───────────────────────────────────────────────────────
+[[nodiscard]] const Buffer* buffer_named(const Model& m, std::string_view name);
+[[nodiscard]] Window*       selected_window(Model& m);
+[[nodiscard]] Window*       window(Model& m, WindowId id);
+void show(Window& w, const Buffer& b);
+void message(Model& m, std::string text, echo::Severity s = echo::Severity::info);
+void open_minibuffer(Model& m, Reading r);
+void apply_theme(Model& m, std::size_t index);
+void dismiss(Model& m);
+/// Scroll so point is visible (after keyboard motion).
+void reveal(Window& w, const Look& l);
+
+} // namespace demo

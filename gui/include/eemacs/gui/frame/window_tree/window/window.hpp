@@ -1,0 +1,36 @@
+#pragma once
+// Frame › WindowTree › Window
+//
+// One Emacs window: TabLine? · HeaderLine? · TextArea · ModeLine.
+// A Window is data about a buffer shown somewhere; it DERIVES its children's
+// props from that data, so the chrome cannot disagree with the text.
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "../../../core/look.hpp"
+#include "../../../core/widget.hpp"
+#include "header_line/header_line.hpp"
+#include "mode_line/mode_line.hpp"
+#include "tab_line/tab_line.hpp"
+#include "text_area/text_area.hpp"
+
+namespace eemacs::gui {
+
+struct Window {
+    WindowId    id{};
+    int         number = 1;
+    bool        selected = false;
+    BufferInfo  buffer{};
+    Viewport    vp{};
+    Display     display{};
+    std::optional<std::vector<TabLine::Tab>> tabs;   // tab-line-mode
+    int         current_tab = 0;
+    bool        header_line = true;
+    std::optional<std::string> recording;
+
+    [[nodiscard]] Node view(const Ctx& c, const Look& l) const;
+};
+
+} // namespace eemacs::gui

@@ -1,0 +1,129 @@
+// eemacs-gui-snap — render every scene headlessly (software rasteriser).
+//
+//   eemacs-gui-snap [OUT_DIR] [WIDTH] [HEIGHT] [SCENE|all] [--theme NAME]
+//
+// For each scene: drives the REAL program with real messages (so the
+// reducer is exercised too), writes OUT_DIR/<scene>.png, and prints the
+// layout audit and a summary of the accessibility tree — a text view of
+// what is on screen, for review and CI.
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
+
+#include "demo/program.hpp"
+
+namespace {
+
+using namespace demo;
+using eemacs::gui::encode;
+namespace target = eemacs::gui::target;
+
+mayag::KeyEvent key(mayag::Key k, bool ctrl = false, bool alt = false) {
+    mayag::KeyEvent e;
+    e.key = k;
+    e.mods.ctrl = ctrl;
+    e.mods.alt = alt;
+    return e;
+}
+
+template <class A>
+void scene(A& app, std::string_view name) {
+    if (name == "mx") {
+        app.send(KeyMsg{key(mayag::Key::x, false, true)});
+        app.send(Typed{"win"});
+        app.send(KeyMsg{key(mayag::Key::down)});
+    } else if (name == "buffers") {
+        app.send(KeyMsg{key(mayag::Key::b)});   // read-only notice, then:
+        app.send(KeyMsg{key(mayag::Key::x, true)});
+        app.send(KeyMsg{key(mayag::Key::b)});
+    } else if (name == "menu") {
+        app.send(Press{mayag::Pressed{.node = encode(target::MenuTitle{eemacs::gui::MenuId{2}})}});
+        app.send(KeyMsg{key(mayag::Key::down)});
+        app.send(KeyMsg{key(mayag::Key::down)});
+    } else if (name == "context") {
+        app.send(Press{mayag::Pressed{.node = encode(target::TextArea{eemacs::gui::WindowId{1}}),
+                                      .local = {200, 240}, .button = mayag::MouseButton::right}});
+    } else if (name == "corfu") {
+        app.send(KeyMsg{key(mayag::Key::slash, false, true)});
+        app.send(KeyMsg{key(mayag::Key::down)});
+    } else if (name == "whichkey") {
+        app.send(KeyMsg{key(mayag::Key::x, true)});
+    } else if (name == "magit") {
+        app.send(KeyMsg{key(mayag::Key::x, true)});
+        app.send(KeyMsg{key(mayag::Key::g)});
+    } else if (name == "eldoc") {
+        app.send(Click{mayag::Clicked{.node = encode(target::MenuItem{eemacs::gui::kContextMenu, 6})}});
+        app.send(Press{mayag::Pressed{.node = encode(target::TextArea{eemacs::gui::WindowId{1}}),
+                                      .local = {200, 240}, .button = mayag::MouseButton::right}});
+        app.send(Click{mayag::Clicked{.node = encode(target::MenuItem{eemacs::gui::kContextMenu, 7})}});
+    } else if (name == "select") {
+        app.send(Press{mayag::Pressed{.node = encode(target::TextArea{eemacs::gui::WindowId{1}}), .local = {60, 300}}});
+        app.send(Drag{mayag::Dragged{.node = encode(target::TextArea{eemacs::gui::WindowId{1}}), .local = {380, 390}}});
+    } else if (name == "split") {
+        app.send(KeyMsg{key(mayag::Key::x, true)});
+        app.send(KeyMsg{key(mayag::Key::n3)});
+    } else if (name == "light") {
+        app.send(KeyMsg{key(mayag::Key::x, false, true)});
+        app.send(Typed{"load-theme"});
+        app.send(KeyMsg{key(mayag::Key::enter)});
+        app.send(Typed{"operandi"});
+        app.send(KeyMsg{key(mayag::Key::enter)});
+    }
+}
+
+void a11y_summary(const mayag::Node& root) {
+    const auto tree = mayag::a11y::snapshot(root);
+    int counts[32] = {};
+    std::function<void(const mayag::a11y::Element&)> walk = [&](const mayag::a11y::Element& n) {
+        ++counts[static_cast<int>(n.role) & 31];
+        for (const auto& k : n.children) walk(k);
+    };
+    walk(tree.root);
+    std::printf("  a11y:");
+    for (int r = 0; r < 32; ++r)
+        if (counts[r] > 0 && r != static_cast<int>(mayag::a11y::Role::none))
+            std::printf(" %s=%d", std::string(mayag::a11y::role_name(static_cast<mayag::a11y::Role>(r))).c_str(), counts[r]);
+    std::printf("\n");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    const std::string out = argc > 1 ? argv[1] : "snap";
+    const float w = argc > 2 ? static_cast<float>(std::atof(argv[2])) : 1440.0f;
+    const float h = argc > 3 ? static_cast<float>(std::atof(argv[3])) : 900.0f;
+    const std::string_view which = argc > 4 ? argv[4] : "all";
+    std::filesystem::create_directories(out);
+
+    const auto fonts = demo::fonts();
+    constexpr std::string_view kScenes[] = {"base", "select", "mx", "buffers", "menu", "context", "corfu",
+                                            "eldoc", "whichkey", "magit", "split", "light"};
+    int failures = 0;
+    for (const auto s : kScenes) {
+        if (which != "all" && which != s) continue;
+        mayag::AppConfig cfg;
+        cfg.size = {w, h};
+        cfg.fonts = fonts;
+        cfg.theme = eemacs::gui::themes::eemacs_mocha.chrome;
+        failures += mayag::run_headless<demo::App>(std::move(cfg), [&](auto& app) {
+            for (int i = 0; i < 3; ++i) app.tick();   // fonts, layout, scroll measurements settle
+            scene(app, s);
+            for (int i = 0; i < 4; ++i) app.tick();
+            const auto& fb = app.window().framebuffer();
+            const std::string path = out + "/" + std::string(s) + ".png";
+            const bool ok = mayag::imageio::write_png(path, fb.to_rgba8(), fb.width(), fb.height());
+            const auto issues = mayag::layout::audit(app.tree());
+            std::printf("%-9s %s  %dx%d  layout issues: %zu\n", std::string(s).c_str(), path.c_str(), fb.width(),
+                        fb.height(), issues.size());
+            if (!issues.empty()) std::printf("%s", mayag::layout::format_issues(issues, 40).c_str());
+            a11y_summary(app.tree());
+            return ok ? 0 : 1;
+        });
+    }
+    return failures == 0 ? 0 : 1;
+}

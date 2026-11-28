@@ -1,0 +1,34 @@
+#include <eemacs/gui/frame/window_tree/window/window.hpp>
+
+namespace eemacs::gui {
+
+Node Window::view(const Ctx& c, const Look& l) const {
+    using namespace mayag::dsl;
+    using mayag::pct;
+    // The window's width as layout measured it last frame: text viewport +
+    // gutter + scroll bar. The chrome drops segments to fit it.
+    const float gutter_w = Gutter{.look = l, .total_lines = vp.text->line_count(), .numbers = display.numbers}.px_width();
+    const float avail = vp.scroll->viewport.x > 0
+        ? vp.scroll->viewport.x + gutter_w + (display.scroll_bar ? ScrollBar::kWidth : 0.0f)
+        : c.size.x;
+    std::vector<Node> rows;
+    if (tabs)
+        rows.push_back(TabLine{.window = id, .look = l, .tabs = *tabs, .current = current_tab, .active = selected,
+                               .avail = avail}
+                           .view(c));
+    if (header_line)
+        rows.push_back(HeaderLine{
+            .window = id, .look = l, .dirs = buffer.dirs, .file = buffer.name,
+            .symbol = buffer.which_function, .active = selected, .avail = avail,
+        }.view(c));
+    rows.push_back(TextArea{.window = id, .look = l, .selected = selected, .vp = vp, .display = display}.view(c));
+    rows.push_back(ModeLine{
+        .window = id, .look = l, .number = number, .active = selected, .buffer = buffer,
+        .point = vp.point, .total_lines = vp.text->line_count(), .recording = recording, .avail = avail,
+    }.view(c));
+    return (v_list(std::move(rows)) | grow() | min_size(0, 0) |
+            role(mayag::a11y::Role::group) | label(buffer.name))
+        .build();
+}
+
+} // namespace eemacs::gui

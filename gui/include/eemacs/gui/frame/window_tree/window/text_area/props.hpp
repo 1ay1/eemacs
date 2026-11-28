@@ -1,0 +1,72 @@
+#pragma once
+// Frame › WindowTree › Window › TextArea — what the text area is told.
+//
+// Measurement cells: mayag writes layout facts (a scroll viewport's size,
+// a split's rect) into state the PROGRAM owns. The model holds them behind
+// shared_ptr, so the props copied into the widget tree point at the same
+// cell the program reads in update(). That is mayag's ScrollState idiom,
+// carried through value-typed props.
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <mayag/mayag.hpp>
+
+#include "../../../../core/geometry.hpp"
+#include "../../../../core/text.hpp"
+
+namespace eemacs::gui {
+
+using ScrollCell = std::shared_ptr<mayag::ScrollState>;
+
+enum class LineNumbers : std::uint8_t { off, absolute, relative };
+enum class Severity : std::uint8_t { note, warning, error };
+
+/// Gutter marks: version control and breakpoints. Diagnostics carry their own.
+enum class FringeMark : std::uint8_t { added, modified, removed, breakpoint };
+struct FringeAt {
+    int        line = 0;
+    FringeMark mark = FringeMark::modified;
+};
+
+/// flymake / eglot diagnostic: underlined, dotted in the gutter, its message
+/// shown inline at the end of the line (sideline), ticked on the scroll bar.
+struct Diagnostic {
+    Range       range;
+    Severity    severity = Severity::error;
+    std::string message;
+};
+
+/// A face over a buffer range (isearch hits, the current match, ...).
+enum class Highlight : std::uint8_t { lazy, match, paren };
+struct Decoration {
+    Range     range;
+    Highlight kind = Highlight::lazy;
+};
+
+/// What part of which text, and where point and mark are.
+struct Viewport {
+    std::shared_ptr<const Text> text = std::make_shared<const Text>();
+    ScrollCell                  scroll = std::make_shared<mayag::ScrollState>();
+    Pos                         point{};
+    std::optional<Pos>          mark{};       // set ⇒ region active
+    std::vector<Decoration>     decorations;
+    std::vector<Diagnostic>     diagnostics;
+    std::vector<FringeAt>       fringe;
+};
+
+/// Per-window display options (the minor modes that change pixels).
+struct Display {
+    LineNumbers        numbers = LineNumbers::relative;
+    bool               hl_line = true;
+    std::optional<int> fill_column = 80;
+    bool               indent_guides = true;
+    bool               trailing_whitespace = true;
+    bool               scroll_bar = true;
+    bool               sideline = true;   // inline diagnostic messages
+};
+
+} // namespace eemacs::gui

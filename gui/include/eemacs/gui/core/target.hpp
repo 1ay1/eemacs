@@ -1,0 +1,175 @@
+#pragma once
+// eemacs::gui — mouse targets.
+//
+// Every interactive node's mayag id IS a typed Target: `| on(target::Tab{3})`
+// sets the node id to encode(Target). mayag turns the pointer into gestures
+// against the laid-out tree (Clicked{node, count, button, mods}, Pressed,
+// Dragged{travel}, Scrolled{delta}, Left{overlay}) and the program decodes
+// `g.node` back into a Target and visits it exhaustively. No string ids,
+// no hand-kept id tables, no stray hash collisions between widgets.
+//
+//     node id = (alternative index + 1) << 56 | packed payload fields
+//
+// Payloads are packed field by field with C++26 structured-binding packs;
+// the round trip is proven for every alternative by static_asserts below.
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <type_traits>
+#include <utility>
+#include <variant>
+
+#include <mayag/mayag.hpp>
+
+#include "geometry.hpp"
+
+namespace eemacs::gui {
+
+/// Mode-line segments that react to the mouse.
+enum class ModeSeg : std::uint8_t {
+    badge, state, buffer, position, diagnostics, vc, major_mode, minor_modes, encoding,
+};
+
+/// Floating layers, by kind: their overlay ids (a click outside → Left).
+enum class Layer : std::uint8_t { menu, context_menu, completion, completion_doc, which_key, transient, tooltip };
+
+namespace target {
+// frame chrome
+struct MenuTitle       { MenuId menu; };
+struct MenuItem        { MenuId menu; std::uint8_t item; };
+struct CommandSearch   {};                                   // the M-x pill in the menu bar
+struct Tab             { std::uint8_t index; };
+struct TabClose        { std::uint8_t index; };
+struct TabNew          {};
+// windows
+struct BufferTab       { WindowId window; std::uint8_t index; };
+struct BufferTabClose  { WindowId window; std::uint8_t index; };
+struct HeaderCrumb     { WindowId window; std::uint8_t index; };
+struct TextArea        { WindowId window; };
+struct Cursor          { WindowId window; };                 // anchor for popups at point
+struct Gutter          { WindowId window; };
+struct ScrollBar       { WindowId window; };
+struct ModeLine        { WindowId window; };                 // drag = resize the stack
+struct ModeLineSeg     { WindowId window; ModeSeg seg; };
+struct Divider         { SplitId split; std::uint8_t index; };
+struct Split           { SplitId split; };                   // measured, never hit
+// echo area
+struct EchoArea        {};
+struct Minibuffer      {};
+struct Candidate       { std::uint16_t index; };
+// popups
+struct Popup           { Layer layer; };                     // the overlay itself
+struct PopupItem       { std::uint16_t index; };
+struct WhichKeyEntry   { std::uint16_t index; };
+struct TransientSuffix { std::uint16_t index; };
+} // namespace target
+
+using Target = std::variant<
+    target::MenuTitle, target::MenuItem, target::CommandSearch, target::Tab, target::TabClose,
+    target::TabNew, target::BufferTab, target::BufferTabClose, target::HeaderCrumb,
+    target::TextArea, target::Cursor, target::Gutter, target::ScrollBar, target::ModeLine,
+    target::ModeLineSeg, target::Divider, target::Split, target::EchoArea, target::Minibuffer,
+    target::Candidate, target::Popup, target::PopupItem, target::WhichKeyEntry,
+    target::TransientSuffix>;
+
+namespace target_detail {
+
+template <class T>
+concept Field = std::is_integral_v<T> || std::is_enum_v<T>;
+
+template <class T>
+[[nodiscard]] constexpr std::uint64_t bits_of(T v) noexcept {
+    if constexpr (std::is_enum_v<T>) return static_cast<std::uint64_t>(std::to_underlying(v));
+    else return static_cast<std::uint64_t>(static_cast<std::make_unsigned_t<T>>(v));
+}
+template <class T>
+[[nodiscard]] constexpr T from_bits(std::uint64_t b) noexcept {
+    if constexpr (std::is_enum_v<T>) return static_cast<T>(static_cast<std::underlying_type_t<T>>(b));
+    else return static_cast<T>(b);
+}
+
+inline constexpr int kTagShift = 56;
+inline constexpr std::uint64_t kPayloadMask = (std::uint64_t{1} << kTagShift) - 1;
+
+template <class T>
+concept Payload = std::is_aggregate_v<T> && std::is_default_constructible_v<T> && [] {
+    auto [... f] = T{};
+    return ((Field<decltype(f)>) && ... && true) && (0 + ... + sizeof(f)) * 8 <= kTagShift;
+}();
+
+template <Payload T>
+[[nodiscard]] constexpr std::uint64_t pack(const T& t) noexcept {
+    auto [... f] = t;
+    std::uint64_t out = 0;
+    [[maybe_unused]] int shift = 0;
+    ((out |= bits_of(f) << shift, shift += 8 * int(sizeof(f))), ...);
+    return out;
+}
+template <Payload T>
+[[nodiscard]] constexpr T unpack(std::uint64_t bits) noexcept {
+    T t{};
+    auto& [... f] = t;
+    [[maybe_unused]] int shift = 0;
+    ((f = from_bits<std::remove_cvref_t<decltype(f)>>(
+          (bits >> shift) & ((std::uint64_t{1} << (8 * sizeof(f))) - 1)),
+      shift += 8 * int(sizeof(f))), ...);
+    return t;
+}
+
+template <class V> struct all_payloads;
+template <class... Ts> struct all_payloads<std::variant<Ts...>> : std::bool_constant<(Payload<Ts> && ...)> {};
+static_assert(all_payloads<Target>::value, "every Target alternative must be a small integral aggregate");
+
+template <std::size_t... I>
+[[nodiscard]] constexpr std::optional<Target> decode_at(std::size_t tag, std::uint64_t bits,
+                                                        std::index_sequence<I...>) noexcept {
+    std::optional<Target> out;
+    (void)((tag == I ? (out.emplace(std::in_place_index<I>, unpack<std::variant_alternative_t<I, Target>>(bits)), true)
+               : false) || ...);
+    return out;
+}
+
+} // namespace target_detail
+
+[[nodiscard]] constexpr std::uint64_t encode(const Target& t) noexcept {
+    const auto tag = static_cast<std::uint64_t>(t.index() + 1);
+    const auto payload = std::visit([](const auto& p) { return target_detail::pack(p); }, t);
+    return (tag << target_detail::kTagShift) | (payload & target_detail::kPayloadMask);
+}
+
+[[nodiscard]] constexpr std::optional<Target> decode(std::uint64_t id) noexcept {
+    const auto tag = static_cast<std::size_t>(id >> target_detail::kTagShift);
+    if (tag == 0 || tag > std::variant_size_v<Target>) return std::nullopt;
+    return target_detail::decode_at(tag - 1, id & target_detail::kPayloadMask,
+                                    std::make_index_sequence<std::variant_size_v<Target>>{});
+}
+
+[[nodiscard]] constexpr bool same(const Target& a, const Target& b) noexcept { return encode(a) == encode(b); }
+
+/// `node | on(target::Tab{3})` — name a node by its typed target.
+[[nodiscard]] constexpr mayag::dsl::Id on(const Target& t) { return mayag::dsl::id_of_raw(encode(t)); }
+
+/// Projection: the payload if `t` is alternative `T`.
+template <class T>
+[[nodiscard]] constexpr std::optional<T> as(const std::optional<Target>& t) noexcept {
+    if (t) if (const auto* p = std::get_if<T>(&*t)) return *p;
+    return std::nullopt;
+}
+
+namespace target_detail {
+template <std::size_t... I>
+constexpr bool roundtrips(std::index_sequence<I...>) {
+    return ((decode(encode(Target{std::in_place_index<I>})).has_value() &&
+             decode(encode(Target{std::in_place_index<I>}))->index() == I) && ...);
+}
+static_assert(roundtrips(std::make_index_sequence<std::variant_size_v<Target>>{}));
+static_assert([] {
+    constexpr Target t = target::BufferTab{WindowId{513}, 7};
+    const auto back = as<target::BufferTab>(decode(encode(t)));
+    return back && back->window == WindowId{513} && back->index == 7;
+}());
+static_assert(!decode(0).has_value(), "id 0 must stay 'unnamed'");
+} // namespace target_detail
+
+} // namespace eemacs::gui

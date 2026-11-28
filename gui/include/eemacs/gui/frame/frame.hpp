@@ -1,0 +1,40 @@
+#pragma once
+// Frame — the root widget.
+//
+//     Frame
+//     ├── MenuBar?
+//     ├── TabBar?
+//     ├── WindowTree ── Split* ── Window ── TabLine? · HeaderLine? · TextArea · ModeLine
+//     │                                                            └ Gutter · text · ScrollBar
+//     ├── EchoArea ── Minibuffer · Completions?
+//     └── [Float]  ── Menu | CompletionPopup | WhichKey | Transient | Tooltip   (overlay layer)
+//
+// The Frame is where the theme enters the tree (faces bound at the root and
+// on every overlay, which mayag lays out as a separate layer) and where the
+// frame's metrics (Look) are measured once and handed to every child.
+
+#include <optional>
+#include <vector>
+
+#include "../core/look.hpp"
+#include "../core/widget.hpp"
+#include "echo_area/echo_area.hpp"
+#include "menu_bar/menu_bar.hpp"
+#include "popup/popup.hpp"
+#include "tab_bar/tab_bar.hpp"
+#include "window_tree/window_tree.hpp"
+
+namespace eemacs::gui {
+
+struct Frame {
+    const EmacsTheme*      theme = &themes::eemacs_mocha;
+    std::optional<MenuBar> menu_bar;
+    std::optional<TabBar>  tab_bar;
+    WindowTree             windows{};
+    EchoArea               echo{};
+    std::vector<Float>     floats;
+
+    [[nodiscard]] Node view(const Ctx& c) const;
+};
+
+} // namespace eemacs::gui

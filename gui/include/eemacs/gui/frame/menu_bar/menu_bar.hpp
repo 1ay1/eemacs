@@ -1,0 +1,28 @@
+#pragma once
+// Frame › MenuBar
+//
+// The frame's title row: an eemacs mark, the menu titles (the open one is
+// lit; hovering another title while a menu is open switches to it — menu
+// tracking), a command-palette pill in the middle (`M-x`, click to run a
+// command) and the theme on the right.
+// Targets: `MenuTitle{id}`, `CommandSearch{}`.
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "../../core/look.hpp"
+#include "../../core/widget.hpp"
+
+namespace eemacs::gui {
+
+struct MenuBar {
+    Look                     look{};
+    std::vector<std::string> titles;   // MenuId{i} == titles[i]
+    std::optional<MenuId>    open;
+    std::string              status;   // right edge (theme / project)
+
+    [[nodiscard]] Node view(const Ctx& c) const;
+};
+
+} // namespace eemacs::gui

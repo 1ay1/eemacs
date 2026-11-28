@@ -1,0 +1,235 @@
+#include <eemacs/gui/frame/window_tree/window/text_area/text_area.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+#include <eemacs/gui/core/target.hpp>
+
+namespace eemacs::gui {
+
+namespace {
+
+using namespace mayag::dsl;
+using mayag::pct;
+using Token = mayag::var::Token;
+
+[[nodiscard]] Token severity_token(Severity s) noexcept {
+    switch (s) {
+        case Severity::error:   return face::fg_error;
+        case Severity::warning: return face::fg_warning;
+        case Severity::note:    return face::fg_info;
+    }
+    return face::fg_info;
+}
+
+[[nodiscard]] Token highlight_token(Highlight h) noexcept {
+    switch (h) {
+        case Highlight::lazy:  return face::lazy_highlight;
+        case Highlight::match: return face::match;
+        case Highlight::paren: return face::paren_match;
+    }
+    return face::lazy_highlight;
+}
+
+[[nodiscard]] int indent_of(std::string_view s) noexcept {
+    int n = 0;
+    for (char ch : s) {
+        if (ch == ' ') ++n;
+        else if (ch == '\t') n += 4;
+        else return n;
+    }
+    return -1;   // blank line
+}
+
+/// One line, as a row of syntax-coloured runs.
+[[nodiscard]] Node line_runs(const Text& t, int li, const Look& l, Token base) {
+    const std::string_view s = t.line(li);
+    const auto& spans = t.spans[static_cast<std::size_t>(li)];
+    std::vector<Node> runs;
+    const auto push = [&](std::size_t a, std::size_t b, Token tok, bool italic_) {
+        if (b <= a) return;
+        std::string seg;
+        for (char ch : s.substr(a, b - a)) seg += ch == '\t' ? std::string("    ") : std::string(1, ch);
+        auto run = text_owned(std::move(seg)) | font(l.code) | monospace | no_ligatures | clip_text | fg(tok);
+        runs.push_back(italic_ ? (std::move(run) | italic).build() : std::move(run).build());
+    };
+    std::size_t at = 0;
+    for (const auto& sp : spans) {
+        if (sp.beg > at) push(at, sp.beg, base, false);
+        push(sp.beg, std::min<std::size_t>(sp.beg + sp.len, s.size()), token_of(sp.syn), sp.syn == Syn::comment);
+        at = std::max<std::size_t>(at, sp.beg + sp.len);
+    }
+    if (at < s.size()) push(at, s.size(), base, false);
+    return h_list(std::move(runs)).build();
+}
+
+} // namespace
+
+Pos TextArea::pos_at(const Text& t, const mayag::ScrollState& s, const Look& l, mayag::Vec2 local) noexcept {
+    if (t.line_count() == 0) return {};
+    const int li = std::clamp(static_cast<int>(std::floor((local.y + s.offset.y) / l.line_h)), 0,
+                              t.line_count() - 1);
+    const int col = static_cast<int>(std::round((local.x - kTextX) / l.cell_w));
+    return {li, std::clamp(col, 0, col_count(t.line(li)))};
+}
+
+Node TextArea::view(const Ctx& c) const {
+    const Text& t = *vp.text;
+    const Look& l = look;
+    const mayag::ScrollState& st = *vp.scroll;
+    const float lh = l.line_h, cw = l.cell_w;
+
+    // Viewport size as layout measured it last frame (first frame: the window).
+    const float vp_h = st.viewport.y > 0 ? st.viewport.y : c.size.y;
+    const float vp_w = st.viewport.x > 0 ? st.viewport.x : c.size.x;
+    const int n = t.line_count();
+    const int first = std::clamp(static_cast<int>(std::floor(st.offset.y / lh)), 0, std::max(0, n - 1));
+    const int last = std::min(n, first + static_cast<int>(std::ceil(vp_h / lh)) + 2);
+    // Scroll past the end, so the last line can sit at the top (scroll-margin feel).
+    const float content_h = static_cast<float>(n) * lh + std::max(0.0f, vp_h - 3 * lh);
+
+    const auto row_y = [&](int line) { return static_cast<float>(line) * lh - st.offset.y; };
+    const auto col_x = [&](int col) { return kTextX + static_cast<float>(col) * cw; };
+    const Pos point = vp.point;
+    std::vector<Node> layers;
+
+    // hl-line
+    if (display.hl_line && selected && point.line >= first && point.line < last)
+        layers.push_back((box() | size(vp_w, lh) | bg(face::hl_line) | absolute(0, row_y(point.line))).build());
+
+    // fill-column rule
+    if (display.fill_column)
+        layers.push_back((box() | size(1, vp_h) | bg(face::fill_column) |
+                          absolute(col_x(*display.fill_column), 0)).build());
+
+    // indent guides (the guide of the block containing point is brighter)
+    if (display.indent_guides) {
+        int carry = 0;
+        const int cur_indent = std::max(0, indent_of(t.line(point.line)));
+        for (int li = first; li < last; ++li) {
+            int ind = indent_of(t.line(li));
+            if (ind < 0) ind = carry; else carry = ind;
+            for (int g = 4; g < ind + 1 && g <= 64; g += 4) {
+                if (g > ind - 1 && indent_of(t.line(li)) >= 0) break;
+                const bool hot = selected && g == (cur_indent / 4) * 4 && std::abs(li - point.line) < 40;
+                layers.push_back((box() | size(1, lh) | bg(face::fade(face::fg_default, hot ? 0.16f : 0.06f)) |
+                                  absolute(col_x(g - 4) + cw * 0.5f, row_y(li))).build());
+            }
+        }
+    }
+
+    // search / paren highlights
+    for (const auto& d : vp.decorations)
+        for (int li = std::max(first, d.range.ordered().beg.line); li < last && li <= d.range.ordered().end.line; ++li) {
+            const ColSpan sp = span_on(d.range, li);
+            if (sp.empty()) continue;
+            const int b = std::min(sp.last, col_count(t.line(li)));
+            layers.push_back((box() | size(static_cast<float>(b - sp.first) * cw + 2, lh - 2) | radius(3) |
+                              bg(highlight_token(d.kind)) | absolute(col_x(sp.first) - 1, row_y(li) + 1)).build());
+        }
+
+    // region: one rounded rect per line, extending one cell past EOL when the
+    // newline is selected (so a multi-line region reads as a block)
+    if (vp.mark) {
+        const Range r{*vp.mark, point};
+        for (int li = std::max(first, r.ordered().beg.line); li < last && li <= r.ordered().end.line; ++li) {
+            const ColSpan sp = span_on(r, li);
+            if (sp.empty()) continue;
+            const int eol = col_count(t.line(li));
+            const int b = sp.last == kEol ? eol + 1 : std::min(sp.last, eol + 1);
+            layers.push_back((box() | size(static_cast<float>(b - sp.first) * cw, lh) | radius(4) |
+                              bg(selected ? face::region : face::region_dim) | absolute(col_x(sp.first), row_y(li)))
+                                 .build());
+        }
+    }
+
+    // trailing whitespace (not on the line being edited)
+    if (display.trailing_whitespace)
+        for (int li = first; li < last; ++li) {
+            if (li == point.line && selected) continue;
+            const std::string_view s = t.line(li);
+            std::size_t e = s.size();
+            while (e > 0 && (s[e - 1] == ' ' || s[e - 1] == '\t')) --e;
+            if (e == s.size() || e == 0) continue;
+            const int a = col_count(s.substr(0, e)), b = col_count(s);
+            layers.push_back((box() | size(static_cast<float>(b - a) * cw, lh - 4) | radius(2) | bg(face::trailing_ws) |
+                              absolute(col_x(a), row_y(li) + 2)).build());
+        }
+
+    // text
+    for (int li = first; li < last; ++li) {
+        if (t.line(li).empty()) continue;
+        layers.push_back((h(node(line_runs(t, li, l, face::fg_default))) | height(lh) | align(mayag::Align::center) |
+                          absolute(kTextX, row_y(li))).build());
+    }
+
+    // diagnostics: dashed underline + sideline message at the end of the line
+    std::vector<int> sidelined;
+    for (const auto& d : vp.diagnostics) {
+        const int li = d.range.beg.line;
+        if (li < first || li >= last) continue;
+        const Token tok = severity_token(d.severity);
+        const int eol = col_count(t.line(li));
+        const int a = std::min(d.range.beg.col, eol);
+        const int b = d.range.end.line == li ? std::clamp(d.range.end.col, a + 1, std::max(a + 1, eol)) : std::max(a + 1, eol);
+        layers.push_back((box() | size(static_cast<float>(b - a) * cw, 2) | border(1, tok) | dashed(3, 2) |
+                          absolute(col_x(a), row_y(li) + lh - 3)).build());
+        if (!display.sideline || std::ranges::contains(sidelined, li)) continue;
+        sidelined.push_back(li);
+        const float x = col_x(eol) + 3 * cw;
+        if (x > vp_w - 60) continue;
+        layers.push_back((h(box() | size(6, 6) | radius(3) | bg(tok),
+                            text_owned(d.message) | font(l.ui_small) | fg(tok) | ellipsis | shrink() | min_size(0, 0))
+                          | gap(6) | pad(1, 8) | radius(5) | bg(face::fade(tok, 0.12f)) | height(lh - 4) | clip |
+                          align(mayag::Align::center) | max_size(vp_w - x - 8, lh) | absolute(x, row_y(li) + 2))
+                             .build());
+    }
+
+    // cursor
+    if (point.line >= first && point.line < last) {
+        const float x = col_x(point.col), y = row_y(point.line);
+        const std::string_view s = t.line(point.line);
+        const std::size_t b = byte_of_col(s, point.col);
+        std::size_t e = b;
+        if (e < s.size()) { ++e; while (e < s.size() && (static_cast<unsigned char>(s[e]) & 0xC0) == 0x80) ++e; }
+        const std::string under = e > b && s[b] != '\t' ? std::string(s.substr(b, e - b)) : std::string(" ");
+        if (selected) {
+            layers.push_back((h(text_owned(under) | font(l.code) | monospace | no_ligatures | fg(face::bg_window)) |
+                              size(cw, lh) | center | radius(2) | bg(face::cursor) | transition() |
+                              absolute(x, y) | on(target::Cursor{window}))
+                                 .build());
+        } else {
+            layers.push_back((box() | size(cw, lh) | radius(2) | border(1.5f, face::fade(face::cursor, 0.7f)) |
+                              transition() | absolute(x, y) | on(target::Cursor{window}))
+                                 .build());
+        }
+    }
+
+    // The scroll node: an invisible spacer gives the content its real height
+    // (so ScrollState measures it); everything visible rides at the offset.
+    Node body = (z(box() | size(1, content_h),
+                   h_list(std::move(layers)) | size(vp_w, vp_h) | absolute(0, st.offset.y))
+                 | scroll(st, mayag::ScrollAxis::vertical) | grow() | min_size(0, 0) | clip |
+                 cursor(mayag::CursorShape::text) | on(target::TextArea{window}) |
+                 role(mayag::a11y::Role::text_field) | label("buffer"))
+                    .build();
+
+    Gutter g{
+        .window = window, .look = l, .total_lines = n, .current_line = point.line,
+        .first = first, .last = last, .offset_y = st.offset.y, .height_px = vp_h, .numbers = display.numbers,
+        .fringe = vp.fringe, .diagnostics = &vp.diagnostics, .active = selected,
+    };
+    std::vector<Node> cols;
+    cols.push_back(g.view(c));
+    cols.push_back(std::move(body));
+    if (display.scroll_bar)
+        cols.push_back(ScrollBar{
+            .window = window, .look = l, .scroll = vp.scroll.get(), .total_lines = n,
+            .diagnostics = &vp.diagnostics, .decorations = &vp.decorations, .height_px = vp_h,
+        }.view(c));
+    return (h_list(std::move(cols)) | grow() | width(pct(100)) | min_size(0, 0) |
+            bg(selected ? face::bg_window : face::bg_window_dim))
+        .build();
+}
+
+} // namespace eemacs::gui

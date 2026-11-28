@@ -1,0 +1,57 @@
+#pragma once
+// demo — the mayag Program: model, messages, update, view, input routing.
+// One definition, used by the window app, the snapshot tool and the tests.
+
+#include "demo/reduce.hpp"
+
+namespace demo {
+
+struct App {
+    using Model = demo::Model;
+    using Msg   = demo::Msg;
+    using Cmd   = demo::Cmd;
+
+    static Cmd init(Model& m) {
+        m = initial_model();
+        return {};
+    }
+
+    static Cmd update(Model& m, const KeyMsg& k)    { return demo::update(m, k); }
+    static Cmd update(Model& m, const Typed& t)     { return demo::update(m, t); }
+    static Cmd update(Model& m, const Click& c)     { return demo::update(m, c); }
+    static Cmd update(Model& m, const Press& p)     { return demo::update(m, p); }
+    static Cmd update(Model& m, const Drag& d)      { return demo::update(m, d); }
+    static Cmd update(Model& m, const Wheel& w)     { return demo::update(m, w); }
+    static Cmd update(Model& m, const Enter& e)     { return demo::update(m, e); }
+    static Cmd update(Model& m, const Dismissed& d) { return demo::update(m, d); }
+    static Cmd update(Model& m, const Resized& r)   { m.size = r.size; return {}; }
+    static Cmd update(Model&, const Quit&)          { return Cmd::quit(); }
+
+    /// The whole frame is one widget tree. The measured metrics are kept on
+    /// the model (mutable, derived) so update() can map clicks to positions.
+    static mayag::Node view(const Model& m) {
+        const mayag::Ctx& c = mayag::ctx();
+        m.look = Look::of(c, current_theme(m));
+        return frame(m).view(c);
+    }
+    /// mayag's chrome palette follows the eemacs theme (window clear colour,
+    /// focus rings, tooltips), and the host morphs between themes.
+    static mayag::Theme theme(const Model& m) { return current_theme(m).chrome; }
+
+    static std::optional<Msg> on(const Model&, const mayag::KeyEvent& k)   { return KeyMsg{k}; }
+    static std::optional<Msg> on(const Model&, const mayag::TextEvent& t)  { return Typed{t.text}; }
+    static std::optional<Msg> on(const Model&, const mayag::Clicked& c)    { return Click{c}; }
+    static std::optional<Msg> on(const Model&, const mayag::Pressed& p)    { return Press{p}; }
+    static std::optional<Msg> on(const Model&, const mayag::Dragged& d)    { return Drag{d}; }
+    static std::optional<Msg> on(const Model&, const mayag::Scrolled& s)   { return Wheel{s}; }
+    static std::optional<Msg> on(const Model&, const mayag::Entered& e)    { return Enter{e.node}; }
+    static std::optional<Msg> on(const Model&, const mayag::Left& l)       { return Dismissed{l.node}; }
+    static std::optional<Msg> on(const Model&, const mayag::ResizeEvent& r) { return Resized{r.size}; }
+    static std::optional<Msg> on(const Model&, const mayag::CloseRequest&) { return Quit{}; }
+};
+
+/// The font stack every mode uses: the platform UI face for chrome, and a
+/// real monospace family (JetBrains Mono, ...) for buffers.
+[[nodiscard]] std::shared_ptr<mayag::typo::FontStack> fonts();
+
+} // namespace demo

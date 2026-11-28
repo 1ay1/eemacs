@@ -1,0 +1,184 @@
+// demo — keyboard (KeyEvent for keys and chords, TextEvent for typed text).
+
+#include "demo/reduce.hpp"
+
+namespace demo {
+
+namespace {
+
+using mayag::Key;
+
+[[nodiscard]] bool plain(const mayag::KeyEvent& k, Key key) { return k.key == key && !k.mods.ctrl && !k.mods.alt; }
+[[nodiscard]] bool ctrl(const mayag::KeyEvent& k, Key key) { return k.key == key && k.mods.ctrl && !k.mods.alt; }
+[[nodiscard]] bool meta(const mayag::KeyEvent& k, Key key) { return k.key == key && k.mods.alt && !k.mods.ctrl; }
+
+/// A key as Emacs writes it ("C-f", "o", "+"), for prefix maps.
+[[nodiscard]] std::string key_name(const mayag::KeyEvent& k) {
+    std::string base;
+    const auto u = std::to_underlying(k.key);
+    if (k.key == Key::equal && k.mods.shift) base = "+";
+    else if (k.key == Key::n9 && k.mods.shift) base = "(";
+    else if (k.key >= Key::a && k.key <= Key::z) base = std::string(1, static_cast<char>('a' + (u - std::to_underlying(Key::a))));
+    else if (k.key >= Key::n0 && k.key <= Key::n9)
+        base = std::string(1, static_cast<char>('0' + (u - std::to_underlying(Key::n0))));
+    else return {};
+    return (k.mods.ctrl ? "C-" : "") + base;
+}
+
+void move_selection(int& sel, int& offset, int n, int delta, int rows) {
+    if (n == 0) { sel = 0; offset = 0; return; }
+    sel = (sel + delta + n) % n;
+    if (sel < offset) offset = sel;
+    if (sel >= offset + rows) offset = sel - rows + 1;
+}
+
+[[nodiscard]] Cmd minibuffer_key(Model& m, const mayag::KeyEvent& k) {
+    auto& mb = *m.minibuffer;
+    const int n = static_cast<int>(candidates(m).size());
+    if (plain(k, Key::escape) || ctrl(k, Key::g)) { m.minibuffer.reset(); message(m, "Quit", echo::Severity::hint); return {}; }
+    if (plain(k, Key::enter)) return accept(m);
+    if (plain(k, Key::down) || ctrl(k, Key::n) || plain(k, Key::tab)) { move_selection(mb.selected, mb.offset, n, +1, 10); return {}; }
+    if (plain(k, Key::up) || ctrl(k, Key::p)) { move_selection(mb.selected, mb.offset, n, -1, 10); return {}; }
+    if (plain(k, Key::left))  { mb.cursor = std::max(0, mb.cursor - 1); return {}; }
+    if (plain(k, Key::right)) { mb.cursor = std::min(col_count(mb.input), mb.cursor + 1); return {}; }
+    if (plain(k, Key::backspace) && mb.cursor > 0) {
+        const auto a = byte_of_col(mb.input, mb.cursor - 1), b = byte_of_col(mb.input, mb.cursor);
+        mb.input.erase(a, b - a);
+        --mb.cursor;
+        mb.selected = 0;
+        mb.offset = 0;
+    }
+    return {};
+}
+
+[[nodiscard]] Cmd menu_key(Model& m, const mayag::KeyEvent& k) {
+    const auto id = *m.open_menu;
+    const auto spec = menu_spec(m, id);
+    const int n = static_cast<int>(spec.entries.size());
+    const auto step = [&](int d) {
+        int i = m.menu_sel.value_or(d > 0 ? -1 : n);
+        for (int tries = 0; tries < n; ++tries) {
+            i = (i + d + n) % n;
+            if (const auto* it = std::get_if<menu::Item>(&spec.entries[static_cast<std::size_t>(i)]); it && it->enabled) break;
+        }
+        m.menu_sel = i;
+    };
+    const auto titles = static_cast<int>(kMenuTitles.size());
+    const auto shift = [&](int d) {
+        m.open_menu = MenuId{static_cast<std::uint8_t>((std::to_underlying(id) + titles + d) % titles)};
+        m.menu_sel.reset();
+    };
+    if (plain(k, Key::escape) || ctrl(k, Key::g)) { m.open_menu.reset(); m.menu_sel.reset(); }
+    else if (plain(k, Key::down)) step(+1);
+    else if (plain(k, Key::up)) step(-1);
+    else if (plain(k, Key::right)) shift(+1);
+    else if (plain(k, Key::left)) shift(-1);
+    else if (plain(k, Key::enter) && m.menu_sel) return activate_menu(m, id, *m.menu_sel);
+    return {};
+}
+
+[[nodiscard]] Cmd prefix_key(Model& m, const mayag::KeyEvent& k) {
+    const std::string prefix = m.keys;
+    const std::string key = key_name(k);
+    if (key.empty()) return {};   // a bare modifier: keep waiting
+    m.keys.clear();
+    m.overlay = overlay::None{};
+    if (prefix == "C-c") {
+        if (key == "t") return run(m, Command::next_theme);
+        message(m, "C-c " + key + " is undefined", echo::Severity::warning);
+        return {};
+    }
+    for (const auto& b : c_x_map())
+        if (b.key == key) {
+            if (b.command) return run(m, *b.command);
+            message(m, "C-x " + key + " (prefix) is not wired in the UI demo", echo::Severity::hint);
+            return {};
+        }
+    message(m, "C-x " + key + " is undefined", echo::Severity::warning);
+    return {};
+}
+
+[[nodiscard]] Cmd buffer_key(Model& m, const mayag::KeyEvent& k) {
+    Window* w = selected_window(m);
+    if (!w) return {};
+    auto& p = w->vp.point;
+    const Text& t = *w->vp.text;
+    const auto moved = [&] {
+        if (k.mods.shift && !w->vp.mark) w->vp.mark = p;
+        if (!k.mods.shift && w->vp.mark && !k.mods.ctrl) w->vp.mark.reset();
+    };
+    const int page = std::max(1, static_cast<int>(w->vp.scroll->viewport.y / m.look.line_h) - 2);
+    if (plain(k, Key::up) || ctrl(k, Key::p))              { moved(); --p.line; }
+    else if (plain(k, Key::down) || ctrl(k, Key::n))       { moved(); ++p.line; }
+    else if (plain(k, Key::left) || ctrl(k, Key::b))       { moved(); --p.col; }
+    else if (plain(k, Key::right) || ctrl(k, Key::f))      { moved(); ++p.col; }
+    else if (plain(k, Key::home) || ctrl(k, Key::a))       { moved(); p.col = 0; }
+    else if (plain(k, Key::end) || ctrl(k, Key::e))        { moved(); p.col = col_count(t.line(p.line)); }
+    else if (plain(k, Key::page_down) || ctrl(k, Key::v))  { p.line += page; }
+    else if (plain(k, Key::page_up) || meta(k, Key::v))    { p.line -= page; }
+    else if (ctrl(k, Key::space))                          { w->vp.mark = p; message(m, "Mark set"); }
+    else return {};
+    if (p.col < 0 && p.line > 0) { --p.line; p.col = col_count(t.line(p.line)); }
+    p.line = std::clamp(p.line, 0, std::max(0, t.line_count() - 1));
+    p.col = std::clamp(p.col, 0, col_count(t.line(p.line)));
+    reveal(*w, m.look);
+    if (std::holds_alternative<overlay::Corfu>(m.overlay) || std::holds_alternative<overlay::Eldoc>(m.overlay))
+        m.overlay = overlay::None{};
+    return {};
+}
+
+} // namespace
+
+Cmd update(Model& m, const KeyMsg& key) {
+    const auto& k = key.ev;
+    if (ctrl(k, Key::q)) return run(m, Command::quit);
+    if (m.minibuffer) return minibuffer_key(m, k);
+    if (m.open_menu) return menu_key(m, k);
+    if (!m.keys.empty()) return prefix_key(m, k);
+
+    if (auto* c = std::get_if<overlay::Corfu>(&m.overlay)) {
+        const int n = static_cast<int>(corfu_items().size());
+        if (plain(k, Key::down) || ctrl(k, Key::n)) { move_selection(c->selected, c->offset, n, +1, 8); return {}; }
+        if (plain(k, Key::up) || ctrl(k, Key::p))   { move_selection(c->selected, c->offset, n, -1, 8); return {}; }
+        if (plain(k, Key::enter) || plain(k, Key::tab)) {
+            message(m, "Inserted \u2018" + corfu_items()[static_cast<std::size_t>(c->selected)].label + "\u2019",
+                    echo::Severity::success);
+            m.overlay = overlay::None{};
+            return {};
+        }
+    }
+    if (std::holds_alternative<overlay::Magit>(m.overlay) && !k.mods.ctrl && !k.mods.alt && k.key >= Key::a &&
+        k.key <= Key::z) {
+        m.overlay = overlay::None{};
+        message(m, "magit: " + key_name(k) + " (UI demo)");
+        return {};
+    }
+    if (plain(k, Key::escape) || ctrl(k, Key::g)) {
+        dismiss(m);
+        if (Window* w = selected_window(m)) w->vp.mark.reset();
+        message(m, "Quit", echo::Severity::hint);
+        return {};
+    }
+    if (plain(k, Key::f10)) { m.open_menu = MenuId{0}; m.menu_sel.reset(); return {}; }
+    if (ctrl(k, Key::x)) { m.keys = "C-x"; m.overlay = overlay::WhichKey{"C-x"}; return {}; }
+    if (ctrl(k, Key::c)) { m.keys = "C-c"; return {}; }
+    if (meta(k, Key::x)) return run(m, Command::execute_command);
+    if (meta(k, Key::slash)) return run(m, Command::complete_at_point);
+    return buffer_key(m, k);
+}
+
+Cmd update(Model& m, const Typed& t) {
+    if (m.minibuffer) {
+        auto& mb = *m.minibuffer;
+        mb.input.insert(byte_of_col(mb.input, mb.cursor), t.text);
+        mb.cursor += col_count(t.text);
+        mb.selected = 0;
+        mb.offset = 0;
+        return {};
+    }
+    if (!m.keys.empty() || m.open_menu || std::holds_alternative<overlay::Magit>(m.overlay)) return {};
+    message(m, "Buffer is read-only in the UI demo \u2014 the editing core comes next", echo::Severity::hint);
+    return {};
+}
+
+} // namespace demo
