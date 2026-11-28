@@ -1,0 +1,77 @@
+#pragma once
+// Frame › WindowTree › Window › TextArea
+//
+// The body of a window: Gutter │ text │ ScrollBar. Paints a fontified Text
+// snapshot from `top`, with hl-line, the active region, overlay faces
+// (isearch matches, show-paren, ...), trailing-whitespace, the
+// fill-column indicator, truncation marks and the cursor — block in the
+// selected window, hollow in the others (cursor-in-non-selected-windows).
+//
+// It sizes itself to whatever the layout gives it, so it renders through a
+// maya component that receives (width, height); the props it captures are
+// values (the Text is a shared immutable snapshot), never `this`.
+//
+// Mouse: the text column is `target::TextArea{window}`; its local cell maps
+// to a buffer position with `pos_at`, and `cursor_offset` is the inverse
+// (used by the Frame to anchor completion popups at point).
+
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "../../../../core/text.hpp"
+#include "../../../../core/widget.hpp"
+#include "../../../../input/interaction.hpp"
+#include "../../../../input/pointer.hpp"
+#include "gutter/gutter.hpp"
+#include "scroll_bar/scroll_bar.hpp"
+
+namespace eemacs::ui {
+
+/// A face over a buffer range (an Emacs overlay, minus the semantics).
+struct Decoration {
+    Range range;
+    Face  face = Face::lazy_highlight;
+};
+
+/// What part of which text, and where point and mark are.
+struct Viewport {
+    std::shared_ptr<const Text> text = std::make_shared<const Text>();
+    int                         top = 0;      // first visible line
+    int                         hscroll = 0;  // first visible code point
+    Pos                         point{};
+    std::optional<Pos>          mark{};       // set ⇒ region active
+    std::vector<Decoration>     decorations;
+    std::vector<FringeAt>       fringe;
+    std::vector<ScrollMark>     scroll_marks;
+};
+
+/// Per-window display options.
+struct Display {
+    LineNumbers        numbers = LineNumbers::relative;
+    bool               hl_line = true;
+    std::optional<int> fill_column = 80;
+    bool               trailing_whitespace = true;
+    bool               scroll_bar = true;
+};
+
+struct TextArea : widget {
+    WindowId    window{};
+    bool        selected = true;
+    Viewport    vp{};
+    Display     display{};
+    Interaction ix{};
+
+    [[nodiscard]] Element view() const;
+
+    /// Buffer position under a cell local to the text column (clamped to text).
+    [[nodiscard]] static Pos pos_at(const Text& t, int top, int hscroll, Cell local) noexcept;
+    /// Cell of `p` local to the text column; nullopt if scrolled out of view.
+    [[nodiscard]] static std::optional<Cell> cursor_offset(const Viewport& vp, Extent area) noexcept;
+
+private:
+    [[nodiscard]] Element render(int w, int h) const;
+    [[nodiscard]] Element line(int li, int width) const;
+};
+
+} // namespace eemacs::ui

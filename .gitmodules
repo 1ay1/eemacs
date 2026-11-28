@@ -1,0 +1,4 @@
+[submodule "third_party/maya"]
+	path = third_party/maya
+	url = https://github.com/agentty-org/maya.git
+	branch = master

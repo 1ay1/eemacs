@@ -1,0 +1,207 @@
+// demo — commands: what menus, M-x, which-key and keys actually do.
+
+#include "demo/reduce.hpp"
+
+#include <maya/core/hit.hpp>
+
+namespace demo {
+
+void dismiss(Model& m) {
+    m.open_menu.reset();
+    m.menu_sel.reset();
+    m.overlay = overlay::None{};
+    m.minibuffer.reset();
+    m.keys.clear();
+}
+
+Window* window(Model& m, WindowId id) { return find_window(m.tree.root, id); }
+
+void select_window(Model& m, WindowId id) {
+    if (window(m, id)) m.selected = id;
+}
+
+int rows_of(WindowId id) {
+    if (const auto r = maya::hit_rect(encode(target::TextArea{id}))) return r->h;
+    return 20;
+}
+
+void clamp_view(Window& w, int rows) {
+    const int n = w.vp.text->line_count();
+    w.vp.point.line = std::clamp(w.vp.point.line, 0, std::max(0, n - 1));
+    w.vp.point.col = std::clamp(w.vp.point.col, 0, col_count(w.vp.text->line(w.vp.point.line)));
+    w.vp.top = std::clamp(w.vp.top, 0, std::max(0, n - 1));
+    if (w.vp.point.line < w.vp.top) w.vp.top = w.vp.point.line;
+    if (w.vp.point.line >= w.vp.top + rows) w.vp.top = w.vp.point.line - rows + 1;
+}
+
+namespace {
+
+[[nodiscard]] Window fresh_from(Model& m, const Window& like) {
+    Window w = like;
+    w.id = WindowId{m.next_window++};
+    return w;
+}
+
+void cycle_numbers(Window& w) {
+    w.display.numbers = w.display.numbers == LineNumbers::relative ? LineNumbers::absolute
+                      : w.display.numbers == LineNumbers::absolute ? LineNumbers::off
+                                                                   : LineNumbers::relative;
+}
+
+} // namespace
+
+Cmd run(Model& m, Command c) {
+    Window* w = selected_window(m);
+    const auto say = [&](std::string s) { message(m, std::move(s)); };
+    switch (c) {
+    case Command::quit:
+        return Cmd::batch(Cmd(maya::osc(22, "default")), Cmd::quit(0));
+    case Command::execute_command: open_minibuffer(m, Reading::command); break;
+    case Command::switch_buffer:   open_minibuffer(m, Reading::buffer); break;
+    case Command::load_theme:      open_minibuffer(m, Reading::theme); break;
+    case Command::next_theme:      apply_theme(m, m.theme + 1); break;
+    case Command::find_file:       open_minibuffer(m, Reading::buffer); break;
+    case Command::split_below:
+    case Command::split_right:
+        if (w) {
+            const Window fresh = fresh_from(m, *w);
+            const WindowId id = fresh.id;
+            split_window(m.tree.root, w->id, c == Command::split_below ? Axis::column : Axis::row,
+                         fresh, SplitId{m.next_split++});
+            m.selected = id;
+            say(std::string(info(c).name));
+        }
+        break;
+    case Command::delete_window:
+        if (w && std::holds_alternative<Split>(m.tree.root.node)) {
+            delete_window(m.tree.root, w->id);
+            std::optional<WindowId> first;
+            for_each_window(m.tree.root, [&](const Window& x) { if (!first) first = x.id; });
+            if (first) m.selected = *first;
+        } else {
+            message(m, "Attempt to delete minibuffer or sole ordinary window", echo::Severity::error);
+        }
+        break;
+    case Command::delete_other_windows:
+        if (w) { Window keep = *w; m.tree.root = WindowNode{std::move(keep)}; }
+        break;
+    case Command::other_window: {
+        std::vector<WindowId> ids;
+        for_each_window(m.tree.root, [&](const Window& x) { ids.push_back(x.id); });
+        const auto it = std::ranges::find(ids, m.selected);
+        if (!ids.empty())
+            m.selected = (it == ids.end() || it + 1 == ids.end()) ? ids.front() : *(it + 1);
+        break;
+    }
+    case Command::toggle_line_numbers: if (w) cycle_numbers(*w); break;
+    case Command::toggle_hl_line:      if (w) w->display.hl_line = !w->display.hl_line; break;
+    case Command::toggle_scroll_bar:   if (w) w->display.scroll_bar = !w->display.scroll_bar; break;
+    case Command::toggle_header_line:  if (w) w->header_line = !w->header_line; break;
+    case Command::toggle_tab_line:
+        if (w) {
+            if (w->tabs) w->tabs.reset();
+            else {
+                w->tabs.emplace();
+                for (const auto& b : m.buffers) w->tabs->push_back({b.info.name, b.info.modified});
+            }
+        }
+        break;
+    case Command::mark_whole_buffer:
+        if (w) {
+            const int last = w->vp.text->line_count() - 1;
+            w->vp.mark = Pos{0, 0};
+            w->vp.point = {last, col_count(w->vp.text->line(last))};
+            say("Mark set");
+        }
+        break;
+    case Command::copy:
+        if (w && w->vp.mark) { w->vp.mark.reset(); say("Saved region to the kill ring"); }
+        break;
+    case Command::cut:
+        say("Buffer is read-only in the UI demo"); break;
+    case Command::magit_status:   m.overlay = overlay::Magit{}; break;
+    case Command::complete_at_point:
+        if (w) m.overlay = overlay::Corfu{w->id};
+        break;
+    case Command::record_macro:
+        m.macro = !m.macro;
+        say(m.macro ? "Defining kbd macro..." : "Keyboard macro defined");
+        break;
+    case Command::new_tab:
+        m.frame_tabs.push_back("tab " + std::to_string(m.frame_tabs.size() + 1));
+        m.frame_tab = static_cast<int>(m.frame_tabs.size()) - 1;
+        break;
+    case Command::close_tab:
+        if (m.frame_tabs.size() > 1) {
+            m.frame_tabs.erase(m.frame_tabs.begin() + m.frame_tab);
+            m.frame_tab = std::min(m.frame_tab, static_cast<int>(m.frame_tabs.size()) - 1);
+        }
+        break;
+    case Command::describe_mouse:
+        say("mouse-1 point/select \u00b7 double/triple: word/line \u00b7 drag: region/dividers/mode lines "
+            "\u00b7 mouse-3: menu \u00b7 wheel: scroll (S-wheel: hscroll)");
+        break;
+    case Command::about:
+        say("eemacs 0.1 \u2014 a type-driven Emacs UI on maya (C++26)"); break;
+    default:
+        say(std::string(info(c).name) + " (UI demo: no editing core yet)"); break;
+    }
+    return {};
+}
+
+void open_minibuffer(Model& m, Reading r) {
+    m.open_menu.reset();
+    m.overlay = overlay::None{};
+    m.minibuffer = MinibufferState{.reading = r};
+}
+
+Cmd accept(Model& m) {
+    if (!m.minibuffer) return {};
+    const auto cands = candidates(m);
+    const int sel = m.minibuffer->selected;
+    const Reading r = m.minibuffer->reading;
+    m.minibuffer.reset();
+    if (sel < 0 || sel >= static_cast<int>(cands.size())) {
+        message(m, "[No match]", echo::Severity::warning);
+        return {};
+    }
+    const std::string& pick = cands[static_cast<std::size_t>(sel)].text;
+    switch (r) {
+    case Reading::command:
+        for (const auto& c : commands())
+            if (c.name == pick) return run(m, c.id);
+        break;
+    case Reading::buffer:
+        if (const Buffer* b = buffer_named(m, pick); b && selected_window(m))
+            show(m, *selected_window(m), *b);
+        else
+            message(m, "Opening " + pick + " (UI demo)", echo::Severity::hint);
+        break;
+    case Reading::theme:
+        for (std::size_t i = 0; i < themes::all().size(); ++i)
+            if (themes::all()[i].name == pick) apply_theme(m, i);
+        break;
+    }
+    return {};
+}
+
+Cmd activate_menu(Model& m, MenuId id, int i) {
+    const MenuSpec spec = id == kContextMenu ? context_spec(m) : menu_spec(m, id);
+    if (i < 0 || i >= static_cast<int>(spec.entries.size())) return {};
+    const auto* it = std::get_if<menu::Item>(&spec.entries[static_cast<std::size_t>(i)]);
+    if (!it || !it->enabled) return {};
+    const auto action = spec.actions[static_cast<std::size_t>(i)];
+    m.open_menu.reset();
+    m.menu_sel.reset();
+    m.overlay = overlay::None{};
+    if (!action) return {};
+    // Buffers menu: the item label names the buffer.
+    if (*action == Command::switch_buffer && id == MenuId{3} && it->label != "Switch to Buffer...") {
+        if (const Buffer* b = buffer_named(m, it->label); b && selected_window(m))
+            show(m, *selected_window(m), *b);
+        return {};
+    }
+    return run(m, *action);
+}
+
+} // namespace demo
