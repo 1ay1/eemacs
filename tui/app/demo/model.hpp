@@ -1,0 +1,113 @@
+#pragma once
+// demo — a model + reducer that exercises every eemacs::tui widget.
+//
+// This is NOT the editor. It is the UI's test bench: sample buffers, a
+// window tree, menus, the minibuffer with vertico-style completion, corfu,
+// which-key, a magit-style transient, themes, and full mouse handling, so
+// every widget can be seen and poked. The real editor core will replace
+// the reducer; the widgets stay as they are.
+
+#include <chrono>
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include <maya/host/effects.hpp>
+#include <maya/terminal/input.hpp>
+
+#include <eemacs/tui/tui.hpp>
+
+namespace demo {
+
+using namespace eemacs::tui;
+
+struct Buffer {
+    BufferInfo              info;
+    std::shared_ptr<const Text> text;
+    std::vector<FringeAt>   fringe;
+    std::vector<Decoration> decorations;
+    std::vector<ScrollMark> scroll_marks;
+    Pos                     point{};
+};
+
+/// What the minibuffer is reading.
+enum class Reading : std::uint8_t { command, buffer, theme };
+
+struct MinibufferState {
+    Reading     reading = Reading::command;
+    std::string input;
+    int         cursor = 0;
+    int         selected = 0;
+    int         offset = 0;
+};
+
+/// Exactly one transient surface is up at a time (besides menus).
+namespace overlay {
+struct None {};
+struct WhichKey { std::string prefix; };
+struct Magit {};
+struct Corfu { WindowId window; int selected = 0; int offset = 0; };
+struct Context { Cell at; int selected = -1; };
+struct Help { Cell at; std::string title; std::vector<std::string> body; };
+} // namespace overlay
+using Overlay = std::variant<overlay::None, overlay::WhichKey, overlay::Magit, overlay::Corfu,
+                             overlay::Context, overlay::Help>;
+
+/// Captured-drag bookkeeping (what the press grabbed).
+namespace grab {
+struct None {};
+struct Select { WindowId window; Pos anchor; Range word; int count; };
+struct Seam { SplitId split; int index; Axis axis; int last; };   // last = last pointer coord
+struct Thumb { WindowId window; };
+} // namespace grab
+using Grab = std::variant<grab::None, grab::Select, grab::Seam, grab::Thumb>;
+
+struct Model {
+    std::vector<Buffer>      buffers;
+    WindowTree               tree;
+    WindowId                 selected{1};
+    std::uint16_t            next_window = 10;
+    std::uint16_t            next_split = 10;
+
+    std::vector<std::string> frame_tabs{"main", "notes", "magit"};
+    int                      frame_tab = 0;
+
+    std::optional<MenuId>    open_menu;
+    std::optional<int>       menu_sel;
+    Overlay                  overlay = overlay::None{};
+    std::optional<MinibufferState> minibuffer;
+    EchoState                echo = echo::Message{echo::Severity::hint,
+        "Welcome to eemacs \u2014 everything is clickable. M-x for commands, C-x for which-key, F10 for menus."};
+    std::string              keys;            // pending prefix ("C-x-")
+    std::vector<bool>        magit_args{true, false, false};
+
+    Pointer                  pointer;
+    Shape                    shape = Shape::default_;
+    Grab                     grab = grab::None{};
+    std::size_t              theme = 0;
+    bool                     macro = false;
+};
+
+struct Key   { maya::KeyEvent ev; };
+struct Mouse { maya::MouseEvent ev; };
+struct Quit  {};
+using Msg = std::variant<Key, Mouse, Quit>;
+using Cmd = maya::terminal_cmd<Msg>;
+
+[[nodiscard]] Model initial_model();
+[[nodiscard]] Cmd   update(Model& m, Key k);
+[[nodiscard]] Cmd   update(Model& m, Mouse mo);
+[[nodiscard]] Frame frame(const Model& m);
+
+// ── shared helpers (reducer internals, exposed for the snapshot tool) ───
+[[nodiscard]] const Buffer* buffer_named(const Model& m, std::string_view name);
+[[nodiscard]] Window*       selected_window(Model& m);
+void show(Model& m, Window& w, const Buffer& b);
+void message(Model& m, std::string text, echo::Severity s = echo::Severity::info);
+void open_minibuffer(Model& m, Reading r);
+void apply_theme(Model& m, std::size_t index);
+/// Columns left of the minibuffer input (count + prompt), for click → cursor.
+[[nodiscard]] int minibuffer_input_offset(const Model& m);
+
+} // namespace demo

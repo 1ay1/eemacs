@@ -1,0 +1,104 @@
+#include <eemacs/tui/frame/frame.hpp>
+
+#include <maya/core/hit.hpp>
+#include <maya/device/floating.hpp>
+#include <maya/dsl.hpp>
+
+namespace eemacs::tui {
+
+namespace {
+
+template <class... F> struct overloaded : F... { using F::operator()...; };
+
+[[nodiscard]] maya::Float::Side side_of(anchor::Side s) noexcept {
+    switch (s) {
+        case anchor::Side::below: return maya::Float::Side::Below;
+        case anchor::Side::above: return maya::Float::Side::Above;
+        case anchor::Side::right: return maya::Float::Side::Right;
+        case anchor::Side::left:  return maya::Float::Side::Left;
+        case anchor::Side::over:  return maya::Float::Side::Over;
+    }
+    return maya::Float::Side::Below;
+}
+
+} // namespace
+
+std::optional<Cell> Frame::point_cell(const WindowTree& t, WindowId id) {
+    const Window* w = find_window(t.root, id);
+    if (!w) return std::nullopt;
+    const auto r = maya::hit_rect(encode(target::TextArea{id}));
+    if (!r) return std::nullopt;
+    const auto off = TextArea::cursor_offset(w->vp, {r->w, r->h});
+    if (!off) return std::nullopt;
+    return Cell{r->x + off->x, r->y + off->y};
+}
+
+Element Frame::view() const {
+    // Resolve anchors NOW: view() runs before this frame's paint, so the hit
+    // registry still holds last frame's rects — exactly the layout the user
+    // is looking at.
+    std::vector<Placed> placed;
+    for (const auto& layer : layers) {
+        Popup p = layer.popup;
+        std::visit([&](auto& w) { if constexpr (requires { w.ix; }) w.ix = ix; }, p);
+        std::visit(overloaded{
+            [&](const anchor::Below& a) {
+                if (const auto r = maya::hit_rect(encode(a.target)))
+                    placed.push_back({std::move(p), {r->x, r->y + r->h - 1}, anchor::Side::below, false});
+            },
+            [&](const anchor::AtCell& a) {
+                placed.push_back({std::move(p), a.cell, a.side, false});
+            },
+            [&](const anchor::AtPoint& a) {
+                if (const auto c = point_cell(windows, a.window))
+                    placed.push_back({std::move(p), *c, anchor::Side::below, false});
+            },
+            [&](const anchor::BottomEdge&) {
+                placed.push_back({std::move(p), {}, anchor::Side::above, true});
+            },
+        }, layer.anchor);
+    }
+    return sized([self = *this, placed = std::move(placed)](int w, int h) {
+        return self.render(w, h, placed);
+    });
+}
+
+Element Frame::render(int w, int h, const std::vector<Placed>& placed) const {
+    using namespace maya::dsl;
+    std::vector<Element> rows;
+    if (menu_bar) { MenuBar m = *menu_bar; m.ix = ix; rows.push_back(m); }
+    if (tab_bar)  { TabBar t = *tab_bar;   t.ix = ix; rows.push_back(t); }
+    WindowTree wt = windows;
+    wt.ix = ix;
+    rows.push_back(wt);
+    EchoArea ea = echo;
+    ea.ix = ix;
+    rows.push_back(ea);
+    Element base = (v(std::move(rows)) | width(w) | height(h)).build();
+
+    std::vector<maya::Float> floats;
+    int z = 0;
+    for (const auto& pl : placed) {
+        Popup p = pl.popup;
+        if (pl.bottom_edge)
+            std::visit([&](auto& x) { if constexpr (requires { x.width = w; }) x.width = w; }, p);
+        const Extent e = std::visit([](const auto& x) { return x.extent(); }, p);
+        Element content = std::visit([](const auto& x) { return x.view(); }, p);
+        maya::Float f{.content = std::move(content), .w = e.w, .h = e.h};
+        if (pl.bottom_edge) {
+            f.cx = 0;
+            f.cy = h - ea.height();
+            f.side = maya::Float::Side::Above;
+        } else {
+            f.cx = pl.cell.x;
+            f.cy = pl.cell.y;
+            f.side = side_of(pl.side);
+        }
+        f.z = z++;
+        f.bg = bg_of(Face::popup);
+        floats.push_back(std::move(f));
+    }
+    return maya::with_floats(std::move(base), std::move(floats));
+}
+
+} // namespace eemacs::tui
