@@ -263,6 +263,29 @@ void test_start_page() {
     CHECK(!maya::hit_rect(encode(target::TextArea{WindowId{3}})));               // a page, not text
 }
 
+void test_settings_page() {
+    std::printf("page: settings — a switch, a choice per option, a theme list\n");
+    Window w{.id = WindowId{4}, .selected = true, .buffer = {.name = "Settings"}, .mode_line = false};
+    w.page = Page{.title = "Settings", .badge = "*"};
+    w.page->settings = {
+        {"APPEARANCE", {{.title = "Theme", .options = {"one", "two"}, .value = 1, .themes = true}}},
+        {"EDITOR", {{.title = "Line numbers", .options = {"Relative", "Absolute", "Off"}},
+                    {.title = "Highlight current line", .value = 1}}},
+    };
+    using namespace maya::dsl;
+    const auto root = (box()(Element(w)) | width(90) | height(60)).build();
+    const auto out = maya::render_to_string(root, 90);
+    const auto hl = out.find("Highlight current line");
+    const auto eol = out.find('\n', hl);
+    CHECK(out.find("Absolute") != std::string::npos && hl != std::string::npos &&
+          out.substr(hl, eol - hl).ends_with("on"));   // the switch reads "on" at the row's end
+    CHECK(maya::hit_rect(encode(target::PageSetting{WindowId{4}, 0, 1})).has_value());   // theme "two"
+    const auto rel = maya::hit_rect(encode(target::PageSetting{WindowId{4}, 1, 0}));
+    const auto abs_ = maya::hit_rect(encode(target::PageSetting{WindowId{4}, 1, 1}));
+    CHECK(rel && abs_ && rel->y == abs_->y && rel->x < abs_->x);                       // segments side by side
+    CHECK(maya::hit_rect(encode(target::PageSetting{WindowId{4}, 2, 0})).has_value());   // the switch row
+}
+
 } // namespace
 
 int main() {
@@ -276,6 +299,7 @@ int main() {
     test_regions_match_paint();
     test_panel_and_status();
     test_start_page();
+    test_settings_page();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

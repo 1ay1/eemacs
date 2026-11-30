@@ -5,6 +5,7 @@
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/fuzzy.hpp>
 #include <eemacs/core/project.hpp>
+#include <eemacs/core/settings.hpp>
 
 namespace {
 
@@ -89,6 +90,15 @@ int main() {
     test_keys();
     test_search();
     test_fuzzy();
+    {
+        std::printf("settings: both names, messages\n");
+        for (const auto& s : settings()) CHECK(!s.title.empty() && !s.summary.empty() && !s.group.empty());
+        CHECK(lisp_for(Setting::hl_line, 1) == "(global-hl-line-mode 1)");
+        CHECK(lisp_for(Setting::theme, 0, "nord") == "(load-theme 'nord t)");
+        CHECK(setting_message(Setting::line_numbers, 1, true) == "Line numbers: Absolute");
+        CHECK(setting_message(Setting::hl_line, 0, false) == "(global-hl-line-mode -1)");
+        CHECK(setting_message(Setting::theme, 2, true).empty());
+    }
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

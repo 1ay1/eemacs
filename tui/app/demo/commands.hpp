@@ -8,6 +8,7 @@
 
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/project.hpp>
+#include <eemacs/core/settings.hpp>
 
 #include "demo/model.hpp"
 
@@ -60,6 +61,15 @@ void activate_tree(Model& m, int row);
 [[nodiscard]] std::vector<const Buffer*> welcome_recent(const Model& m);
 /// The start page for a window showing the Welcome buffer.
 [[nodiscard]] Page welcome_page(const Model& m);
+
+// ── settings ────────────────────────────────────────────────────────────────────
+/// Buffers drawn as rendered pages (Welcome, Settings), never as text.
+[[nodiscard]] bool is_page(std::string_view buffer) noexcept;
+/// The settings the terminal offers, in page order (PageSetting::index).
+[[nodiscard]] std::vector<eemacs::core::Setting> offered_settings();
+[[nodiscard]] Page settings_page(const Model& m);
+/// PageSetting{index, option} clicked: flip the switch / pick the option.
+void apply_setting(Model& m, int index, int option);
 
 /// A menu as the widget sees it, plus what each entry does.
 struct MenuSpec {

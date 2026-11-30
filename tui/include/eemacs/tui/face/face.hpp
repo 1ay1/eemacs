@@ -132,6 +132,11 @@ using S = maya::ThemeSlot;
     X(page_key,              fg(S::Accent))                                           \
     X(page_rule,             fg(S::Surface))                                          \
     X(page_link,             fg(S::Accent).with_bold().with_underline())              \
+    X(page_switch_on,        on(S::InverseText, S::Accent).with_bold())               \
+    X(page_switch_off,       on(S::Muted, S::Surface))                                \
+    X(page_choice,           on(S::Muted, S::Surface))                                \
+    X(page_choice_on,        on(S::InverseText, S::Accent).with_bold())               \
+    X(page_lisp,             fg(S::Primary))                                          \
     /* ── tab line (per window) ─────────────────────────────────────────── */       \
     X(tab_line,              on(S::Muted, S::Shadow))                                 \
     X(tab_line_tab,          on(S::Text, S::Background))                              \

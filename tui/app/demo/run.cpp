@@ -156,6 +156,15 @@ Cmd run(Model& m, Command c) {
     case Command::toggle_sidebar:
         m.sidebar = !m.sidebar;
         break;
+    case Command::settings:
+        if (w) if (const Buffer* b = buffer_named(m, "Settings")) {
+            show(m, *w, *b);
+            m.page_top = 0;
+        }
+        break;
+    case Command::open_config:
+        if (w) if (const Buffer* b = buffer_named(m, "init.el")) show(m, *w, *b);
+        break;
     case Command::about:
         say("eemacs 0.1 \u2014 a type-driven Emacs UI on maya (C++26)"); break;
     default:

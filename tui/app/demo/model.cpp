@@ -194,6 +194,8 @@ A modern Emacs, TUI first.
     // drawn as the start page (welcome_page), never as text
     bs.push_back(Buffer{.info = {.name = "Welcome", .readonly = true, .major_mode = "Start Page"},
                         .text = Text::make("", Lang::plain)});
+    bs.push_back(Buffer{.info = {.name = "Settings", .readonly = true, .major_mode = "Settings"},
+                        .text = Text::make("", Lang::plain)});
     return bs;
 }
 

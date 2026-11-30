@@ -51,13 +51,13 @@ void activate_tree(Model& m, int row) {
 
 std::vector<Command> welcome_commands() {
     return {Command::execute_command, Command::quick_open, Command::switch_buffer, Command::split_right,
-            Command::load_theme,      Command::magit_status, Command::toggle_profile /* the footer link */};
+            Command::settings,        Command::magit_status, Command::toggle_profile /* the footer link */};
 }
 
 std::vector<const Buffer*> welcome_recent(const Model& m) {
     std::vector<const Buffer*> out;
     for (const auto& b : m.buffers)
-        if (!hidden_for(m, b) && b.info.name != "Welcome") out.push_back(&b);
+        if (!hidden_for(m, b) && !is_page(b.info.name)) out.push_back(&b);
     return out;
 }
 
@@ -67,8 +67,8 @@ Page welcome_page(const Model& m) {
                              "Everything is a click or a search away \u2014 no Lisp required."
                            : "Emacs in your terminal, with a modern face. Every key, every command, every buffer."};
     const auto cmds = welcome_commands();
-    // nerd-font icons, like the rest of the terminal chrome: search, file, files, columns, brush, branch
-    const std::string_view icons[] = {glyph::search, glyph::file, "\uf0c5", "\uf0db", "\uf1fc", glyph::branch};
+    // nerd-font icons, like the rest of the terminal chrome: search, file, files, columns, gear, branch
+    const std::string_view icons[] = {glyph::search, glyph::file, "\uf0c5", "\uf0db", "\uf013", glyph::branch};
     for (std::size_t i = 0; i + 1 < cmds.size(); ++i) {
         const CommandInfo& ci = info(cmds[i]);
         std::string title(easy ? ci.title : ci.name);

@@ -46,6 +46,7 @@ void scroll(Window& w, int lines, int cols) {
         [](const target::HeaderCrumb& x) -> std::optional<WindowId> { return x.window; },
         [](const target::PageAction& x) -> std::optional<WindowId> { return x.window; },
         [](const target::PageRecent& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::PageSetting& x) -> std::optional<WindowId> { return x.window; },
         [](const auto&) -> std::optional<WindowId> { return std::nullopt; },
     }, t);
 }
@@ -183,8 +184,14 @@ void on_click(Model& m, const gesture::Click& c, Cmds& cmds) {
         [&](const target::SidebarRow& x) { if (c.button == Button::left) activate_tree(m, x.index); },
         [&](const target::PageAction& x) {
             select_window(m, x.window);
-            const auto page_cmds = welcome_commands();
+            const Window* pw = window(m, x.window);
+            const auto page_cmds = pw && pw->buffer.name == "Settings" ? std::vector<Command>{Command::open_config}
+                                                                       : welcome_commands();
             if (x.index < page_cmds.size()) cmds.push_back(run(m, page_cmds[x.index]));
+        },
+        [&](const target::PageSetting& x) {
+            select_window(m, x.window);
+            apply_setting(m, x.index, x.option);
         },
         [&](const target::PageRecent& x) {
             select_window(m, x.window);
@@ -351,6 +358,12 @@ void on_wheel(Model& m, const gesture::Wheel& wh) {
         m.sidebar_top = std::clamp(m.sidebar_top + dir * 3, 0, std::max(0, n - 4));
         return;
     }
+    // a rendered page scrolls as a whole (the widget clamps to its height)
+    if (const auto id = window_of(t))
+        if (const Window* w = window(m, *id); w && w->buffer.name == "Settings") {
+            m.page_top = std::clamp(m.page_top + dir * 3, 0, 200);
+            return;
+        }
 
     if (const auto c = as<target::Candidate>(std::optional<Target>(t)); c || std::holds_alternative<target::Minibuffer>(t)) {
         if (!m.minibuffer) return;

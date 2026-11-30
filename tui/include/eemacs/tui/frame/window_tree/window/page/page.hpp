@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include <maya/style/color.hpp>
+
 #include "../../../../core/widget.hpp"
 #include "../../../../input/interaction.hpp"
 
@@ -29,15 +31,34 @@ struct Page : widget {
         std::string name;
         std::string where;
     };
+    /// A settings row: title + plain summary, then its control — a switch
+    /// (no options), a segmented choice, or a theme list (swatches drawn from
+    /// `swatches`, one colour row per option).
+    struct Setting {
+        std::string              title;
+        std::string              summary;
+        std::string              lisp;      // Emacs Mode: the Lisp it stands for
+        std::vector<std::string> options;
+        int                      value = 0;
+        bool                     themes = false;
+        std::vector<std::vector<maya::Color>> swatches;   // themes: a few colours per option
+    };
+    struct Group {
+        std::string          heading;
+        std::vector<Setting> items;
+    };
 
     WindowId            window{};
     std::string         title = "Welcome to eemacs";
     std::string         tagline;
     std::vector<Action> actions;
     std::vector<Recent> recent;
+    std::vector<Group>  settings;     // flattened order = PageSetting::index
+    std::string         badge;        // non-empty: a compact header with this glyph (Settings)
     std::string         footer;       // "Coming from Emacs?"
     std::string         footer_link;  // "Turn on Emacs Mode"
     bool                active = true;
+    int                 top = 0;      // first line shown (the wheel scrolls tall pages)
     Interaction         ix{};
 
     [[nodiscard]] Element view() const;

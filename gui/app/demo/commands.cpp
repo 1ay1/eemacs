@@ -3,6 +3,7 @@
 #include "demo/commands.hpp"
 
 #include <eemacs/core/fuzzy.hpp>
+#include <eemacs/core/settings.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -262,25 +263,10 @@ std::vector<Command> page_commands(const Model& m, std::string_view page) {
 
 namespace {
 
-// ── the settings table ─────────────────────────────────────────────────────────
-//
-// One row per setting. `get` reads the current value, `set` writes it to
-// every code pane (pages keep their own look), `lisp` is the line of Emacs
-// Lisp the setting stands for — shown in Emacs Mode, so the page teaches
-// the init file instead of hiding it.
+// ── settings: what they are lives in eemacs::core; here, how each one reads
+// and writes this model. Writes go to every code pane (pages keep their look).
 
-using Get  = int (*)(const Model&);
-using Set  = void (*)(Model&, int);
-using Lisp = std::string (*)(int);
-
-struct SettingDef {
-    std::string_view                group, title, summary;
-    std::vector<std::string_view>   options;   // empty: switch
-    Get                             get;
-    Set                             set;
-    Lisp                            lisp;
-    bool                            themes = false;
-};
+using eemacs::core::Setting;
 
 /// The pane settings are read from: the selected one if it shows code, else the first that does.
 [[nodiscard]] const Window* code_window(const Model& m) {
@@ -299,92 +285,65 @@ template <class F> void each_code_window(Model& m, F&& f) {
     return w ? w->display : Display{};
 }
 
-[[nodiscard]] std::string mode_line(std::string_view mode, int on) {
-    return "(" + std::string(mode) + (on ? " 1)" : " -1)");
+/// The settings this frontend offers, in page order (PageSetting::index).
+[[nodiscard]] std::vector<Setting> offered() {
+    std::vector<Setting> out;
+    for (const auto& s : eemacs::core::settings()) out.push_back(s.id);
+    return out;
 }
 
-const std::vector<SettingDef>& setting_defs() {
-    static const std::vector<SettingDef> defs = [] {
-        std::vector<SettingDef> d;
-        std::vector<std::string_view> theme_names;
-        for (const auto* t : themes::all()) theme_names.push_back(t->name);
-        d.push_back({"APPEARANCE", "Theme", "Colours for the whole window. Every theme is checked for readable contrast.",
-                     theme_names,
-                     [](const Model& m) { return static_cast<int>(m.theme); },
-                     [](Model& m, int v) { apply_theme(m, static_cast<std::size_t>(v)); },
-                     [](int v) { return "(load-theme '" + std::string(themes::all()[static_cast<std::size_t>(v)]->name) + " t)"; },
-                     true});
-        d.push_back({"EDITOR", "Line numbers", "Relative numbers count from the cursor \u2014 handy for jumping.",
-                     {"Relative", "Absolute", "Off"},
-                     [](const Model& m) {
-                         const auto n = shown(m).numbers;
-                         return n == LineNumbers::relative ? 0 : n == LineNumbers::absolute ? 1 : 2;
-                     },
-                     [](Model& m, int v) {
-                         each_code_window(m, [&](Window& w) {
-                             w.display.numbers = v == 0 ? LineNumbers::relative : v == 1 ? LineNumbers::absolute
-                                                                                         : LineNumbers::off;
-                         });
-                     },
-                     [](int v) {
-                         return v == 2 ? std::string("(global-display-line-numbers-mode -1)")
-                                       : std::string("(setq display-line-numbers-type ") +
-                                             (v == 0 ? "'relative)" : "t)");
-                     }});
-        d.push_back({"EDITOR", "Highlight current line", "Shade the line the cursor is on.", {},
-                     [](const Model& m) { return int(shown(m).hl_line); },
-                     [](Model& m, int v) { each_code_window(m, [&](Window& w) { w.display.hl_line = v; }); },
-                     [](int v) { return mode_line("global-hl-line-mode", v); }});
-        d.push_back({"EDITOR", "Indent guides", "Thin lines that show how code is nested.", {},
-                     [](const Model& m) { return int(shown(m).indent_guides); },
-                     [](Model& m, int v) { each_code_window(m, [&](Window& w) { w.display.indent_guides = v; }); },
-                     [](int v) { return mode_line("indent-bars-mode", v); }});
-        d.push_back({"EDITOR", "Line length guide", "A faint rule at column 80.", {},
-                     [](const Model& m) { return int(shown(m).fill_column.has_value()); },
-                     [](Model& m, int v) {
-                         each_code_window(m, [&](Window& w) {
-                             w.display.fill_column = v ? std::optional<int>(80) : std::nullopt;
-                         });
-                     },
-                     [](int v) { return mode_line("global-display-fill-column-indicator-mode", v); }});
-        d.push_back({"EDITOR", "Show trailing spaces", "Mark spaces left at the end of a line.", {},
-                     [](const Model& m) { return int(shown(m).trailing_whitespace); },
-                     [](Model& m, int v) {
-                         each_code_window(m, [&](Window& w) { w.display.trailing_whitespace = v; });
-                     },
-                     [](int v) { return std::string("(setq-default show-trailing-whitespace ") + (v ? "t)" : "nil)"); }});
-        d.push_back({"CODE", "Inline problems", "Show errors and warnings at the end of their line.", {},
-                     [](const Model& m) { return int(shown(m).sideline); },
-                     [](Model& m, int v) { each_code_window(m, [&](Window& w) { w.display.sideline = v; }); },
-                     [](int v) { return mode_line("flymake-sideline-mode", v); }});
-        d.push_back({"CODE", "Overview scroll bar", "A scroll bar that marks problems, changes and matches.", {},
-                     [](const Model& m) { return int(shown(m).scroll_bar); },
-                     [](Model& m, int v) { each_code_window(m, [&](Window& w) { w.display.scroll_bar = v; }); },
-                     [](int v) { return mode_line("scroll-bar-mode", v); }});
-        d.push_back({"LAYOUT", "File tabs", "Open files as tabs above each pane.", {},
-                     [](const Model& m) { const Window* w = code_window(m); return int(w && w->tabs.has_value()); },
-                     [](Model& m, int v) {
-                         std::vector<TabLine::Tab> tabs;
-                         for (const auto& b : m.buffers)
-                             if (!hidden_for(m, b)) tabs.push_back({b.info.name, b.info.modified});
-                         for_each_window(m.tree, [&](Window& w) {
-                             if (v) { if (!w.tabs) w.tabs = tabs; } else w.tabs.reset();
-                         });
-                     },
-                     [](int v) { return mode_line("global-tab-line-mode", v); }});
-        d.push_back({"LAYOUT", "Breadcrumbs", "Folder \u203A file \u203A function above the code.", {},
-                     [](const Model& m) { const Window* w = code_window(m); return int(w && w->header_line); },
-                     [](Model& m, int v) { each_code_window(m, [&](Window& w) { w.header_line = v; }); },
-                     [](int v) { return mode_line("breadcrumb-mode", v); }});
-        d.push_back({"KEYBOARD", "Emacs Mode",
-                     "Lisp command names, C-x key notation, *scratch* and init.el. "
-                     "Every Emacs key works either way.", {},
-                     [](const Model& m) { return int(!beginner(m)); },
-                     [](Model& m, int v) { set_profile(m, v ? Profile::emacs : Profile::beginner); },
-                     [](int v) { return mode_line("eemacs-emacs-mode", v); }});
-        return d;
-    }();
-    return defs;
+[[nodiscard]] int get(const Model& m, Setting s) {
+    const Display d = shown(m);
+    const Window* w = code_window(m);
+    switch (s) {
+    case Setting::theme:         return static_cast<int>(m.theme);
+    case Setting::line_numbers:  return d.numbers == LineNumbers::relative ? 0 : d.numbers == LineNumbers::absolute ? 1 : 2;
+    case Setting::hl_line:       return d.hl_line;
+    case Setting::indent_guides: return d.indent_guides;
+    case Setting::fill_column:   return d.fill_column.has_value();
+    case Setting::trailing_ws:   return d.trailing_whitespace;
+    case Setting::sideline:      return d.sideline;
+    case Setting::scroll_bar:    return d.scroll_bar;
+    case Setting::file_tabs:     return w && w->tabs.has_value();
+    case Setting::breadcrumbs:   return w && w->header_line;
+    case Setting::project_panel: return m.sidebar;
+    case Setting::emacs_mode:    return !beginner(m);
+    }
+    return 0;
+}
+
+void set(Model& m, Setting s, int v) {
+    switch (s) {
+    case Setting::theme: apply_theme(m, static_cast<std::size_t>(v)); break;
+    case Setting::line_numbers:
+        each_code_window(m, [&](Window& w) {
+            w.display.numbers = v == 0 ? LineNumbers::relative : v == 1 ? LineNumbers::absolute : LineNumbers::off;
+        });
+        break;
+    case Setting::hl_line:       each_code_window(m, [&](Window& w) { w.display.hl_line = v; }); break;
+    case Setting::indent_guides: each_code_window(m, [&](Window& w) { w.display.indent_guides = v; }); break;
+    case Setting::fill_column:
+        each_code_window(m, [&](Window& w) { w.display.fill_column = v ? std::optional<int>(80) : std::nullopt; });
+        break;
+    case Setting::trailing_ws:   each_code_window(m, [&](Window& w) { w.display.trailing_whitespace = v; }); break;
+    case Setting::sideline:      each_code_window(m, [&](Window& w) { w.display.sideline = v; }); break;
+    case Setting::scroll_bar:    each_code_window(m, [&](Window& w) { w.display.scroll_bar = v; }); break;
+    case Setting::file_tabs: {
+        std::vector<TabLine::Tab> tabs;
+        for (const auto& b : m.buffers)
+            if (!hidden_for(m, b)) tabs.push_back({b.info.name, b.info.modified});
+        for_each_window(m.tree, [&](Window& w) { if (v) { if (!w.tabs) w.tabs = tabs; } else w.tabs.reset(); });
+        break;
+    }
+    case Setting::breadcrumbs:   each_code_window(m, [&](Window& w) { w.header_line = v; }); break;
+    case Setting::project_panel: m.sidebar = v; break;
+    case Setting::emacs_mode:    set_profile(m, v ? Profile::emacs : Profile::beginner); break;
+    }
+}
+
+[[nodiscard]] std::string theme_name(std::size_t i) {
+    const auto all = themes::all();
+    return i < all.size() ? std::string(all[i]->name) : std::string();
 }
 
 } // namespace
@@ -395,13 +354,14 @@ Page settings_page(const Model& m) {
            .tagline = easy ? "Changes apply right away and to every file."
                            : "Every switch here is an ordinary Emacs variable \u2014 the Lisp is shown under each one."};
     p.badge = mayag::dsl::Icon::settings;
-    for (const auto& d : setting_defs()) {
+    for (const Setting id : offered()) {
+        const auto& d = eemacs::core::info(id);
         if (p.settings.empty() || p.settings.back().heading != d.group) p.settings.push_back({std::string(d.group), {}});
-        const int v = d.get(m);
-        Page::Setting s{.title = std::string(d.title), .summary = std::string(d.summary), .value = v,
-                        .themes = d.themes};
-        for (auto o : d.options) s.options.emplace_back(o);
-        if (!easy) s.lisp = d.lisp(v);
+        const int v = get(m, id);
+        Page::Setting s{.title = std::string(d.title), .summary = std::string(d.summary), .value = v, .themes = d.themes};
+        if (d.themes) for (const auto* t : themes::all()) s.options.emplace_back(t->name);
+        else for (auto o : d.options) s.options.emplace_back(o);
+        if (!easy) s.lisp = eemacs::core::lisp_for(id, v, theme_name(static_cast<std::size_t>(v)));
         p.settings.back().items.push_back(std::move(s));
     }
     if (!easy) {
@@ -415,15 +375,14 @@ Page settings_page(const Model& m) {
 }
 
 void apply_setting(Model& m, int index, int option) {
-    const auto& defs = setting_defs();
-    if (index < 0 || index >= static_cast<int>(defs.size())) return;
-    const SettingDef& d = defs[static_cast<std::size_t>(index)];
-    const int v = d.options.empty() ? !d.get(m) : option;
-    d.set(m, v);
-    if (!d.themes && d.title != "Emacs Mode")
-        message(m, beginner(m) ? std::string(d.title) + (d.options.empty() ? (v ? " on" : " off") : ": " + std::string(d.options[static_cast<std::size_t>(v)]))
-                               : d.lisp(v),
-                echo::Severity::success);
+    const auto ids = offered();
+    if (index < 0 || index >= static_cast<int>(ids.size())) return;
+    const Setting id = ids[static_cast<std::size_t>(index)];
+    const auto& d = eemacs::core::info(id);
+    const int v = d.options.empty() && !d.themes ? !get(m, id) : option;
+    set(m, id, v);
+    if (const auto msg = eemacs::core::setting_message(id, v, beginner(m)); !msg.empty())
+        message(m, msg, echo::Severity::success);
 }
 
 std::string welcome_text(const Model& m) {

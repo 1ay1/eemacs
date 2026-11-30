@@ -75,11 +75,12 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
          .sep().header("Appearance")
          .add(Command::load_theme, easy ? "Choose Theme..." : "Customize Theme...").add(Command::next_theme, "Next Theme");
         if (easy) b.sep().add(Command::split_right).add(Command::split_below).add(Command::delete_window);
+        b.sep().add(Command::settings, easy ? "Settings..." : "Customize...");
         break;
     case 3: { // Buffers / Go
         b.header(easy ? "Open Files" : "Buffers");
         for (const auto& buf : m.buffers) {
-            if (hidden_for(m, buf)) continue;
+            if (hidden_for(m, buf) || is_page(buf.info.name)) continue;
             const bool cur = w && w->buffer.name == buf.info.name;
             b.s.entries.emplace_back(menu::Item{buf.info.name, buf.info.modified ? "\u25CF" : "", true,
                                                 cur ? menu::Check::radio_on : menu::Check::radio_off});

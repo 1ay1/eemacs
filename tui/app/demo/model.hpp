@@ -93,6 +93,7 @@ struct Model {
     bool                     sidebar = true;    // project panel (beginners: on)
     std::vector<bool>        tree_open;         // per project node: expanded
     int                      sidebar_top = 0;   // first visible row (wheel scrolls)
+    int                      page_top = 0;      // Settings page scroll (the wheel)
 };
 
 struct Key   { maya::KeyEvent ev; };

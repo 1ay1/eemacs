@@ -56,6 +56,11 @@ void scene(Model& m, std::string_view name) {
         // the start page's Quick Open row, as a click would run it
         m.selected = WindowId{2};
         (void)run(m, welcome_commands()[1]);
+    } else if (name == "settings" || name == "settings-emacs") {
+        if (name == "settings-emacs") set_profile(m, Profile::emacs);
+        else m.selected = WindowId{2};
+        (void)run(m, Command::settings);
+        apply_setting(m, 1, 1);   // Line numbers: Absolute
     } else if (name == "emacs") {
         set_profile(m, Profile::emacs);
     } else if (name == "emacs-mx") {
@@ -93,7 +98,7 @@ int main(int argc, char** argv) {
 
     constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context",
                                           "corfu", "whichkey", "magit", "help", "split", "emacs",
-                                          "emacs-mx", "quickopen", "welcome-click"};
+                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs"};
     for (const auto s : kAll) {
         if (name != "all" && name != s) continue;
         Model m = initial_model();
