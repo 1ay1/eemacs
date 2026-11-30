@@ -39,6 +39,24 @@ const SettingInfo& info(Setting s) noexcept {
     return table().front();
 }
 
+std::string_view setting_key(Setting s) noexcept {
+    switch (s) {
+    case Setting::theme:         return "theme";
+    case Setting::line_numbers:  return "line_numbers";
+    case Setting::hl_line:       return "highlight_current_line";
+    case Setting::indent_guides: return "indent_guides";
+    case Setting::fill_column:   return "line_length_guide";
+    case Setting::trailing_ws:   return "show_trailing_spaces";
+    case Setting::sideline:      return "inline_problems";
+    case Setting::scroll_bar:    return "overview_scroll_bar";
+    case Setting::file_tabs:     return "file_tabs";
+    case Setting::breadcrumbs:   return "breadcrumbs";
+    case Setting::project_panel: return "project_panel";
+    case Setting::emacs_mode:    return "emacs_mode";
+    }
+    return "";
+}
+
 std::string lisp_for(Setting s, int v, std::string_view theme_name) {
     switch (s) {
     case Setting::theme:         return "(load-theme '" + std::string(theme_name) + " t)";

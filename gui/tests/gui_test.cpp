@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 
 #include "demo/program.hpp"
@@ -477,6 +478,34 @@ void test_hover() {
     });
 }
 
+void test_persist() {
+    std::printf("settings file: a change is saved; the next launch restores it and skips the question\n");
+    const auto path = std::filesystem::temp_directory_path() / "eemacs-gui-test" / "settings.conf";
+    std::filesystem::remove_all(path.parent_path());
+    demo::g_config_path = path.string();
+    demo::g_first_run = true;
+    with_app([](auto& app) {
+        CHECK(std::holds_alternative<overlay::Onboarding>(app.model().overlay));   // no file yet: ask
+        app.send(KeyMsg{key(mayag::Key::right)});
+        app.send(KeyMsg{key(mayag::Key::enter)});                              // "I know Emacs"
+        CHECK(app.model().profile == Profile::emacs);
+        Model& mm = const_cast<Model&>(app.model());
+        demo::apply_setting(mm, 1, 1);   // Line numbers: Absolute
+        demo::persist_settings(mm);
+    });
+    const auto saved = eemacs::core::load_config(path);
+    CHECK(saved.get_int("emacs_mode") == 1 && saved.get_int("line_numbers") == 1 && saved.get("gui.theme"));
+    with_app([](auto& app) {
+        CHECK(!std::holds_alternative<overlay::Onboarding>(app.model().overlay));  // answered last time
+        CHECK(app.model().profile == Profile::emacs);
+        const auto* w = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
+        CHECK(w && w->display.numbers == eemacs::gui::LineNumbers::absolute);
+    });
+    demo::g_config_path.clear();
+    demo::g_first_run = false;
+    std::filesystem::remove_all(path.parent_path());
+}
+
 void test_narrow() {
     std::printf("narrow frame: chrome degrades without overflow\n");
     with_app([](auto& app) {
@@ -500,6 +529,7 @@ int main() {
     test_chrome_clicks();
     test_profiles();
     test_hover();
+    test_persist();
     test_narrow();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

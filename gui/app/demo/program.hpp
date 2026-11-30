@@ -13,15 +13,26 @@ struct App {
 
     static Cmd init(Model& m) {
         m = initial_model();
-        if (g_first_run) m.overlay = overlay::Onboarding{};
+        // a saved setup answers the first-run question; the flags override the file
+        const bool saved = load_settings(m);
         if (g_start_emacs) set_profile(m, Profile::emacs);
+        if (g_start_beginner) set_profile(m, Profile::beginner);
+        if (g_first_run && !saved) m.overlay = overlay::Onboarding{};
         return {};
     }
 
-    static Cmd update(Model& m, const KeyMsg& k)    { return demo::update(m, k); }
+    /// Every input may change a setting; write the file when one did (a
+    /// comparison against the last write, so usually nothing happens).
+    template <class M> static Cmd persisted(Model& m, const M& msg) {
+        Cmd c = demo::update(m, msg);
+        persist_settings(m);
+        return c;
+    }
+
+    static Cmd update(Model& m, const KeyMsg& k)    { return persisted(m, k); }
     static Cmd update(Model& m, const Typed& t)     { return demo::update(m, t); }
-    static Cmd update(Model& m, const Click& c)     { return demo::update(m, c); }
-    static Cmd update(Model& m, const Press& p)     { return demo::update(m, p); }
+    static Cmd update(Model& m, const Click& c)     { return persisted(m, c); }
+    static Cmd update(Model& m, const Press& p)     { return persisted(m, p); }
     static Cmd update(Model& m, const Drag& d)      { return demo::update(m, d); }
     static Cmd update(Model& m, const Wheel& w)     { return demo::update(m, w); }
     static Cmd update(Model& m, const Enter& e)     { return demo::update(m, e); }

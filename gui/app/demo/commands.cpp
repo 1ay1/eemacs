@@ -2,6 +2,7 @@
 
 #include "demo/commands.hpp"
 
+#include <eemacs/core/config.hpp>
 #include <eemacs/core/fuzzy.hpp>
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/setup.hpp>
@@ -359,7 +360,7 @@ Page settings_page(const Model& m) {
         p.footer_link = "Open init.el";
         p.footer_action = 0;
     } else {
-        p.footer = "Settings apply to this session.";
+        p.footer = g_config_path.empty() ? "Settings apply to this session." : "Settings are saved automatically.";
     }
     return p;
 }
@@ -373,6 +374,57 @@ void apply_setting(Model& m, int index, int option) {
     set(m, id, v);
     if (const auto msg = eemacs::core::setting_message(id, v, beginner(m)); !msg.empty())
         message(m, msg, echo::Severity::success);
+}
+
+// ── the settings file ─────────────────────────────────────────────────────────────
+
+namespace {
+eemacs::core::Config g_config_base;   // the file as loaded (keys the terminal owns survive a save)
+eemacs::core::Config g_config_last;   // what we last wrote
+} // namespace
+
+eemacs::core::Config settings_snapshot(const Model& m) {
+    eemacs::core::Config c;
+    for (const Setting id : offered()) {
+        if (id == Setting::theme) c.set("gui.theme", theme_name(m.theme));
+        else c.set(eemacs::core::setting_key(id), std::to_string(get(m, id)));
+    }
+    return c;
+}
+
+bool restore_settings(Model& m, const eemacs::core::Config& c) {
+    if (!c.get("emacs_mode")) return false;   // never saved: a first run
+    const EchoState keep = m.echo;              // restoring is not news
+    if (const auto v = c.get_int("emacs_mode")) set(m, Setting::emacs_mode, *v);   // first: it reshapes the layout
+    for (const Setting id : offered()) {
+        if (id == Setting::emacs_mode) continue;
+        if (id == Setting::theme) {
+            if (const auto name = c.get("gui.theme"))
+                for (std::size_t i = 0; i < themes::all().size(); ++i)
+                    if (themes::all()[i]->name == *name) set(m, id, static_cast<int>(i));
+            continue;
+        }
+        if (const auto v = c.get_int(eemacs::core::setting_key(id))) set(m, id, *v);
+    }
+    m.echo = keep;
+    return true;
+}
+
+bool load_settings(Model& m) {
+    if (g_config_path.empty()) return false;
+    g_config_base = eemacs::core::load_config(g_config_path);
+    const bool restored = restore_settings(m, g_config_base);
+    g_config_last = g_config_base;
+    return restored;
+}
+
+void persist_settings(const Model& m) {
+    // nothing to write: no file (tests, snapshots), or the first-run question is still up
+    if (g_config_path.empty() || std::holds_alternative<overlay::Onboarding>(m.overlay)) return;
+    auto c = g_config_base;
+    c.merge(settings_snapshot(m));
+    if (c == g_config_last) return;
+    if (eemacs::core::save_config(g_config_path, c)) g_config_last = std::move(c);
 }
 
 std::string welcome_text(const Model& m) {

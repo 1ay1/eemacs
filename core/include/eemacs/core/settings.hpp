@@ -31,6 +31,10 @@ struct SettingInfo {
 [[nodiscard]] std::span<const SettingInfo> settings() noexcept;
 [[nodiscard]] const SettingInfo& info(Setting s) noexcept;
 
+/// The setting's name in the settings file: "line_numbers". Themes are
+/// stored per frontend ("gui.theme" / "tui.theme": their theme lists differ).
+[[nodiscard]] std::string_view setting_key(Setting s) noexcept;
+
 /// The Emacs Lisp a value stands for: "(global-hl-line-mode 1)". Theme
 /// settings need the chosen theme's name.
 [[nodiscard]] std::string lisp_for(Setting s, int value, std::string_view theme_name = {});

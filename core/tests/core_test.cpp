@@ -1,8 +1,10 @@
 // eemacs-core-tests — the frontend-independent layer: names, keys, search.
 
 #include <cstdio>
+#include <filesystem>
 
 #include <eemacs/core/commands.hpp>
+#include <eemacs/core/config.hpp>
 #include <eemacs/core/fuzzy.hpp>
 #include <eemacs/core/project.hpp>
 #include <eemacs/core/settings.hpp>
@@ -98,6 +100,25 @@ int main() {
         CHECK(setting_message(Setting::line_numbers, 1, true) == "Line numbers: Absolute");
         CHECK(setting_message(Setting::hl_line, 0, false) == "(global-hl-line-mode -1)");
         CHECK(setting_message(Setting::theme, 2, true).empty());
+    }
+    {
+        std::printf("config: parse, format, save, load, merge\n");
+        auto c = parse_config("# hi\n emacs_mode = 1 \nline_numbers=2\nbad line\n= nokey\ngui.theme = nord\n");
+        CHECK(c.get_int("emacs_mode") == 1 && c.get_int("line_numbers") == 2 && c.get("gui.theme") == "nord");
+        CHECK(c.values.size() == 3 && !c.get("missing") && !c.get_int("gui.theme"));
+        CHECK(parse_config(format_config(c)) == c);
+        const auto dir = std::filesystem::temp_directory_path() / "eemacs-core-test";
+        std::filesystem::remove_all(dir);
+        const auto p = dir / "sub" / "settings.conf";
+        CHECK(load_config(p).values.empty());   // missing → empty
+        CHECK(save_config(p, c) && load_config(p) == c);
+        Config over;
+        over.set("line_numbers", "0");
+        over.set("tui.theme", "dracula");
+        c.merge(over);
+        CHECK(c.get_int("line_numbers") == 0 && c.get("gui.theme") == "nord" && c.get("tui.theme") == "dracula");
+        std::filesystem::remove_all(dir);
+        for (const auto& s : settings()) CHECK(!setting_key(s.id).empty());
     }
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

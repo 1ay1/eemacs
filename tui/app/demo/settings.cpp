@@ -4,6 +4,7 @@
 
 #include "demo/reduce.hpp"
 
+#include <eemacs/core/config.hpp>
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/setup.hpp>
 #include <eemacs/tui/core/glyphs.hpp>
@@ -124,7 +125,7 @@ Page settings_page(const Model& m) {
         p.settings.back().items.push_back(std::move(s));
     }
     if (easy) {
-        p.footer = "Settings apply to this session.";
+        p.footer = "Settings are saved for next time.";
     } else {
         p.footer = "Rather write it yourself?";
         p.footer_link = "Open init.el";
@@ -141,6 +142,59 @@ void apply_setting(Model& m, int index, int option) {
     const int v = d.options.empty() && !d.themes ? !get(m, id) : option;
     set(m, id, v);
     if (const auto msg = eemacs::core::setting_message(id, v, beginner(m)); !msg.empty()) message(m, msg);
+}
+
+// ── the settings file (shared with the GUI; the theme is "tui.theme") ───────
+
+namespace {
+eemacs::core::Config g_base;   // the file as loaded: the GUI's keys survive our saves
+eemacs::core::Config g_last;   // what we last wrote
+} // namespace
+
+eemacs::core::Config settings_snapshot(const Model& m) {
+    eemacs::core::Config c;
+    for (const Setting id : offered_settings()) {
+        if (id == Setting::theme) {
+            const auto all = themes::all();
+            if (m.theme < all.size()) c.set("tui.theme", std::string(all[m.theme].name));
+        } else {
+            c.set(eemacs::core::setting_key(id), std::to_string(get(m, id)));
+        }
+    }
+    return c;
+}
+
+bool restore_settings(Model& m, const eemacs::core::Config& c) {
+    if (!c.get("emacs_mode")) return false;   // never saved: a first run
+    const EchoState keep = m.echo;
+    if (const auto v = c.get_int("emacs_mode")) set(m, Setting::emacs_mode, *v);
+    for (const Setting id : offered_settings()) {
+        if (id == Setting::emacs_mode) continue;
+        if (id == Setting::theme) {
+            if (const auto name = c.get("tui.theme"))
+                for (std::size_t i = 0; i < themes::all().size(); ++i)
+                    if (themes::all()[i].name == *name) set(m, id, static_cast<int>(i));
+            continue;
+        }
+        if (const auto v = c.get_int(eemacs::core::setting_key(id))) set(m, id, *v);
+    }
+    m.echo = keep;
+    return true;
+}
+
+bool load_settings(Model& m, const std::string& path) {
+    if (path.empty()) return false;
+    g_base = eemacs::core::load_config(path);
+    g_last = g_base;
+    return restore_settings(m, g_base);
+}
+
+void persist_settings(const Model& m, const std::string& path) {
+    if (path.empty() || std::holds_alternative<overlay::Onboarding>(m.overlay)) return;
+    auto c = g_base;
+    c.merge(settings_snapshot(m));
+    if (c == g_last) return;
+    if (eemacs::core::save_config(path, c)) g_last = std::move(c);
 }
 
 Chooser setup_chooser(int selected) {

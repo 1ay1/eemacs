@@ -9,12 +9,18 @@
 #include "demo/program.hpp"
 
 int main(int argc, char** argv) {
-    // A real launch asks "new to Emacs / know Emacs"; `--emacs` / `--beginner` skip it.
+    // A first launch asks "new to Emacs / know Emacs"; the answer and every
+    // setting are kept in ~/.config/eemacs/settings.conf. `--emacs` /
+    // `--beginner` pick a setup for this launch; `--no-config` reads and
+    // writes nothing.
     demo::g_first_run = true;
+    demo::g_config_path = eemacs::core::default_config_path().string();
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--emacs" || a == "--beginner") demo::g_first_run = false;
         if (a == "--emacs") demo::g_start_emacs = true;
+        if (a == "--beginner") demo::g_start_beginner = true;
+        if (a == "--no-config") demo::g_config_path.clear();
     }
     mayag::AppConfig cfg;
     cfg.title = "eemacs";

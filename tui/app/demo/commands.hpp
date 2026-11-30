@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <eemacs/core/commands.hpp>
+#include <eemacs/core/config.hpp>
 #include <eemacs/core/project.hpp>
 #include <eemacs/core/settings.hpp>
 
@@ -76,6 +77,15 @@ void apply_setting(Model& m, int index, int option);
 [[nodiscard]] Chooser setup_chooser(int selected);
 /// Pick a setup (0 beginner, 1 Emacs): set the profile, close the dialog, say so.
 void choose_setup(Model& m, int option);
+
+// ── the settings file ──────────────────────────────────────────────────────────────────
+[[nodiscard]] eemacs::core::Config settings_snapshot(const Model& m);
+/// Apply a saved config; false if it holds no saved setup (a first run).
+bool restore_settings(Model& m, const eemacs::core::Config& c);
+/// Read `path` and restore it (empty path: nothing); true if a setup was saved.
+bool load_settings(Model& m, const std::string& path);
+/// Write `path` if anything changed since the last write (empty path: nothing).
+void persist_settings(const Model& m, const std::string& path);
 
 /// A menu as the widget sees it, plus what each entry does.
 struct MenuSpec {

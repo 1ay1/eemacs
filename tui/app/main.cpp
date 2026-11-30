@@ -6,6 +6,7 @@
 // lines to resize, wheel (S-wheel: hscroll), right-click menus, hover.
 // Keys: M-x · C-x (which-key) · C-x g · M-/ · F10 · C-c t · C-g · C-q.
 
+#include <string>
 #include <string_view>
 
 #include <maya/host/run.hpp>
@@ -14,8 +15,10 @@
 
 namespace {
 
-bool g_first_run = true;     // ask "new to Emacs / know Emacs" at launch
-bool g_start_emacs = false;  // --emacs: start in Emacs Mode
+bool g_first_run = true;       // ask "new to Emacs / know Emacs" when nothing is saved
+bool g_start_emacs = false;    // --emacs: start in Emacs Mode
+bool g_start_beginner = false; // --beginner: start in the beginner setup
+std::string g_config;          // the settings file; empty with --no-config
 
 struct App {
     using Model = demo::Model;
@@ -24,13 +27,24 @@ struct App {
 
     static Cmd init(Model& m) {
         m = demo::initial_model();
+        const bool saved = demo::load_settings(m, g_config);
         if (g_start_emacs) demo::set_profile(m, demo::Profile::emacs);
-        if (g_first_run) m.overlay = demo::overlay::Onboarding{};
+        if (g_start_beginner) demo::set_profile(m, demo::Profile::beginner);
+        if (g_first_run && !saved) m.overlay = demo::overlay::Onboarding{};
         return {};
     }
 
-    static Cmd update(Model& m, demo::Key k)   { return demo::update(m, std::move(k)); }
-    static Cmd update(Model& m, demo::Mouse e) { return demo::update(m, e); }
+    // after every key or click, save the settings if one changed
+    static Cmd update(Model& m, demo::Key k) {
+        Cmd c = demo::update(m, std::move(k));
+        demo::persist_settings(m, g_config);
+        return c;
+    }
+    static Cmd update(Model& m, demo::Mouse e) {
+        Cmd c = demo::update(m, e);
+        demo::persist_settings(m, g_config);
+        return c;
+    }
     static Cmd update(Model&, demo::Quit)      { return Cmd::quit(0); }
 
     static maya::Element view(const Model& m) { return demo::frame(m); }
@@ -44,11 +58,15 @@ static_assert(maya::Program<App>);
 } // namespace
 
 int main(int argc, char** argv) {
-    // --emacs / --beginner skip the first-run question
+    // a saved setup answers the first-run question; --emacs / --beginner pick
+    // one for this launch; --no-config reads and writes nothing
+    g_config = eemacs::core::default_config_path().string();
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--emacs" || a == "--beginner") g_first_run = false;
         if (a == "--emacs") g_start_emacs = true;
+        if (a == "--beginner") g_start_beginner = true;
+        if (a == "--no-config") g_config.clear();
     }
     return maya::run<App>({
         .title        = "eemacs",

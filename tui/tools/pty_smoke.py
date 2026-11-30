@@ -4,19 +4,23 @@
 Never touches the desktop session: everything happens inside a private pty.
 Exits non-zero if eemacs crashes, hangs, or fails to quit on C-q.
 """
-import os, pty, select, signal, struct, sys, time, fcntl, termios
+import os, pty, select, signal, struct, sys, tempfile, time, fcntl, termios
 
 BIN = sys.argv[1] if len(sys.argv) > 1 else "build/bin/eemacs-tui"
 COLS, ROWS = 120, 34
+# never the user's real settings file
+CONFIG = os.path.join(tempfile.mkdtemp(prefix="eemacs-smoke-"), "settings.conf")
 
 def mouse(btn, x, y, release=False):
     return f"\x1b[<{btn};{x};{y}{'m' if release else 'M'}".encode()
 
-def main():
+def session(args, steps):
+    """Run the binary with `args`, send `steps`, return (exit code or None, output text)."""
     pid, fd = pty.fork()
     if pid == 0:
         os.environ["TERM"] = "xterm-256color"
-        os.execv(BIN, [BIN, "--beginner"])
+        os.environ["EEMACS_CONFIG"] = CONFIG
+        os.execv(BIN, [BIN] + args)
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
     out = bytearray()
 
@@ -34,6 +38,33 @@ def main():
                 out.extend(data)
         return True
 
+    for s in steps:
+        if s:
+            os.write(fd, s)
+        if not pump(0.15):
+            break
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        wpid, st = os.waitpid(pid, os.WNOHANG)
+        if wpid:
+            return os.waitstatus_to_exitcode(st), out.decode("utf-8", "replace")
+        pump(0.1)
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+    return None, out.decode("utf-8", "replace")
+
+def main():
+    # 1. a first launch asks; pick "I know Emacs" and quit
+    code1, text1 = session([], [b"", b"\x1b[C", b"\r", b"\x11"])
+    asked = "How do you want to use eemacs?" in text1
+    saved = os.path.exists(CONFIG) and "emacs_mode = 1" in open(CONFIG).read()
+    # 2. the next launch doesn't ask again and comes up in Emacs Mode (its menu says "Options")
+    code2, text2 = session([], [b"", b"\x11"])
+    remembered = "How do you want to use eemacs?" not in text2 and "Options" in text2
+    print(f"first launch: asked={asked} saved={saved} exit={code1}; "
+          f"second launch: remembered={remembered} exit={code2}")
+
+    # 3. the full tour, in the beginner setup for this launch
     steps = [
         b"",                                    # first frame
         mouse(35, 20, 12),                      # hover text (motion, no button)
@@ -56,28 +87,12 @@ def main():
         b"\x18", b"p", b"f", b"readme", b"\r",  # C-x p f: Quick Open README.md
         b"\x11",                                # C-q
     ]
-    for s in steps:
-        if s:
-            os.write(fd, s)
-        if not pump(0.15):
-            break
-
-    deadline = time.time() + 5
-    status = None
-    while time.time() < deadline:
-        wpid, st = os.waitpid(pid, os.WNOHANG)
-        if wpid:
-            status = st
-            break
-        pump(0.1)
-    if status is None:
-        os.kill(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
+    code, text = session(["--beginner"], steps)
+    if code is None:
         print("FAIL: eemacs did not exit on C-q"); return 1
-    code = os.waitstatus_to_exitcode(status)
-    text = out.decode("utf-8", "replace")
-    ok = code == 0 and "text_area.cpp" in text and "Open file:" in text
-    print(f"exit={code} bytes={len(out)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "
+    ok = (code == 0 and "text_area.cpp" in text and "Open file:" in text and
+          asked and saved and remembered and code1 == 0 and code2 == 0)
+    print(f"exit={code} bytes={len(text)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "
           f"mouse-on={'yes' if '?1006h' in text else 'no'} mouse-off={'yes' if '?1006l' in text else 'no'}")
     print("PASS" if ok else "FAIL")
     return 0 if ok else 1
