@@ -6,6 +6,7 @@
 
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/settings.hpp>
+#include <eemacs/core/settings_store.hpp>
 #include <eemacs/core/setup.hpp>
 #include <eemacs/tui/core/glyphs.hpp>
 
@@ -122,14 +123,17 @@ Page settings_page(const Model& m) {
             const auto vi = static_cast<std::size_t>(v);
             s.lisp = eemacs::core::lisp_for(id, v, d.themes && vi < all.size() ? all[vi].name : std::string_view{});
         }
+        if (const auto it = m.locks.find(id); it != m.locks.end()) s.locked = eemacs::core::lock_note(it->second);
         p.settings.back().items.push_back(std::move(s));
     }
-    if (easy) {
-        p.footer = "Settings are saved for next time.";
-    } else {
-        p.footer = "Rather write it yourself?";
+    // the footer link opens init.el (PageAction 0); a beginner sees it only
+    // when init.el already decides something here
+    if (!easy || !m.locks.empty()) {
+        p.footer = easy ? "Some settings come from init.el." : "Saved to custom.el. Rather write it yourself?";
         p.footer_link = "Open init.el";
-        p.actions.push_back({});   // the footer link's slot (PageAction 0)
+        p.actions.push_back({});
+    } else {
+        p.footer = "Settings are saved for next time.";
     }
     return p;
 }
@@ -138,63 +142,60 @@ void apply_setting(Model& m, int index, int option) {
     const auto ids = offered_settings();
     if (index < 0 || index >= static_cast<int>(ids.size())) return;
     const Setting id = ids[static_cast<std::size_t>(index)];
+    if (const auto it = m.locks.find(id); it != m.locks.end()) {
+        message(m, eemacs::core::lock_note(it->second) + " \u2014 change it there");
+        return;
+    }
     const auto& d = eemacs::core::info(id);
     const int v = d.options.empty() && !d.themes ? !get(m, id) : option;
     set(m, id, v);
     if (const auto msg = eemacs::core::setting_message(id, v, beginner(m)); !msg.empty()) message(m, msg);
 }
 
-// ── the settings file (shared with the GUI; the theme is "tui.theme") ───────
+// ── custom.el / init.el (the logic is eemacs::core's; here, this model's access) ──
 
 namespace {
-eemacs::core::Config g_base;   // the file as loaded: the GUI's keys survive our saves
+eemacs::core::Config g_base;   // custom.el as loaded: the GUI's entries survive our saves
 eemacs::core::Config g_last;   // what we last wrote
+
+[[nodiscard]] eemacs::core::SettingsAccess access(Model& m) {
+    static const std::vector<Setting> ids = offered_settings();
+    eemacs::core::SettingsAccess a{.frontend = eemacs::core::Frontend::tui, .offered = ids};
+    a.get = [&m](Setting s) { return get(m, s); };
+    a.set = [&m](Setting s, int v) { set(m, s, v); };
+    for (const auto& e : themes::all()) a.theme_names.emplace_back(e.name);
+    return a;
+}
 } // namespace
 
 eemacs::core::Config settings_snapshot(const Model& m) {
-    eemacs::core::Config c;
-    for (const Setting id : offered_settings()) {
-        if (id == Setting::theme) {
-            const auto all = themes::all();
-            if (m.theme < all.size()) c.set("tui.theme", std::string(all[m.theme].name));
-        } else {
-            c.set(eemacs::core::setting_key(id), std::to_string(get(m, id)));
-        }
-    }
-    return c;
+    return eemacs::core::snapshot_settings(access(const_cast<Model&>(m)), m.locks);
 }
 
 bool restore_settings(Model& m, const eemacs::core::Config& c) {
-    if (!c.get("emacs_mode")) return false;   // never saved: a first run
     const EchoState keep = m.echo;
-    if (const auto v = c.get_int("emacs_mode")) set(m, Setting::emacs_mode, *v);
-    for (const Setting id : offered_settings()) {
-        if (id == Setting::emacs_mode) continue;
-        if (id == Setting::theme) {
-            if (const auto name = c.get("tui.theme"))
-                for (std::size_t i = 0; i < themes::all().size(); ++i)
-                    if (themes::all()[i].name == *name) set(m, id, static_cast<int>(i));
-            continue;
-        }
-        if (const auto v = c.get_int(eemacs::core::setting_key(id))) set(m, id, *v);
-    }
+    const bool r = eemacs::core::restore_settings(access(m), c);
     m.echo = keep;
-    return true;
+    return r;
 }
 
-bool load_settings(Model& m, const std::string& path) {
-    if (path.empty()) return false;
-    g_base = eemacs::core::load_config(path);
+bool load_settings(Model& m, const std::string& dir) {
+    if (dir.empty()) return false;
+    g_base = eemacs::core::load_custom(dir);
     g_last = g_base;
-    return restore_settings(m, g_base);
+    const bool restored = restore_settings(m, g_base);
+    // init.el loads after custom.el: what it sets wins, and is locked
+    const EchoState keep = m.echo;
+    m.locks = eemacs::core::apply_init(access(m), eemacs::core::load_init(dir));
+    m.echo = keep;
+    return restored;
 }
 
-void persist_settings(const Model& m, const std::string& path) {
-    if (path.empty() || std::holds_alternative<overlay::Onboarding>(m.overlay)) return;
-    auto c = g_base;
-    c.merge(settings_snapshot(m));
+void persist_settings(const Model& m, const std::string& dir) {
+    if (dir.empty() || std::holds_alternative<overlay::Onboarding>(m.overlay)) return;
+    auto c = eemacs::core::merged_for_save(g_base, access(const_cast<Model&>(m)), m.locks);
     if (c == g_last) return;
-    if (eemacs::core::save_config(path, c)) g_last = std::move(c);
+    if (eemacs::core::save_custom(dir, c)) g_last = std::move(c);
 }
 
 Chooser setup_chooser(int selected) {

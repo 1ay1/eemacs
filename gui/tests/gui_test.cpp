@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 
 #include "demo/program.hpp"
@@ -479,13 +481,13 @@ void test_hover() {
 }
 
 void test_persist() {
-    std::printf("settings file: a change is saved; the next launch restores it and skips the question\n");
-    const auto path = std::filesystem::temp_directory_path() / "eemacs-gui-test" / "settings.conf";
-    std::filesystem::remove_all(path.parent_path());
-    demo::g_config_path = path.string();
+    std::printf("custom.el: a change is saved as Customize writes it; the next launch restores it; init.el wins\n");
+    const auto dir = std::filesystem::temp_directory_path() / "eemacs-gui-test";
+    std::filesystem::remove_all(dir);
+    demo::g_config_path = dir.string();
     demo::g_first_run = true;
     with_app([](auto& app) {
-        CHECK(std::holds_alternative<overlay::Onboarding>(app.model().overlay));   // no file yet: ask
+        CHECK(std::holds_alternative<overlay::Onboarding>(app.model().overlay));   // nothing saved: ask
         app.send(KeyMsg{key(mayag::Key::right)});
         app.send(KeyMsg{key(mayag::Key::enter)});                              // "I know Emacs"
         CHECK(app.model().profile == Profile::emacs);
@@ -493,17 +495,48 @@ void test_persist() {
         demo::apply_setting(mm, 1, 1);   // Line numbers: Absolute
         demo::persist_settings(mm);
     });
-    const auto saved = eemacs::core::load_config(path);
-    CHECK(saved.get_int("emacs_mode") == 1 && saved.get_int("line_numbers") == 1 && saved.get("gui.theme"));
-    with_app([](auto& app) {
+    std::string text;
+    {
+        std::ifstream in(dir / "custom.el");
+        std::stringstream ss;
+        ss << in.rdbuf();
+        text = ss.str();
+    }
+    CHECK(text.find("(custom-set-variables") != std::string::npos);
+    CHECK(text.find("'(eemacs-profile 'emacs)") != std::string::npos);
+    CHECK(text.find("'(display-line-numbers-type t)") != std::string::npos);
+    CHECK(text.find("'(eemacs-gui-theme 'eemacs-mocha)") != std::string::npos);
+
+    // the user's init.el turns the current-line highlight off: it wins, and the page locks it
+    { std::ofstream(dir / "init.el") << ";;; init.el\n\n(global-hl-line-mode -1)\n"; }
+    with_app([&](auto& app) {
         CHECK(!std::holds_alternative<overlay::Onboarding>(app.model().overlay));  // answered last time
         CHECK(app.model().profile == Profile::emacs);
         const auto* w = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
         CHECK(w && w->display.numbers == eemacs::gui::LineNumbers::absolute);
+        CHECK(w && !w->display.hl_line);
+        const auto lock = app.model().locks.find(eemacs::core::Setting::hl_line);
+        CHECK(lock != app.model().locks.end() && lock->second.line == 3);
+        // the page shows it locked; clicking it changes nothing and says where to go
+        const auto page = demo::settings_page(app.model());
+        bool shown = false;
+        for (const auto& g : page.settings)
+            for (const auto& s : g.items)
+                if (s.title == "Highlight current line") shown = s.locked == "Set in init.el, line 3";
+        CHECK(shown);
+        Model& mm = const_cast<Model&>(app.model());
+        demo::apply_setting(mm, 2, 0);
+        CHECK(!eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line);
+        demo::apply_setting(mm, 1, 0);   // Line numbers: Relative (not locked)
+        demo::persist_settings(mm);
     });
+    // custom.el never takes over what init.el sets
+    const auto saved = eemacs::core::load_custom(dir);
+    CHECK(saved.get("display-line-numbers-type") == "'relative");
+    CHECK(saved.get("global-hl-line-mode") == "t" || !saved.get("global-hl-line-mode"));
     demo::g_config_path.clear();
     demo::g_first_run = false;
-    std::filesystem::remove_all(path.parent_path());
+    std::filesystem::remove_all(dir);
 }
 
 void test_narrow() {

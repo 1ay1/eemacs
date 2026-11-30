@@ -284,6 +284,13 @@ void test_settings_page() {
     const auto abs_ = maya::hit_rect(encode(target::PageSetting{WindowId{4}, 1, 1}));
     CHECK(rel && abs_ && rel->y == abs_->y && rel->x < abs_->x);                       // segments side by side
     CHECK(maya::hit_rect(encode(target::PageSetting{WindowId{4}, 2, 0})).has_value());   // the switch row
+
+    // init.el sets it: shown with where, and no longer a click target
+    w.page->settings[1].items[1].locked = "Set in init.el, line 3";
+    const auto root2 = (box()(Element(w)) | width(90) | height(60)).build();
+    const auto out2 = maya::render_to_string(root2, 90);
+    CHECK(out2.find("Set in init.el, line 3") != std::string::npos);
+    CHECK(!maya::hit_rect(encode(target::PageSetting{WindowId{4}, 2, 0})).has_value());
 }
 
 void test_chooser() {

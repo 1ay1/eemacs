@@ -116,17 +116,22 @@ Element Page::view() const {
         for (const Group& g : self.settings) {
             line(Runs().add(g.heading, Face::page_heading));
             for (const Setting& s : g.items) {
-                const auto at = [&](int opt) {
+                const bool locked = !s.locked.empty();
+                // a locked setting's controls are drawn, but take no clicks
+                const auto at = [&](int opt) -> std::optional<Target> {
+                    if (locked) return std::nullopt;
                     return target::PageSetting{self.window, static_cast<std::uint8_t>(flat), static_cast<std::uint8_t>(opt)};
                 };
+                const auto hot_at = [&](int opt) { const auto t = at(opt); return t && self.ix.hot(*t); };
                 if (s.options.empty() && !s.themes) {
                     // a switch: the whole title row toggles; [ on ] / [ off ] at the right
                     const bool on_ = s.value != 0;
-                    const bool hot = self.ix.hot(at(0));
+                    const bool hot = hot_at(0);
                     const maya::Style bg = hot ? style(Face::page_card_hot) : maya::Style{};
                     Runs r(bg);
                     r.pad(1, bg).add(fit(s.title, col - 10), bg + Face::page_card_title);
-                    r.pad_to(col - 6, bg).add(on_ ? "  on " : " off ", on_ ? Face::page_switch_on : Face::page_switch_off);
+                    r.pad_to(col - 6, bg).add(on_ ? "  on " : " off ",
+                                              locked ? Face::page_switch_off : on_ ? Face::page_switch_on : Face::page_switch_off);
                     r.pad_to(col, bg);
                     line(std::move(r), at(0));
                 } else {
@@ -134,11 +139,14 @@ Element Page::view() const {
                 }
                 if (!s.summary.empty()) wrapped(s.summary, 1, col - 2, Face::page_card_summary);
                 if (!s.lisp.empty()) line(Runs().pad(1).add(fit(s.lisp, col - 2), Face::page_lisp));
+                if (locked)
+                    line(Runs().pad(1).add(glyph::lock, Face::warning).pad(1).add(fit(s.locked, col - 4), Face::echo_warning));
                 if (s.themes) {
                     // one row per theme: ●/○, its name, and a strip of its own colours
                     for (std::size_t o = 0; o < s.options.size(); ++o) {
                         const bool cur = static_cast<int>(o) == s.value;
-                        const bool hot = self.ix.hot(at(static_cast<int>(o)));
+                        if (locked && !cur) continue;   // init.el picks the theme: show only its choice
+                        const bool hot = hot_at(static_cast<int>(o));
                         const maya::Style bg = hot ? style(Face::page_card_hot) : maya::Style{};
                         Runs r(bg);
                         r.pad(2, bg).add(cur ? glyph::bullet : glyph::ring, cur ? bg + Face::page_key : bg + Face::page_card_summary)
@@ -156,7 +164,9 @@ Element Page::view() const {
                     for (std::size_t o = 0; o < s.options.size(); ++o) {
                         const bool cur = static_cast<int>(o) == s.value;
                         const auto t = at(static_cast<int>(o));
-                        const Face f = cur ? Face::page_choice_on : self.ix.hot(t) ? Face::page_card_hot : Face::page_choice;
+                        const Face f = cur && !locked ? Face::page_choice_on
+                                     : cur            ? Face::page_card_hot
+                                     : t && self.ix.hot(*t) ? Face::page_card_hot : Face::page_choice;
                         Runs seg(style(f));
                         seg.add(" " + s.options[o] + " ", f);
                         used += seg.width() + 1;

@@ -13,6 +13,8 @@
 #include <vector>
 
 #include <eemacs/core/commands.hpp>
+#include <eemacs/core/config.hpp>
+#include <eemacs/core/settings.hpp>
 #include <eemacs/gui/gui.hpp>
 
 namespace demo {
@@ -94,6 +96,8 @@ struct Model {
     std::size_t              theme = 0;
     bool                     macro = false;
     Profile                  profile = Profile::beginner;
+    /// Settings init.el sets (scanned at launch): the Settings page locks them.
+    std::map<eemacs::core::Setting, eemacs::core::InitSetting> locks;
     bool                     sidebar = true;           // project panel (beginners: on)
     std::vector<bool>        tree_open;                // per project_tree() node: expanded
     std::shared_ptr<mayag::ScrollState> sidebar_scroll = std::make_shared<mayag::ScrollState>();

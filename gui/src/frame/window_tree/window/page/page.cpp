@@ -113,6 +113,7 @@ Node Page::view(const Ctx& c) const {
         std::vector<Node> rows;
         for (std::size_t k = 0; k < g.items.size(); ++k, ++flat) {
             const Setting& s = g.items[k];
+            const bool locked = !s.locked.empty();
             const auto at = [&](int opt) {
                 return target::PageSetting{window, static_cast<std::uint8_t>(flat), static_cast<std::uint8_t>(opt)};
             };
@@ -140,17 +141,21 @@ Node Page::view(const Ctx& c) const {
                     const bool cur = static_cast<int>(o) == s.value;
                     auto seg = h(text_owned(s.options[o]) | font(l.ui_small + 0.5f) |
                                  fg(cur ? face::fg_default : face::fg_dim))
-                               | height(24) | pad(0, 11) | center | radius(6) | pointer_cursor |
-                               on(at(static_cast<int>(o))) | role(mayag::a11y::Role::button) | label(s.options[o]);
-                    segs.push_back(cur ? (std::move(seg) | bg(face::bg_window) | border(1, face::line_strong) |
-                                          elevation(2)).build()
-                                       : (std::move(seg) | hovered(bg(face::bg_hover))).build());
+                               | height(24) | pad(0, 11) | center | radius(6) |
+                               role(mayag::a11y::Role::button) | label(s.options[o]);
+                    if (cur) segs.push_back((std::move(seg) | bg(face::bg_window) | border(1, face::line_strong) |
+                                             elevation(2)).build());
+                    else if (locked) segs.push_back(std::move(seg).build());
+                    else segs.push_back((std::move(seg) | pointer_cursor | on(at(static_cast<int>(o))) |
+                                         hovered(bg(face::bg_hover))).build());
                     control_w += 22 + l.advance(c, s.options[o], l.ui_small + 0.5f) + 2;
                 }
                 control = (h_list(std::move(segs), 2) | pad(2) | radius(8) |
                            bg(face::fade(face::fg_default, 0.06f)) | align(mayag::Align::center))
                               .build();
             }
+            // a locked setting's control is drawn dimmed and doesn't take clicks
+            if (locked && !s.themes) control = (h(node(std::move(control))) | opacity(0.45f)).build();
 
             const float text_w = std::max(120.0f, col_w - 32 - (control_w > 0 ? control_w + 16 : 0));
             std::vector<Node> words;
@@ -161,6 +166,18 @@ Node Page::view(const Ctx& c) const {
             if (!s.lisp.empty())
                 words.push_back((text_owned(s.lisp) | font(l.ui_small - 0.5f) | monospace | fg(face::fl_function) |
                                  ellipsis | width(text_w) | pad(2, 0, 0, 0)).build());
+            if (locked)
+                // where the value comes from, and a way there
+                words.push_back((h(node(icon(c, Icon::file_code, 12, Rgb_(face::fg_warning))),
+                                   text_owned(s.locked) | font(l.ui_small) | fg(face::fg_warning),
+                                   text<"Edit  \u2192"> | font(l.ui_small) | semibold | fg(face::fg_accent) |
+                                       pad(1, 5) | radius(5) | pointer_cursor |
+                                       hovered(bg(face::fade(face::fg_accent, 0.12f))) |
+                                       on(target::PageAction{window, static_cast<std::uint8_t>(s.edit_action)}) |
+                                       role(mayag::a11y::Role::link) | label("Edit init.el"))
+                                 | gap(6) | align(mayag::Align::center) | pad(3, 0, 0, 0) |
+                                 tooltip("init.el loads after these settings, so its value wins"))
+                                    .build());
             Node text_col = (v_list(std::move(words), 3) | grow() | min_size(0, 0)).build();
 
             if (s.themes) {
@@ -187,11 +204,13 @@ Node Page::view(const Ctx& c) const {
                                        border(cur ? 2.0f : 1.0f, cur ? face::fg_accent : face::line_border),
                                    text_owned(std::string(t.name)) | font(l.ui_small - 0.5f) |
                                        fg(cur ? face::fg_default : face::fg_dim) | ellipsis | width(tw))
-                                 | gap(6) | pointer_cursor | on(at(static_cast<int>(o))) |
-                                 role(mayag::a11y::Role::button) | label(std::string(t.name)) |
-                                 tooltip(t.chrome.mode == mayag::Mode::dark ? "Dark theme" : "Light theme"))
+                                 | gap(6) | role(mayag::a11y::Role::button) | label(std::string(t.name)))
                                     .build();
-                    line.push_back(std::move(tile));
+                    line.push_back(locked && !cur ? (h(node(std::move(tile))) | opacity(0.45f)).build()
+                                   : locked       ? std::move(tile)
+                                                  : (h(node(std::move(tile))) | pointer_cursor | on(at(static_cast<int>(o))) |
+                                                     tooltip(t.chrome.mode == mayag::Mode::dark ? "Dark theme" : "Light theme"))
+                                                        .build());
                     if (static_cast<int>(line.size()) == per_row) {
                         grid.push_back(h_list(std::move(line), tg).build());
                         line.clear();
@@ -204,7 +223,7 @@ Node Page::view(const Ctx& c) const {
                 auto row = h(node(std::move(text_col)), node(std::move(control))) | gap(16) | pad(12, 16) |
                            align(mayag::Align::center) | min_size(0, 56);
                 // a switch row toggles wherever you click on it
-                rows.push_back(s.options.empty()
+                rows.push_back(s.options.empty() && !locked
                                    ? (std::move(row) | pointer_cursor | hovered(bg(face::fade(face::fg_default, 0.03f))) |
                                       on(at(0))).build()
                                    : std::move(row).build());

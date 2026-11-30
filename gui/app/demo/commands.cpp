@@ -5,7 +5,10 @@
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/fuzzy.hpp>
 #include <eemacs/core/settings.hpp>
+#include <eemacs/core/settings_store.hpp>
 #include <eemacs/core/setup.hpp>
+
+#include <filesystem>
 
 #include <algorithm>
 #include <cctype>
@@ -353,10 +356,15 @@ Page settings_page(const Model& m) {
         if (d.themes) for (const auto* t : themes::all()) s.options.emplace_back(t->name);
         else for (auto o : d.options) s.options.emplace_back(o);
         if (!easy) s.lisp = eemacs::core::lisp_for(id, v, theme_name(static_cast<std::size_t>(v)));
+        // init.el sets it: show where, and lock the control (init.el loads last and wins)
+        if (const auto it = m.locks.find(id); it != m.locks.end()) {
+            s.locked = eemacs::core::lock_note(it->second);
+            s.edit_action = 0;   // page_commands("Settings")[0] opens init.el
+        }
         p.settings.back().items.push_back(std::move(s));
     }
     if (!easy) {
-        p.footer = "Rather write it yourself?";
+        p.footer = "Saved to custom.el. Rather write it yourself?";
         p.footer_link = "Open init.el";
         p.footer_action = 0;
     } else {
@@ -369,6 +377,10 @@ void apply_setting(Model& m, int index, int option) {
     const auto ids = offered();
     if (index < 0 || index >= static_cast<int>(ids.size())) return;
     const Setting id = ids[static_cast<std::size_t>(index)];
+    if (const auto it = m.locks.find(id); it != m.locks.end()) {
+        message(m, eemacs::core::lock_note(it->second) + " \u2014 change it there", echo::Severity::hint);
+        return;
+    }
     const auto& d = eemacs::core::info(id);
     const int v = d.options.empty() && !d.themes ? !get(m, id) : option;
     set(m, id, v);
@@ -376,55 +388,52 @@ void apply_setting(Model& m, int index, int option) {
         message(m, msg, echo::Severity::success);
 }
 
-// ── the settings file ─────────────────────────────────────────────────────────────
+// ── custom.el / init.el (the logic is eemacs::core's; here, this model's access) ──
 
 namespace {
-eemacs::core::Config g_config_base;   // the file as loaded (keys the terminal owns survive a save)
+eemacs::core::Config g_config_base;   // custom.el as loaded (the terminal's entries survive a save)
 eemacs::core::Config g_config_last;   // what we last wrote
+
+[[nodiscard]] eemacs::core::SettingsAccess access(Model& m) {
+    static const std::vector<Setting> ids = offered();
+    eemacs::core::SettingsAccess a{.frontend = eemacs::core::Frontend::gui, .offered = ids};
+    a.get = [&m](Setting s) { return get(m, s); };
+    a.set = [&m](Setting s, int v) { set(m, s, v); };
+    for (const auto* t : themes::all()) a.theme_names.emplace_back(t->name);
+    return a;
+}
 } // namespace
 
 eemacs::core::Config settings_snapshot(const Model& m) {
-    eemacs::core::Config c;
-    for (const Setting id : offered()) {
-        if (id == Setting::theme) c.set("gui.theme", theme_name(m.theme));
-        else c.set(eemacs::core::setting_key(id), std::to_string(get(m, id)));
-    }
-    return c;
+    return eemacs::core::snapshot_settings(access(const_cast<Model&>(m)), m.locks);
 }
 
 bool restore_settings(Model& m, const eemacs::core::Config& c) {
-    if (!c.get("emacs_mode")) return false;   // never saved: a first run
-    const EchoState keep = m.echo;              // restoring is not news
-    if (const auto v = c.get_int("emacs_mode")) set(m, Setting::emacs_mode, *v);   // first: it reshapes the layout
-    for (const Setting id : offered()) {
-        if (id == Setting::emacs_mode) continue;
-        if (id == Setting::theme) {
-            if (const auto name = c.get("gui.theme"))
-                for (std::size_t i = 0; i < themes::all().size(); ++i)
-                    if (themes::all()[i]->name == *name) set(m, id, static_cast<int>(i));
-            continue;
-        }
-        if (const auto v = c.get_int(eemacs::core::setting_key(id))) set(m, id, *v);
-    }
+    const EchoState keep = m.echo;   // restoring is not news
+    const bool r = eemacs::core::restore_settings(access(m), c);
     m.echo = keep;
-    return true;
+    return r;
 }
 
 bool load_settings(Model& m) {
     if (g_config_path.empty()) return false;
-    g_config_base = eemacs::core::load_config(g_config_path);
+    const std::filesystem::path dir = g_config_path;
+    g_config_base = eemacs::core::load_custom(dir);
     const bool restored = restore_settings(m, g_config_base);
+    // init.el loads after custom.el: what it sets wins, and is locked
+    const EchoState keep = m.echo;
+    m.locks = eemacs::core::apply_init(access(m), eemacs::core::load_init(dir));
+    m.echo = keep;
     g_config_last = g_config_base;
     return restored;
 }
 
 void persist_settings(const Model& m) {
-    // nothing to write: no file (tests, snapshots), or the first-run question is still up
+    // nothing to write: no folder (tests, snapshots), or the first-run question is still up
     if (g_config_path.empty() || std::holds_alternative<overlay::Onboarding>(m.overlay)) return;
-    auto c = g_config_base;
-    c.merge(settings_snapshot(m));
+    auto c = eemacs::core::merged_for_save(g_config_base, access(const_cast<Model&>(m)), m.locks);
     if (c == g_config_last) return;
-    if (eemacs::core::save_config(g_config_path, c)) g_config_last = std::move(c);
+    if (eemacs::core::save_custom(g_config_path, c)) g_config_last = std::move(c);
 }
 
 std::string welcome_text(const Model& m) {

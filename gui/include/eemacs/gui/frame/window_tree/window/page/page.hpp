@@ -42,6 +42,11 @@ struct Page {
         std::vector<std::string> options;   // empty: a switch
         int                      value = 0; // switch: 0/1; choice: option index
         bool                     themes = false;   // options are theme names: draw previews
+        /// init.el sets it: the control is shown dimmed and inert, with this
+        /// note ("Set in init.el, line 14") and an "Edit" link that runs
+        /// PageAction{window, edit_action}.
+        std::string              locked;
+        int                      edit_action = 0;
     };
     struct Group {
         std::string          heading;

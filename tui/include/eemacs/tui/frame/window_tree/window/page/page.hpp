@@ -42,6 +42,7 @@ struct Page : widget {
         int                      value = 0;
         bool                     themes = false;
         std::vector<std::vector<maya::Color>> swatches;   // themes: a few colours per option
+        std::string              locked;    // "Set in init.el, line 14": shown, control inert
     };
     struct Group {
         std::string          heading;

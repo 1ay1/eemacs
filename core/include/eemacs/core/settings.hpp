@@ -1,12 +1,15 @@
 #pragma once
 // eemacs::core — the settings both frontends offer, named both ways.
 //
-// What a setting IS (its group, its plain title and description, its
-// options, the line of Emacs Lisp it stands for) lives here. How to read and
-// change it in a model is each frontend's business, and a frontend may skip
-// settings its widgets don't draw (`supported`).
+// What a setting IS lives here: its group, its plain title and description,
+// its options, and the Emacs variable behind it. The Settings page is a
+// friendly face on Customize: values are saved as `(custom-set-variables …)`
+// in custom.el, and the user's init.el (which loads after it) wins. How to
+// read and change a setting in a model is each frontend's business, and a
+// frontend may skip settings its widgets don't draw.
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -19,6 +22,10 @@ enum class Setting : std::uint8_t {
     sideline, scroll_bar, file_tabs, breadcrumbs, project_panel, emacs_mode,
 };
 
+/// Themes are per frontend (their theme lists differ), so the theme setting
+/// has one variable each.
+enum class Frontend : std::uint8_t { gui, tui };
+
 struct SettingInfo {
     Setting                       id;
     std::string_view              group;     // "EDITOR"
@@ -26,17 +33,32 @@ struct SettingInfo {
     std::string_view              summary;   // one plain sentence
     std::vector<std::string_view> options;   // empty: a switch (0 off / 1 on)
     bool                          themes = false;   // options are the frontend's theme names
+    /// The Emacs variable: "display-line-numbers-type". Empty for the theme
+    /// (see setting_symbol).
+    std::string_view              symbol;
+    /// The Lisp value for each option / for off and on: {"'relative", "t", "nil"}.
+    std::vector<std::string_view> values;
+    /// Other names init.el may use for it: "tab-line-mode", "load-theme".
+    std::vector<std::string_view> aliases;
 };
 
 [[nodiscard]] std::span<const SettingInfo> settings() noexcept;
 [[nodiscard]] const SettingInfo& info(Setting s) noexcept;
 
-/// The setting's name in the settings file: "line_numbers". Themes are
-/// stored per frontend ("gui.theme" / "tui.theme": their theme lists differ).
-[[nodiscard]] std::string_view setting_key(Setting s) noexcept;
+/// The Emacs variable a setting is saved as. The theme is
+/// `eemacs-gui-theme` / `eemacs-tui-theme`.
+[[nodiscard]] std::string_view setting_symbol(Setting s, Frontend f) noexcept;
+/// A value as Lisp: line numbers 1 → "t", a switch 0 → "nil", a theme → "'nord".
+[[nodiscard]] std::string setting_value(Setting s, int value, std::string_view theme_name = {});
+/// Lisp back to a value; a switch also takes a minor-mode argument (1 / -1 /
+/// 0), the way `(global-hl-line-mode -1)` reads. Not for the theme (names
+/// are the frontend's): use lisp_unquote.
+[[nodiscard]] std::optional<int> setting_parse(Setting s, std::string_view lisp);
+/// "'nord" → "nord"; "\"nord\"" → "nord".
+[[nodiscard]] std::string lisp_unquote(std::string_view lisp);
 
-/// The Emacs Lisp a value stands for: "(global-hl-line-mode 1)". Theme
-/// settings need the chosen theme's name.
+/// The line of Emacs Lisp a value stands for, as one would write it in
+/// init.el: "(setopt global-hl-line-mode t)", "(load-theme 'nord t)".
 [[nodiscard]] std::string lisp_for(Setting s, int value, std::string_view theme_name = {});
 
 /// What the echo area says after a change: "Line numbers: Absolute" for a

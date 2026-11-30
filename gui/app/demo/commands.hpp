@@ -94,16 +94,16 @@ inline bool g_first_run = false;
 inline bool g_start_emacs = false;
 /// Set by `--beginner`: start in the beginner setup whatever the file says.
 inline bool g_start_beginner = false;
-/// The settings file; empty = don't read or write one (tests, snapshots).
+/// The config folder (custom.el, init.el); empty = don't read or write (tests, snapshots).
 inline std::string g_config_path;
 
 /// The settings this model is in, as file keys.
 [[nodiscard]] eemacs::core::Config settings_snapshot(const Model& m);
 /// Apply a saved config; false if it holds no saved setup (a first run).
 bool restore_settings(Model& m, const eemacs::core::Config& c);
-/// Read g_config_path and restore it; true if a saved setup was found.
+/// Read custom.el then scan init.el in g_config_path; true if a setup was saved.
 bool load_settings(Model& m);
-/// Write the settings file if anything changed since the last write.
+/// Write custom.el if anything changed since the last write.
 void persist_settings(const Model& m);
 
 /// A menu as the widget sees it, plus what each entry does.

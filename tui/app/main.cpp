@@ -18,7 +18,7 @@ namespace {
 bool g_first_run = true;       // ask "new to Emacs / know Emacs" when nothing is saved
 bool g_start_emacs = false;    // --emacs: start in Emacs Mode
 bool g_start_beginner = false; // --beginner: start in the beginner setup
-std::string g_config;          // the settings file; empty with --no-config
+std::string g_config;          // the config folder (custom.el, init.el); empty with --no-config
 
 struct App {
     using Model = demo::Model;
@@ -60,7 +60,7 @@ static_assert(maya::Program<App>);
 int main(int argc, char** argv) {
     // a saved setup answers the first-run question; --emacs / --beginner pick
     // one for this launch; --no-config reads and writes nothing
-    g_config = eemacs::core::default_config_path().string();
+    g_config = eemacs::core::config_dir().string();
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--emacs" || a == "--beginner") g_first_run = false;

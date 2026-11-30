@@ -22,6 +22,24 @@ The GUI adds a start page, a centred command palette, a Settings page (switches
 and theme previews; in Emacs Mode each shows the Lisp it stands for) and a
 first-run "I'm new / I know Emacs" chooser.
 
+## Settings and init.el
+
+The Settings page is a friendly face on Emacs's Customize, so the two kinds of
+configuration never fight:
+
+```
+~/.config/eemacs/custom.el   written by the Settings page, as (custom-set-variables …)
+~/.config/eemacs/init.el     your own Lisp — eemacs never writes it
+```
+
+Load order is defaults → custom.el → init.el, so code you wrote always wins.
+Every setting is a real Emacs variable (`display-line-numbers-type`,
+`global-hl-line-mode`, `eemacs-profile`, …). If init.el sets one, the Settings
+page shows it as "Set in init.el, line N" and locks it, instead of saving a
+value init.el would override. Until the Lisp core runs, init.el is scanned for
+those settings, not evaluated. `EEMACS_CONFIG_DIR` points eemacs at another
+folder; `--no-config` reads and writes nothing.
+
 ## Build (macOS)
 
 AppleClang can't do C++26. Init submodules first.

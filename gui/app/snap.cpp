@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -95,7 +96,7 @@ void scene(A& app, std::string_view name) {
     } else if (name == "onboarding") {
         app.send(Click{mayag::Clicked{.node = encode(target::MenuTitle{eemacs::gui::MenuId{5}})}});
         app.send(Click{mayag::Clicked{.node = encode(target::MenuItem{eemacs::gui::MenuId{5}, 4})}});
-    } else if (name == "settings") {
+    } else if (name == "settings" || name == "settings-init") {
         // the start page's Settings card opens Settings in that pane; flip a switch
         app.send(Click{mayag::Clicked{.node = encode(target::PageAction{eemacs::gui::WindowId{2}, 4})}});
         app.send(Click{mayag::Clicked{.node = encode(target::PageSetting{eemacs::gui::WindowId{2}, 4, 0})}});
@@ -135,10 +136,21 @@ int main(int argc, char** argv) {
     const auto fonts = demo::fonts();
     constexpr std::string_view kScenes[] = {"base", "select", "mx", "buffers", "menu", "context", "corfu",
                                             "eldoc", "whichkey", "magit", "split", "light", "emacs", "settings",
-                                            "onboarding", "quickopen", "treemenu", "hover", "hover-error"};
+                                            "onboarding", "quickopen", "treemenu", "hover", "hover-error",
+                                            "settings-init"};
     int failures = 0;
     for (const auto s : kScenes) {
         if (which != "all" && which != s) continue;
+        // settings-init: a private config folder whose init.el sets two settings
+        const auto init_dir = std::filesystem::temp_directory_path() / "eemacs-snap-config";
+        demo::g_config_path.clear();
+        if (s == "settings-init") {
+            std::filesystem::remove_all(init_dir);
+            std::filesystem::create_directories(init_dir);
+            std::ofstream(init_dir / "init.el") << ";;; init.el\n(setq display-line-numbers-type 'relative)\n\n"
+                                                   "(global-hl-line-mode -1)\n";
+            demo::g_config_path = init_dir.string();
+        }
         mayag::AppConfig cfg;
         cfg.size = {w, h};
         cfg.fonts = fonts;
@@ -157,6 +169,10 @@ int main(int argc, char** argv) {
             a11y_summary(app.tree());
             return ok ? 0 : 1;
         });
+        if (s == "settings-init") {
+            demo::g_config_path.clear();
+            std::filesystem::remove_all(init_dir);
+        }
     }
     return failures == 0 ? 0 : 1;
 }

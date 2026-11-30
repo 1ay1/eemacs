@@ -8,8 +8,9 @@ import os, pty, select, signal, struct, sys, tempfile, time, fcntl, termios
 
 BIN = sys.argv[1] if len(sys.argv) > 1 else "build/bin/eemacs-tui"
 COLS, ROWS = 120, 34
-# never the user's real settings file
-CONFIG = os.path.join(tempfile.mkdtemp(prefix="eemacs-smoke-"), "settings.conf")
+# never the user's real config folder
+CONFIG_DIR = tempfile.mkdtemp(prefix="eemacs-smoke-")
+CUSTOM = os.path.join(CONFIG_DIR, "custom.el")
 
 def mouse(btn, x, y, release=False):
     return f"\x1b[<{btn};{x};{y}{'m' if release else 'M'}".encode()
@@ -19,7 +20,7 @@ def session(args, steps):
     pid, fd = pty.fork()
     if pid == 0:
         os.environ["TERM"] = "xterm-256color"
-        os.environ["EEMACS_CONFIG"] = CONFIG
+        os.environ["EEMACS_CONFIG_DIR"] = CONFIG_DIR
         os.execv(BIN, [BIN] + args)
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
     out = bytearray()
@@ -57,10 +58,17 @@ def main():
     # 1. a first launch asks; pick "I know Emacs" and quit
     code1, text1 = session([], [b"", b"\x1b[C", b"\r", b"\x11"])
     asked = "How do you want to use eemacs?" in text1
-    saved = os.path.exists(CONFIG) and "emacs_mode = 1" in open(CONFIG).read()
+    saved = os.path.exists(CUSTOM) and "'(eemacs-profile 'emacs)" in open(CUSTOM).read()
     # 2. the next launch doesn't ask again and comes up in Emacs Mode (its menu says "Options")
     code2, text2 = session([], [b"", b"\x11"])
     remembered = "How do you want to use eemacs?" not in text2 and "Options" in text2
+    # init.el loads after custom.el: setting the profile there wins ("View" is the beginner menu)
+    with open(os.path.join(CONFIG_DIR, "init.el"), "w") as f:
+        f.write(";;; init.el\n(setq eemacs-profile 'beginner)\n")
+    code3, text3 = session([], [b"", b"\x11"])
+    init_wins = "View" in text3 and "'(eemacs-profile 'emacs)" in open(CUSTOM).read()
+    os.remove(os.path.join(CONFIG_DIR, "init.el"))
+    print(f"init.el wins over custom.el: {init_wins} exit={code3}")
     print(f"first launch: asked={asked} saved={saved} exit={code1}; "
           f"second launch: remembered={remembered} exit={code2}")
 
@@ -91,7 +99,7 @@ def main():
     if code is None:
         print("FAIL: eemacs did not exit on C-q"); return 1
     ok = (code == 0 and "text_area.cpp" in text and "Open file:" in text and
-          asked and saved and remembered and code1 == 0 and code2 == 0)
+          asked and saved and remembered and init_wins and code1 == 0 and code2 == 0 and code3 == 0)
     print(f"exit={code} bytes={len(text)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "
           f"mouse-on={'yes' if '?1006h' in text else 'no'} mouse-off={'yes' if '?1006l' in text else 'no'}")
     print("PASS" if ok else "FAIL")

@@ -10,11 +10,12 @@
 
 int main(int argc, char** argv) {
     // A first launch asks "new to Emacs / know Emacs"; the answer and every
-    // setting are kept in ~/.config/eemacs/settings.conf. `--emacs` /
-    // `--beginner` pick a setup for this launch; `--no-config` reads and
-    // writes nothing.
+    // setting are kept in ~/.config/eemacs/custom.el (Customize's format),
+    // and ~/.config/eemacs/init.el — your own Lisp — loads after it and wins.
+    // `--emacs` / `--beginner` pick a setup for this launch; `--no-config`
+    // reads and writes nothing.
     demo::g_first_run = true;
-    demo::g_config_path = eemacs::core::default_config_path().string();
+    demo::g_config_path = eemacs::core::config_dir().string();
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--emacs" || a == "--beginner") demo::g_first_run = false;

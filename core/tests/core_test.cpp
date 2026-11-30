@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/config.hpp>
@@ -95,30 +96,83 @@ int main() {
     {
         std::printf("settings: both names, messages\n");
         for (const auto& s : settings()) CHECK(!s.title.empty() && !s.summary.empty() && !s.group.empty());
-        CHECK(lisp_for(Setting::hl_line, 1) == "(global-hl-line-mode 1)");
+        CHECK(lisp_for(Setting::hl_line, 1) == "(setopt global-hl-line-mode t)");
+        CHECK(lisp_for(Setting::line_numbers, 0) == "(setopt display-line-numbers-type 'relative)");
         CHECK(lisp_for(Setting::theme, 0, "nord") == "(load-theme 'nord t)");
         CHECK(setting_message(Setting::line_numbers, 1, true) == "Line numbers: Absolute");
-        CHECK(setting_message(Setting::hl_line, 0, false) == "(global-hl-line-mode -1)");
+        CHECK(setting_message(Setting::hl_line, 0, false) == "(setopt global-hl-line-mode nil)");
         CHECK(setting_message(Setting::theme, 2, true).empty());
+        // every setting has a real variable, and its values read back
+        for (const auto& s : settings()) {
+            CHECK(!setting_symbol(s.id, Frontend::gui).empty());
+            if (s.themes) continue;
+            const int n = s.options.empty() ? 2 : static_cast<int>(s.options.size());
+            for (int v = 0; v < n; ++v) CHECK(setting_parse(s.id, setting_value(s.id, v)) == v);
+        }
+        // minor-mode arguments read the way Emacs reads them
+        CHECK(setting_parse(Setting::hl_line, "-1") == 0 && setting_parse(Setting::hl_line, "1") == 1);
+        CHECK(setting_parse(Setting::hl_line, "'yes") == 1 && lisp_unquote("'nord") == "nord");
     }
     {
-        std::printf("config: parse, format, save, load, merge\n");
-        auto c = parse_config("# hi\n emacs_mode = 1 \nline_numbers=2\nbad line\n= nokey\ngui.theme = nord\n");
-        CHECK(c.get_int("emacs_mode") == 1 && c.get_int("line_numbers") == 2 && c.get("gui.theme") == "nord");
-        CHECK(c.values.size() == 3 && !c.get("missing") && !c.get_int("gui.theme"));
-        CHECK(parse_config(format_config(c)) == c);
+        std::printf("custom.el: the Settings page writes what Emacs's Customize writes\n");
+        Config c;
+        c.set("display-line-numbers-type", "'relative");
+        c.set("eemacs-gui-theme", "'nord");
+        c.set("global-hl-line-mode", "nil");
+        const std::string text = format_custom(c);
+        CHECK(text.find("(custom-set-variables") != std::string::npos);
+        CHECK(text.find(" '(display-line-numbers-type 'relative)") != std::string::npos);
+        CHECK(parse_custom(text) == c);
+        // a hand-edited file: comments, two forms, other entries are all kept
+        const auto h = parse_custom(";; hi\n(custom-set-variables\n '(a 1)\n ;; note\n '(b \"x y\" t))\n"
+                                    "(custom-set-faces '(default ((t (:height 140)))))\n"
+                                    "(custom-set-variables '(a 2))");
+        CHECK(h.get("a") == "2" && h.get("b") == "\"x y\"" && h.values.size() == 2);
+
         const auto dir = std::filesystem::temp_directory_path() / "eemacs-core-test";
         std::filesystem::remove_all(dir);
-        const auto p = dir / "sub" / "settings.conf";
-        CHECK(load_config(p).values.empty());   // missing → empty
-        CHECK(save_config(p, c) && load_config(p) == c);
+        CHECK(load_custom(dir).values.empty());   // missing → empty
+        CHECK(save_custom(dir, c) && load_custom(dir) == c);
         Config over;
-        over.set("line_numbers", "0");
-        over.set("tui.theme", "dracula");
+        over.set("global-hl-line-mode", "t");
+        over.set("eemacs-tui-theme", "'dracula");
         c.merge(over);
-        CHECK(c.get_int("line_numbers") == 0 && c.get("gui.theme") == "nord" && c.get("tui.theme") == "dracula");
+        CHECK(c.get("global-hl-line-mode") == "t" && c.get("eemacs-gui-theme") == "'nord" &&
+              c.get("eemacs-tui-theme") == "'dracula");
         std::filesystem::remove_all(dir);
-        for (const auto& s : settings()) CHECK(!setting_key(s.id).empty());
+
+        // an older settings.conf is read once, as custom.el variables
+        std::filesystem::create_directories(dir);
+        { std::ofstream(dir / "settings.conf") << "emacs_mode = 1\nline_numbers = 2\ngui.theme = nord\n"; }
+        const auto m = load_custom(dir);
+        CHECK(m.get("eemacs-profile") == "'emacs" && m.get("display-line-numbers-type") == "nil" &&
+              m.get("eemacs-gui-theme") == "'nord");
+        std::filesystem::remove_all(dir);
+    }
+    {
+        std::printf("init.el scan: what the user's Lisp sets, and on which line\n");
+        const auto s = scan_init(
+            ";;; init.el\n"
+            "(setq display-line-numbers-type 'relative\n"
+            "      inhibit-startup-screen t)\n"
+            "(global-hl-line-mode -1)\n"
+            "(use-package emacs\n"
+            "  :custom (show-trailing-whitespace nil)\n"
+            "  :config (tab-line-mode))\n"
+            "(load-theme 'modus-vivendi t)\n"
+            ";; (scroll-bar-mode 1)  a comment sets nothing\n");
+        auto ov = init_override(s, Setting::line_numbers, Frontend::gui);
+        CHECK(ov && ov->lisp == "'relative" && ov->line == 2);
+        ov = init_override(s, Setting::hl_line, Frontend::gui);
+        CHECK(ov && setting_parse(Setting::hl_line, ov->lisp) == 0 && ov->line == 4);
+        ov = init_override(s, Setting::trailing_ws, Frontend::gui);
+        CHECK(ov && ov->lisp == "nil" && ov->line == 6);
+        ov = init_override(s, Setting::file_tabs, Frontend::tui);   // by its alias, tab-line-mode
+        CHECK(ov && setting_parse(Setting::file_tabs, ov->lisp) == 1 && ov->line == 7);
+        ov = init_override(s, Setting::theme, Frontend::gui);
+        CHECK(ov && lisp_unquote(ov->lisp) == "modus-vivendi" && ov->line == 8);
+        CHECK(!init_override(s, Setting::scroll_bar, Frontend::gui));
+        CHECK(!init_override(s, Setting::breadcrumbs, Frontend::gui));
     }
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
