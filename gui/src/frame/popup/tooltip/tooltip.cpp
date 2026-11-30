@@ -1,24 +1,45 @@
 #include <eemacs/gui/frame/popup/tooltip/tooltip.hpp>
 
+#include <mayag/widget/icons.hpp>
+
 #include <eemacs/gui/core/sheet.hpp>
 
 namespace eemacs::gui {
 
-Node Tooltip::view(const Ctx&) const {
+Node Tooltip::view(const Ctx& c) const {
     using namespace mayag::dsl;
-    using mayag::pct;
+    using Rgb_ = mayag::Color<mayag::Srgb>;
     const Look& l = look;
     std::vector<Node> rows;
-    if (title)
+
+    if (kind != Kind::doc) {
+        // a problem: badge (icon + severity), then the message as the title
+        const auto tok = kind == Kind::error ? face::fg_error : kind == Kind::warning ? face::fg_warning : face::fg_info;
+        const auto ic = kind == Kind::error ? Icon::circle_x : kind == Kind::warning ? Icon::triangle_alert : Icon::info;
+        const char* word = kind == Kind::error ? "Error" : kind == Kind::warning ? "Warning" : "Note";
+        rows.push_back((h(node(icon(c, ic, 13, Rgb_(tok))),
+                          text_owned(word) | font(l.ui_small) | semibold | tracking(0.3f) | fg(tok))
+                        | gap(6) | align(mayag::Align::center))
+                           .build());
+        if (title)
+            rows.push_back((text_owned(*title) | font(l.ui) | fg(face::fg_default) | wrap_text | line_height(1.4f))
+                               .build());
+    } else if (title) {
         rows.push_back((text_owned(*title) | font(l.code - 1) | monospace | semibold | fg(face::fl_function) |
                         wrap_text).build());
+    }
     if (title && !body.empty())
         rows.push_back((box() | height(1) | bg(face::line_border)).build());
     for (const auto& b : body)
         rows.push_back((text_owned(b) | font(l.ui) | fg(face::fg_dim) | wrap_text | line_height(1.4f)).build());
-    return (v_list(std::move(rows), 6) | pad(8, 11) | max_size(max_width, 400) | radius(l.radius) | sheet::popup |
-            role(mayag::a11y::Role::dialog) | label(title.value_or("tooltip")))
-        .build();
+    if (!footer.empty())
+        rows.push_back((text_owned(footer) | font(l.ui_small) | fg(face::fg_faint) | wrap_text).build());
+
+    auto card = v_list(std::move(rows), 6) | pad(9, 12) | max_size(max_width, 400) | radius(l.radius) | sheet::popup |
+                role(mayag::a11y::Role::dialog) | label(title.value_or("tooltip"));
+    if (kind == Kind::error) return (std::move(card) | border(1, face::fade(face::fg_error, 0.45f))).build();
+    if (kind == Kind::warning) return (std::move(card) | border(1, face::fade(face::fg_warning, 0.45f))).build();
+    return std::move(card).build();
 }
 
 } // namespace eemacs::gui

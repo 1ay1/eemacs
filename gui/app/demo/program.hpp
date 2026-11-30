@@ -27,6 +27,8 @@ struct App {
     static Cmd update(Model& m, const Enter& e)     { return demo::update(m, e); }
     static Cmd update(Model& m, const Dismissed& d) { return demo::update(m, d); }
     static Cmd update(Model& m, const Resized& r)   { m.size = r.size; return {}; }
+    static Cmd update(Model& m, const Moved& mv)    { return demo::update(m, mv); }
+    static Cmd update(Model& m, const HoverFire& h) { return demo::update(m, h); }
     static Cmd update(Model&, const Quit&)          { return Cmd::quit(); }
 
     /// The whole frame is one widget tree. The measured metrics are kept on
@@ -34,6 +36,10 @@ struct App {
     static mayag::Node view(const Model& m) {
         const mayag::Ctx& c = mayag::ctx();
         m.look = Look::of(c, current_theme(m));
+        // measure every text area this frame, so update() can map the pointer
+        for_each_window(m.tree, [&](const Window& w) {
+            c.track(m.text_rects[std::to_underlying(w.id)], encode(target::TextArea{w.id}));
+        });
         return frame(m).view(c);
     }
     /// mayag's chrome palette follows the eemacs theme (window clear colour,
@@ -49,6 +55,7 @@ struct App {
     static std::optional<Msg> on(const Model&, const mayag::Entered& e)    { return Enter{e.node}; }
     static std::optional<Msg> on(const Model&, const mayag::Left& l)       { return Dismissed{l.node}; }
     static std::optional<Msg> on(const Model&, const mayag::ResizeEvent& r) { return Resized{r.size}; }
+    static std::optional<Msg> on(const Model&, const mayag::MouseMove& mv)  { return Moved{mv.position}; }
     static std::optional<Msg> on(const Model&, const mayag::CloseRequest&) { return Quit{}; }
 };
 

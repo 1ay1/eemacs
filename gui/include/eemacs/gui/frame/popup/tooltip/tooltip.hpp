@@ -4,6 +4,7 @@
 // help-echo / eldoc-box: a small card with an optional title line (a
 // signature, a key) over wrapped body text.
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -14,10 +15,16 @@
 namespace eemacs::gui {
 
 struct Tooltip {
+    /// What the card is about: documentation (the title is a signature) or a
+    /// problem (a coloured badge leads, the title is the message).
+    enum class Kind : std::uint8_t { doc, error, warning, note };
+
     Look                       look{};
     std::optional<std::string> title;
     std::vector<std::string>   body;
     float                      max_width = 380;
+    Kind                       kind = Kind::doc;
+    std::string                footer;   // a quiet last line: "From flymake", a hint
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

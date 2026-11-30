@@ -79,6 +79,15 @@ void scene(A& app, std::string_view name) {
         cmd_p.mods = mayag::Mods{.super = true, .keymap = mayag::Keymap::mac};
         app.send(KeyMsg{cmd_p});
         app.send(Typed{"tac"});
+    } else if (name == "hover" || name == "hover-error") {
+        // rest on "first" (a doc card) or on the undeclared "height" (an error card)
+        if (const auto ta = app.node_rect(encode(target::TextArea{eemacs::gui::WindowId{1}}))) {
+            const auto& l = app.model().look;
+            const int line = name == "hover" ? 19 : 20, col = name == "hover" ? 14 : 57;
+            app.send(Moved{{ta->origin.x + eemacs::gui::TextArea::kTextX + (static_cast<float>(col) + 1.5f) * l.cell_w,
+                            ta->origin.y + (static_cast<float>(line) + 0.5f) * l.line_h}});
+            app.send(HoverFire{app.model().hover_seq});
+        }
     } else if (name == "treemenu") {
         // right-click text_area.cpp in the project panel (row 10 with the default folders)
         app.send(Press{mayag::Pressed{.node = encode(target::SidebarRow{10}), .local = {80, 12},
@@ -126,7 +135,7 @@ int main(int argc, char** argv) {
     const auto fonts = demo::fonts();
     constexpr std::string_view kScenes[] = {"base", "select", "mx", "buffers", "menu", "context", "corfu",
                                             "eldoc", "whichkey", "magit", "split", "light", "emacs", "settings",
-                                            "onboarding", "quickopen", "treemenu"};
+                                            "onboarding", "quickopen", "treemenu", "hover", "hover-error"};
     int failures = 0;
     for (const auto s : kScenes) {
         if (which != "all" && which != s) continue;

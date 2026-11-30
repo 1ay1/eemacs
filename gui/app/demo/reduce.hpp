@@ -14,9 +14,11 @@ struct Wheel     { mayag::Scrolled g; };
 struct Enter     { std::uint64_t node; };
 struct Dismissed { std::uint64_t node; };   // a click outside an overlay
 struct Resized   { mayag::Vec2 size; };
+struct Moved     { mayag::Vec2 at; };            // the pointer moved (window coords)
+struct HoverFire { std::uint32_t seq; };         // a hover delay ran out
 struct Quit      {};
 
-using Msg = std::variant<KeyMsg, Typed, Click, Press, Drag, Wheel, Enter, Dismissed, Resized, Quit>;
+using Msg = std::variant<KeyMsg, Typed, Click, Press, Drag, Wheel, Enter, Dismissed, Resized, Moved, HoverFire, Quit>;
 using Cmd = mayag::Cmd<Msg>;
 
 [[nodiscard]] Cmd update(Model& m, const KeyMsg& k);
@@ -27,6 +29,13 @@ using Cmd = mayag::Cmd<Msg>;
 [[nodiscard]] Cmd update(Model& m, const Wheel& w);
 [[nodiscard]] Cmd update(Model& m, const Enter& e);
 [[nodiscard]] Cmd update(Model& m, const Dismissed& d);
+[[nodiscard]] Cmd update(Model& m, const Moved& mv);
+[[nodiscard]] Cmd update(Model& m, const HoverFire& h);
+/// The card for a hover target: its problem if one sits under it, else its
+/// documentation; nothing for words the demo knows nothing about.
+[[nodiscard]] std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h);
+/// Drop the card and any pending delay (a key, a click, a scroll).
+inline void clear_hover(Model& m) { m.hover.reset(); m.hover_pending.reset(); }
 
 /// Every surface (menu, M-x, which-key, context menu, keys) funnels here.
 [[nodiscard]] Cmd run(Model& m, Command c);

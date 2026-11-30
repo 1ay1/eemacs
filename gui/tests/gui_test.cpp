@@ -434,6 +434,49 @@ void test_profiles() {
     });
 }
 
+void test_hover() {
+    std::printf("hover: rest on a word \u2192 its doc or its problem, after a delay\n");
+    with_app([](auto& app) {
+        const eemacs::gui::WindowId w1{1};
+        const auto ta = app.node_rect(encode(t_::TextArea{w1}));
+        CHECK(ta.has_value());
+        if (!ta) return;
+        const auto& l = app.model().look;
+        const auto at = [&](int line, int col) {
+            return mayag::Vec2{ta->origin.x + eemacs::gui::TextArea::kTextX + (static_cast<float>(col) + 1.5f) * l.cell_w,
+                               ta->origin.y + (static_cast<float>(line) + 0.5f) * l.line_h};
+        };
+        // "first" (line 20): a doc card, but only once the delay runs out
+        app.send(Moved{at(19, 14)});
+        CHECK(app.model().hover_pending.has_value() && !app.model().hover.has_value());
+        app.send(HoverFire{app.model().hover_seq});
+        app.tick();
+        CHECK(app.model().hover.has_value());
+        {
+            const auto card = demo::hover_card(app.model(), *app.model().hover);
+            CHECK(card && card->kind == eemacs::gui::Tooltip::Kind::doc && card->title &&
+                  card->title->find("first") != std::string::npos);
+        }
+        // a stale timer (the pointer moved on) does nothing
+        app.send(Moved{at(19, 49)});   // "offset": shadows a member → a warning card
+        app.send(HoverFire{app.model().hover_seq - 1});
+        CHECK(!app.model().hover.has_value());
+        app.send(HoverFire{app.model().hover_seq});
+        app.tick();
+        CHECK(app.model().hover.has_value());
+        {
+            const auto card = demo::hover_card(app.model(), *app.model().hover);
+            CHECK(card && card->kind == eemacs::gui::Tooltip::Kind::warning && card->title &&
+                  card->title->find("offset") != std::string::npos);
+        }
+        // a key dismisses it; empty space past the end of a line shows nothing
+        app.send(KeyMsg{key(mayag::Key::down)});
+        CHECK(!app.model().hover.has_value());
+        app.send(Moved{at(1, 80)});
+        CHECK(!app.model().hover_pending.has_value());
+    });
+}
+
 void test_narrow() {
     std::printf("narrow frame: chrome degrades without overflow\n");
     with_app([](auto& app) {
@@ -456,6 +499,7 @@ int main() {
     test_mouse();
     test_chrome_clicks();
     test_profiles();
+    test_hover();
     test_narrow();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

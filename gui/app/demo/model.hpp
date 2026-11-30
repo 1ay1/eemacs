@@ -6,6 +6,7 @@
 // magit transient, themes, and full mouse handling, so every widget can be
 // seen and poked — interactively, headlessly, and in tests.
 
+#include <map>
 #include <optional>
 #include <string>
 #include <variant>
@@ -63,6 +64,13 @@ struct Thumb { WindowId window; };
 } // namespace grab
 using Grab = std::variant<grab::None, grab::Select, grab::Seam, grab::Thumb>;
 
+/// A word the pointer rests on, and where the pointer was (window coords).
+struct HoverTarget {
+    WindowId    window{};
+    Range       word{};
+    mayag::Vec2 at{};
+};
+
 struct Model {
     std::vector<Buffer>      buffers;
     WindowNode               tree;
@@ -90,6 +98,14 @@ struct Model {
     std::vector<bool>        tree_open;                // per project_tree() node: expanded
     std::shared_ptr<mayag::ScrollState> sidebar_scroll = std::make_shared<mayag::ScrollState>();
     mayag::Keymap            keymap = mayag::native_keymap();   // which accelerator glyphs to show
+
+    // hover cards: the pointer rests on a word → after a short delay, a card
+    std::optional<HoverTarget> hover;           // the card on screen
+    std::optional<HoverTarget> hover_pending;   // waiting out the delay
+    std::uint32_t              hover_seq = 0;   // the latest delay's id (older timers are stale)
+    /// Each window's text rect as layout last placed it (registered in view()),
+    /// so a raw pointer position maps to a buffer position in update().
+    mutable std::map<std::uint16_t, mayag::Tracked> text_rects;
     mayag::Vec2              size{1440, 900};
 
     /// Derived per frame by view() (the measured font metrics), like a

@@ -1,6 +1,6 @@
 // demo — view: the Model projected into the widget tree.
 
-#include "demo/commands.hpp"
+#include "demo/reduce.hpp"
 
 namespace demo {
 
@@ -99,6 +99,19 @@ Frame frame(const Model& m) {
     f.echo = EchoArea{.state = echo_state(m), .keys = pretty_keys(m.keys, key_style(m)), .status = std::move(status)};
     if (m.minibuffer && beginner(m))
         f.floats.push_back({palette_of(m), anchor::Docked{}});
+    // a hover card, just under the word it explains
+    if (m.hover && !m.minibuffer && !m.open_menu && std::holds_alternative<overlay::None>(m.overlay))
+        if (auto card = hover_card(m, *m.hover)) {
+            mayag::Vec2 at = m.hover->at;
+            const auto it = m.text_rects.find(std::to_underlying(m.hover->window));
+            const Window* w = find_window(m.tree, m.hover->window);
+            if (it != m.text_rects.end() && w) {
+                const mayag::Vec2 o = it->second.position.target();
+                at = {o.x + TextArea::kTextX + static_cast<float>(m.hover->word.beg.col) * m.look.cell_w,
+                      o.y + static_cast<float>(m.hover->word.beg.line + 1) * m.look.line_h - w->vp.scroll->offset.y + 2};
+            }
+            f.floats.push_back({std::move(*card), anchor::At{at}});
+        }
 
     if (m.open_menu) {
         auto spec = menu_spec(m, *m.open_menu);

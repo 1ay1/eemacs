@@ -48,6 +48,7 @@ void close_transients_for(Model& m, const Target& t) {
 
 // ── press: point, grabs, menus ───────────────────────────────────────────
 Cmd update(Model& m, const Press& p) {
+    clear_hover(m);
     const auto t = decode(p.g.node);
     if (!t) return {};
     close_transients_for(m, *t);
@@ -289,6 +290,7 @@ Cmd update(Model& m, const Drag& d) {
 
 // ── wheel: whatever is under the pointer scrolls ─────────────────────────
 Cmd update(Model& m, const Wheel& wh) {
+    clear_hover(m);
     const auto t = decode(wh.g.node);
     if (!t) return {};
     const int dir = wh.g.delta.y > 0 ? -1 : wh.g.delta.y < 0 ? 1 : 0;

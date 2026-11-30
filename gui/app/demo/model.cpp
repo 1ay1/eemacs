@@ -144,10 +144,17 @@ A modern Emacs. This is the GUI frontend, drawn on the GPU by mayag.
     };
     cpp.decorations = matches_of(*cpp.text, "first");
     if (cpp.decorations.size() > 2) cpp.decorations[2].kind = Highlight::match;
+    // each problem underlines the word it names (found in the text, not hard-coded columns)
+    const auto on_word = [&](int line, std::string_view word) {
+        const std::string_view s = cpp.text->line(line);
+        const auto at = s.find(word);
+        const int c0 = at == std::string_view::npos ? 0 : col_count(s.substr(0, at));
+        return Range{{line, c0}, {line, c0 + col_count(word)}};
+    };
     cpp.diagnostics = {
-        {{{20, 47}, {20, 53}}, Severity::error, "use of undeclared identifier 'height'"},
-        {{{19, 59}, {19, 65}}, Severity::warning, "'offset' shadows a member of 'TextArea'"},
-        {{{36, 54}, {36, 56}}, Severity::warning, "unused variable 'lh'"},
+        {on_word(20, "height"), Severity::error, "use of undeclared identifier 'height'"},
+        {on_word(19, "offset"), Severity::warning, "'offset' shadows a member of 'TextArea'"},
+        {on_word(18, "cw"), Severity::warning, "unused variable 'cw'"},
     };
     cpp.fringe = {
         {17, FringeMark::modified}, {18, FringeMark::modified}, {23, FringeMark::added},

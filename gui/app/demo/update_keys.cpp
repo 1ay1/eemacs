@@ -139,6 +139,7 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
 
 Cmd update(Model& m, const KeyMsg& key) {
     const auto& k = key.ev;
+    clear_hover(m);
     if (ctrl(k, Key::q)) return run(m, Command::quit);
     // Beginner: the platform's ⌘ shortcuts work everywhere (they never clash
     // with an Emacs key); while a menu or prompt is up they close it first.
