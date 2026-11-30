@@ -52,6 +52,14 @@ void write(const LayoutNode& n, std::string& out) {
         out += "(window " + quote_string(n.buffer) + (n.selected ? " t" : "");
         if (n.line || n.col) out += " :point (" + std::to_string(n.line) + " " + std::to_string(n.col) + ")";
         if (n.top) out += " :top " + std::to_string(n.top);
+        if (n.tabs) {
+            if (n.tabs->empty()) out += " :tabs nil";
+            else {
+                out += " :tabs (";
+                for (std::size_t i = 0; i < n.tabs->size(); ++i) out += (i ? " " : "") + quote_string((*n.tabs)[i]);
+                out += ')';
+            }
+        }
         out += ')';
         return;
     }
@@ -85,6 +93,19 @@ void write(const LayoutNode& n, std::string& out) {
                 w.col = *c;
                 continue;
             }
+            if (k.is_atom(":tabs") && i + 1 < d.kids.size()) {
+                const auto& t = d.kids[++i];
+                std::vector<std::string> names;
+                if (!t.is_atom("nil")) {
+                    if (t.kind != sexp::Datum::Kind::list) return std::nullopt;
+                    for (const auto& e : t.kids) {
+                        if (e.kind != sexp::Datum::Kind::string) return std::nullopt;
+                        names.push_back(unescape(e.text));
+                    }
+                }
+                w.tabs = std::move(names);
+                continue;
+            }
             if (k.is_atom(":top") && i + 1 < d.kids.size()) {
                 const auto t = parse_int(d.kids[++i].text);
                 if (!t) return std::nullopt;
@@ -98,7 +119,7 @@ void write(const LayoutNode& n, std::string& out) {
     }
     if (h != "row" && h != "column") return std::nullopt;
     if (d.kids.size() < 3 || d.kids[1].kind != sexp::Datum::Kind::list) return std::nullopt;
-    LayoutNode n{h == "row" ? LayoutNode::Kind::row : LayoutNode::Kind::column, {}, false, {}, {}, 0, 0, 0};
+    LayoutNode n{h == "row" ? LayoutNode::Kind::row : LayoutNode::Kind::column, {}, false, {}, {}, 0, 0, 0, std::nullopt};
     for (const auto& w : d.kids[1].kids) {
         if (w.kind != sexp::Datum::Kind::atom) return std::nullopt;
         const auto v = parse_number(w.text);

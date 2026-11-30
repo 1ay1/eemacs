@@ -19,14 +19,30 @@ using eemacs::core::LayoutNode;
         LayoutNode out = LayoutNode::window(w->buffer.name, w->id == selected);
         out.line = w->vp.point.line;   // where the cursor is and what's scrolled into view
         out.col = w->vp.point.col;
+        out.tabs = std::vector<std::string>{};   // the pane's tab line: its files, or none
+        if (w->tabs)
+            for (const auto& t : *w->tabs) out.tabs->push_back(t.name);
         out.top = w->vp.top;
         return out;
     }
     const auto& s = std::get<Split>(n.node);
-    LayoutNode out{s.axis == Axis::row ? LayoutNode::Kind::row : LayoutNode::Kind::column, {}, false, s.weights, {}};
+    LayoutNode out{s.axis == Axis::row ? LayoutNode::Kind::row : LayoutNode::Kind::column, {}, false, s.weights, {}, 0, 0, 0, std::nullopt};
     for (const auto& c : s.children) out.children.push_back(to_node(c, selected));
     out.weights.resize(out.children.size(), 1.0f);
     return out;
+}
+
+/// Put a pane's saved tab line back (files this preview no longer has are left out).
+void apply_tabs(const Model& m, Window& w, const std::optional<std::vector<std::string>>& names) {
+    if (!names) return;   // not recorded: keep what the pane has
+    std::vector<TabLine::Tab> tabs;
+    for (const auto& name : *names)
+        if (const Buffer* tb = buffer_named(m, name)) tabs.push_back({name, tb->info.modified});
+    if (tabs.empty()) { w.tabs.reset(); return; }
+    w.current_tab = 0;
+    for (std::size_t i = 0; i < tabs.size(); ++i)
+        if (tabs[i].name == w.buffer.name) w.current_tab = static_cast<int>(i);
+    w.tabs = std::move(tabs);
 }
 
 /// A window like `like` (its display options, tab line, header line) showing `name`.
@@ -37,6 +53,7 @@ using eemacs::core::LayoutNode;
     w.selected = false;
     const Buffer* b = buffer_named(m, name);
     if (!b) b = buffer_named(m, "Welcome");   // a buffer this preview doesn't have any more
+    apply_tabs(m, w, n.tabs);   // the pane's own tab line, as it was
     if (b) show(m, w, *b);
     if (b && b->info.name == name && !is_page(name)) {   // the cursor and the view, as they were
         const Text& t = *w.vp.text;
@@ -78,10 +95,11 @@ using eemacs::core::LayoutNode;
 /// When `n` has the shape of the windows already in `node` (same splits, same
 /// buffers), keep those windows and only put the cursor, the view and the
 /// selection back; false (nothing changed) when the shape differs.
-[[nodiscard]] bool apply_positions(WindowNode& node, const LayoutNode& n, WindowId& selected) {
+[[nodiscard]] bool apply_positions(const Model& m, WindowNode& node, const LayoutNode& n, WindowId& selected) {
     if (auto* w = std::get_if<Window>(&node.node)) {
         if (n.kind != LayoutNode::Kind::window || n.buffer != w->buffer.name) return false;
         if (n.selected) selected = w->id;
+        apply_tabs(m, *w, n.tabs);
         if (is_page(w->buffer.name)) return true;
         const Text& t = *w->vp.text;
         w->vp.point.line = std::clamp(n.line, 0, std::max(0, t.line_count() - 1));
@@ -93,7 +111,7 @@ using eemacs::core::LayoutNode;
     const auto kind = sp.axis == Axis::row ? LayoutNode::Kind::row : LayoutNode::Kind::column;
     if (n.kind != kind || n.children.size() != sp.children.size()) return false;
     for (std::size_t i = 0; i < n.children.size(); ++i)
-        if (!apply_positions(sp.children[i], n.children[i], selected)) return false;
+        if (!apply_positions(m, sp.children[i], n.children[i], selected)) return false;
     sp.weights = n.weights;
     return true;
 }
@@ -121,7 +139,7 @@ void restore_tab_layouts(Model& m, std::span<const std::optional<LayoutNode>> sa
         if (m.tabs.ids[i] == m.tabs.current_id()) {
             WindowNode probe = m.tree.root;
             WindowId keep = m.selected;
-            if (apply_positions(probe, *saved[i], keep)) {
+            if (apply_positions(m, probe, *saved[i], keep)) {
                 m.tree.root = std::move(probe);
                 m.selected = keep;
                 for_each_window(m.tree.root, [&](Window& w) { w.selected = w.id == keep; });

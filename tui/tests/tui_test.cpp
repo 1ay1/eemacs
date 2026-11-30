@@ -369,6 +369,7 @@ void test_layouts_restored() {
     if (!code) return;
     code->vp.point = {30, 4};
     code->vp.top = 25;
+    code->tabs = std::vector<TabLine::Tab>{{"README.md", false}, {"text_area.cpp", true}};   // its own tab line
     m.selected = code->id;
     (void)demo::run(m, demo::Command::new_tab);       // tab 2: one pane, split into three
     (void)demo::run(m, demo::Command::split_right);
@@ -387,6 +388,7 @@ void test_layouts_restored() {
         if (!back && w.buffer.name == "text_area.cpp") back = &w;
     });
     CHECK(back && back->vp.point.line == 30 && back->vp.point.col == 4 && back->vp.top == 25);
+    CHECK(back && back->tabs && back->tabs->size() == 2 && (*back->tabs)[0].name == "README.md" && back->current_tab == 1);
     CHECK(back && eemacs::tui::find_window(next.tree.root, next.selected) == back);
     (void)demo::run(next, demo::Command::next_tab);   // tab 2's three panes
     int panes = 0;

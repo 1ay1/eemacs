@@ -128,6 +128,15 @@ void test_table() {
         const auto newer = layout_from_lisp("(window \"a\" :future (1 2) :top 3)");   // unknown keys skipped
         CHECK(newer && newer->top == 3);
         CHECK(!layout_from_lisp("(window \"a\" :point (1))") && !layout_from_lisp("(window \"a\" :top -2)"));
+        // the pane's own tab line: its files, or nil for none; absent in older files
+        LayoutNode tabbed = LayoutNode::window("a.cpp");
+        tabbed.tabs = std::vector<std::string>{"a.cpp", "say \"b\".md"};
+        CHECK(layout_to_lisp(tabbed) == "(window \"a.cpp\" :tabs (\"a.cpp\" \"say \\\"b\\\".md\"))");
+        CHECK(layout_from_lisp(layout_to_lisp(tabbed)) == tabbed);
+        LayoutNode bare = LayoutNode::window("a.cpp");
+        bare.tabs = std::vector<std::string>{};
+        CHECK(layout_to_lisp(bare) == "(window \"a.cpp\" :tabs nil)" && layout_from_lisp(layout_to_lisp(bare)) == bare);
+        CHECK(!layout_from_lisp("(window \"a\")")->tabs && !layout_from_lisp("(window \"a\" :tabs (b))"));
     }
     {
         // version-control hunks from gutter marks (diff-hl)

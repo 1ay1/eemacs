@@ -512,6 +512,7 @@ void test_persist() {
         if (auto* cw = eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})) {
             cw->vp.point = {30, 4};
             cw->vp.scroll->offset = {0, 12.0f * mm.look.line_h};
+            cw->tabs = std::vector<eemacs::gui::TabLine::Tab>{{"README.md", false}, {"text_area.cpp", true}};
             mm.selected = cw->id;
         }
         const float saved_line_h = mm.look.line_h;
@@ -540,6 +541,7 @@ void test_persist() {
     CHECK(text.find("eemacs-gui-tabs") != std::string::npos && text.find("\\\"draft\\\"") != std::string::npos);
     CHECK(text.find("eemacs-gui-tab-layouts") != std::string::npos && text.find("(row (") != std::string::npos);
     CHECK(text.find(":point (30 4)") != std::string::npos && text.find(":top 12") != std::string::npos);
+    CHECK(text.find(":tabs (\"README.md\" \"text_area.cpp\")") != std::string::npos);
 
     // the user's init.el turns the current-line highlight off: it wins, and the page locks it
     { std::ofstream(dir / "init.el") << ";;; init.el\n\n(global-hl-line-mode -1)\n"; }
@@ -560,6 +562,7 @@ void test_persist() {
                 if (!cw && x.buffer.name == "text_area.cpp") cw = &x;
             });
             CHECK(cw && cw->vp.point.line == 30 && cw->vp.point.col == 4);
+            CHECK(cw && cw->tabs && cw->tabs->size() == 2 && (*cw->tabs)[0].name == "README.md" && cw->current_tab == 1);
             const float lh = app.model().look.line_h;
             CHECK(cw && std::abs(cw->vp.scroll->offset.y - 12.0f * lh) < lh);   // within a line
             CHECK(eemacs::gui::find_window(app.model().tree, app.model().selected) == cw);

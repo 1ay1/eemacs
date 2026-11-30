@@ -8,7 +8,8 @@
 //
 // row = side by side, column = stacked; the list after it is the children's
 // weights. `t` marks the selected window; :point and :top (where the cursor
-// is and the first line shown) are written when not at the start, and
+// is and the first line shown) are written when not at the start, :tabs (the
+// pane's tab line: a list of file names, or nil for none) when known; all
 // optional when read.
 
 #include <optional>
@@ -31,9 +32,12 @@ struct LayoutNode {
     std::vector<LayoutNode> children;          // splits
     int                     line = 0, col = 0; // windows: point (0-based line, code-point column)
     int                     top = 0;           // windows: the first line shown
+    /// windows: the pane's own tab line (its open files, in order); empty = no tab
+    /// line; nullopt = not recorded (an older file: the frontend's default)
+    std::optional<std::vector<std::string>> tabs;
 
     [[nodiscard]] static LayoutNode window(std::string buffer, bool selected = false) {
-        return {Kind::window, std::move(buffer), selected, {}, {}, 0, 0, 0};
+        return {Kind::window, std::move(buffer), selected, {}, {}, 0, 0, 0, std::nullopt};
     }
     [[nodiscard]] int windows() const noexcept;
     friend bool operator==(const LayoutNode&, const LayoutNode&) = default;
