@@ -124,7 +124,7 @@ Node TextArea::view(const Ctx& c) const {
             const ColSpan sp = span_on(d.range, li);
             if (sp.empty()) continue;
             const int b = std::min(sp.last, col_count(t.line(li)));
-            layers.push_back((box() | size(static_cast<float>(b - sp.first) * cw + 2, lh - 2) | radius(3) |
+            layers.push_back((box() | size(static_cast<float>(b - sp.first) * cw + 2, lh - 2) | radius(corner(3)) |
                               bg(highlight_token(d.kind)) | absolute(col_x(sp.first) - 1, row_y(li) + 1)).build());
         }
 
@@ -137,7 +137,7 @@ Node TextArea::view(const Ctx& c) const {
             if (sp.empty()) continue;
             const int eol = col_count(t.line(li));
             const int b = sp.last == kEol ? eol + 1 : std::min(sp.last, eol + 1);
-            layers.push_back((box() | size(static_cast<float>(b - sp.first) * cw, lh) | radius(4) |
+            layers.push_back((box() | size(static_cast<float>(b - sp.first) * cw, lh) | radius(corner(4)) |
                               bg(selected ? face::region : face::region_dim) | absolute(col_x(sp.first), row_y(li)))
                                  .build());
         }
@@ -152,7 +152,7 @@ Node TextArea::view(const Ctx& c) const {
             while (e > 0 && (s[e - 1] == ' ' || s[e - 1] == '\t')) --e;
             if (e == s.size() || e == 0) continue;
             const int a = col_count(s.substr(0, e)), b = col_count(s);
-            layers.push_back((box() | size(static_cast<float>(b - a) * cw, lh - 4) | radius(2) | bg(face::trailing_ws) |
+            layers.push_back((box() | size(static_cast<float>(b - a) * cw, lh - 4) | radius(corner(2)) | bg(face::trailing_ws) |
                               absolute(col_x(a), row_y(li) + 2)).build());
         }
 
@@ -180,7 +180,7 @@ Node TextArea::view(const Ctx& c) const {
         if (x > vp_w - 60) continue;
         layers.push_back((h(box() | size(6, 6) | radius(3) | bg(tok),
                             text_owned(d.message) | font(l.ui_small) | fg(tok) | ellipsis | shrink() | min_size(0, 0))
-                          | gap(6) | pad(1, 8) | radius(5) | bg(face::fade(tok, 0.12f)) | height(lh - 4) | clip |
+                          | gap(6) | pad(1, 8) | radius(corner(5)) | bg(face::fade(tok, 0.12f)) | height(lh - 4) | clip |
                           align(mayag::Align::center) | max_size(vp_w - x - 8, lh) | absolute(x, row_y(li) + 2))
                              .build());
     }
@@ -193,13 +193,21 @@ Node TextArea::view(const Ctx& c) const {
         std::size_t e = b;
         if (e < s.size()) { ++e; while (e < s.size() && (static_cast<unsigned char>(s[e]) & 0xC0) == 0x80) ++e; }
         const std::string under = e > b && s[b] != '\t' ? std::string(s.substr(b, e - b)) : std::string(" ");
-        if (selected) {
+        if (selected && l.caret == Look::Caret::bar) {
+            layers.push_back((box() | size(2, lh - 2) | radius(corner(1)) | bg(face::cursor) | transition() |
+                              absolute(x - 1, y + 1) | on(target::Cursor{window}))
+                                 .build());
+        } else if (selected && l.caret == Look::Caret::underline) {
+            layers.push_back((box() | size(cw, 2) | radius(corner(1)) | bg(face::cursor) | transition() |
+                              absolute(x, y + lh - 3) | on(target::Cursor{window}))
+                                 .build());
+        } else if (selected) {
             layers.push_back((h(text_owned(under) | font(l.code) | monospace | no_ligatures | fg(face::bg_window)) |
-                              size(cw, lh) | center | radius(2) | bg(face::cursor) | transition() |
+                              size(cw, lh) | center | radius(corner(2)) | bg(face::cursor) | transition() |
                               absolute(x, y) | on(target::Cursor{window}))
                                  .build());
         } else {
-            layers.push_back((box() | size(cw, lh) | radius(2) | border(1.5f, face::fade(face::cursor, 0.7f)) |
+            layers.push_back((box() | size(cw, lh) | radius(corner(2)) | border(1.5f, face::fade(face::cursor, 0.7f)) |
                               transition() | absolute(x, y) | on(target::Cursor{window}))
                                  .build());
         }

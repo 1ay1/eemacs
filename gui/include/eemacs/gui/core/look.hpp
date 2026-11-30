@@ -14,6 +14,12 @@
 
 namespace eemacs::gui {
 
+/// A fixed corner radius as the Corners setting shapes it (square: almost
+/// none, round: larger). The Frame sets the scale each frame, before any
+/// widget builds; every widget writes `radius(corner(6))`, never `radius(6)`.
+[[nodiscard]] float corner(float r) noexcept;
+void set_corner_scale(float s) noexcept;
+
 struct Look {
     const EmacsTheme* theme = nullptr;
 
@@ -38,8 +44,25 @@ struct Look {
     float radius   = 7.0f;
     float radius_lg = 11.0f;
 
+    // the user's appearance settings (Settings › Appearance)
+    enum class Caret : unsigned char { block, bar, underline };
+    Caret caret      = Caret::block;
+    bool  shadows    = true;
+    float sidebar_w  = 224.0f;
+
+    /// What the Settings page asks for: type sizes, line spacing (a factor of
+    /// the code size) and corner rounding (0 square, 1 the theme's, 2 rounder).
+    struct Prefs {
+        float ui = 13.0f, code = 14.0f, spacing = 1.55f;
+        int   corners = 1;
+        Caret caret = Caret::block;
+        bool  shadows = true;
+        float sidebar_w = 224.0f;
+    };
+
     /// Measure the font metrics against the frame's text engine.
-    [[nodiscard]] static Look of(const Ctx& c, const EmacsTheme& t);
+    [[nodiscard]] static Look of(const Ctx& c, const EmacsTheme& t, const Prefs& p);
+    [[nodiscard]] static Look of(const Ctx& c, const EmacsTheme& t) { return of(c, t, Prefs{}); }
 
     /// Advance of `s` in the UI or code face.
     [[nodiscard]] float advance(const Ctx& c, std::string_view s, float size, bool mono = false) const;

@@ -55,7 +55,7 @@ Node ModeLine::view(const Ctx& c) const {
     const auto tip = [P](std::string_view plain_, std::string_view emacs) { return P ? plain_ : emacs; };
     add(ModeSeg::badge,
         (h(text_owned(std::to_string(number)) | font(l.ui_small) | bold | fg(active ? face::fg_on_accent : face::fg_dim))
-         | size(18, 18) | center | radius(5) | bg(active ? face::fg_accent : face::fade(face::fg_default, 0.10f))).build(),
+         | size(18, 18) | center | radius(corner(5)) | bg(active ? face::fg_accent : face::fade(face::fg_default, 0.10f))).build(),
         18, tip("Pane number \u2014 click to focus this pane", "Window number \u2014 mouse-1: select"), 100, false);
     if (recording)
         add(ModeSeg::badge,

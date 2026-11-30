@@ -31,13 +31,13 @@ Node Chooser::view(const Ctx& c) const {
                                  width(card_w - 2 * 18 - 20))
                            | gap(8) | align(mayag::Align::start))
                               .build());
-        auto card = v(h(node(icon(c, o.icon, 20, Rgb_(face::fg_accent)))) | size(44, 44) | center | radius(12) |
+        auto card = v(h(node(icon(c, o.icon, 20, Rgb_(face::fg_accent)))) | size(44, 44) | center | radius(corner(12)) |
                           bg(face::fade(face::fg_accent, sel ? 0.22f : 0.12f)),
                       text_owned(o.title) | font(l.ui + 4) | bold | fg(face::fg_default) | pad(14, 0, 0, 0),
                       text_owned(o.summary) | font(l.ui) | line_height(1.45f) | fg(face::fg_dim) | wrap_text |
                           width(card_w - 2 * 18) | pad(4, 0, 12, 0),
                       v_list(std::move(pts), 7))
-                    | width(card_w) | pad(18) | radius(14) | pointer_cursor |
+                    | width(card_w) | pad(18) | radius(corner(14)) | pointer_cursor |
                     on(target::ChooserOption{static_cast<std::uint8_t>(i)}) |
                     role(mayag::a11y::Role::button) | label(o.title);
         cards.push_back(sel ? (std::move(card) | bg(face::fade(face::fg_accent, 0.07f)) |
@@ -54,7 +54,7 @@ Node Chooser::view(const Ctx& c) const {
                 | gap(6) | align(mayag::Align::center))
             .build();
     };
-    Node panel = (v(h(text<"e"> | font(18) | bold | fg(face::fg_on_accent)) | size(38, 38) | center | radius(11) |
+    Node panel = (v(h(text<"e"> | font(18) | bold | fg(face::fg_on_accent)) | size(38, 38) | center | radius(corner(11)) |
                         linear_gradient(Rgb_(face::fg_accent), Rgb_(face::fl_function)),
                     text_owned(title) | font(24) | bold | tracking(-0.3f) | fg(face::fg_default) | pad(16, 0, 0, 0),
                     text_owned(subtitle) | font(l.ui + 1) | line_height(1.45f) | fg(face::fg_dim) | wrap_text |
@@ -63,7 +63,7 @@ Node Chooser::view(const Ctx& c) const {
                     h(text_owned(hint) | font(l.ui_small) | fg(face::fg_faint), spacer(),
                       node(kbd_hint("\u2190\u2192", "choose")), node(kbd_hint("\u21A9", "continue")))
                         | gap(14) | align(mayag::Align::center) | pad(20, 0, 0, 0))
-                  | width(panel_w) | pad(kPad) | radius(18) | sheet::popup |
+                  | width(panel_w) | pad(kPad) | radius(corner(18)) | sheet::popup |
                   role(mayag::a11y::Role::dialog) | label(title))
                      .build();
 

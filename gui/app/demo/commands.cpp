@@ -311,9 +311,7 @@ template <class F> void each_code_window(Model& m, F&& f) {
 
 /// The settings this frontend offers, in page order (PageSetting::index).
 [[nodiscard]] std::vector<Setting> offered() {
-    std::vector<Setting> out;
-    for (const auto& s : eemacs::core::settings()) out.push_back(s.id);
-    return out;
+    return eemacs::core::offered_settings(eemacs::core::Frontend::gui);
 }
 
 [[nodiscard]] int get(const Model& m, Setting s) {
@@ -332,6 +330,20 @@ template <class F> void each_code_window(Model& m, F&& f) {
     case Setting::breadcrumbs:   return w && w->header_line;
     case Setting::project_panel: return m.sidebar;
     case Setting::emacs_mode:    return !beginner(m);
+    case Setting::menu_bar:       return m.prefs.menu_bar;
+    case Setting::workspace_tabs: return m.prefs.workspace_tabs;
+    case Setting::status_bar:     return m.prefs.status_bar;
+    case Setting::hover_cards:    return m.prefs.hover_cards;
+    case Setting::which_key:      return m.prefs.which_key;
+    case Setting::fill_width:     return m.prefs.fill_width;
+    case Setting::panel_width:    return m.prefs.panel_width;
+    case Setting::ui_font_size:   return m.prefs.ui_font_size;
+    case Setting::code_font_size: return m.prefs.code_font_size;
+    case Setting::line_spacing:   return m.prefs.line_spacing;
+    case Setting::corners:        return m.prefs.corners;
+    case Setting::shadows:        return m.prefs.shadows;
+    case Setting::animations:     return m.prefs.animations;
+    case Setting::cursor_style:   return m.prefs.cursor_style;
     }
     return 0;
 }
@@ -347,7 +359,7 @@ void set(Model& m, Setting s, int v) {
     case Setting::hl_line:       each_code_window(m, [&](Window& w) { w.display.hl_line = v; }); break;
     case Setting::indent_guides: each_code_window(m, [&](Window& w) { w.display.indent_guides = v; }); break;
     case Setting::fill_column:
-        each_code_window(m, [&](Window& w) { w.display.fill_column = v ? std::optional<int>(80) : std::nullopt; });
+        each_code_window(m, [&](Window& w) { w.display.fill_column = v ? std::optional<int>(fill_column_of(m)) : std::nullopt; });
         break;
     case Setting::trailing_ws:   each_code_window(m, [&](Window& w) { w.display.trailing_whitespace = v; }); break;
     case Setting::sideline:      each_code_window(m, [&](Window& w) { w.display.sideline = v; }); break;
@@ -362,6 +374,23 @@ void set(Model& m, Setting s, int v) {
     case Setting::breadcrumbs:   each_code_window(m, [&](Window& w) { w.header_line = v; }); break;
     case Setting::project_panel: m.sidebar = v; break;
     case Setting::emacs_mode:    set_profile(m, v ? Profile::emacs : Profile::beginner); break;
+    case Setting::menu_bar:       m.prefs.menu_bar = v; break;
+    case Setting::workspace_tabs: m.prefs.workspace_tabs = v; break;
+    case Setting::status_bar:     m.prefs.status_bar = v; break;
+    case Setting::hover_cards:    m.prefs.hover_cards = v; if (!v) clear_hover(m); break;
+    case Setting::which_key:      m.prefs.which_key = v; break;
+    case Setting::fill_width:
+        m.prefs.fill_width = v;
+        each_code_window(m, [&](Window& w) { if (w.display.fill_column) w.display.fill_column = fill_column_of(m); });
+        break;
+    case Setting::panel_width:    m.prefs.panel_width = v; break;
+    case Setting::ui_font_size:   m.prefs.ui_font_size = v; break;
+    case Setting::code_font_size: m.prefs.code_font_size = v; break;
+    case Setting::line_spacing:   m.prefs.line_spacing = v; break;
+    case Setting::corners:        m.prefs.corners = v; break;
+    case Setting::shadows:        m.prefs.shadows = v; break;
+    case Setting::animations:     m.prefs.animations = v; break;
+    case Setting::cursor_style:   m.prefs.cursor_style = v; break;
     }
 }
 
@@ -378,11 +407,23 @@ Page settings_page(const Model& m) {
            .tagline = easy ? "Changes apply right away and to every file."
                            : "Every switch here is an ordinary Emacs variable \u2014 the Lisp is shown under each one."};
     p.badge = mayag::dsl::Icon::settings;
-    for (const Setting id : offered()) {
+    const auto tabs = eemacs::core::setting_tabs();
+    const std::size_t tab = static_cast<std::size_t>(std::clamp(m.settings_tab, 0, static_cast<int>(tabs.size()) - 1));
+    for (const auto t : tabs) p.tabs.emplace_back(t);
+    p.tab = static_cast<int>(tab);
+    p.tab_summary = std::string(eemacs::core::setting_tab_summary(tab));
+    const auto ids = offered();
+    for (std::size_t flat = 0; flat < ids.size(); ++flat) {
+        const Setting id = ids[flat];
         const auto& d = eemacs::core::info(id);
+        if (d.tab != tabs[tab]) continue;   // another tab's
         if (p.settings.empty() || p.settings.back().heading != d.group) p.settings.push_back({std::string(d.group), {}});
         const int v = get(m, id);
-        Page::Setting s{.title = std::string(d.title), .summary = std::string(d.summary), .value = v, .themes = d.themes};
+        Page::Setting s{.title = std::string(d.title), .summary = std::string(d.summary), .value = v, .themes = d.themes,
+                        .index = static_cast<int>(flat)};
+        // the guide column only matters while the guide is on
+        if (id == Setting::fill_width && !get(m, Setting::fill_column)) s.disabled = true;
+        if (id == Setting::panel_width && !m.sidebar) s.disabled = true;
         if (d.themes) for (const auto* t : themes::all()) s.options.emplace_back(t->name);
         else for (auto o : d.options) s.options.emplace_back(o);
         if (!easy) s.lisp = eemacs::core::lisp_for(id, v, theme_name(static_cast<std::size_t>(v)));
@@ -419,6 +460,67 @@ void apply_setting(Model& m, int index, int option) {
 }
 
 // ── custom.el / init.el (the logic is eemacs::core's; here, this model's access) ──
+
+void show_settings_tab(Model& m, int tab) {
+    const int n = static_cast<int>(eemacs::core::setting_tabs().size());
+    m.settings_tab = ((tab % n) + n) % n;
+    for_each_window(m.tree, [&](Window& w) {   // the new tab starts at its top
+        if (w.buffer.name == "Settings" && w.vp.scroll) w.vp.scroll->offset = {0, 0};
+    });
+}
+
+int setting_index(eemacs::core::Setting s) {
+    const auto ids = eemacs::core::offered_settings(eemacs::core::Frontend::gui);
+    const auto it = std::ranges::find(ids, s);
+    return it == ids.end() ? -1 : static_cast<int>(it - ids.begin());
+}
+
+void change_setting(Model& m, eemacs::core::Setting s, int value) {
+    if (m.locks.contains(s)) return;
+    set(m, s, value);
+}
+
+int fill_column_of(const Model& m) {
+    constexpr int cols[] = {72, 80, 100, 120};
+    return cols[std::clamp(m.prefs.fill_width, 0, 3)];
+}
+
+float sidebar_width_of(const Model& m) {
+    constexpr float w[] = {184, 224, 288};
+    return w[std::clamp(m.prefs.panel_width, 0, 2)];
+}
+
+Look::Prefs look_prefs(const Model& m) {
+    constexpr float ui[] = {12, 13, 14, 16};
+    constexpr float code[] = {12, 13, 14, 16, 18};
+    constexpr float spacing[] = {1.3f, 1.55f, 1.85f};
+    const auto& p = m.prefs;
+    return {.ui = ui[std::clamp(p.ui_font_size, 0, 3)],
+            .code = code[std::clamp(p.code_font_size, 0, 4)],
+            .spacing = spacing[std::clamp(p.line_spacing, 0, 2)],
+            .corners = p.corners,
+            .caret = static_cast<Look::Caret>(std::clamp(p.cursor_style, 0, 2)),
+            .shadows = p.shadows,
+            .sidebar_w = sidebar_width_of(m)};
+}
+
+bool show_tab_bar(const Model& m) {
+    switch (m.prefs.workspace_tabs) {
+    case 1:  return true;
+    case 2:  return false;
+    default: return !beginner(m) || m.tabs.names.size() > 1;   // automatic: once there's a second one
+    }
+}
+
+bool frame_status_bar(const Model& m) {
+    return m.prefs.status_bar == 1 || (m.prefs.status_bar == 0 && beginner(m));
+}
+
+std::optional<std::chrono::milliseconds> hover_delay(const Model& m) {
+    constexpr int ms[] = {0, 200, 450, 1000};
+    if (m.prefs.hover_cards <= 0) return std::nullopt;
+    return std::chrono::milliseconds{ms[std::clamp(m.prefs.hover_cards, 1, 3)]};
+}
 
 namespace {
 eemacs::core::Config g_config_base;   // custom.el as loaded (the terminal's entries survive a save)

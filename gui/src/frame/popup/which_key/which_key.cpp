@@ -52,7 +52,7 @@ Node WhichKey::view(const Ctx& c) const {
                   | gap(10) | align(mayag::Align::center),
               h_list(std::move(columns), 8))
             | gap(10) | pad(12, 16) | width(total_w) | radius(l.radius_lg, l.radius_lg, 0, 0) |
-            bg(face::bg_popup) | border(1, face::line_strong) | elevation(14) |
+            bg(face::bg_popup) | border(1, face::line_strong) | elevation(mayag::var::depth(14)) |
             starting(opacity(0.0f), translate(0, 10)) | transition(mayag::var::motion_emphasis) |
             role(mayag::a11y::Role::menu) | label("which-key"))
         .build();

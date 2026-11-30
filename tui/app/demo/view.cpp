@@ -76,14 +76,15 @@ int minibuffer_input_offset(const Model& m) {
 Frame frame(const Model& m) {
     Frame f;
     const auto titles = menu_titles(m);
+    if (m.prefs.menu_bar)
     f.menu_bar = MenuBar{
         .titles = {titles.begin(), titles.end()},
         .open = m.open_menu,
         .status = std::string(themes::all()[m.theme].name),
     };
     // Workspaces are a power tool: beginners see the bar once they have a second one.
-    if (!beginner(m) || m.tabs.names.size() > 1) f.tab_bar = TabBar{.tabs = m.tabs.names, .current = m.tabs.current};
-    if (m.sidebar) f.sidebar = sidebar_of(m);
+    if (show_tab_bar(m)) f.tab_bar = TabBar{.tabs = m.tabs.names, .current = m.tabs.current};
+    if (m.sidebar) { f.sidebar = sidebar_of(m); f.sidebar->width = sidebar_width_of(m); }
 
     f.windows.root = m.tree.root;
     int n = 1;
@@ -99,7 +100,9 @@ Frame frame(const Model& m) {
             w.buffer.major_mode = friendly_mode(w.buffer.major_mode);
             w.buffer.minor_modes.clear();
             if (w.recording) w.recording = "Rec";
-            // one status bar for the frame instead of a mode line per window
+        }
+        // one status bar for the frame instead of a mode line per window
+        if (frame_status_bar(m)) {
             w.mode_line = false;
             if (w.selected) status = FrameStatus{.window = w.id, .buffer = w.buffer, .point = w.vp.point};
         }
@@ -115,12 +118,15 @@ Frame frame(const Model& m) {
 
     if (m.open_menu) {
         auto spec = menu_spec(m, *m.open_menu);
+        Anchor at = anchor::Below{target::MenuTitle{*m.open_menu}};
+        if (!m.prefs.menu_bar) at = anchor::AtCell{Cell{1, 0}};   // F10 with the bar hidden: from the corner
         f.layers.push_back({Menu{.id = *m.open_menu, .entries = std::move(spec.entries), .selected = m.menu_sel},
-                            anchor::Below{target::MenuTitle{*m.open_menu}}});
+                            std::move(at)});
     }
     std::visit(overloaded{
         [](const overlay::None&) {},
         [&](const overlay::WhichKey& wk) {
+            if (!m.prefs.which_key) return;   // Key hints off: the prefix shows in the echo area only
             const KeyStyle ks = key_style(m);
             WhichKey w{.prefix = pretty_keys(wk.prefix, ks)};
             for (const auto& b : eemacs::core::prefix_map(wk.prefix))

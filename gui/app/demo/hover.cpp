@@ -105,7 +105,8 @@ std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h) {
 
 Cmd update(Model& m, const Moved& mv) {
     // cards only over plain code, never on top of a menu, prompt or popup
-    if (m.minibuffer || m.open_menu || !std::holds_alternative<overlay::None>(m.overlay) ||
+    const auto delay = hover_delay(m);
+    if (!delay || m.minibuffer || m.open_menu || !std::holds_alternative<overlay::None>(m.overlay) ||
         !std::holds_alternative<grab::None>(m.grab)) {
         clear_hover(m);
         return {};
@@ -120,7 +121,7 @@ Cmd update(Model& m, const Moved& mv) {
     m.hover_pending = under;
     if (!under || !hover_card(m, *under)) { m.hover_pending.reset(); return {}; }
     const std::uint32_t seq = ++m.hover_seq;
-    return Cmd::after(jaal::key("hover"), eemacs::core::kHoverDelay,
+    return Cmd::after(jaal::key("hover"), *delay,
                       Msg{HoverFire{seq}});
 }
 

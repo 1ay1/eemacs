@@ -95,11 +95,12 @@ void scene(Model& m, std::string_view name) {
         // the start page's Quick Open row, as a click would run it
         m.selected = WindowId{2};
         (void)run(m, welcome_commands()[1]);
-    } else if (name == "settings" || name == "settings-emacs") {
+    } else if (name == "settings" || name == "settings-emacs" || name == "settings-window") {
         if (name == "settings-emacs") set_profile(m, Profile::emacs);
         else m.selected = WindowId{2};
         (void)run(m, Command::settings);
-        apply_setting(m, 1, 1);   // Line numbers: Absolute
+        change_setting(m, eemacs::core::Setting::line_numbers, 1);   // Line numbers: Absolute
+        show_settings_tab(m, name == "settings-window" ? 2 : 1);     // Window / Editor
     } else if (name == "onboarding") {
         m.overlay = overlay::Onboarding{0};
     } else if (name == "emacs") {
@@ -177,7 +178,7 @@ int main(int argc, char** argv) {
 
     constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context", "treemenu",
                                           "corfu", "whichkey", "magit", "help", "split", "emacs",
-                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter", "filter-folder", "whichkey-goto", "tabs", "hover-change", "change-menu", "revert", "quit-prompt"};
+                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "settings-window", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter", "filter-folder", "whichkey-goto", "tabs", "hover-change", "change-menu", "revert", "quit-prompt"};
     for (const auto s : kAll) {
         if (name != "all" && name != s) continue;
         Model m = initial_model();

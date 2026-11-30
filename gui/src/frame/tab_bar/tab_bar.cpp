@@ -24,7 +24,7 @@ Node TabBar::view(const Ctx& c) const {
                           fg(cur ? face::fg_accent : face::fg_faint),
                       text_owned(tabs[k]) | font(l.ui) | fg(cur ? face::fg_default : face::fg_dim),
                       node(std::move(close)))
-                    | gap(7) | pad(0, 6, 0, 10) | height(26) | align(mayag::Align::center) | radius(7) | group() |
+                    | gap(7) | pad(0, 6, 0, 10) | height(26) | align(mayag::Align::center) | radius(corner(7)) | group() |
                     pointer_cursor | on(target::Tab{i}) | role(mayag::a11y::Role::tab) | label(tabs[k]);
         kids.push_back(cur ? (std::move(pill) | bg(face::bg_window) | border(1, face::line_border)).build()
                            : (std::move(pill) | hovered(bg(face::bg_hover)) | transition()).build());

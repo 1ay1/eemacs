@@ -444,6 +444,42 @@ void test_settings_page() {
     const auto out2 = maya::render_to_string(root2, 90);
     CHECK(out2.find("Set in init.el, line 3") != std::string::npos);
     CHECK(!maya::hit_rect(encode(target::PageSetting{WindowId{4}, 2, 0})).has_value());
+
+    // tabs: a strip of chips over the open tab's rows; a row keeps its real index
+    w.page->tabs = {"Appearance", "Editor"};
+    w.page->tab = 1;
+    w.page->tab_summary = "How code is drawn";
+    w.page->settings = {{"LINES", {{.title = "Highlight current line", .value = 1, .index = 7}}}};
+    const auto root3 = (box()(Element(w)) | width(90) | height(60)).build();
+    const auto out3 = maya::render_to_string(root3, 90);
+    CHECK(out3.find("Appearance") != std::string::npos && out3.find("How code is drawn") != std::string::npos);
+    CHECK(maya::hit_rect(encode(target::PageTab{WindowId{4}, 0})).has_value());
+    CHECK(maya::hit_rect(encode(target::PageSetting{WindowId{4}, 7, 0})).has_value());
+    CHECK(!maya::hit_rect(encode(target::PageSetting{WindowId{4}, 0, 0})).has_value());
+
+    // the demo: each setting sits on one tab; clicking a tab switches; Tab cycles; settings take effect
+    demo::Model m = demo::initial_model();
+    m.overlay = demo::overlay::None{};
+    std::size_t rows = 0;
+    for (int t = 0; t < 4; ++t) {
+        m.settings_tab = t;
+        for (const auto& g : demo::settings_page(m).settings) rows += g.items.size();
+    }
+    CHECK(rows == demo::offered_settings().size());
+    demo::show_settings_tab(m, -1);
+    CHECK(m.settings_tab == 3);   // wraps
+    using S = eemacs::core::Setting;
+    demo::change_setting(m, S::menu_bar, 0);
+    demo::change_setting(m, S::status_bar, 2);
+    demo::change_setting(m, S::panel_width, 2);
+    demo::change_setting(m, S::workspace_tabs, 1);
+    const auto f = demo::frame(m);
+    CHECK(!f.menu_bar && f.tab_bar && f.sidebar && f.sidebar->width == 36 && !f.echo.status);
+    demo::change_setting(m, S::hover_cards, 0);
+    CHECK(!demo::hover_delay(m));
+    const auto snap = demo::settings_snapshot(m);
+    CHECK(snap.get("menu-bar-mode") == "nil" && snap.get("eemacs-status-bar") == "'mode-line");
+    CHECK(!snap.get("eemacs-ui-font-size"));   // a GUI-only setting isn't the terminal's to write
 }
 
 void test_chooser() {

@@ -87,6 +87,21 @@ void stop_tree_filter(Model& m);
 [[nodiscard]] Page settings_page(const Model& m);
 /// PageSetting{index, option} clicked: flip the switch / pick the option.
 void apply_setting(Model& m, int index, int option);
+/// The Settings page's tab `tab` (its tab strip, Tab on the page).
+void show_settings_tab(Model& m, int tab);
+/// Where setting `s` sits in PageSetting::index order (-1: not offered).
+[[nodiscard]] int setting_index(eemacs::core::Setting s);
+/// Set `s` as the page would (the tab it lives in doesn't matter).
+void change_setting(Model& m, eemacs::core::Setting s, int value);
+
+// What the frame-wide settings mean in numbers (core's option index → value).
+[[nodiscard]] int  fill_column_of(const Model& m);   // 72 / 80 / 100 / 120
+[[nodiscard]] int  sidebar_width_of(const Model& m); // cells
+[[nodiscard]] bool show_tab_bar(const Model& m);
+/// One status bar for the frame (else a mode line under each window).
+[[nodiscard]] bool frame_status_bar(const Model& m);
+/// The hover delay, or nothing when hover cards are off.
+[[nodiscard]] std::optional<std::chrono::milliseconds> hover_delay(const Model& m);
 
 // ── first run ───────────────────────────────────────────────────────────────────
 /// The "how do you want to use eemacs?" dialog, `selected` card lit.

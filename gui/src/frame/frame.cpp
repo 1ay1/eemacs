@@ -21,7 +21,7 @@ Layer layer_of(const Popup& p) noexcept {
 Node Frame::view(const Ctx& c) const {
     using namespace mayag::dsl;
     using mayag::pct;
-    Look l = Look::of(c, *theme);
+    Look l = Look::of(c, *theme, prefs);
     l.plain = plain;
 
     std::vector<Node> rows;

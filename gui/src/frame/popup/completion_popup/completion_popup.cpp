@@ -49,7 +49,7 @@ Node CompletionPopup::view(const Ctx& c) const {
         const KindLook k = look_of(it.kind);
         const bool sel = i == selected;
         Node badge = (h(text_owned(std::string(k.letter)) | font(l.ui_small) | bold | monospace | fg(k.tok)) |
-                      size(18, 18) | center | radius(5) | bg(face::fade(k.tok, 0.16f)))
+                      size(18, 18) | center | radius(corner(5)) | bg(face::fade(k.tok, 0.16f)))
                          .build();
         auto row = h(node(std::move(badge)),
                      h(node(matched_text(it.label, it.matches, l.code - 0.5f, face::fg_default, face::fg_accent, true)))
@@ -67,7 +67,7 @@ Node CompletionPopup::view(const Ctx& c) const {
     if (n > rows) {
         const float th = std::max(16.0f, track * static_cast<float>(rows) / static_cast<float>(n));
         const float ty = (track - th) * static_cast<float>(offset) / static_cast<float>(std::max(1, n - rows));
-        bar.push_back((box() | size(3, th) | radius(1.5f) | bg(face::fade(face::fg_default, 0.25f)) | absolute(0, ty)).build());
+        bar.push_back((box() | size(3, th) | radius(corner(1.5f)) | bg(face::fade(face::fg_default, 0.25f)) | absolute(0, ty)).build());
     }
     Node panel = (h(v_list(std::move(list)),
                     z(box() | size(3, track), h_list(std::move(bar))) | width(3))

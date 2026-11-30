@@ -57,6 +57,7 @@ struct ModeLineSeg     { WindowId window; ModeSeg seg; };
 struct PageAction      { WindowId window; std::uint8_t index; };   // a card on a start page
 struct PageRecent      { WindowId window; std::uint8_t index; };   // a recent-file row
 struct PageSetting     { WindowId window; std::uint8_t index; std::uint8_t option; };   // a settings control
+struct PageTab         { WindowId window; std::uint8_t index; };   // a tab on the Settings page
 struct Divider         { SplitId split; std::uint8_t index; };
 struct Split           { SplitId split; };                   // measured, never hit
 // echo area
@@ -79,7 +80,7 @@ using Target = std::variant<
     target::ModeLineSeg, target::Divider, target::Split, target::EchoArea, target::Minibuffer,
     target::Candidate, target::Popup, target::PopupItem, target::WhichKeyEntry,
     target::TransientSuffix, target::PageAction, target::PageRecent, target::Backdrop,
-    target::PageSetting, target::ChooserOption, target::SidebarRow, target::SidebarFilter>;
+    target::PageSetting, target::ChooserOption, target::SidebarRow, target::SidebarFilter, target::PageTab>;
 
 namespace target_detail {
 

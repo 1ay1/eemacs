@@ -31,7 +31,7 @@ Node Menu::view(const Ctx& c) const {
                 Node mark = it.check == menu::Check::on ? icon(c, Icon::check, 13, Rgb_(face::fg_accent))
                           : it.check == menu::Check::radio_on
                               ? (h(box() | size(6, 6) | radius(3) | bg(face::fg_accent)) | size(14, 14) | center |
-                                 radius(7) | border(1.5f, face::fg_accent)).build()
+                                 radius(corner(7)) | border(1.5f, face::fg_accent)).build()
                           : it.check == menu::Check::radio_off
                               ? (box() | size(14, 14) | radius(7) | border(1.5f, face::fg_faint)).build()
                               : (box() | size(14, 14)).build();

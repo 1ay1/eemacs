@@ -25,7 +25,7 @@ Node Palette::view(const Ctx& c) const {
         ? (text_owned(placeholder) | font(field_font) | fg(face::fg_faint)).build()
         : (text_owned(input) | font(field_font) | fg(face::fg_default)).build();
     Node field = (z(h(node(std::move(typed))) | height(24) | align(mayag::Align::center),
-                    box() | size(2, 20) | radius(1) | bg(face::cursor) | absolute(caret_x, 2))
+                    box() | size(2, 20) | radius(corner(1)) | bg(face::cursor) | absolute(caret_x, 2))
                   | grow() | min_size(0, 0) | height(24))
                      .build();
     std::vector<Node> right;
@@ -61,7 +61,7 @@ Node Palette::view(const Ctx& c) const {
 
     const auto hair = [] { return (box() | height(1) | bg(face::line_border)).build(); };
     Node panel = (v(node(std::move(header)), node(hair()), node(std::move(body)), node(hair()), node(std::move(footer)))
-                  | width(panel_w) | radius(14) | clip | sheet::popup |
+                  | width(panel_w) | radius(corner(14)) | clip | sheet::popup |
                   role(mayag::a11y::Role::dialog) | label("command palette"))
                      .build();
 

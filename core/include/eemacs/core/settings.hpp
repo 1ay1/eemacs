@@ -20,6 +20,10 @@ namespace eemacs::core {
 enum class Setting : std::uint8_t {
     theme, line_numbers, hl_line, indent_guides, fill_column, trailing_ws,
     sideline, scroll_bar, file_tabs, breadcrumbs, project_panel, emacs_mode,
+    // the window's chrome and behaviour
+    menu_bar, workspace_tabs, status_bar, hover_cards, which_key, fill_width, panel_width,
+    // the GUI's look (a terminal's font and cursor are the terminal's)
+    ui_font_size, code_font_size, line_spacing, corners, shadows, animations, cursor_style,
 };
 
 /// Themes are per frontend (their theme lists differ), so the theme setting
@@ -28,7 +32,8 @@ enum class Frontend : std::uint8_t { gui, tui };
 
 struct SettingInfo {
     Setting                       id;
-    std::string_view              group;     // "EDITOR"
+    std::string_view              tab;       // the Settings page tab: "Appearance"
+    std::string_view              group;     // a heading within it: "LINES"
     std::string_view              title;     // "Line numbers"
     std::string_view              summary;   // one plain sentence
     std::vector<std::string_view> options;   // empty: a switch (0 off / 1 on)
@@ -40,10 +45,24 @@ struct SettingInfo {
     std::vector<std::string_view> values;
     /// Other names init.el may use for it: "tab-line-mode", "load-theme".
     std::vector<std::string_view> aliases;
+    /// The frontends that offer it.
+    bool                          gui = true, tui = true;
+    /// The value before anything sets it, when the frontend has no model to
+    /// ask yet (tests, docs).
+    int                           fallback = 0;
 };
 
+/// Every setting, in Settings page order (tab, then heading, then row).
 [[nodiscard]] std::span<const SettingInfo> settings() noexcept;
 [[nodiscard]] const SettingInfo& info(Setting s) noexcept;
+/// Does frontend `f` offer `s`?
+[[nodiscard]] bool offered_on(const SettingInfo& s, Frontend f) noexcept;
+/// The settings `f` offers, in page order: the index is PageSetting::index.
+[[nodiscard]] std::vector<Setting> offered_settings(Frontend f);
+/// The Settings page's tabs, in order.
+[[nodiscard]] std::span<const std::string_view> setting_tabs() noexcept;
+/// One line under each tab's name: what lives there.
+[[nodiscard]] std::string_view setting_tab_summary(std::size_t tab) noexcept;
 
 /// The Emacs variable a setting is saved as. The theme is
 /// `eemacs-gui-theme` / `eemacs-tui-theme`.

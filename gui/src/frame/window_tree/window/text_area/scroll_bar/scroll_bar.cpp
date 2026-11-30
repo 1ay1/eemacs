@@ -37,7 +37,7 @@ Node ScrollBar::view(const Ctx&) const {
     const auto tick = [&](int line, mayag::var::Token tok, float x, float w) {
         if (total_lines <= 0 || vh <= 0) return;
         const float y = std::clamp(static_cast<float>(line) / static_cast<float>(total_lines) * vh, 0.0f, vh - 3);
-        layers.push_back((box() | size(w, 3) | radius(1.5f) | bg(tok) | absolute(x, y)).build());
+        layers.push_back((box() | size(w, 3) | radius(corner(1.5f)) | bg(tok) | absolute(x, y)).build());
     };
     if (decorations)
         for (const auto& d : *decorations)
@@ -52,7 +52,7 @@ Node ScrollBar::view(const Ctx&) const {
     if (scroll) {
         const Thumb t = thumb(*scroll);
         if (t.shown)
-            layers.push_back((box() | size(6, t.h) | radius(3) | bg(face::fade(face::fg_default, 0.18f)) |
+            layers.push_back((box() | size(6, t.h) | radius(corner(3)) | bg(face::fade(face::fg_default, 0.18f)) |
                               group_hovered(bg(face::fade(face::fg_default, 0.38f))) | transition() |
                               absolute(3, t.y))
                                  .build());

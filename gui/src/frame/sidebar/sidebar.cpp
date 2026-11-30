@@ -20,7 +20,7 @@ Node Sidebar::view(const Ctx& c) const {
     head.push_back((text_owned(title) | font(l.ui_small - 0.5f) | semibold | tracking(0.8f) | fg(face::fg_dim))
                        .build());
     head.push_back(spacer().build());
-    head.push_back((h(node(icon(c, Icon::search, 12, Rgb_(face::fg_faint)))) | size(20, 20) | center | radius(5) |
+    head.push_back((h(node(icon(c, Icon::search, 12, Rgb_(face::fg_faint)))) | size(20, 20) | center | radius(corner(5)) |
                     sheet::row | on(target::SidebarFilter{}) | role(mayag::a11y::Role::button) |
                     label(l.plain ? "Filter files" : "Filter the project panel") |
                     tooltip(l.plain ? "Filter files by name" : "Filter files (C-x p /)"))
@@ -48,7 +48,7 @@ Node Sidebar::view(const Ctx& c) const {
         if (!filter->count.empty())
             f.push_back((text_owned(filter->count) | font(l.ui_small) | fg(face::fg_faint)).build());
         Node field = (h_list(std::move(f), 6) | height(26) | pad(0, 10, 0, 10) | align(mayag::Align::center) |
-                      radius(6) | bg(face::bg_selected) | border(1, face::fade(face::fg_accent, filter->typing ? 0.6f : 0.2f)) |
+                      radius(corner(6)) | bg(face::bg_selected) | border(1, face::fade(face::fg_accent, filter->typing ? 0.6f : 0.2f)) |
                       grow() | on(target::SidebarFilter{}) | role(mayag::a11y::Role::text_field) | label("filter"))
                          .build();
         filter_line = (h(node(std::move(field))) | pad(0, 8, 4, 8)).build();
@@ -83,7 +83,7 @@ Node Sidebar::view(const Ctx& c) const {
                              tooltip(r.git == 'A' ? "Added (new file)" : "Modified since the last commit"))
                                 .build());
         auto row = h_list(std::move(cells), 6) | height(kRow) | pad(0, 10, 0, 8) | align(mayag::Align::center) |
-                   radius(6) | sheet::row | on(target::SidebarRow{static_cast<std::uint16_t>(i)}) |
+                   radius(corner(6)) | sheet::row | on(target::SidebarRow{static_cast<std::uint16_t>(i)}) |
                    role(mayag::a11y::Role::list_item) | label(r.name);
         // the row a context menu belongs to keeps an accent ring while it's open
         const auto ring = [&](auto&& rw) {
@@ -104,10 +104,11 @@ Node Sidebar::view(const Ctx& c) const {
     parts.push_back(std::move(header));
     if (filter_line) parts.push_back(std::move(*filter_line));
     parts.push_back(std::move(scroller));
-    Node panel = (v_list(std::move(parts)) | width(kWidth - 1) | min_size(kWidth - 1, 0) | bg(face::bg_bar) |
+    const float pw = look.sidebar_w > 0 ? look.sidebar_w : kWidth;
+    Node panel = (v_list(std::move(parts)) | width(pw - 1) | min_size(pw - 1, 0) | bg(face::bg_bar) |
                   role(mayag::a11y::Role::list) | label("project"))
                      .build();
-    return (h(node(std::move(panel)), box() | width(1) | bg(face::line_border)) | min_size(kWidth, 0)).build();
+    return (h(node(std::move(panel)), box() | width(1) | bg(face::line_border)) | min_size(pw, 0)).build();
 }
 
 } // namespace eemacs::gui

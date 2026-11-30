@@ -217,6 +217,12 @@ Cmd update(Model& m, const KeyMsg& key) {
     if (k.key == Key::slash && k.mods.ctrl && !k.mods.alt) return run(m, k.mods.shift ? Command::redo : Command::undo);   // C-/ and C-?   // kill-ring-save: also the system clipboard
     if (meta(k, Key::slash)) return run(m, Command::complete_at_point);
     // editing keys (typed text arrives as a TextEvent: update(Typed))
+    if (const Window* sw = selected_window(m); sw && sw->buffer.name == "Settings" && k.key == Key::tab &&
+                                               !k.mods.alt) {   // Tab / Shift+Tab, Ctrl+Tab: the next section
+        show_settings_tab(m, m.settings_tab + (k.mods.shift ? -1 : 1));
+        return {};
+    }
+    if (const Window* sw = selected_window(m); sw && is_page(sw->buffer.name)) return buffer_key(m, k);
     if (plain(k, Key::enter)) return newline(m);
     if (plain(k, Key::tab) && !k.mods.shift) return indent(m);
     if (plain(k, Key::backspace)) return delete_char(m, false);

@@ -302,16 +302,27 @@ void test_profiles() {
         app.click(encode(t_::PageAction{eemacs::gui::WindowId{2}, 4}));
         CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{2})->buffer.name == "Settings");
         app.tick();
-        CHECK(app.node_rect(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 2, 0})).has_value());
+        // it opens on Appearance; the Editor tab shows the editor's rows (and not Appearance's)
+        const auto idx = [](eemacs::core::Setting s) { return static_cast<std::uint8_t>(demo::setting_index(s)); };
+        CHECK(app.node_rect(encode(t_::PageTab{eemacs::gui::WindowId{2}, 1})).has_value());
+        CHECK(app.node_rect(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 0, 0})).has_value());   // a theme tile
+        app.click(encode(t_::PageTab{eemacs::gui::WindowId{2}, 1}));
+        app.tick();
+        CHECK(app.model().settings_tab == 1);
+        CHECK(!app.node_rect(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 0, 0})).has_value());
+        CHECK(app.node_rect(encode(t_::PageSetting{eemacs::gui::WindowId{2}, idx(eemacs::core::Setting::hl_line), 0})).has_value());
+        CHECK(mayag::layout::audit(app.tree()).empty());
         const bool hl0 = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line;
         // (below the fold at 1280x800: deliver the click the host would send)
-        app.send(Click{mayag::Clicked{.node = encode(t_::PageSetting{eemacs::gui::WindowId{2}, 2, 0})}});
+        app.send(Click{mayag::Clicked{.node = encode(t_::PageSetting{eemacs::gui::WindowId{2}, idx(eemacs::core::Setting::hl_line), 0})}});
         app.tick();
         CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line != hl0);
-        app.send(Click{mayag::Clicked{.node = encode(t_::PageSetting{eemacs::gui::WindowId{2}, 1, 1})}});   // Line numbers: Absolute
+        app.send(Click{mayag::Clicked{.node = encode(t_::PageSetting{eemacs::gui::WindowId{2}, idx(eemacs::core::Setting::line_numbers), 1})}});   // Line numbers: Absolute
         app.tick();
         CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.numbers ==
               eemacs::gui::LineNumbers::absolute);
+        app.click(encode(t_::PageTab{eemacs::gui::WindowId{2}, 0}));   // back to Appearance
+        app.tick();
         app.click(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 0, 2}));   // Theme #3
         CHECK(app.model().theme == 2);
         app.click(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 0, 0}));
@@ -507,7 +518,7 @@ void test_persist() {
         app.send(KeyMsg{key(mayag::Key::enter)});                              // "I know Emacs"
         CHECK(app.model().profile == Profile::emacs);
         Model& mm = const_cast<Model&>(app.model());
-        demo::apply_setting(mm, 1, 1);   // Line numbers: Absolute
+        demo::change_setting(mm, eemacs::core::Setting::line_numbers, 1);   // Line numbers: Absolute
         // the code pane's cursor and scroll position: remembered with the layout
         if (auto* cw = eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})) {
             cw->vp.point = {30, 4};
@@ -588,15 +599,16 @@ void test_persist() {
         const auto lock = app.model().locks.find(eemacs::core::Setting::hl_line);
         CHECK(lock != app.model().locks.end() && lock->second.line == 3);
         // the page shows it locked; clicking it changes nothing and says where to go
+        mm.settings_tab = 1;   // Editor
         const auto page = demo::settings_page(app.model());
         bool shown = false;
         for (const auto& g : page.settings)
             for (const auto& s : g.items)
                 if (s.title == "Highlight current line") shown = s.locked == "Set in init.el, line 3";
         CHECK(shown);
-        demo::apply_setting(mm, 2, 0);
+        demo::apply_setting(mm, demo::setting_index(eemacs::core::Setting::hl_line), 0);
         CHECK(!eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line);
-        demo::apply_setting(mm, 1, 0);   // Line numbers: Relative (not locked)
+        demo::apply_setting(mm, demo::setting_index(eemacs::core::Setting::line_numbers), 0);   // Relative (not locked)
         demo::persist_settings(mm);
     });
     // custom.el never takes over what init.el sets
@@ -1034,6 +1046,76 @@ void test_typing() {
     });
 }
 
+void test_every_setting() {
+    std::printf("settings: every one is on the page, does something, and comes back from custom.el\n");
+    using S = eemacs::core::Setting;
+    with_app([](auto& app) {
+        auto& mm = const_cast<Model&>(app.model());
+        // every offered setting is on exactly one tab of the page
+        const auto ids = eemacs::core::offered_settings(eemacs::core::Frontend::gui);
+        std::size_t rows = 0;
+        for (int t = 0; t < static_cast<int>(eemacs::core::setting_tabs().size()); ++t) {
+            mm.settings_tab = t;
+            for (const auto& g : demo::settings_page(mm).settings) rows += g.items.size();
+        }
+        CHECK(rows == ids.size() && ids.size() >= 25);
+        app.tick();
+        const auto l0 = app.model().look;
+        const float panel0 = l0.sidebar_w;
+        // the look: bigger type, roomier lines, square corners, a bar caret, a wide panel
+        demo::change_setting(mm, S::ui_font_size, 3);
+        demo::change_setting(mm, S::code_font_size, 4);
+        demo::change_setting(mm, S::line_spacing, 2);
+        demo::change_setting(mm, S::corners, 0);
+        demo::change_setting(mm, S::cursor_style, 1);
+        demo::change_setting(mm, S::panel_width, 2);
+        for (int i = 0; i < 4; ++i) app.tick();   // widths measured last frame settle
+        const auto& l = app.model().look;
+        CHECK(l.ui > l0.ui && l.code > l0.code && l.line_h > l0.line_h && l.menu_h > l0.menu_h);
+        CHECK(l.radius < l0.radius && l.caret == eemacs::gui::Look::Caret::bar && l.sidebar_w > panel0);
+        {
+            const auto issues = mayag::layout::audit(app.tree());
+            if (!issues.empty()) std::printf("%s", mayag::layout::format_issues(issues, 10).c_str());
+            CHECK(issues.empty());
+        }
+        // the chrome: no menu bar, workspace tabs always, a mode line per pane, no key hints
+        demo::change_setting(mm, S::menu_bar, 0);
+        demo::change_setting(mm, S::workspace_tabs, 1);
+        demo::change_setting(mm, S::status_bar, 2);
+        demo::change_setting(mm, S::which_key, 0);
+        demo::change_setting(mm, S::fill_width, 3);
+        demo::change_setting(mm, S::hover_cards, 0);
+        const auto f = demo::frame(app.model());
+        CHECK(!f.menu_bar && f.tab_bar && !f.echo.status);
+        bool mode_lines = true;
+        eemacs::gui::for_each_window(f.windows.root, [&](const eemacs::gui::Window& w) { mode_lines = mode_lines && w.mode_line; });
+        CHECK(mode_lines);
+        CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.fill_column == 120);
+        CHECK(!demo::hover_delay(app.model()));
+        app.send(KeyMsg{key(mayag::Key::x, true)});   // C-x: waits, but no popup
+        CHECK(std::holds_alternative<overlay::WhichKey>(app.model().overlay));
+        CHECK(demo::frame(app.model()).floats.empty());
+        app.send(KeyMsg{key(mayag::Key::escape)});
+        app.tick();
+        CHECK(mayag::layout::audit(app.tree()).empty());
+        // shadows and animations off: the theme is flat and still
+        demo::change_setting(mm, S::shadows, 0);
+        demo::change_setting(mm, S::animations, 0);
+        CHECK(demo::App::theme(app.model()).depth_scale == 0.0f && demo::App::theme(app.model()).motion_scale == 0.0f);
+        // all of it is written to custom.el as Emacs variables, and read back
+        const auto snap = demo::settings_snapshot(app.model());
+        CHECK(snap.get("eemacs-ui-font-size") == "16" && snap.get("line-spacing") == "0.5");
+        CHECK(snap.get("menu-bar-mode") == "nil" && snap.get("tab-bar-show") == "t" && snap.get("cursor-type") == "'bar");
+        CHECK(snap.get("fill-column") == "120" && snap.get("eldoc-idle-delay") == "nil" && snap.get("eemacs-shadows") == "nil");
+        demo::Model fresh = demo::initial_model();
+        CHECK(demo::restore_settings(fresh, snap));
+        CHECK(fresh.prefs.ui_font_size == 3 && fresh.prefs.code_font_size == 4 && fresh.prefs.corners == 0 &&
+              !fresh.prefs.menu_bar && fresh.prefs.status_bar == 2 && fresh.prefs.panel_width == 2 && !fresh.prefs.shadows);
+    });
+    // init.el's numbers snap to the nearest option
+    CHECK(eemacs::core::setting_parse(S::fill_width, "90") == 1 && eemacs::core::setting_parse(S::code_font_size, "15").has_value());
+}
+
 } // namespace
 
 int main() {
@@ -1054,6 +1136,7 @@ int main() {
     test_change_card();
     test_quit_prompt();
     test_typing();
+    test_every_setting();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

@@ -34,7 +34,7 @@ Node Completions::view(const Ctx& c) const {
         const bool sel = i == selected;
 
         std::vector<Node> cells;
-        cells.push_back((box() | size(3, 16) | radius(1.5f) | bg(sel ? face::fg_accent : face::fade(face::fg_accent, 0.0f)))
+        cells.push_back((box() | size(3, 16) | radius(corner(1.5f)) | bg(sel ? face::fg_accent : face::fade(face::fg_accent, 0.0f)))
                             .build());
         cells.push_back((h(node(matched_text(cand.text, cand.matches, l.ui + 0.5f, face::fg_default, face::fg_accent))) |
                          width(text_w) | min_size(0, 0) | clip).build());
@@ -60,7 +60,7 @@ Node Completions::view(const Ctx& c) const {
     if (n > rows) {
         const float th = std::max(18.0f, track * static_cast<float>(rows) / static_cast<float>(n));
         const float ty = (track - th) * static_cast<float>(offset) / static_cast<float>(std::max(1, n - rows));
-        bar.push_back((box() | size(4, th) | radius(2) | bg(face::fade(face::fg_default, 0.22f)) | absolute(0, ty)).build());
+        bar.push_back((box() | size(4, th) | radius(corner(2)) | bg(face::fade(face::fg_default, 0.22f)) | absolute(0, ty)).build());
     }
     auto out = h(v_list(std::move(list), 1) | grow() | min_size(0, 0),
                  h_list(std::move(bar)) | size(4, track))

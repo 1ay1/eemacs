@@ -58,6 +58,7 @@ struct HeaderCrumb     { WindowId window; std::uint8_t index; };
 struct PageAction      { WindowId window; std::uint8_t index; };   // a command row on a start page
 struct PageRecent      { WindowId window; std::uint8_t index; };   // a recent-file row
 struct PageSetting     { WindowId window; std::uint8_t index; std::uint8_t option; };   // a settings control
+struct PageTab         { WindowId window; std::uint8_t index; };   // a tab on the Settings page
 struct ChooserOption   { std::uint8_t index; };   // a card in a centred chooser
 struct TextArea        { WindowId window; };
 struct Gutter          { WindowId window; };
@@ -85,7 +86,7 @@ using Target = std::variant<
     target::Divider, target::Split, target::EchoArea, target::Minibuffer, target::Candidate,
     target::PopupItem, target::WhichKeyEntry, target::TransientSuffix, target::Tooltip,
     target::SidebarRow, target::PageAction, target::PageRecent, target::PageSetting, target::ChooserOption,
-    target::Palette, target::SidebarFilter>;
+    target::Palette, target::SidebarFilter, target::PageTab>;
 
 // ── the isomorphism ───────────────────────────────────────────────────────
 

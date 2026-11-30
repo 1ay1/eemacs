@@ -20,8 +20,8 @@ Node Minibuffer::view(const Ctx& c) const {
         field.push_back((text_owned("default: " + *default_value) | font(l.ui) | italic | fg(face::fg_faint)).build());
 
     Node box_ = (z(h_list(std::move(field), 8) | pad(0, 10) | height(28) | align(mayag::Align::center),
-                   box() | size(2, 18) | radius(1) | bg(face::cursor) | absolute(caret_x, 5))
-                 | grow() | height(28) | radius(7) | bg(face::bg_window) | border(1.5f, face::fade(face::fg_accent, 0.75f)) |
+                   box() | size(2, 18) | radius(corner(1)) | bg(face::cursor) | absolute(caret_x, 5))
+                 | grow() | height(28) | radius(corner(7)) | bg(face::bg_window) | border(1.5f, face::fade(face::fg_accent, 0.75f)) |
                  text_cursor | on(target::Minibuffer{}) |
                  role(mayag::a11y::Role::text_field) | label(prompt))
                     .build();

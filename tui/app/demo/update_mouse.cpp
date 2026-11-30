@@ -47,6 +47,7 @@ void scroll(Window& w, int lines, int cols) {
         [](const target::PageAction& x) -> std::optional<WindowId> { return x.window; },
         [](const target::PageRecent& x) -> std::optional<WindowId> { return x.window; },
         [](const target::PageSetting& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::PageTab& x) -> std::optional<WindowId> { return x.window; },
         [](const auto&) -> std::optional<WindowId> { return std::nullopt; },
     }, t);
 }
@@ -214,6 +215,10 @@ void on_click(Model& m, const gesture::Click& c, Cmds& cmds) {
         [&](const target::PageSetting& x) {
             select_window(m, x.window);
             apply_setting(m, x.index, x.option);
+        },
+        [&](const target::PageTab& x) {
+            select_window(m, x.window);
+            show_settings_tab(m, x.index);
         },
         [&](const target::ChooserOption& x) {
             if (std::holds_alternative<overlay::Onboarding>(m.overlay)) choose_setup(m, x.index);

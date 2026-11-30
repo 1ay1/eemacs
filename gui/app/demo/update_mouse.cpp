@@ -30,6 +30,7 @@ template <class... F> struct overloaded : F... { using F::operator()...; };
         [](const target::PageAction& x) -> std::optional<WindowId> { return x.window; },
         [](const target::PageRecent& x) -> std::optional<WindowId> { return x.window; },
         [](const target::PageSetting& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::PageTab& x) -> std::optional<WindowId> { return x.window; },
         [](const auto&) -> std::optional<WindowId> { return std::nullopt; },
     }, t);
 }
@@ -154,6 +155,11 @@ Cmd update(Model& m, const Click& c) {
         [&](const target::PageSetting& x) -> Cmd {
             m.selected = x.window;
             apply_setting(m, x.index, x.option);
+            return {};
+        },
+        [&](const target::PageTab& x) -> Cmd {
+            m.selected = x.window;
+            show_settings_tab(m, x.index);
             return {};
         },
         [&](const target::ChooserOption& x) -> Cmd {

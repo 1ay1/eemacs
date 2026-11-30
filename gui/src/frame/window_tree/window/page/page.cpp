@@ -35,14 +35,14 @@ Node Page::view(const Ctx& c) const {
 
     // ── hero ─────────────────────────────────────────────────────────────────────
     if (badge) {
-        col.push_back((h(h(node(icon(c, *badge, 20, Rgb_(face::fg_accent)))) | size(42, 42) | center | radius(12) |
+        col.push_back((h(h(node(icon(c, *badge, 20, Rgb_(face::fg_accent)))) | size(42, 42) | center | radius(corner(12)) |
                            bg(face::fade(face::fg_accent, 0.14f)),
                          text_owned(title) | font(26) | bold | tracking(-0.3f) | fg(face::fg_default))
                        | gap(14) | align(mayag::Align::center))
                           .build());
     } else {
-        col.push_back((h(text<"e"> | font(26) | bold | fg(face::fg_on_accent)) | size(52, 52) | center | radius(15) |
-                       linear_gradient(Rgb_(face::fg_accent), Rgb_(face::fl_function)) | elevation(10) |
+        col.push_back((h(text<"e"> | font(26) | bold | fg(face::fg_on_accent)) | size(52, 52) | center | radius(corner(15)) |
+                       linear_gradient(Rgb_(face::fg_accent), Rgb_(face::fl_function)) | elevation(mayag::var::depth(10)) |
                        role(mayag::a11y::Role::image) | label("eemacs"))
                           .build());
         col.push_back((text_owned(title) | font(30) | bold | tracking(-0.4f) | fg(face::fg_default) | pad(18, 0, 0, 0))
@@ -65,14 +65,14 @@ Node Page::view(const Ctx& c) const {
                                     .build());
             const float keys_w = a.keys.empty() ? 0.0f : 12 + 14 + l.advance(c, a.keys, l.ui_small, true);
             const float text_w = std::max(80.0f, card_w - 24 - 34 - 12 - keys_w);
-            Node card = (h(h(node(icon(c, a.icon, 16, Rgb_(face::fg_accent)))) | size(34, 34) | center | radius(9) |
+            Node card = (h(h(node(icon(c, a.icon, 16, Rgb_(face::fg_accent)))) | size(34, 34) | center | radius(corner(9)) |
                                bg(face::fade(face::fg_accent, 0.13f)),
                            v(text_owned(a.title) | font(l.ui + 0.5f) | semibold | fg(face::fg_default),
                              text_owned(a.summary) | font(l.ui_small) | line_height(1.35f) | fg(face::fg_faint) |
                                  wrap_text | width(text_w))
                                | gap(3) | grow() | min_size(0, 0),
                            h_list(std::move(right)))
-                         | gap(12) | pad(12, 12) | width(card_w) | min_size(0, 64) | align(mayag::Align::center) | radius(11) |
+                         | gap(12) | pad(12, 12) | width(card_w) | min_size(0, 64) | align(mayag::Align::center) | radius(corner(11)) |
                          bg(face::fade(face::fg_default, 0.035f)) | border(1, face::line_border) | pointer_cursor |
                          hovered(bg(face::bg_hover), border(1, face::fade(face::fg_accent, 0.55f))) |
                          pressed(bg(face::fade(face::fg_accent, 0.14f))) | transition() |
@@ -106,6 +106,36 @@ Node Page::view(const Ctx& c) const {
         col.push_back(v_list(std::move(rows), 1).build());
     }
 
+    // ── settings tabs: a segmented strip, the open tab's one-line summary ────
+    if (!tabs.empty()) {
+        // each tab's natural width; on a narrow column the padding gives way first
+        float natural = 6;
+        for (const auto& t : tabs) natural += l.advance(c, t, l.ui) + 32 + 2;
+        const float tpad = natural <= col_w ? 16.0f : std::max(4.0f, 16.0f - (natural - col_w) / (2.0f * tabs.size()));
+        std::vector<Node> segs;
+        for (std::size_t i = 0; i < tabs.size(); ++i) {
+            const bool cur = static_cast<int>(i) == tab;
+            auto seg = h(text_owned(tabs[i]) | font(l.ui) | weight(cur ? mayag::FontWeight::semi_bold : mayag::FontWeight::regular) |
+                         fg(cur ? face::fg_default : face::fg_dim) | ellipsis | shrink() | min_size(0, 0))
+                       | height(30) | pad(0, tpad) | center | radius(l.radius) | shrink() | min_size(0, 0) |
+                       role(mayag::a11y::Role::tab) | label(tabs[i]) |
+                       on(target::PageTab{window, static_cast<std::uint8_t>(i)});
+            segs.push_back(cur ? (std::move(seg) | bg(face::bg_window) | border(1, face::line_strong) | elevation(mayag::var::depth(2))).build()
+                               : (std::move(seg) | pointer_cursor | hovered(bg(face::bg_hover))).build());
+        }
+        col.push_back((h(node((h_list(std::move(segs), 2) | pad(3) | radius(l.radius + 3) | shrink() | min_size(0, 0) |
+                               bg(face::fade(face::fg_default, 0.06f)) | role(mayag::a11y::Role::list) |
+                               label("Settings sections"))
+                                  .build()),
+                         spacer())
+                       | width(col_w) | pad(22, 0, 0, 0))
+                          .build());
+        if (!tab_summary.empty())
+            col.push_back((text_owned(tab_summary) | font(l.ui_small) | fg(face::fg_faint) | width(col_w) |
+                           pad(8, 2, 0, 2))
+                              .build());
+    }
+
     // ── settings ───────────────────────────────────────────────────────────
     int flat = 0;
     for (const Group& g : settings) {
@@ -114,8 +144,9 @@ Node Page::view(const Ctx& c) const {
         for (std::size_t k = 0; k < g.items.size(); ++k, ++flat) {
             const Setting& s = g.items[k];
             const bool locked = !s.locked.empty();
+            const int index = s.index >= 0 ? s.index : flat;
             const auto at = [&](int opt) {
-                return target::PageSetting{window, static_cast<std::uint8_t>(flat), static_cast<std::uint8_t>(opt)};
+                return target::PageSetting{window, static_cast<std::uint8_t>(index), static_cast<std::uint8_t>(opt)};
             };
             if (k > 0) rows.push_back((box() | height(1) | bg(face::line_border)).build());
 
@@ -129,7 +160,7 @@ Node Page::view(const Ctx& c) const {
                 control = (z(box() | size(36, 20) | radius(10) |
                                  bg(on_ ? face::fg_accent : face::fade(face::fg_default, 0.16f)),
                              box() | size(16, 16) | radius(8) | bg(on_ ? face::fg_on_accent : face::fg_dim) |
-                                 elevation(2) | absolute(on_ ? 18.0f : 2.0f, 2.0f))
+                                 elevation(mayag::var::depth(2)) | absolute(on_ ? 18.0f : 2.0f, 2.0f))
                            | size(36, 20) | role(mayag::a11y::Role::button) |
                            label(s.title + (on_ ? ": on" : ": off")))
                               .build();
@@ -141,25 +172,27 @@ Node Page::view(const Ctx& c) const {
                     const bool cur = static_cast<int>(o) == s.value;
                     auto seg = h(text_owned(s.options[o]) | font(l.ui_small + 0.5f) |
                                  fg(cur ? face::fg_default : face::fg_dim))
-                               | height(24) | pad(0, 11) | center | radius(6) |
+                               | height(24) | pad(0, 11) | center | radius(corner(6)) |
                                role(mayag::a11y::Role::button) | label(s.options[o]);
                     if (cur) segs.push_back((std::move(seg) | bg(face::bg_window) | border(1, face::line_strong) |
-                                             elevation(2)).build());
+                                             elevation(mayag::var::depth(2))).build());
                     else if (locked) segs.push_back(std::move(seg).build());
                     else segs.push_back((std::move(seg) | pointer_cursor | on(at(static_cast<int>(o))) |
                                          hovered(bg(face::bg_hover))).build());
                     control_w += 22 + l.advance(c, s.options[o], l.ui_small + 0.5f) + 2;
                 }
-                control = (h_list(std::move(segs), 2) | pad(2) | radius(8) |
+                control = (h_list(std::move(segs), 2) | pad(2) | radius(corner(8)) |
                            bg(face::fade(face::fg_default, 0.06f)) | align(mayag::Align::center))
                               .build();
             }
             // a locked setting's control is drawn dimmed and doesn't take clicks
             if (locked && !s.themes) control = (h(node(std::move(control))) | opacity(0.45f)).build();
+            else if (s.disabled) control = (h(node(std::move(control))) | opacity(0.5f)).build();
 
             const float text_w = std::max(120.0f, col_w - 32 - (control_w > 0 ? control_w + 16 : 0));
             std::vector<Node> words;
-            words.push_back((text_owned(s.title) | font(l.ui + 0.5f) | semibold | fg(face::fg_default)).build());
+            words.push_back((text_owned(s.title) | font(l.ui + 0.5f) | semibold |
+                             fg(s.disabled ? face::fg_dim : face::fg_default)).build());
             if (!s.summary.empty())
                 words.push_back((text_owned(s.summary) | font(l.ui_small) | line_height(1.35f) | fg(face::fg_faint) |
                                  wrap_text | width(text_w)).build());
@@ -171,7 +204,7 @@ Node Page::view(const Ctx& c) const {
                 words.push_back((h(node(icon(c, Icon::file_code, 12, Rgb_(face::fg_warning))),
                                    text_owned(s.locked) | font(l.ui_small) | fg(face::fg_warning),
                                    text<"Edit  \u2192"> | font(l.ui_small) | semibold | fg(face::fg_accent) |
-                                       pad(1, 5) | radius(5) | pointer_cursor |
+                                       pad(1, 5) | radius(corner(5)) | pointer_cursor |
                                        hovered(bg(face::fade(face::fg_accent, 0.12f))) |
                                        on(target::PageAction{window, static_cast<std::uint8_t>(s.edit_action)}) |
                                        role(mayag::a11y::Role::link) | label("Edit init.el"))
@@ -190,7 +223,7 @@ Node Page::view(const Ctx& c) const {
                     const EmacsTheme& t = *all[o];
                     const bool cur = static_cast<int>(o) == s.value;
                     const auto bar = [&](Rgb col_, float x, float y, float w) {
-                        return (box() | size(w, 4) | radius(2) | bg(col_) | absolute(x, y)).build();
+                        return (box() | size(w, 4) | radius(corner(2)) | bg(col_) | absolute(x, y)).build();
                     };
                     Node preview = (z(box() | size(tw, th) | bg(t.bg_window),
                                       box() | size(tw, 12) | bg(t.bg_bar) | absolute(0, 0),
@@ -198,9 +231,9 @@ Node Page::view(const Ctx& c) const {
                                       node(bar(t.fl_string, 18, 31, 46)), node(bar(t.fl_comment, 18, 42, 30)),
                                       node(bar(t.fl_type, 10, 53, 26)),
                                       box() | size(6, 6) | radius(3) | bg(t.fg_accent) | absolute(tw - 12, 3))
-                                    | size(tw, th) | radius(8) | clip)
+                                    | size(tw, th) | radius(corner(8)) | clip)
                                        .build();
-                    Node tile = (v(h(node(std::move(preview))) | radius(9) |
+                    Node tile = (v(h(node(std::move(preview))) | radius(corner(9)) |
                                        border(cur ? 2.0f : 1.0f, cur ? face::fg_accent : face::line_border),
                                    text_owned(std::string(t.name)) | font(l.ui_small - 0.5f) |
                                        fg(cur ? face::fg_default : face::fg_dim) | ellipsis | width(tw))
@@ -229,7 +262,7 @@ Node Page::view(const Ctx& c) const {
                                    : std::move(row).build());
             }
         }
-        col.push_back((v_list(std::move(rows)) | width(col_w) | radius(12) | clip | border(1, face::line_border) |
+        col.push_back((v_list(std::move(rows)) | width(col_w) | radius(corner(12)) | clip | border(1, face::line_border) |
                        bg(face::fade(face::fg_default, 0.025f)))
                           .build());
     }
@@ -240,7 +273,7 @@ Node Page::view(const Ctx& c) const {
         line.push_back((text_owned(footer) | font(l.ui) | fg(face::fg_faint)).build());
         if (footer_action && !footer_link.empty())
             line.push_back((text_owned(footer_link + "  \u2192") | font(l.ui) | semibold | fg(face::fg_accent) |
-                            pad(3, 6) | radius(6) | pointer_cursor | hovered(bg(face::fade(face::fg_accent, 0.12f))) |
+                            pad(3, 6) | radius(corner(6)) | pointer_cursor | hovered(bg(face::fade(face::fg_accent, 0.12f))) |
                             transition() |
                             on(target::PageAction{window, static_cast<std::uint8_t>(*footer_action)}) |
                             role(mayag::a11y::Role::link) | label(footer_link))

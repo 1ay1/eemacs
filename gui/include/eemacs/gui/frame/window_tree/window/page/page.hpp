@@ -47,6 +47,12 @@ struct Page {
         /// PageAction{window, edit_action}.
         std::string              locked;
         int                      edit_action = 0;
+        /// Its PageSetting::index (the page shows one tab's rows, so it's not
+        /// the row's position); -1: its position.
+        int                      index = -1;
+        /// Meaningless right now (the guide column while the guide is off):
+        /// drawn dimmed, still clickable.
+        bool                     disabled = false;
     };
     struct Group {
         std::string          heading;
@@ -61,6 +67,11 @@ struct Page {
     std::vector<Action> actions;
     std::vector<Recent> recent;
     std::vector<Group>  settings;      // flattened index order = PageSetting::index
+    /// Settings: a tab strip under the header (PageTab{window, i}); only the
+    /// current tab's settings are in `settings`.
+    std::vector<std::string> tabs;
+    int                 tab = 0;
+    std::string         tab_summary;   // one line under the strip
     /// The brand header (the "e" mark, a big title) or a compact one with
     /// this icon (Settings).
     std::optional<mayag::dsl::Icon> badge;

@@ -25,9 +25,11 @@ Node TabLine::view(const Ctx& c) const {
 
     // Keep the current tab, then grow the shown range outward while it fits.
     const int cur = std::clamp(current, 0, std::max(0, n - 1));
+    const float budget = avail - kMore;
+    // the current tab is always shown; on a narrow pane it shrinks (its label ellipsizes)
+    if (n > 0) w[static_cast<std::size_t>(cur)] = std::max(60.0f, std::min(w[static_cast<std::size_t>(cur)], budget));
     int lo = cur, hi = cur + 1;
     float used = n > 0 ? w[static_cast<std::size_t>(cur)] : 0;
-    const float budget = avail - kMore;
     for (bool grew = true; grew;) {
         grew = false;
         if (hi < n && used + w[static_cast<std::size_t>(hi)] <= budget) { used += w[static_cast<std::size_t>(hi++)]; grew = true; }
@@ -79,8 +81,9 @@ Node TabLine::view(const Ctx& c) const {
                         on(target::BufferTab{window, static_cast<std::uint8_t>(next)}))
                            .build());
     }
-    return (h(h_list(std::move(kids)) | align(mayag::Align::center), spacer())
-            | height(l.tab_h) | width(pct(100)) | bg(face::bg_bar) |
+    // `avail` is last frame's width: right after a resize the tabs may not fit for a frame, so clip
+    return (h(h_list(std::move(kids)) | align(mayag::Align::center) | shrink() | min_size(0, 0) | clip, spacer())
+            | height(l.tab_h) | width(pct(100)) | min_size(0, 0) | clip | bg(face::bg_bar) |
             role(mayag::a11y::Role::list) | label("buffers in window"))
         .build();
 }

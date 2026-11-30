@@ -61,7 +61,9 @@ Frame frame(const Model& m) {
     Frame f;
     f.theme = &current_theme(m);
     f.plain = beginner(m);
+    f.prefs = look_prefs(m);
     const auto titles = menu_titles(m);
+    if (m.prefs.menu_bar)
     f.menu_bar = MenuBar{
         .titles = {titles.begin(), titles.end()},
         .open = m.open_menu,
@@ -71,7 +73,7 @@ Frame frame(const Model& m) {
     };
     // Workspaces are an Emacs power tool: beginners see the bar once they
     // have a second one.
-    if (!beginner(m) || m.tabs.names.size() > 1) f.tab_bar = TabBar{.tabs = m.tabs.names, .current = m.tabs.current};
+    if (show_tab_bar(m)) f.tab_bar = TabBar{.tabs = m.tabs.names, .current = m.tabs.current};
     if (m.sidebar) f.sidebar = sidebar_of(m);
 
     f.windows.root = m.tree;
@@ -88,7 +90,9 @@ Frame frame(const Model& m) {
             w.buffer.major_mode = friendly_mode(w.buffer.major_mode);
             w.buffer.minor_modes.clear();
             if (w.recording) w.recording = "Rec";
-            // one status bar for the frame (Zed / VS Code) instead of one per pane
+        }
+        // one status bar for the frame (Zed / VS Code) instead of one per pane
+        if (frame_status_bar(m)) {
             w.mode_line = false;
             if (w.selected)
                 status = FrameStatus{.window = w.id, .buffer = w.buffer, .point = w.vp.point, .page = w.page.has_value()};
@@ -114,12 +118,15 @@ Frame frame(const Model& m) {
 
     if (m.open_menu) {
         auto spec = menu_spec(m, *m.open_menu);
-        f.floats.push_back({Menu{.id = *m.open_menu, .entries = std::move(spec.entries), .selected = m.menu_sel},
-                            anchor::Below{target::MenuTitle{*m.open_menu}}});
+        Float fl{Menu{.id = *m.open_menu, .entries = std::move(spec.entries), .selected = m.menu_sel},
+                 anchor::Below{target::MenuTitle{*m.open_menu}}};
+        if (!m.prefs.menu_bar) fl.anchor = anchor::At{mayag::Vec2{8.0f, 8.0f}};   // F10 with the bar hidden: from the corner
+        f.floats.push_back(std::move(fl));
     }
     std::visit(overloaded{
         [](const overlay::None&) {},
         [&](const overlay::WhichKey& wk) {
+            if (!m.prefs.which_key) return;   // Key hints off: the prefix waits quietly (shown in the echo area)
             const KeyStyle ks = key_style(m);
             WhichKey w{.prefix = pretty_keys(wk.prefix, ks)};
             for (const auto& b : eemacs::core::prefix_map(wk.prefix))

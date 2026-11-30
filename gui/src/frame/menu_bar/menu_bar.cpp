@@ -14,7 +14,7 @@ Node MenuBar::view(const Ctx& c) const {
     const Look& l = look;
 
     std::vector<Node> left;
-    left.push_back((h(text<"e"> | font(13) | bold | fg(face::fg_on_accent)) | size(20, 20) | center | radius(6) |
+    left.push_back((h(text<"e"> | font(13) | bold | fg(face::fg_on_accent)) | size(20, 20) | center | radius(corner(6)) |
                     linear_gradient(mayag::Color<mayag::Srgb>(face::fg_accent),
                                     mayag::Color<mayag::Srgb>(face::fl_function)) |
                     margin(0, 8, 0, 4) | role(mayag::a11y::Role::image) | label("eemacs"))
@@ -32,7 +32,7 @@ Node MenuBar::view(const Ctx& c) const {
                      text_owned(search_hint) | font(l.ui) | fg(face::fg_faint),
                      spacer(),
                      h(text_owned(search_keys) | font(l.ui_small) | monospace | fg(face::fg_dim)) | sheet::kbd)
-                   | gap(8) | pad(0, 10) | width(340) | height(24) | align(mayag::Align::center) | radius(7) |
+                   | gap(8) | pad(0, 10) | width(340) | height(24) | align(mayag::Align::center) | radius(corner(7)) |
                    bg(face::bg_window) | border(1, face::line_border) | pointer_cursor |
                    hovered(border(1, face::fade(face::fg_accent, 0.6f))) |
                    on(target::CommandSearch{}) | tooltip("Search for any command", search_keys))

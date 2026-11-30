@@ -125,7 +125,43 @@ void scene(A& app, std::string_view name) {
     } else if (name == "settings" || name == "settings-init") {
         // the start page's Settings card opens Settings in that pane; flip a switch
         app.send(Click{mayag::Clicked{.node = encode(target::PageAction{eemacs::gui::WindowId{2}, 4})}});
-        app.send(Click{mayag::Clicked{.node = encode(target::PageSetting{eemacs::gui::WindowId{2}, 4, 0})}});
+        app.send(Click{mayag::Clicked{.node = encode(target::PageTab{eemacs::gui::WindowId{2}, 1})}});   // Editor
+        app.send(Click{mayag::Clicked{.node = encode(target::PageSetting{
+            eemacs::gui::WindowId{2}, static_cast<std::uint8_t>(setting_index(eemacs::core::Setting::fill_column)), 0})}});
+    } else if (name == "settings-look" || name == "settings-window") {
+        app.send(Click{mayag::Clicked{.node = encode(target::PageAction{eemacs::gui::WindowId{2}, 4})}});
+        app.send(Click{mayag::Clicked{.node = encode(target::PageTab{eemacs::gui::WindowId{2},
+                                                                    static_cast<std::uint8_t>(name == "settings-look" ? 0 : 2)})}});
+    } else if (name == "bigtype") {
+        auto& mm = const_cast<demo::Model&>(app.model());
+        using S = eemacs::core::Setting;
+        change_setting(mm, S::ui_font_size, 3);
+        change_setting(mm, S::code_font_size, 4);
+        change_setting(mm, S::line_spacing, 2);
+        change_setting(mm, S::panel_width, 2);
+    } else if (name == "look") {
+        // every look setting moved off its default: bigger type, roomy lines, square, flat, bar caret
+        auto& mm = const_cast<demo::Model&>(app.model());
+        using S = eemacs::core::Setting;
+        change_setting(mm, S::ui_font_size, 2);
+        change_setting(mm, S::code_font_size, 3);
+        change_setting(mm, S::line_spacing, 2);
+        change_setting(mm, S::corners, 0);
+        change_setting(mm, S::shadows, 0);
+        change_setting(mm, S::cursor_style, 1);
+        change_setting(mm, S::panel_width, 2);
+        change_setting(mm, S::fill_width, 0);
+        change_setting(mm, S::status_bar, 2);
+        change_setting(mm, S::workspace_tabs, 1);
+        app.send(KeyMsg{key(mayag::Key::x, true)});   // C-x: which-key, square and flat
+    } else if (name == "bare") {
+        // the barest window: no menu bar, panel, tabs, breadcrumbs, scroll bar or numbers
+        auto& mm = const_cast<demo::Model&>(app.model());
+        using S = eemacs::core::Setting;
+        for (auto s : {S::menu_bar, S::project_panel, S::file_tabs, S::breadcrumbs, S::scroll_bar, S::fill_column})
+            change_setting(mm, s, 0);
+        change_setting(mm, S::line_numbers, 2);
+        change_setting(mm, S::workspace_tabs, 2);
     } else if (name == "emacs") {
         // Help › Emacs Mode: Lisp names, C-x notation, init.el and *scratch*
         app.send(Click{mayag::Clicked{.node = encode(target::MenuTitle{eemacs::gui::MenuId{5}})}});
@@ -163,7 +199,7 @@ int main(int argc, char** argv) {
     constexpr std::string_view kScenes[] = {"base", "select", "mx", "buffers", "menu", "context", "corfu",
                                             "eldoc", "whichkey", "magit", "split", "light", "emacs", "settings",
                                             "onboarding", "quickopen", "treemenu", "filter", "hover", "hover-error", "hover-change",
-                                            "settings-init", "typing"};
+                                            "settings-init", "typing", "settings-look", "settings-window", "look", "bare", "bigtype"};
     int failures = 0;
     for (const auto s : kScenes) {
         if (which != "all" && which != s) continue;

@@ -54,6 +54,13 @@ template <class F> void each_code_window(Model& m, F&& f) {
     case Setting::breadcrumbs:   return w && w->header_line;
     case Setting::project_panel: return m.sidebar;
     case Setting::emacs_mode:    return !beginner(m);
+    case Setting::menu_bar:       return m.prefs.menu_bar;
+    case Setting::workspace_tabs: return m.prefs.workspace_tabs;
+    case Setting::status_bar:     return m.prefs.status_bar;
+    case Setting::hover_cards:    return m.prefs.hover_cards;
+    case Setting::which_key:      return m.prefs.which_key;
+    case Setting::fill_width:     return m.prefs.fill_width;
+    case Setting::panel_width:    return m.prefs.panel_width;
     default:                     return 0;
     }
 }
@@ -68,7 +75,7 @@ void set(Model& m, Setting s, int v) {
         break;
     case Setting::hl_line:     each_code_window(m, [&](Window& w) { w.display.hl_line = v; }); break;
     case Setting::fill_column:
-        each_code_window(m, [&](Window& w) { w.display.fill_column = v ? std::optional<int>(80) : std::nullopt; });
+        each_code_window(m, [&](Window& w) { w.display.fill_column = v ? std::optional<int>(fill_column_of(m)) : std::nullopt; });
         break;
     case Setting::trailing_ws: each_code_window(m, [&](Window& w) { w.display.trailing_whitespace = v; }); break;
     case Setting::sideline:    each_code_window(m, [&](Window& w) { w.display.sideline = v; }); break;
@@ -83,6 +90,16 @@ void set(Model& m, Setting s, int v) {
     case Setting::breadcrumbs:   each_code_window(m, [&](Window& w) { w.header_line = v; }); break;
     case Setting::project_panel: m.sidebar = v; break;
     case Setting::emacs_mode:    set_profile(m, v ? Profile::emacs : Profile::beginner); break;
+    case Setting::menu_bar:       m.prefs.menu_bar = v; break;
+    case Setting::workspace_tabs: m.prefs.workspace_tabs = v; break;
+    case Setting::status_bar:     m.prefs.status_bar = v; break;
+    case Setting::hover_cards:    m.prefs.hover_cards = v; if (!v) clear_hover(m); break;
+    case Setting::which_key:      m.prefs.which_key = v; break;
+    case Setting::fill_width:
+        m.prefs.fill_width = v;
+        each_code_window(m, [&](Window& w) { if (w.display.fill_column) w.display.fill_column = fill_column_of(m); });
+        break;
+    case Setting::panel_width:    m.prefs.panel_width = v; break;
     default: break;
     }
 }
@@ -98,9 +115,7 @@ void set(Model& m, Setting s, int v) {
 bool is_page(std::string_view buffer) noexcept { return buffer == "Welcome" || buffer == "Settings"; }
 
 std::vector<Setting> offered_settings() {
-    return {Setting::theme, Setting::line_numbers, Setting::hl_line, Setting::fill_column, Setting::trailing_ws,
-            Setting::sideline, Setting::scroll_bar, Setting::file_tabs, Setting::breadcrumbs, Setting::project_panel,
-            Setting::emacs_mode};
+    return eemacs::core::offered_settings(eemacs::core::Frontend::tui);
 }
 
 Page settings_page(const Model& m) {
@@ -110,11 +125,22 @@ Page settings_page(const Model& m) {
                            : "Every switch is an ordinary Emacs variable \u2014 the Lisp is shown under each one.",
            .badge = "\uf013",   // nerd-font gear
            .top = m.page_top};
-    for (const Setting id : offered_settings()) {
+    const auto tabs = eemacs::core::setting_tabs();
+    const std::size_t tab = static_cast<std::size_t>(std::clamp(m.settings_tab, 0, static_cast<int>(tabs.size()) - 1));
+    for (const auto t : tabs) p.tabs.emplace_back(t);
+    p.tab = static_cast<int>(tab);
+    p.tab_summary = std::string(eemacs::core::setting_tab_summary(tab));
+    const auto ids = offered_settings();
+    for (std::size_t flat = 0; flat < ids.size(); ++flat) {
+        const Setting id = ids[flat];
         const auto& d = eemacs::core::info(id);
+        if (d.tab != tabs[tab]) continue;   // another tab's
         if (p.settings.empty() || p.settings.back().heading != d.group) p.settings.push_back({std::string(d.group), {}});
         const int v = get(m, id);
-        Page::Setting s{.title = std::string(d.title), .summary = std::string(d.summary), .value = v, .themes = d.themes};
+        Page::Setting s{.title = std::string(d.title), .summary = std::string(d.summary), .value = v, .themes = d.themes,
+                        .index = static_cast<int>(flat)};
+        if (id == Setting::fill_width && !get(m, Setting::fill_column)) s.disabled = true;
+        if (id == Setting::panel_width && !m.sidebar) s.disabled = true;
         if (d.themes) {
             for (const auto& e : themes::all()) {
                 s.options.emplace_back(e.name);
@@ -155,6 +181,50 @@ void apply_setting(Model& m, int index, int option) {
     const int v = d.options.empty() && !d.themes ? !get(m, id) : option;
     set(m, id, v);
     if (const auto msg = eemacs::core::setting_message(id, v, beginner(m)); !msg.empty()) message(m, msg);
+}
+
+void show_settings_tab(Model& m, int tab) {
+    const int n = static_cast<int>(eemacs::core::setting_tabs().size());
+    m.settings_tab = ((tab % n) + n) % n;
+    m.page_top = 0;   // the new tab starts at its top
+}
+
+int setting_index(Setting s) {
+    const auto ids = offered_settings();
+    const auto it = std::ranges::find(ids, s);
+    return it == ids.end() ? -1 : static_cast<int>(it - ids.begin());
+}
+
+void change_setting(Model& m, Setting s, int value) {
+    if (!m.locks.contains(s)) set(m, s, value);
+}
+
+int fill_column_of(const Model& m) {
+    constexpr int cols[] = {72, 80, 100, 120};
+    return cols[std::clamp(m.prefs.fill_width, 0, 3)];
+}
+
+int sidebar_width_of(const Model& m) {
+    constexpr int w[] = {22, 28, 36};
+    return w[std::clamp(m.prefs.panel_width, 0, 2)];
+}
+
+bool show_tab_bar(const Model& m) {
+    switch (m.prefs.workspace_tabs) {
+    case 1:  return true;
+    case 2:  return false;
+    default: return !beginner(m) || m.tabs.names.size() > 1;   // automatic: once there's a second one
+    }
+}
+
+bool frame_status_bar(const Model& m) {
+    return m.prefs.status_bar == 1 || (m.prefs.status_bar == 0 && beginner(m));
+}
+
+std::optional<std::chrono::milliseconds> hover_delay(const Model& m) {
+    constexpr int ms[] = {0, 200, 450, 1000};
+    if (m.prefs.hover_cards <= 0) return std::nullopt;
+    return std::chrono::milliseconds{ms[std::clamp(m.prefs.hover_cards, 1, 3)]};
 }
 
 // ── custom.el / init.el (the logic is eemacs::core's; here, this model's access) ──

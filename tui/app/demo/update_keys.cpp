@@ -148,6 +148,10 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
     else if (special(k, SpecialKey::PageDown) || ctrl(k, 'v')) { p.line += rows - 2; w->vp.top += rows - 2; }
     else if (special(k, SpecialKey::PageUp) || meta(k, 'v'))   { p.line -= rows - 2; w->vp.top -= rows - 2; }
     else if (k.mods.ctrl && char_of(k) == U' ')  { w->vp.mark = p; message(m, "Mark set"); }
+    // the Settings page: Tab / Shift+Tab move between its sections; pages take no typing
+    else if (w->buffer.name == "Settings" && (special(k, SpecialKey::Tab) || special(k, SpecialKey::BackTab)))
+        { show_settings_tab(m, m.settings_tab + (special(k, SpecialKey::BackTab) || shift ? -1 : 1)); return {}; }
+    else if (is_page(w->buffer.name)) return {};
     // typing: each key is an edit (point, view and undo are handled there)
     else if (special(k, SpecialKey::Enter) && !k.mods.alt) return newline(m);
     else if (special(k, SpecialKey::Tab) && !k.mods.ctrl && !k.mods.alt) return indent(m);

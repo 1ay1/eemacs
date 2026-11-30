@@ -112,15 +112,41 @@ Element Page::view() const {
             kids.push_back(chip(Runs().pad(std::max(0, w - left - 1 - used))));
             lines.push_back(maya::dsl::h(std::move(kids)).build());
         };
+
+        // ── settings tabs: one chip per tab, the open one lit; its summary below ──
+        if (!self.tabs.empty()) {
+            std::vector<Element> segs;
+            int used = 0;
+            for (std::size_t i = 0; i < self.tabs.size(); ++i) {
+                const bool cur = static_cast<int>(i) == self.tab;
+                const auto t = target::PageTab{self.window, static_cast<std::uint8_t>(i)};
+                const Face f = cur ? Face::page_choice_on : self.ix.hot(t) ? Face::page_card_hot : Face::page_choice;
+                Runs seg(style(f));
+                seg.add(" " + self.tabs[i] + " ", f);
+                used += seg.width() + 1;
+                segs.push_back(chip(std::move(seg), Target{t}));
+                segs.push_back(chip(Runs().pad(1)));
+            }
+            // the strip sits flush with the headings (row_of indents one more)
+            std::vector<Element> kids;
+            kids.push_back(chip(Runs().pad(left)));
+            for (auto& p : segs) kids.push_back(std::move(p));
+            kids.push_back(chip(Runs().pad(std::max(0, w - left - used))));
+            lines.push_back(maya::dsl::h(std::move(kids)).build());
+            if (!self.tab_summary.empty()) wrapped(self.tab_summary, 0, col, Face::page_card_summary);
+            blank();
+        }
+
         int flat = 0;
         for (const Group& g : self.settings) {
             line(Runs().add(g.heading, Face::page_heading));
             for (const Setting& s : g.items) {
                 const bool locked = !s.locked.empty();
+                const int index = s.index >= 0 ? s.index : flat;
                 // a locked setting's controls are drawn, but take no clicks
                 const auto at = [&](int opt) -> std::optional<Target> {
                     if (locked) return std::nullopt;
-                    return target::PageSetting{self.window, static_cast<std::uint8_t>(flat), static_cast<std::uint8_t>(opt)};
+                    return target::PageSetting{self.window, static_cast<std::uint8_t>(index), static_cast<std::uint8_t>(opt)};
                 };
                 const auto hot_at = [&](int opt) { const auto t = at(opt); return t && self.ix.hot(*t); };
                 if (s.options.empty() && !s.themes) {
@@ -129,13 +155,13 @@ Element Page::view() const {
                     const bool hot = hot_at(0);
                     const maya::Style bg = hot ? style(Face::page_card_hot) : maya::Style{};
                     Runs r(bg);
-                    r.pad(1, bg).add(fit(s.title, col - 10), bg + Face::page_card_title);
+                    r.pad(1, bg).add(fit(s.title, col - 10), bg + (s.disabled ? Face::page_card_summary : Face::page_card_title));
                     r.pad_to(col - 6, bg).add(on_ ? "  on " : " off ",
                                               locked ? Face::page_switch_off : on_ ? Face::page_switch_on : Face::page_switch_off);
                     r.pad_to(col, bg);
                     line(std::move(r), at(0));
                 } else {
-                    line(Runs().pad(1).add(fit(s.title, col - 2), Face::page_card_title));
+                    line(Runs().pad(1).add(fit(s.title, col - 2), s.disabled ? Face::page_card_summary : Face::page_card_title));
                 }
                 if (!s.summary.empty()) wrapped(s.summary, 1, col - 2, Face::page_card_summary);
                 if (!s.lisp.empty()) line(Runs().pad(1).add(fit(s.lisp, col - 2), Face::page_lisp));
@@ -164,7 +190,7 @@ Element Page::view() const {
                     for (std::size_t o = 0; o < s.options.size(); ++o) {
                         const bool cur = static_cast<int>(o) == s.value;
                         const auto t = at(static_cast<int>(o));
-                        const Face f = cur && !locked ? Face::page_choice_on
+                        const Face f = cur && !locked && !s.disabled ? Face::page_choice_on
                                      : cur            ? Face::page_card_hot
                                      : t && self.ix.hot(*t) ? Face::page_card_hot : Face::page_choice;
                         Runs seg(style(f));

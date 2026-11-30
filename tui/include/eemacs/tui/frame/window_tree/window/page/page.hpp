@@ -43,6 +43,8 @@ struct Page : widget {
         bool                     themes = false;
         std::vector<std::vector<maya::Color>> swatches;   // themes: a few colours per option
         std::string              locked;    // "Set in init.el, line 14": shown, control inert
+        int                      index = -1;   // its PageSetting::index (-1: its position)
+        bool                     disabled = false;   // meaningless right now: drawn dim, still clickable
     };
     struct Group {
         std::string          heading;
@@ -55,6 +57,11 @@ struct Page : widget {
     std::vector<Action> actions;
     std::vector<Recent> recent;
     std::vector<Group>  settings;     // flattened order = PageSetting::index
+    /// Settings: a tab strip under the header (PageTab{window, i}); only the
+    /// current tab's settings are in `settings`.
+    std::vector<std::string> tabs;
+    int                 tab = 0;
+    std::string         tab_summary;
     std::string         badge;        // non-empty: a compact header with this glyph (Settings)
     std::string         footer;       // "Coming from Emacs?"
     std::string         footer_link;  // "Turn on Emacs Mode"

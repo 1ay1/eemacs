@@ -36,6 +36,7 @@ struct Frame {
     EchoArea               echo{};
     std::vector<Float>     floats;
     bool                   plain = false;   // beginner wording (Look::plain) everywhere
+    Look::Prefs            prefs{};         // the user's sizes, corners, caret (Settings › Appearance)
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

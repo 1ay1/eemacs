@@ -56,7 +56,7 @@ Node Gutter::view(const Ctx&) const {
                            : f.mark == FringeMark::removed ? face::git_removed : face::git_modified;
             const float hgt = f.mark == FringeMark::removed ? 5.0f : l.line_h;
             const float top = f.mark == FringeMark::removed ? y + l.line_h - 3 : y;
-            layers.push_back((box() | size(3, hgt) | radius(1.5f) | bg(tok) | absolute(kBarX - 2, top)).build());
+            layers.push_back((box() | size(3, hgt) | radius(corner(1.5f)) | bg(tok) | absolute(kBarX - 2, top)).build());
         }
         // diagnostic dot (worst severity on the line)
         if (diagnostics) {

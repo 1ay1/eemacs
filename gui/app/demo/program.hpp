@@ -49,7 +49,7 @@ struct App {
     /// the model (mutable, derived) so update() can map clicks to positions.
     static mayag::Node view(const Model& m) {
         const mayag::Ctx& c = mayag::ctx();
-        m.look = Look::of(c, current_theme(m));
+        m.look = Look::of(c, current_theme(m), look_prefs(m));
         // measure every text area this frame, so update() can map the pointer
         for_each_window(m.tree, [&](const Window& w) {
             c.track(m.text_rects[std::to_underlying(w.id)], encode(target::TextArea{w.id}));
@@ -57,8 +57,18 @@ struct App {
         return frame(m).view(c);
     }
     /// mayag's chrome palette follows the eemacs theme (window clear colour,
-    /// focus rings, tooltips), and the host morphs between themes.
-    static mayag::Theme theme(const Model& m) { return current_theme(m).chrome; }
+    /// focus rings, tooltips), and the host morphs between themes. Shadows
+    /// and Animations are the theme's depth and motion scales.
+    static mayag::Theme theme(const Model& m) {
+        mayag::Theme t = current_theme(m).chrome;
+        if (!m.prefs.shadows) t.depth_scale = 0.0f;
+        if (!m.prefs.animations) t.motion_scale = 0.0f;
+        const float round = m.prefs.corners <= 0 ? 0.0f : m.prefs.corners == 1 ? 1.0f : 1.8f;
+        t.radius_small = m.prefs.corners <= 0 ? 1.5f : t.radius_small * round;
+        t.radius_medium = m.prefs.corners <= 0 ? 2.0f : t.radius_medium * round;
+        t.radius_large = m.prefs.corners <= 0 ? 2.0f : t.radius_large * round;
+        return t;
+    }
 
     static std::optional<Msg> on(const Model&, const mayag::KeyEvent& k)   { return KeyMsg{k}; }
     static std::optional<Msg> on(const Model&, const mayag::TextEvent& t)  { return Typed{t.text}; }

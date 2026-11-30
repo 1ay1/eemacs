@@ -128,6 +128,18 @@ struct Model {
     /// Settings init.el sets (scanned at launch): the Settings page locks them.
     std::map<eemacs::core::Setting, eemacs::core::InitSetting> locks;
     bool                     sidebar = true;    // project panel (beginners: on)
+    /// The frame-wide settings (per-pane ones live on each Window's Display).
+    /// Each is the index of its option in core's settings table.
+    struct Prefs {
+        bool menu_bar = true;
+        int  workspace_tabs = 0;   // automatic / always / never
+        int  status_bar = 0;       // one status bar / a mode line per pane
+        int  hover_cards = 2;      // off / quick / normal / slow
+        bool which_key = true;
+        int  fill_width = 1;       // 72 / 80 / 100 / 120
+        int  panel_width = 1;      // narrow / medium / wide
+    } prefs;
+    int                      settings_tab = 0;   // the Settings page's open tab
     std::vector<bool>        tree_open;         // per project node: expanded
     int                      sidebar_top = 0;   // first visible row (wheel scrolls)
     /// Filtering the project panel (C-x p /, or click its ⌕): the query, whether

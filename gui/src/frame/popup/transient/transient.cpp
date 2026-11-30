@@ -30,7 +30,7 @@ Node Transient::view(const Ctx& c) const {
             if (s.argument)
                 cells.push_back((h(text_owned(s.flag) | font(l.ui_small) | monospace |
                                    fg(on_ ? face::fg_accent : face::fg_faint))
-                                 | pad(1, 6) | radius(4) | bg(on_ ? face::fade(face::fg_accent, 0.14f)
+                                 | pad(1, 6) | radius(corner(4)) | bg(on_ ? face::fade(face::fg_accent, 0.14f)
                                                                   : face::fade(face::fg_default, 0.0f)))
                                     .build());
             rows.push_back((h_list(std::move(cells), 9) | height(26) | pad(0, 6) | align(mayag::Align::center) |
@@ -52,7 +52,7 @@ Node Transient::view(const Ctx& c) const {
                   | gap(8) | align(mayag::Align::center),
               h_list(std::move(cols), 28))
             | gap(12) | pad(12, 16) | width(total_w) | radius(l.radius_lg, l.radius_lg, 0, 0) |
-            bg(face::bg_popup) | border(1, face::line_strong) | elevation(14) |
+            bg(face::bg_popup) | border(1, face::line_strong) | elevation(mayag::var::depth(14)) |
             starting(opacity(0.0f), translate(0, 10)) | transition(mayag::var::motion_emphasis) |
             role(mayag::a11y::Role::dialog) | label(title))
         .build();
