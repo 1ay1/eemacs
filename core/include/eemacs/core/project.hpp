@@ -51,11 +51,14 @@ struct FileMatch {
 
 /// The project panel's filter: files whose NAME fuzzy-matches `query`, with
 /// the folders above them (so each match keeps its place in the tree), in
-/// tree order. Folders are shown open whatever their state. An empty query
-/// filters nothing (rows is empty: the caller shows the normal tree).
+/// tree order. A '/' adds folders: "src/tac" needs the folder path to match
+/// "src" and the name "tac"; "tui/" is every file under a folder matching
+/// "tui" (folder rows then carry their matched letters too). Folders are shown
+/// open whatever their state. An empty query filters nothing (rows is empty:
+/// the caller shows the normal tree).
 struct TreeFilter {
     std::vector<int>              rows;      // node indices
-    std::vector<std::vector<int>> matches;   // parallel to rows: matched name bytes (empty for folders)
+    std::vector<std::vector<int>> matches;   // parallel to rows: matched name bytes (folders: only with a '/')
     std::optional<std::size_t>    best;      // into rows: the strongest file match (Enter opens it)
     int                           files = 0; // files matched
 };

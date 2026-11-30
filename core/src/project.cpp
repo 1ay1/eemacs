@@ -111,6 +111,10 @@ std::vector<FileMatch> search_files(std::span<const TreeNode> tree, std::string_
 TreeFilter filter_tree(std::span<const TreeNode> tree, std::string_view query) {
     TreeFilter out;
     if (query.empty()) return out;
+    // "src/tac": the part before the last '/' matches the folders, the rest the name
+    const auto slash = query.rfind('/');
+    const std::string_view dirq = slash == std::string_view::npos ? std::string_view{} : query.substr(0, slash);
+    const std::string_view nameq = slash == std::string_view::npos ? query : query.substr(slash + 1);
     std::vector<int> above;   // the folders on the path to the current node
     std::vector<bool> shown(tree.size(), false);
     std::vector<std::vector<int>> marks(tree.size());
@@ -119,13 +123,36 @@ TreeFilter filter_tree(std::span<const TreeNode> tree, std::string_view query) {
         const TreeNode& n = tree[static_cast<std::size_t>(i)];
         above.resize(static_cast<std::size_t>(n.depth));
         if (n.dir) { above.push_back(i); continue; }
-        const auto m = fuzzy(n.name, query);
-        if (!m) continue;
+        std::optional<FuzzyMatch> name_m = nameq.empty() ? std::optional<FuzzyMatch>(FuzzyMatch{}) : fuzzy(n.name, nameq);
+        if (!name_m) continue;
+        int score = name_m->score;
+        if (!dirq.empty()) {
+            // the folder path "gui/src/text_area", and where each folder's name starts in it
+            std::string path;
+            std::vector<std::size_t> starts;
+            for (const int d : above) {
+                if (!path.empty()) path += '/';
+                starts.push_back(path.size());
+                path += tree[static_cast<std::size_t>(d)].name;
+            }
+            const auto dir_m = fuzzy(path, dirq);
+            if (!dir_m) continue;
+            score += dir_m->score;
+            // light the matched letters on the folder rows (the first file to show a folder wins)
+            for (std::size_t k = 0; k < above.size(); ++k) {
+                auto& fm = marks[static_cast<std::size_t>(above[k])];
+                if (!fm.empty()) continue;
+                const std::size_t from = starts[k], to = from + tree[static_cast<std::size_t>(above[k])].name.size();
+                for (const int b : dir_m->matches)
+                    if (static_cast<std::size_t>(b) >= from && static_cast<std::size_t>(b) < to)
+                        fm.push_back(b - static_cast<int>(from));
+            }
+        }
         ++out.files;
         shown[static_cast<std::size_t>(i)] = true;
-        marks[static_cast<std::size_t>(i)] = m->matches;
+        marks[static_cast<std::size_t>(i)] = name_m->matches;
         for (const int d : above) shown[static_cast<std::size_t>(d)] = true;
-        if (best_node < 0 || m->score > best_score) { best_node = i; best_score = m->score; }
+        if (best_node < 0 || score > best_score) { best_node = i; best_score = score; }
     }
     for (int i = 0; i < static_cast<int>(tree.size()); ++i) {
         if (!shown[static_cast<std::size_t>(i)]) continue;

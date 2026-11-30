@@ -46,6 +46,10 @@ void scene(Model& m, std::string_view name) {
         key(U'x', true); key(U'3');   // split the second tab: the first tab keeps its own layout
     } else if (name == "whichkey-goto") {
         (void)update(m, Key{maya::KeyEvent{.key = maya::CharKey{U'g'}, .mods = {.alt = true}}});
+    } else if (name == "filter-folder") {   // "tui/fr": tui's frame.cpp only, the folder letters lit
+        (void)run(m, Command::filter_tree);
+        for (const char ch : std::string_view("tui/fr"))
+            (void)update(m, Key{maya::KeyEvent{.key = maya::CharKey{static_cast<char32_t>(ch)}}});
     } else if (name == "filter") {
         (void)run(m, Command::filter_tree);
         for (const char ch : std::string_view("tac"))
@@ -147,7 +151,7 @@ int main(int argc, char** argv) {
 
     constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context", "treemenu",
                                           "corfu", "whichkey", "magit", "help", "split", "emacs",
-                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter", "whichkey-goto", "tabs"};
+                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter", "filter-folder", "whichkey-goto", "tabs"};
     for (const auto s : kAll) {
         if (name != "all" && name != s) continue;
         Model m = initial_model();

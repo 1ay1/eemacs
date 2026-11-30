@@ -678,6 +678,14 @@ void test_tree_filter() {
         CHECK(app.model().tree_filter->typing);
         app.send(KeyMsg{key(mayag::Key::escape)});
         CHECK(!app.model().tree_filter);
+        // a '/' filters by folder: "tui/fr" leaves tui's frame.cpp, not gui's
+        (void)demo::run(const_cast<Model&>(app.model()), Command::filter_tree);
+        app.send(Typed{"tui/fr"});
+        const auto sf = demo::sidebar_of(app.model());
+        int files = 0;
+        for (const auto& r : sf.rows) files += r.dir ? 0 : 1;
+        CHECK(files == 1 && !sf.rows.empty() && sf.rows[0].name == "tui" && !sf.rows[0].matches.empty());
+        app.send(KeyMsg{key(mayag::Key::escape)});
     });
 }
 

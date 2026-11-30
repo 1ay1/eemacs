@@ -337,6 +337,18 @@ int main() {
         CHECK(filter_tree(tree, "").rows.empty() && filter_tree(tree, "zzqq").files == 0);
         CHECK(filter_count(2, true) == "2 files" && filter_count(1, false) == "1 file");
         CHECK(filter_count(0, true) == "No matching files");
+        // a '/' adds the folder path: "tui/fr" is tui's frame.cpp, not gui's
+        const auto in_tui = filter_tree(tree, "tui/fr");
+        CHECK(in_tui.files == 1);
+        for (const int r : in_tui.rows) CHECK(path_of(tree, static_cast<std::size_t>(r)).starts_with("tui"));
+        const auto under = filter_tree(tree, "tui/");   // everything under tui
+        int under_files = 0;
+        for (const int r : under.rows) if (!tree[static_cast<std::size_t>(r)].dir) ++under_files;
+        CHECK(under.files == under_files && under_files >= 2);
+        CHECK(!under.matches.empty() && !under.matches[0].empty());   // the folder's letters are lit
+        const auto deep = filter_tree(tree, "g/s/ta/tac");   // fuzzy across the folder path
+        CHECK(deep.best && tree[static_cast<std::size_t>(deep.rows[*deep.best])].name == "text_area.cpp");
+        CHECK(filter_tree(tree, "zz/tac").files == 0);
     }
     {
         std::printf("palette: wording per reading, counts, key hints\n");
