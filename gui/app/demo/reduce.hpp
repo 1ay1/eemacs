@@ -3,6 +3,10 @@
 
 #include "demo/commands.hpp"
 
+#include <span>
+
+#include <eemacs/core/layout.hpp>
+
 namespace demo {
 
 struct KeyMsg    { mayag::KeyEvent ev; };
@@ -42,6 +46,10 @@ inline void clear_hover(Model& m) { m.hover.reset(); m.hover_pending.reset(); }
 /// Workspace tabs each keep their own window layout: stash the old tab's windows,
 /// bring the current tab's back (a new tab starts as one window).
 void sync_tab_layout(Model& m);
+/// Every tab's window layout, parallel to m.tabs.ids, for custom.el (a tab not
+/// shown this session has none); and rebuilding them from what was saved.
+[[nodiscard]] std::vector<std::optional<eemacs::core::LayoutNode>> tab_layouts_for_save(const Model& m);
+void restore_tab_layouts(Model& m, std::span<const std::optional<eemacs::core::LayoutNode>> saved);
 [[nodiscard]] Cmd accept(Model& m);
 [[nodiscard]] Cmd activate_menu(Model& m, MenuId id, int i);
 /// Item `item` of the project panel's right-click menu for row `row`.

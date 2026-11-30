@@ -510,8 +510,11 @@ void test_persist() {
         demo::apply_setting(mm, 1, 1);   // Line numbers: Absolute
         (void)demo::run(mm, Command::new_tab);   // a second tab, renamed: remembered next launch
         mm.tabs.rename("notes \"draft\"");
+        (void)demo::run(mm, Command::split_right);   // its own layout: two panes side by side
+        (void)demo::run(mm, Command::split_below);   // and the right one split (three panes)
         (void)demo::run(mm, Command::prev_tab);  // the first tab current
         const auto saved_count = mm.tabs.names.size();
+        CHECK(!mm.tab_layouts.empty());
         demo::persist_settings(mm);
         CHECK(saved_count >= 2);
     });
@@ -527,6 +530,7 @@ void test_persist() {
     CHECK(text.find("'(display-line-numbers-type t)") != std::string::npos);
     CHECK(text.find("'(eemacs-gui-theme 'eemacs-mocha)") != std::string::npos);
     CHECK(text.find("eemacs-gui-tabs") != std::string::npos && text.find("\\\"draft\\\"") != std::string::npos);
+    CHECK(text.find("eemacs-gui-tab-layouts") != std::string::npos && text.find("(row (") != std::string::npos);
 
     // the user's init.el turns the current-line highlight off: it wins, and the page locks it
     { std::ofstream(dir / "init.el") << ";;; init.el\n\n(global-hl-line-mode -1)\n"; }
@@ -538,8 +542,23 @@ void test_persist() {
         for (const auto& n : app.model().tabs.names) notes = notes || n == "notes \"draft\"";
         CHECK(notes && app.model().tabs.names.size() >= 2);
         CHECK(app.model().tabs.names[static_cast<std::size_t>(app.model().tabs.current)] != "notes \"draft\"");
-        CHECK(app.model().tab_layouts.empty() && app.model().shown_tab == app.model().tabs.current_id());
+        CHECK(app.model().shown_tab == app.model().tabs.current_id());
         CHECK(app.model().tabs.ids.size() == app.model().tabs.names.size());
+        // the renamed tab's three panes came back too: switch to it and count them
+        Model& mm = const_cast<Model&>(app.model());
+        int notes_at = -1;
+        for (std::size_t i = 0; i < mm.tabs.names.size(); ++i)
+            if (mm.tabs.names[i] == "notes \"draft\"") notes_at = static_cast<int>(i);
+        const int was = mm.tabs.current;
+        mm.tabs.select(notes_at);
+        demo::sync_tab_layout(mm);
+        int panes = 0;
+        eemacs::gui::for_each_window(mm.tree, [&](const eemacs::gui::Window&) { ++panes; });
+        CHECK(panes == 3 && eemacs::gui::find_window(mm.tree, mm.selected) != nullptr);
+        mm.tabs.select(was);
+        demo::sync_tab_layout(mm);
+        app.tick();
+        CHECK(mayag::layout::audit(app.tree()).empty());
         const auto* w = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
         CHECK(w && w->display.numbers == eemacs::gui::LineNumbers::absolute);
         CHECK(w && !w->display.hl_line);
@@ -552,7 +571,6 @@ void test_persist() {
             for (const auto& s : g.items)
                 if (s.title == "Highlight current line") shown = s.locked == "Set in init.el, line 3";
         CHECK(shown);
-        Model& mm = const_cast<Model&>(app.model());
         demo::apply_setting(mm, 2, 0);
         CHECK(!eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line);
         demo::apply_setting(mm, 1, 0);   // Line numbers: Relative (not locked)

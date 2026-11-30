@@ -3,6 +3,10 @@
 
 #include "demo/commands.hpp"
 
+#include <span>
+
+#include <eemacs/core/layout.hpp>
+
 namespace demo {
 
 /// Do what a command says. Every surface (menu, M-x, which-key, context
@@ -13,6 +17,11 @@ namespace demo {
 /// changed the current tab, stash the old tab's windows and bring the new tab's back
 /// (a new tab starts as one window). Called once per key / mouse update.
 void sync_tab_layout(Model& m);
+
+/// Every tab's window layout, parallel to m.tabs.ids, for custom.el (a tab not
+/// shown this session has none); and rebuilding them from what was saved.
+[[nodiscard]] std::vector<std::optional<eemacs::core::LayoutNode>> tab_layouts_for_save(const Model& m);
+void restore_tab_layouts(Model& m, std::span<const std::optional<eemacs::core::LayoutNode>> saved);
 
 /// Close every transient surface (C-g).
 void dismiss(Model& m);

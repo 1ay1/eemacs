@@ -16,6 +16,7 @@
 #include <eemacs/core/tree_menu.hpp>
 #include <eemacs/core/tabs.hpp>
 #include <eemacs/core/changes.hpp>
+#include <eemacs/core/layout.hpp>
 
 namespace {
 
@@ -98,6 +99,23 @@ void test_table() {
         CHECK(!restore_tabs(cfg, Frontend::gui));             // the other frontend's tabs are its own
         cfg.set("eemacs-tui-current-tab", "9");
         CHECK(restore_tabs(cfg, Frontend::tui)->current == 2);   // clamped
+        // each tab's panes, as Lisp in custom.el
+        using LK = LayoutNode::Kind;
+        LayoutNode right{LK::column, {}, false, {2.0f, 1.0f},
+                         {LayoutNode::window("README.md"), LayoutNode::window("say \"hi\".el")}};
+        LayoutNode lay{LK::row, {}, false, {1.15f, 1.0f}, {LayoutNode::window("text_area.cpp", true), right}};
+        CHECK(lay.windows() == 3);
+        CHECK(layout_to_lisp(lay) == "(row (1.15 1) (window \"text_area.cpp\" t) (column (2 1) (window \"README.md\") "
+                                     "(window \"say \\\"hi\\\".el\")))");
+        CHECK(layout_from_lisp(layout_to_lisp(lay)) == lay);
+        CHECK(layout_from_lisp("'(window \"a\")") == LayoutNode::window("a"));
+        CHECK(!layout_from_lisp("(row (1))") && !layout_from_lisp("(frame)") && !layout_from_lisp("(window a)"));
+        CHECK(!layout_from_lisp("(row (0 1) (window \"a\") (window \"b\"))"));   // weights must be positive
+        const std::vector<std::optional<LayoutNode>> per_tab = {lay, std::nullopt, LayoutNode::window("x")};
+        Config lc;
+        save_layouts(lc, per_tab, Frontend::gui);
+        CHECK(restore_layouts(parse_custom(format_custom(lc)), Frontend::gui) == per_tab);
+        CHECK(restore_layouts(lc, Frontend::tui).empty());
     }
     {
         // version-control hunks from gutter marks (diff-hl)

@@ -1,6 +1,6 @@
 // demo — command table, menus, key maps, popup contents.
 
-#include "demo/commands.hpp"
+#include "demo/reduce.hpp"   // tab layouts are saved with the settings
 
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/fuzzy.hpp>
@@ -8,6 +8,7 @@
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/settings_store.hpp>
 #include <eemacs/core/setup.hpp>
+#include <eemacs/core/layout.hpp>
 #include <eemacs/core/tabs.hpp>
 
 #include <filesystem>
@@ -426,6 +427,7 @@ void restore_tabs(Model& m, const eemacs::core::Config& c) {
         m.tabs = std::move(*t);
         m.tab_layouts.clear();             // the windows on screen are the current tab's
         m.shown_tab = m.tabs.current_id();
+        restore_tab_layouts(m, eemacs::core::restore_layouts(c, eemacs::core::Frontend::gui));
     }
 }
 
@@ -448,6 +450,7 @@ void persist_settings(const Model& m) {
     if (g_config_path.empty() || std::holds_alternative<overlay::Onboarding>(m.overlay)) return;
     auto c = eemacs::core::merged_for_save(g_config_base, access(const_cast<Model&>(m)), m.locks);
     eemacs::core::save_tabs(c, m.tabs, eemacs::core::Frontend::gui);   // the open tabs, for next time
+    eemacs::core::save_layouts(c, tab_layouts_for_save(m), eemacs::core::Frontend::gui);   // and each one's panes
     if (c == g_config_last) return;
     if (eemacs::core::save_custom(g_config_path, c)) g_config_last = std::move(c);
 }

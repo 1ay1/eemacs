@@ -67,10 +67,13 @@ def main():
     asked = "How do you want to use eemacs?" in text1
     saved = os.path.exists(CUSTOM) and "'(eemacs-profile 'emacs)" in open(CUSTOM).read()
     # 2. the next launch doesn't ask again and comes up in Emacs Mode (its menu says "Options");
-    #    it opens a workspace tab (C-x t 2), which custom.el remembers
-    code2, text2 = session([], [b"", b"\x18", b"t", b"2", b"\x11"])
+    #    it opens a workspace tab (C-x t 2) and splits it twice; custom.el remembers both
+    code2, text2 = session([], [b"", b"\x18", b"t", b"2", b"\x18", b"3", b"\x18", b"2", b"\x11"])
     remembered = "How do you want to use eemacs?" not in text2 and "Options" in text2
-    tabs_saved = "eemacs-tui-tabs" in open(CUSTOM).read() and '"tab 2"' in open(CUSTOM).read()
+    custom = open(CUSTOM).read()
+    tabs_saved = "eemacs-tui-tabs" in custom and '"tab 2"' in custom
+    layout_saved = re.search(r"eemacs-tui-tab-layouts '\(.*\(row \(.*\(column \(", custom) is not None
+    print(f"tab layouts saved: {layout_saved}")
     # init.el loads after custom.el: setting the profile there wins ("View" is the beginner menu)
     with open(os.path.join(CONFIG_DIR, "init.el"), "w") as f:
         f.write(";;; init.el\n(setq eemacs-profile 'beginner)\n")
@@ -82,11 +85,12 @@ def main():
     print(f"init.el wins over custom.el: {init_wins} exit={code3}")
     # resting the pointer on a word in code brings up its card after a moment
     # (--no-config: the Emacs setup saved above would hide the project panel and move the code)
-    code4, text4 = session(["--beginner", "--no-config"], [b"", mouse(35, 54, 5)] + [b""] * 6 + [b"\x11"])
+    # (a settle step first: the first frame registers where things are before the pointer moves)
+    code4, text4 = session(["--beginner", "--no-config"], [b"", b"", mouse(35, 54, 5)] + [b""] * 8 + [b"\x11"])
     hovered = "Drawthevisiblerowsonly" in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text4)   # spaces may be cursor moves
     print(f"hover card: {hovered} exit={code4}")
     # resting on a change mark in the gutter shows what the line used to be
-    code7, text7 = session(["--beginner", "--no-config"], [b"", mouse(35, 30, 5)] + [b""] * 6 + [b"\x11"])
+    code7, text7 = session(["--beginner", "--no-config"], [b"", b"", mouse(35, 30, 5)] + [b""] * 8 + [b"\x11"])
     change_card = code7 == 0 and near("intwidth,intheight", re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text7))
     print(f"gutter change card: {change_card}")
     print(f"first launch: asked={asked} saved={saved} exit={code1}; "
@@ -158,7 +162,7 @@ def main():
     copied = code5 == 0 and "\x1b]52;c;" in text5
     print(f"clipboard written: {copied}")
     ok = (code == 0 and "text_area.cpp" in text and paletted and copied and jumped and stepped and filtered and goto_popup and tabbed and hunked and "Rename\u2026" in text and
-          hovered and code4 == 0 and change_card and tabs_saved and tabs_back and
+          hovered and code4 == 0 and change_card and tabs_saved and tabs_back and layout_saved and
           asked and saved and remembered and init_wins and code1 == 0 and code2 == 0 and code3 == 0)
     print(f"exit={code} bytes={len(text)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "
           f"mouse-on={'yes' if '?1006h' in text else 'no'} mouse-off={'yes' if '?1006l' in text else 'no'}")

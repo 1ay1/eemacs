@@ -8,6 +8,7 @@
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/settings_store.hpp>
 #include <eemacs/core/setup.hpp>
+#include <eemacs/core/layout.hpp>
 #include <eemacs/core/tabs.hpp>
 #include <eemacs/tui/core/glyphs.hpp>
 
@@ -187,6 +188,7 @@ void restore_tabs(Model& m, const eemacs::core::Config& c) {
         m.tabs = std::move(*t);
         m.tab_layouts.clear();             // the windows on screen are the current tab's
         m.shown_tab = m.tabs.current_id();
+        restore_tab_layouts(m, eemacs::core::restore_layouts(c, eemacs::core::Frontend::tui));
     }
 }
 
@@ -207,6 +209,7 @@ void persist_settings(const Model& m, const std::string& dir) {
     if (dir.empty() || std::holds_alternative<overlay::Onboarding>(m.overlay)) return;
     auto c = eemacs::core::merged_for_save(g_base, access(const_cast<Model&>(m)), m.locks);
     eemacs::core::save_tabs(c, m.tabs, eemacs::core::Frontend::tui);   // the open tabs, for next time
+    eemacs::core::save_layouts(c, tab_layouts_for_save(m), eemacs::core::Frontend::tui);   // and each one's panes
     if (c == g_last) return;
     if (eemacs::core::save_custom(dir, c)) g_last = std::move(c);
 }

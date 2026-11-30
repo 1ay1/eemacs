@@ -1,0 +1,49 @@
+#pragma once
+// eemacs::core — a window layout, frontend-neutral: the split tree each
+// workspace tab shows, with which file every window shows and which window
+// is selected. Frontends convert their own window trees to and from it;
+// custom.el remembers one per tab, as Lisp:
+//
+//   (row (2 1) (window "text_area.cpp" t) (column (1 1) (window "README.md") (window "*scratch*")))
+//
+// row = side by side, column = stacked; the list after it is the children's
+// weights. `t` marks the selected window.
+
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "config.hpp"
+#include "settings.hpp"
+
+namespace eemacs::core {
+
+struct LayoutNode {
+    enum class Kind : unsigned char { window, row, column };
+    Kind                    kind = Kind::window;
+    std::string             buffer;            // windows: the buffer shown
+    bool                    selected = false;  // windows: the selected one
+    std::vector<float>      weights;           // splits: one per child (missing = 1)
+    std::vector<LayoutNode> children;          // splits
+
+    [[nodiscard]] static LayoutNode window(std::string buffer, bool selected = false) {
+        return {Kind::window, std::move(buffer), selected, {}, {}};
+    }
+    [[nodiscard]] int windows() const noexcept;
+    friend bool operator==(const LayoutNode&, const LayoutNode&) = default;
+};
+
+[[nodiscard]] std::string layout_to_lisp(const LayoutNode& n);
+/// nullopt for anything that isn't a well-formed layout (an empty split, an
+/// unknown head, a window without a buffer name).
+[[nodiscard]] std::optional<LayoutNode> layout_from_lisp(std::string_view lisp);
+
+/// Each tab's layout in custom.el (eemacs-gui-tab-layouts / eemacs-tui-tab-layouts),
+/// parallel to the saved tab names; nullopt entries (a tab never shown) are nil.
+[[nodiscard]] std::string_view layouts_symbol(Frontend f) noexcept;
+void save_layouts(Config& c, std::span<const std::optional<LayoutNode>> layouts, Frontend f);
+[[nodiscard]] std::vector<std::optional<LayoutNode>> restore_layouts(const Config& c, Frontend f);
+
+} // namespace eemacs::core
