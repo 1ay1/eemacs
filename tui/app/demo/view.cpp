@@ -123,7 +123,7 @@ Frame frame(const Model& m) {
         [&](const overlay::WhichKey& wk) {
             const KeyStyle ks = key_style(m);
             WhichKey w{.prefix = pretty_keys(wk.prefix, ks)};
-            for (const auto& b : c_x_map())
+            for (const auto& b : eemacs::core::prefix_map(wk.prefix))
                 w.bindings.push_back({pretty_keys(b.key, ks), std::string(beginner(m) ? b.title : b.description),
                                       b.prefix});
             f.layers.push_back({std::move(w), anchor::BottomEdge{}});

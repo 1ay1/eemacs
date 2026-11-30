@@ -114,4 +114,11 @@ struct KeyBinding {
 };
 [[nodiscard]] std::span<const KeyBinding> c_x_map() noexcept;
 
+/// Every prefix map the frontends know: "C-x", "C-x p" (project), "M-g"
+/// (goto), "C-c" (user keys). Empty for an unknown prefix. The which-key
+/// popup lists one; key dispatch and clicks on its entries read the same table.
+[[nodiscard]] std::span<const KeyBinding> prefix_map(std::string_view prefix) noexcept;
+/// The binding for `key` under `prefix`, or null.
+[[nodiscard]] const KeyBinding* binding_for(std::string_view prefix, std::string_view key) noexcept;
+
 } // namespace eemacs::core

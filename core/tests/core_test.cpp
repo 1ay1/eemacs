@@ -37,6 +37,18 @@ void test_table() {
     }
     for (const auto& b : c_x_map())
         if (b.command) CHECK(info(*b.command).name == b.description);
+    // every prefix map: a command's binding is its own key sequence in the command table
+    for (const std::string_view p : {"C-x", "C-x p", "M-g", "C-c"}) {
+        CHECK(!prefix_map(p).empty());
+        for (const auto& b : prefix_map(p))
+            if (b.command) {
+                CHECK(info(*b.command).name == b.description);
+                if (p != "C-x") CHECK(info(*b.command).keys == std::string(p) + " " + std::string(b.key));
+            }
+    }
+    CHECK(binding_for("M-g", "n") && binding_for("M-g", "n")->command == Command::next_problem);
+    CHECK(binding_for("C-x", "p") && binding_for("C-x", "p")->prefix && !binding_for("C-x", "zz"));
+    CHECK(prefix_map("C-z").empty());
 }
 
 void test_keys() {

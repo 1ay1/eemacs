@@ -681,6 +681,33 @@ void test_tree_filter() {
     });
 }
 
+void test_prefix_popups() {
+    std::printf("which-key: M-g and C-x p show their own keys; a nested prefix opens its popup\n");
+    with_app([](auto& app) {
+        app.send(KeyMsg{key(mayag::Key::g, false, true)});   // M-g
+        const auto* wk = std::get_if<overlay::WhichKey>(&app.model().overlay);
+        CHECK(wk && wk->prefix == "M-g");
+        app.tick();
+        CHECK(app.node_rect(encode(t_::WhichKeyEntry{1})).has_value());   // n, p
+        CHECK(!app.node_rect(encode(t_::WhichKeyEntry{2})).has_value());
+        app.click(encode(t_::WhichKeyEntry{0}));   // Next Problem
+        const auto* w = eemacs::gui::find_window(app.model().tree, app.model().selected);
+        CHECK(w && w->buffer.name == "text_area.cpp" && w->vp.point.line == 18);
+        // C-x, then click "Project": its own popup (f, /), and C-x p's keys run
+        app.send(KeyMsg{key(mayag::Key::x, true)});
+        app.tick();
+        std::size_t project = 0;
+        for (std::size_t i = 0; i < eemacs::core::c_x_map().size(); ++i)
+            if (eemacs::core::c_x_map()[i].key == "p") project = i;
+        app.click(encode(t_::WhichKeyEntry{static_cast<std::uint16_t>(project)}));
+        wk = std::get_if<overlay::WhichKey>(&app.model().overlay);
+        CHECK(wk && wk->prefix == "C-x p" && app.model().keys == "C-x p");
+        app.send(KeyMsg{key(mayag::Key::slash)});
+        CHECK(app.model().tree_filter.has_value());
+        app.send(KeyMsg{key(mayag::Key::escape)});
+    });
+}
+
 } // namespace
 
 int main() {
@@ -697,6 +724,7 @@ int main() {
     test_wide_page_stable();
     test_problems_list();
     test_tree_filter();
+    test_prefix_popups();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

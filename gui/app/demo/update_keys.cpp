@@ -86,43 +86,29 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
     m.keys.clear();
     m.swallow_text = true;        // its TextEvent follows: it belongs to this key sequence
     m.overlay = overlay::None{};
+    if (k.key == Key::escape || (k.key == Key::g && k.mods.ctrl)) {
+        m.keys.clear();
+        m.overlay = overlay::None{};
+        message(m, "Quit", echo::Severity::hint);
+        return {};
+    }
     const KeyStyle ks = key_style(m);
-    const auto undefined = [&](const std::string& seq) {
-        message(m, beginner(m) ? pretty_keys(seq, ks) + " doesn't do anything yet"
-                               : seq + " is undefined",
-                echo::Severity::warning);
-    };
-    if (prefix == "C-x p") {   // project: C-x p f finds a file, C-x p / filters the panel
-        if (key == "f") return run(m, Command::quick_open);
-        if (key == "/") return run(m, Command::filter_tree);
-        undefined("C-x p " + key);
-        return {};
-    }
-    if (prefix == "C-x" && key == "p") {
-        m.keys = "C-x p";
-        return {};
-    }
-    if (prefix == "M-g") {   // goto: M-g n / M-g p step through problems
-        if (key == "n") return run(m, Command::next_problem);
-        if (key == "p") return run(m, Command::prev_problem);
-        undefined("M-g " + key);
-        return {};
-    }
-    if (prefix == "C-c") {
-        if (key == "t") return run(m, Command::next_theme);
-        if (key == "!") return run(m, Command::show_problems);
-        undefined("C-c " + key);
-        return {};
-    }
-    for (const auto& b : c_x_map())
-        if (b.key == key) {
-            if (b.command) return run(m, *b.command);
-            message(m, beginner(m) ? std::string(b.title) + " isn't available in this preview yet"
-                                   : "C-x " + key + " (prefix) is not wired in the UI demo",
-                    echo::Severity::hint);
+    const std::string seq = prefix + " " + key;
+    // core's prefix maps: a command runs, a nested prefix waits with its own popup
+    if (const auto* b = eemacs::core::binding_for(prefix, key)) {
+        if (b->command) return run(m, *b->command);
+        if (!eemacs::core::prefix_map(seq).empty()) {
+            m.keys = seq;
+            m.overlay = overlay::WhichKey{seq};
             return {};
         }
-    undefined("C-x " + key);
+        message(m, beginner(m) ? std::string(b->title) + " isn't available in this preview yet"
+                               : seq + " (prefix) is not wired in the UI demo",
+                echo::Severity::hint);
+        return {};
+    }
+    message(m, beginner(m) ? pretty_keys(seq, ks) + " doesn't do anything yet" : seq + " is undefined",
+            echo::Severity::warning);
     return {};
 }
 
@@ -206,9 +192,9 @@ Cmd update(Model& m, const KeyMsg& key) {
     }
     if (plain(k, Key::f10)) { m.open_menu = MenuId{0}; m.menu_sel.reset(); return {}; }
     if (plain(k, Key::f8)) return run(m, k.mods.shift ? Command::prev_problem : Command::next_problem);
-    if (meta(k, Key::g)) { m.keys = "M-g"; return {}; }
+    if (meta(k, Key::g)) { m.keys = "M-g"; m.overlay = overlay::WhichKey{"M-g"}; return {}; }
     if (ctrl(k, Key::x)) { m.keys = "C-x"; m.overlay = overlay::WhichKey{"C-x"}; return {}; }
-    if (ctrl(k, Key::c)) { m.keys = "C-c"; return {}; }
+    if (ctrl(k, Key::c)) { m.keys = "C-c"; m.overlay = overlay::WhichKey{"C-c"}; return {}; }
     if (meta(k, Key::x)) return run(m, Command::execute_command);
     if (meta(k, Key::w)) return run(m, Command::copy);   // kill-ring-save: also the system clipboard
     if (meta(k, Key::slash)) return run(m, Command::complete_at_point);

@@ -291,4 +291,30 @@ std::span<const KeyBinding> c_x_map() noexcept {
     return map;
 }
 
+std::span<const KeyBinding> prefix_map(std::string_view prefix) noexcept {
+    static constexpr auto project = std::to_array<KeyBinding>({
+        {"f", "project-find-file", "Quick Open", false, Command::quick_open},
+        {"/", "eemacs-filter-project-panel", "Filter Files", false, Command::filter_tree},
+    });
+    static constexpr auto go = std::to_array<KeyBinding>({
+        {"n", "flymake-goto-next-error", "Next Problem", false, Command::next_problem},
+        {"p", "flymake-goto-prev-error", "Previous Problem", false, Command::prev_problem},
+    });
+    static constexpr auto user = std::to_array<KeyBinding>({
+        {"t", "eemacs-next-theme", "Next Theme", false, Command::next_theme},
+        {"!", "flymake-show-buffer-diagnostics", "Problems", false, Command::show_problems},
+    });
+    if (prefix == "C-x") return c_x_map();
+    if (prefix == "C-x p") return project;
+    if (prefix == "M-g") return go;
+    if (prefix == "C-c") return user;
+    return {};
+}
+
+const KeyBinding* binding_for(std::string_view prefix, std::string_view key) noexcept {
+    for (const auto& b : prefix_map(prefix))
+        if (b.key == key) return &b;
+    return nullptr;
+}
+
 } // namespace eemacs::core

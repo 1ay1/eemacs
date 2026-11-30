@@ -223,10 +223,19 @@ Cmd update(Model& m, const Click& c) {
             return {};
         },
         [&](const target::WhichKeyEntry& x) -> Cmd {
-            const auto map = c_x_map();
+            const auto* wk = std::get_if<overlay::WhichKey>(&m.overlay);
+            const std::string prefix = wk ? wk->prefix : "C-x";
+            const auto map = eemacs::core::prefix_map(prefix);
             m.keys.clear();
             m.overlay = overlay::None{};
-            if (x.index < map.size() && map[x.index].command) return run(m, *map[x.index].command);
+            if (x.index >= map.size()) return {};
+            const auto& b = map[x.index];
+            const std::string seq = prefix + " " + std::string(b.key);
+            if (b.command) return run(m, *b.command);
+            if (!eemacs::core::prefix_map(seq).empty()) {   // a nested prefix: show what follows it
+                m.keys = seq;
+                m.overlay = overlay::WhichKey{seq};
+            }
             return {};
         },
         [&](const target::TransientSuffix& x) -> Cmd {
