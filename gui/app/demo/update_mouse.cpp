@@ -169,10 +169,10 @@ Cmd update(Model& m, const Click& c) {
             return activate_menu(m, x.menu, x.item);
         },
         [&](const target::Tab& x) -> Cmd {
-            m.frame_tab = x.index;
+            m.tabs.select(x.index);
             return middle ? run(m, Command::close_tab) : Cmd{};
         },
-        [&](const target::TabClose& x) { m.frame_tab = x.index; return run(m, Command::close_tab); },
+        [&](const target::TabClose& x) { m.tabs.select(x.index); return run(m, Command::close_tab); },
         [&](const target::TabNew&) { return run(m, Command::new_tab); },
         [&](const target::BufferTab& x) -> Cmd {
             m.selected = x.window;
@@ -334,8 +334,7 @@ Cmd update(Model& m, const Wheel& wh) {
         return {};
     }
     if (std::holds_alternative<target::Tab>(*t) && dir != 0) {
-        const int n = static_cast<int>(m.frame_tabs.size());
-        m.frame_tab = (m.frame_tab + dir + n) % n;
+        if (dir > 0) m.tabs.next(); else m.tabs.previous();
         return {};
     }
     if (const auto id = window_of(*t)) {

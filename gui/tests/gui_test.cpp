@@ -705,6 +705,33 @@ void test_prefix_popups() {
         app.send(KeyMsg{key(mayag::Key::slash)});
         CHECK(app.model().tree_filter.has_value());
         app.send(KeyMsg{key(mayag::Key::escape)});
+        // C-x t: its popup, then 2 (new), o (next), 0 (close)
+        const auto cx_t = [&](mayag::Key k, bool shift = false) {
+            app.send(KeyMsg{key(mayag::Key::x, true)});
+            app.send(KeyMsg{key(mayag::Key::t)});
+            mayag::KeyEvent e = key(k);
+            e.mods.shift = shift;
+            app.send(KeyMsg{e});
+        };
+        app.send(KeyMsg{key(mayag::Key::x, true)});
+        app.send(KeyMsg{key(mayag::Key::t)});
+        wk = std::get_if<overlay::WhichKey>(&app.model().overlay);
+        CHECK(wk && wk->prefix == "C-x t");
+        app.send(KeyMsg{key(mayag::Key::escape)});
+        CHECK(app.model().keys.empty() && std::holds_alternative<overlay::None>(app.model().overlay));   // Esc cancels a prefix
+        const auto before = app.model().tabs.names.size();
+        const int start = app.model().tabs.current;
+        cx_t(mayag::Key::n2);
+        CHECK(app.model().tabs.names.size() == before + 1 && app.model().tabs.current == start + 1);
+        const int added = app.model().tabs.current;
+        cx_t(mayag::Key::o);
+        CHECK(app.model().tabs.current == (added + 1) % static_cast<int>(before + 1));
+        cx_t(mayag::Key::o, true);   // C-x t O: back
+        CHECK(app.model().tabs.current == added);
+        cx_t(mayag::Key::n1);
+        CHECK(app.model().tabs.names.size() == 1);
+        const auto* msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
+        CHECK(msg && msg->text.starts_with("Closed "));
     });
 }
 

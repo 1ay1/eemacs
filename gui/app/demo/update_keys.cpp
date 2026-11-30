@@ -20,7 +20,8 @@ using mayag::Key;
     else if (k.key == Key::n9 && k.mods.shift) base = "(";
     else if (k.key == Key::n1 && k.mods.shift) base = "!";
     else if (k.key == Key::slash && !k.mods.shift) base = "/";
-    else if (k.key >= Key::a && k.key <= Key::z) base = std::string(1, static_cast<char>('a' + (u - std::to_underlying(Key::a))));
+    else if (k.key >= Key::a && k.key <= Key::z)   // Shift+O is "O" (C-x t O); C- keys stay lowercase
+        base = std::string(1, static_cast<char>((k.mods.shift && !k.mods.ctrl ? 'A' : 'a') + (u - std::to_underlying(Key::a))));
     else if (k.key >= Key::n0 && k.key <= Key::n9)
         base = std::string(1, static_cast<char>('0' + (u - std::to_underlying(Key::n0))));
     else return {};
@@ -82,16 +83,16 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
 [[nodiscard]] Cmd prefix_key(Model& m, const mayag::KeyEvent& k) {
     const std::string prefix = m.keys;
     const std::string key = key_name(k);
-    if (key.empty()) return {};   // a bare modifier: keep waiting
-    m.keys.clear();
-    m.swallow_text = true;        // its TextEvent follows: it belongs to this key sequence
-    m.overlay = overlay::None{};
-    if (k.key == Key::escape || (k.key == Key::g && k.mods.ctrl)) {
+    if (k.key == Key::escape || (k.key == Key::g && k.mods.ctrl)) {   // before the empty-key check: Esc has no name
         m.keys.clear();
         m.overlay = overlay::None{};
         message(m, "Quit", echo::Severity::hint);
         return {};
     }
+    if (key.empty()) return {};   // a bare modifier: keep waiting
+    m.keys.clear();
+    m.swallow_text = true;        // its TextEvent follows: it belongs to this key sequence
+    m.overlay = overlay::None{};
     const KeyStyle ks = key_style(m);
     const std::string seq = prefix + " " + key;
     // core's prefix maps: a command runs, a nested prefix waits with its own popup

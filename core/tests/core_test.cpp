@@ -14,6 +14,7 @@
 #include <eemacs/core/palette.hpp>
 #include <eemacs/core/clipboard.hpp>
 #include <eemacs/core/tree_menu.hpp>
+#include <eemacs/core/tabs.hpp>
 
 namespace {
 
@@ -38,7 +39,7 @@ void test_table() {
     for (const auto& b : c_x_map())
         if (b.command) CHECK(info(*b.command).name == b.description);
     // every prefix map: a command's binding is its own key sequence in the command table
-    for (const std::string_view p : {"C-x", "C-x p", "M-g", "C-c"}) {
+    for (const std::string_view p : {"C-x", "C-x p", "C-x t", "M-g", "C-c"}) {
         CHECK(!prefix_map(p).empty());
         for (const auto& b : prefix_map(p))
             if (b.command) {
@@ -49,6 +50,24 @@ void test_table() {
     CHECK(binding_for("M-g", "n") && binding_for("M-g", "n")->command == Command::next_problem);
     CHECK(binding_for("C-x", "p") && binding_for("C-x", "p")->prefix && !binding_for("C-x", "zz"));
     CHECK(prefix_map("C-z").empty());
+    {
+        // workspace tabs: Emacs's tab-bar semantics
+        Tabs t;
+        CHECK(!t.close() && t.names.size() == 1);            // never the last one
+        t.add();
+        CHECK(t.names == std::vector<std::string>({"main", "tab 2"}) && t.current == 1);
+        t.select(0);
+        t.add();                                            // after the current one, first free number
+        CHECK(t.names == std::vector<std::string>({"main", "tab 3", "tab 2"}) && t.current == 1);
+        t.next(); t.next();
+        CHECK(t.current == 0);                              // wraps
+        t.previous();
+        CHECK(t.current == 2);
+        CHECK(t.close() && t.current == 1 && t.names.size() == 2);   // the one to the left
+        t.rename("notes");
+        CHECK(t.current_name() == "notes" && tab_message(t, true) == "Tab 2 of 2: notes");
+        CHECK(t.close_others() == 1 && t.names == std::vector<std::string>({"notes"}) && t.current == 0);
+    }
 }
 
 void test_keys() {

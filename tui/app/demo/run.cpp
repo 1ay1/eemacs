@@ -6,6 +6,7 @@
 
 #include <eemacs/core/clipboard.hpp>
 #include <eemacs/core/problems.hpp>
+#include <eemacs/core/tabs.hpp>
 
 namespace demo {
 
@@ -207,16 +208,20 @@ Cmd run(Model& m, Command c) {
                                      : "Recorded. Replay it from the command palette");
         else say(m.macro ? "Defining kbd macro..." : "Keyboard macro defined");
         break;
-    case Command::new_tab:
-        m.frame_tabs.push_back("tab " + std::to_string(m.frame_tabs.size() + 1));
-        m.frame_tab = static_cast<int>(m.frame_tabs.size()) - 1;
-        break;
+    // workspace tabs: core's tab-bar-mode model; the echo area says where you are
+    case Command::new_tab:  m.tabs.add(); say(eemacs::core::tab_message(m.tabs, beginner(m))); break;
+    case Command::next_tab: m.tabs.next(); say(eemacs::core::tab_message(m.tabs, beginner(m))); break;
+    case Command::prev_tab: m.tabs.previous(); say(eemacs::core::tab_message(m.tabs, beginner(m))); break;
     case Command::close_tab:
-        if (m.frame_tabs.size() > 1) {
-            m.frame_tabs.erase(m.frame_tabs.begin() + m.frame_tab);
-            m.frame_tab = std::min(m.frame_tab, static_cast<int>(m.frame_tabs.size()) - 1);
-        }
+        if (m.tabs.close()) say(eemacs::core::tab_message(m.tabs, beginner(m)));
+        else say(beginner(m) ? "This is the only tab" : "Attempt to delete the sole tab");
         break;
+    case Command::close_other_tabs: {
+        const int n = m.tabs.close_others();
+        say(n == 0 ? std::string(beginner(m) ? "This is the only tab" : "No other tabs")
+                   : "Closed " + std::to_string(n) + (n == 1 ? " other tab" : " other tabs"));
+        break;
+    }
     case Command::describe_mouse:
         say(beginner(m) ? "Click: place cursor \u00b7 double/triple-click: word/line \u00b7 drag: select, resize panes "
                           "\u00b7 right-click: actions \u00b7 wheel: scroll"

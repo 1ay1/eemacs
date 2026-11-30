@@ -38,6 +38,11 @@ void scene(Model& m, std::string_view name) {
         m.menu_sel = 2;
     } else if (name == "context") {
         m.overlay = overlay::Context{{30, 14}};
+    } else if (name == "tabs") {   // C-x t 2, C-x t 2, C-x t 0: two tabs left, the echo says where
+        const auto key = [&](char32_t ch, bool ctrl = false) {
+            (void)update(m, Key{maya::KeyEvent{.key = maya::CharKey{ch}, .mods = {.ctrl = ctrl}}});
+        };
+        for (const char32_t last : {U'2', U'2', U'0'}) { key(U'x', true); key(U't'); key(last); }
     } else if (name == "whichkey-goto") {
         (void)update(m, Key{maya::KeyEvent{.key = maya::CharKey{U'g'}, .mods = {.alt = true}}});
     } else if (name == "filter") {
@@ -141,7 +146,7 @@ int main(int argc, char** argv) {
 
     constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context", "treemenu",
                                           "corfu", "whichkey", "magit", "help", "split", "emacs",
-                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter", "whichkey-goto"};
+                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter", "whichkey-goto", "tabs"};
     for (const auto s : kAll) {
         if (name != "all" && name != s) continue;
         Model m = initial_model();

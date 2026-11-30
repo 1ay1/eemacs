@@ -91,6 +91,12 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "New Tab", "Open a new workspace tab", Category::tabs, "t"},
     {Command::close_tab, "tab-close", "C-x t 0", "Close the current tab",
      "Close Tab", "Close this workspace tab", Category::tabs, "S-w"},
+    {Command::next_tab, "tab-next", "C-x t o", "Switch to the next tab",
+     "Next Tab", "Go to the workspace tab on the right", Category::tabs, ""},
+    {Command::prev_tab, "tab-previous", "C-x t O", "Switch to the previous tab",
+     "Previous Tab", "Go to the workspace tab on the left", Category::tabs, ""},
+    {Command::close_other_tabs, "tab-close-other", "C-x t 1", "Close all other tabs",
+     "Close Other Tabs", "Keep only this workspace tab", Category::tabs, ""},
     {Command::toggle_profile, "eemacs-toggle-emacs-mode", "", "Toggle Lisp names and Emacs key notation",
      "Emacs Mode", "Show Lisp command names and Emacs key notation", Category::help, ""},
     {Command::welcome, "eemacs-welcome", "", "Show the welcome page",
@@ -304,7 +310,15 @@ std::span<const KeyBinding> prefix_map(std::string_view prefix) noexcept {
         {"t", "eemacs-next-theme", "Next Theme", false, Command::next_theme},
         {"!", "flymake-show-buffer-diagnostics", "Problems", false, Command::show_problems},
     });
+    static constexpr auto tabs = std::to_array<KeyBinding>({
+        {"2", "tab-new", "New Tab", false, Command::new_tab},
+        {"0", "tab-close", "Close Tab", false, Command::close_tab},
+        {"1", "tab-close-other", "Close Other Tabs", false, Command::close_other_tabs},
+        {"o", "tab-next", "Next Tab", false, Command::next_tab},
+        {"O", "tab-previous", "Previous Tab", false, Command::prev_tab},
+    });
     if (prefix == "C-x") return c_x_map();
+    if (prefix == "C-x t") return tabs;
     if (prefix == "C-x p") return project;
     if (prefix == "M-g") return go;
     if (prefix == "C-c") return user;

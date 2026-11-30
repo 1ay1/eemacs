@@ -19,6 +19,7 @@
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/settings.hpp>
+#include <eemacs/core/tabs.hpp>
 #include <eemacs/tui/tui.hpp>
 
 namespace demo {
@@ -87,8 +88,7 @@ struct Model {
     std::uint16_t            next_window = 10;
     std::uint16_t            next_split = 10;
 
-    std::vector<std::string> frame_tabs{"main", "notes", "magit"};
-    int                      frame_tab = 0;
+    eemacs::core::Tabs       tabs;   // workspace tabs (tab-bar-mode): names + current
 
     std::optional<MenuId>    open_menu;
     std::optional<int>       menu_sel;

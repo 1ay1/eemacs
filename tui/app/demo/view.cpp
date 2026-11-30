@@ -82,7 +82,7 @@ Frame frame(const Model& m) {
         .status = std::string(themes::all()[m.theme].name),
     };
     // Workspaces are a power tool: beginners see the bar once they have a second one.
-    if (!beginner(m) || m.frame_tabs.size() > 1) f.tab_bar = TabBar{.tabs = m.frame_tabs, .current = m.frame_tab};
+    if (!beginner(m) || m.tabs.names.size() > 1) f.tab_bar = TabBar{.tabs = m.tabs.names, .current = m.tabs.current};
     if (m.sidebar) f.sidebar = sidebar_of(m);
 
     f.windows.root = m.tree.root;
