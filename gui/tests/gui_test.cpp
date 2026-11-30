@@ -551,6 +551,27 @@ void test_narrow() {
     }, {900, 600});
 }
 
+void test_wide_page_stable() {
+    std::printf("page: a wide start page stays centred, frame after frame\n");
+    // the page once sized itself from a viewport its own side padding shrank,
+    // so a wide pane alternated between centred and left-aligned every frame
+    with_app([](auto& app) {
+        const auto pane = app.node_rect(encode(t_::TextArea{eemacs::gui::WindowId{2}}));
+        CHECK(pane && pane->size.x > 1000);
+        std::vector<float> xs;
+        for (int i = 0; i < 6; ++i) {
+            app.tick();
+            if (const auto card = app.node_rect(encode(t_::PageAction{eemacs::gui::WindowId{2}, 0}))) xs.push_back(card->origin.x);
+        }
+        CHECK(xs.size() == 6);
+        for (const float x : xs) CHECK(std::abs(x - xs.front()) < 0.5f);
+        if (pane && !xs.empty()) {
+            const float left = xs.front() - pane->origin.x;
+            CHECK(left > pane->size.x * 0.2f);   // centred, not hugging the left edge
+        }
+    }, {2600, 900});
+}
+
 } // namespace
 
 int main() {
@@ -564,6 +585,7 @@ int main() {
     test_hover();
     test_persist();
     test_narrow();
+    test_wide_page_stable();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

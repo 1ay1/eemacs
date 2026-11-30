@@ -250,7 +250,14 @@ Node Page::view(const Ctx& c) const {
     }
 
     Node column = (v_list(std::move(col)) | width(col_w) | pad(54, 0, 64, 0)).build();
-    return (h(node(std::move(column))) | pad(0, side, 0, side) | mayag::dsl::scroll(st, mayag::ScrollAxis::vertical) | grow() |
+    // The side margins go on the CONTENT, never on the scroll node: a scroll
+    // view measures its viewport inside its own padding, and `side` is computed
+    // from that measurement, so padding there fed the answer back into the
+    // question (wide pane: viewport 1700 -> side 520 -> viewport 660 -> side 32
+    // -> viewport 1636 ...) and the page flipped between centred and left-aligned
+    // every frame. Here the viewport is the pane's full width whatever `side` is.
+    Node content = (h(node(std::move(column))) | pad(0, side, 0, side)).build();
+    return (h(node(std::move(content))) | mayag::dsl::scroll(st, mayag::ScrollAxis::vertical) | grow() |
             min_size(0, 0) | clip | bg(active ? face::bg_window : face::bg_window_dim) |
             on(target::TextArea{window}) | role(mayag::a11y::Role::group) | label(title))
         .build();

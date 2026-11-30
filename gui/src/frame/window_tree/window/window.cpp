@@ -6,11 +6,11 @@ Node Window::view(const Ctx& c, const Look& l) const {
     using namespace mayag::dsl;
     using mayag::pct;
     // The window's width as layout measured it last frame: text viewport +
-    // gutter + scroll bar. The chrome drops segments to fit it.
+    // gutter + scroll bar (a page is its viewport alone). The chrome drops segments to fit it.
     const float gutter_w = Gutter{.look = l, .total_lines = vp.text->line_count(), .numbers = display.numbers}.px_width();
-    const float avail = vp.scroll->viewport.x > 0
-        ? vp.scroll->viewport.x + gutter_w + (display.scroll_bar ? ScrollBar::kWidth : 0.0f)
-        : c.size.x;
+    const float avail = vp.scroll->viewport.x <= 0 ? c.size.x
+                      : page ? vp.scroll->viewport.x
+                             : vp.scroll->viewport.x + gutter_w + (display.scroll_bar ? ScrollBar::kWidth : 0.0f);
     std::vector<Node> rows;
     if (tabs)
         rows.push_back(TabLine{.window = id, .look = l, .tabs = *tabs, .current = current_tab, .active = selected,
