@@ -21,6 +21,7 @@
 #include "echo_area/echo_area.hpp"
 #include "menu_bar/menu_bar.hpp"
 #include "popup/popup.hpp"
+#include "sidebar/sidebar.hpp"
 #include "tab_bar/tab_bar.hpp"
 #include "window_tree/window_tree.hpp"
 
@@ -30,6 +31,7 @@ struct Frame {
     const EmacsTheme*      theme = &themes::eemacs_mocha;
     std::optional<MenuBar> menu_bar;
     std::optional<TabBar>  tab_bar;
+    std::optional<Sidebar> sidebar;   // project panel, left of the windows (hidden when narrow)
     WindowTree             windows{};
     EchoArea               echo{};
     std::vector<Float>     floats;

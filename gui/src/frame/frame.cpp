@@ -30,7 +30,16 @@ Node Frame::view(const Ctx& c) const {
     {
         WindowTree wt = windows;
         wt.look = l;
-        rows.push_back((h(node(wt.view(c))) | grow() | width(pct(100)) | min_size(0, 0) |
+        // project panel | windows. Below ~960px the panel would squeeze the
+        // code, so it steps aside (the toggle brings it back on a wider window).
+        std::vector<Node> body;
+        if (sidebar && c.size.x >= 960) {
+            Sidebar s = *sidebar;
+            s.look = l;
+            body.push_back(s.view(c));
+        }
+        body.push_back((h(node(wt.view(c))) | grow() | min_size(0, 0)).build());
+        rows.push_back((h_list(std::move(body)) | grow() | width(pct(100)) | min_size(0, 0) |
                         border(1, face::line_border)).build());
     }
     {

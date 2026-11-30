@@ -42,6 +42,7 @@ struct CommandSearch   {};                                   // the M-x pill in 
 struct Tab             { std::uint8_t index; };
 struct TabClose        { std::uint8_t index; };
 struct TabNew          {};
+struct SidebarRow      { std::uint16_t index; };             // a row in the project panel
 // windows
 struct BufferTab       { WindowId window; std::uint8_t index; };
 struct BufferTabClose  { WindowId window; std::uint8_t index; };
@@ -77,7 +78,7 @@ using Target = std::variant<
     target::ModeLineSeg, target::Divider, target::Split, target::EchoArea, target::Minibuffer,
     target::Candidate, target::Popup, target::PopupItem, target::WhichKeyEntry,
     target::TransientSuffix, target::PageAction, target::PageRecent, target::Backdrop,
-    target::PageSetting, target::ChooserOption>;
+    target::PageSetting, target::ChooserOption, target::SidebarRow>;
 
 namespace target_detail {
 

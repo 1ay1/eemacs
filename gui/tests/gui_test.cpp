@@ -177,9 +177,9 @@ void test_chrome_clicks() {
         // menu title opens its dropdown, an item runs its command
         app.click(encode(t_::MenuTitle{eemacs::gui::MenuId{2}}));
         CHECK(app.model().open_menu == eemacs::gui::MenuId{2});
-        CHECK(app.node_rect(encode(t_::MenuItem{eemacs::gui::MenuId{2}, 1})).has_value());
+        CHECK(app.node_rect(encode(t_::MenuItem{eemacs::gui::MenuId{2}, 3})).has_value());
         const bool hl = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line;
-        app.click(encode(t_::MenuItem{eemacs::gui::MenuId{2}, 2}));   // "Highlight Current Line"
+        app.click(encode(t_::MenuItem{eemacs::gui::MenuId{2}, 4}));   // "Highlight Current Line" (after Project Panel, —, DISPLAY)
         CHECK(!app.model().open_menu.has_value());
         CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line != hl);
 
@@ -217,7 +217,9 @@ void test_chrome_clicks() {
         if (cur && item) {
             const bool below = item->origin.y >= cur->origin.y + cur->size.y - 1;
             const bool above = item->origin.y < cur->origin.y;   // flipped: no room under the cursor
-            CHECK(std::abs(item->origin.x - cur->origin.x) < 40 && (below || above));
+            // under/over the cursor, left-aligned to it, or slid left to stay on screen
+            const bool aligned = std::abs(item->origin.x - cur->origin.x) < 40 || item->origin.x < cur->origin.x;
+            CHECK(aligned && (below || above));
         }
         app.click(encode(t_::PopupItem{2}));
         CHECK(std::holds_alternative<overlay::None>(app.model().overlay));
@@ -276,13 +278,16 @@ void test_profiles() {
         app.send(Click{mayag::Clicked{.node = encode(t_::PageSetting{eemacs::gui::WindowId{2}, 2, 0})}});
         app.tick();
         CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line != hl0);
-        app.click(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 1, 1}));   // Line numbers: Absolute
+        app.send(Click{mayag::Clicked{.node = encode(t_::PageSetting{eemacs::gui::WindowId{2}, 1, 1})}});   // Line numbers: Absolute
+        app.tick();
         CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.numbers ==
               eemacs::gui::LineNumbers::absolute);
         app.click(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 0, 2}));   // Theme #3
         CHECK(app.model().theme == 2);
         app.click(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 0, 0}));
+        const_cast<Model&>(app.model()).selected = eemacs::gui::WindowId{2};
         (void)demo::run(const_cast<Model&>(app.model()), Command::welcome);   // back to the start page
+        const_cast<Model&>(app.model()).selected = eemacs::gui::WindowId{1};
         app.tick();
 
         // Choose Your Setup: a modal; arrows move, Enter picks, clicks pick
@@ -296,6 +301,27 @@ void test_profiles() {
         app.send(KeyMsg{key(mayag::Key::enter)});
         CHECK(std::holds_alternative<overlay::None>(app.model().overlay));
         CHECK(app.model().profile == Profile::beginner);
+
+        // project panel: visible for beginners; a folder row collapses; a file opens in the selected pane
+        CHECK(app.model().sidebar);
+        CHECK(app.node_rect(encode(t_::SidebarRow{0})).has_value());
+        const auto rows_before = demo::visible_tree(app.model()).size();
+        app.click(encode(t_::SidebarRow{0}));   // "core" (closed) opens
+        CHECK(demo::visible_tree(app.model()).size() > rows_before);
+        app.click(encode(t_::SidebarRow{0}));
+        CHECK(demo::visible_tree(app.model()).size() == rows_before);
+        {
+            const auto rows = demo::visible_tree(app.model());
+            for (std::size_t r = 0; r < rows.size(); ++r)
+                if (demo::project_tree()[static_cast<std::size_t>(rows[r])].name == "README.md") {
+                    app.send(Click{mayag::Clicked{.node = encode(t_::SidebarRow{static_cast<std::uint16_t>(r)})}});
+                    app.tick();
+                }
+        }
+        CHECK(eemacs::gui::find_window(app.model().tree, app.model().selected)->buffer.name == "README.md");
+        (void)demo::run(const_cast<Model&>(app.model()), Command::toggle_sidebar);
+        CHECK(!app.model().sidebar);
+        (void)demo::run(const_cast<Model&>(app.model()), Command::toggle_sidebar);
 
         // key notation: Emacs keys in platform style, ⌘ where the Mac has one
         CHECK(demo::pretty_keys("C-x C-f", KeyStyle::mac) == "\u2303X \u2303F");

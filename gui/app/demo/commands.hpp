@@ -69,6 +69,25 @@ void apply_setting(Model& m, int index, int option);
 /// Pick a setup: set the profile, close the chooser, say what changed.
 void choose_setup(Model& m, int option);
 
+// ── the project panel ──────────────────────────────────────────────────────────────
+
+/// One entry of the (sample) project, depth-first: a directory's children
+/// follow it with depth + 1.
+struct TreeNode {
+    int              depth;
+    std::string_view name;
+    bool             dir;
+    char             git;    // 'M' / 'A' / 0
+    bool             open;   // directories: expanded at start
+};
+[[nodiscard]] std::span<const TreeNode> project_tree() noexcept;
+/// project_tree() indices of the rows on screen (closed directories hide their children).
+[[nodiscard]] std::vector<int> visible_tree(const Model& m);
+/// The panel widget for the frame.
+[[nodiscard]] Sidebar sidebar_of(const Model& m);
+/// SidebarRow{i} clicked: a directory opens / closes, a file opens in the selected pane.
+void activate_tree(Model& m, int row);
+
 /// Set by the window app (not tests / snapshots): show the chooser at launch.
 inline bool g_first_run = false;
 /// Set by `eemacs-gui --emacs`: start in Emacs Mode.

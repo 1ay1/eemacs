@@ -149,6 +149,9 @@ Cmd run(Model& m, Command c) {
     case Command::open_config:
         if (w) if (const Buffer* b = buffer_named(m, "init.el")) { show(*w, *b); w->display = Display{}; }
         break;
+    case Command::toggle_sidebar:
+        m.sidebar = !m.sidebar;
+        break;
     case Command::choose_setup:
         dismiss(m);
         m.overlay = overlay::Onboarding{beginner(m) ? 0 : 1};

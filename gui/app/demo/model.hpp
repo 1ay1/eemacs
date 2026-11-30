@@ -85,6 +85,9 @@ struct Model {
     std::size_t              theme = 0;
     bool                     macro = false;
     Profile                  profile = Profile::beginner;
+    bool                     sidebar = true;           // project panel (beginners: on)
+    std::vector<bool>        tree_open;                // per project_tree() node: expanded
+    std::shared_ptr<mayag::ScrollState> sidebar_scroll = std::make_shared<mayag::ScrollState>();
     mayag::Keymap            keymap = mayag::native_keymap();   // which accelerator glyphs to show
     mayag::Vec2              size{1440, 900};
 

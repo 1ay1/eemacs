@@ -69,6 +69,7 @@ Frame frame(const Model& m) {
     // Workspaces are an Emacs power tool: beginners see the bar once they
     // have a second one.
     if (!beginner(m) || m.frame_tabs.size() > 1) f.tab_bar = TabBar{.tabs = m.frame_tabs, .current = m.frame_tab};
+    if (m.sidebar) f.sidebar = sidebar_of(m);
 
     f.windows.root = m.tree;
     int n = 1;

@@ -272,6 +272,9 @@ void set_profile(Model& m, Profile p) {
     // The layout follows the profile. Emacs: the Welcome pane becomes the
     // classic init.el-over-*scratch* column. Beginner: a *scratch* pane
     // closes and init.el gives way to the start page again.
+    // The project panel is how editors look to a newcomer; an Emacs user
+    // asks for it (treemacs) when they want it.
+    if (changed) m.sidebar = p == Profile::beginner;
     if (changed && p == Profile::emacs) {
         std::optional<WindowId> welcome;
         for_each_window(m.tree, [&](const Window& w) { if (!welcome && w.buffer.name == "Welcome") welcome = w.id; });
@@ -346,6 +349,7 @@ Model initial_model() {
     m.tree = WindowNode{std::move(root)};
     m.selected = WindowId{1};
     m.frame_tabs = {"main"};
+    for (const auto& n : project_tree()) m.tree_open.push_back(n.open);
     const Profile start = m.profile;
     m.profile = Profile::beginner;
     set_profile(m, start);   // Emacs at start: rebuilds the classic layout

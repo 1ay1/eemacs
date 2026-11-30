@@ -120,6 +120,10 @@ Cmd update(Model& m, const Click& c) {
             return {};
         },
         [&](const target::CommandSearch&) { return run(m, Command::execute_command); },
+        [&](const target::SidebarRow& x) -> Cmd {
+            activate_tree(m, x.index);
+            return {};
+        },
         [&](const target::Backdrop&) -> Cmd {
             if (m.minibuffer) m.minibuffer.reset();   // the chooser is modal: its backdrop does nothing
             return {};
@@ -295,6 +299,10 @@ Cmd update(Model& m, const Wheel& wh) {
             if (c->selected < c->offset) c->offset = c->selected;
             if (c->selected >= c->offset + 8) c->offset = c->selected - 7;
         }
+        return {};
+    }
+    if (std::holds_alternative<target::SidebarRow>(*t)) {
+        m.sidebar_scroll->scroll_by(wh.g.delta);
         return {};
     }
     if (std::holds_alternative<target::Tab>(*t) && dir != 0) {

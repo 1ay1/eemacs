@@ -61,6 +61,8 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "File Tabs", "Show open files as tabs above each view", Category::view, ""},
     {Command::toggle_header_line, "breadcrumb-mode", "", "Toggle the breadcrumb header line",
      "Breadcrumbs", "Show where you are: folder \u203A file \u203A function", Category::view, ""},
+    {Command::toggle_sidebar, "treemacs", "", "Toggle the project file tree",
+     "Project Panel", "Show or hide your project's files on the left", Category::view, "b"},
     {Command::toggle_indent_guides, "indent-bars-mode", "", "Toggle indentation guides",
      "Indent Guides", "Draw lines that show nesting", Category::view, ""},
     {Command::toggle_sideline, "flymake-sideline-mode", "", "Show diagnostics at the end of their line",
