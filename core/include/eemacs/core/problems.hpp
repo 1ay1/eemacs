@@ -1,0 +1,44 @@
+#pragma once
+// eemacs::core — problems (flymake / eglot diagnostics) as both frontends
+// word them: severity labels, counts for the status bar, and the problems
+// the preview shows in its sample C++ buffer. A real build gets them from
+// the language server; each frontend underlines the word, marks the gutter,
+// shows the message at the end of the line ("Inline problems") and puts it
+// first in a hover card.
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+
+#include <eemacs/core/hover.hpp>
+#include <eemacs/core/settings.hpp>
+
+namespace eemacs::core {
+
+enum class ProblemSeverity : std::uint8_t { error, warning, note };
+
+/// A problem on one word of the sample buffer (line from 0).
+struct SampleProblem {
+    int              line = 0;
+    std::string_view word;
+    ProblemSeverity  severity = ProblemSeverity::error;
+    std::string_view message;
+};
+
+/// The GUI and the terminal show different sample code, so each has its own.
+[[nodiscard]] std::span<const SampleProblem> sample_problems(Frontend f) noexcept;
+
+/// The first whole-word occurrence of `word` in `line`, in code-point columns.
+[[nodiscard]] std::optional<WordSpan> find_word(std::string_view line, std::string_view word) noexcept;
+
+struct ProblemCounts {
+    int errors = 0, warnings = 0, notes = 0;
+};
+[[nodiscard]] ProblemCounts count_problems(std::span<const SampleProblem> ps) noexcept;
+
+/// "Error" / "Warning" / "Note" for beginners, flymake's "error" / "warning"
+/// / "note" in Emacs Mode.
+[[nodiscard]] std::string_view problem_label(ProblemSeverity s, bool beginner) noexcept;
+
+} // namespace eemacs::core

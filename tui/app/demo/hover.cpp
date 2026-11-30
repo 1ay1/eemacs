@@ -1,11 +1,13 @@
 // demo — hover cards in the terminal: rest the pointer on a word in code and,
-// after a moment, a card explains it (eldoc). What a card says and how long
+// after a moment, a card explains it: a problem on the word first (flymake),
+// else its documentation (eldoc). What a card says and how long
 // to wait come from eemacs::core, so the GUI and the terminal agree. Moving
 // to another word, typing, clicking or scrolling dismisses it.
 
 #include "demo/reduce.hpp"
 
 #include <eemacs/core/hover.hpp>
+#include <eemacs/core/problems.hpp>
 
 namespace demo {
 
@@ -45,6 +47,23 @@ namespace {
 } // namespace
 
 std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h) {
+    const Window* w = find_window(m.tree.root, h.window);
+    if (!w) return std::nullopt;
+    const bool easy = beginner(m);
+    // a problem on the word wins: flymake's message, titled in its severity's colour
+    for (const Diagnostic& d : w->vp.diagnostics)
+        if (d.range.beg.line == h.line && d.range.beg.col < h.end && h.beg < d.range.end.col) {
+            const auto sev = d.severity == Severity::error     ? eemacs::core::ProblemSeverity::error
+                           : d.severity == Severity::warning ? eemacs::core::ProblemSeverity::warning
+                                                             : eemacs::core::ProblemSeverity::note;
+            return Tooltip{.title = std::string(eemacs::core::problem_label(sev, easy)),
+                           .body = {d.message},
+                           .footer = std::string(eemacs::core::hover_footer(true, easy)),
+                           .title_face = d.severity == Severity::error     ? Face::error
+                                       : d.severity == Severity::warning ? Face::warning
+                                                                         : Face::strong,
+                           .max_width = 52};
+        }
     const auto d = eemacs::core::symbol_doc(word_text(m, h), eemacs::core::Frontend::tui);
     if (!d) return std::nullopt;
     return Tooltip{.title = std::string(d->signature),

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 
+#include <eemacs/core/problems.hpp>
+
 namespace demo {
 
 namespace {
@@ -145,17 +147,15 @@ A modern Emacs. This is the GUI frontend, drawn on the GPU by mayag.
     cpp.decorations = matches_of(*cpp.text, "first");
     if (cpp.decorations.size() > 2) cpp.decorations[2].kind = Highlight::match;
     // each problem underlines the word it names (found in the text, not hard-coded columns)
-    const auto on_word = [&](int line, std::string_view word) {
-        const std::string_view s = cpp.text->line(line);
-        const auto at = s.find(word);
-        const int c0 = at == std::string_view::npos ? 0 : col_count(s.substr(0, at));
-        return Range{{line, c0}, {line, c0 + col_count(word)}};
-    };
-    cpp.diagnostics = {
-        {on_word(20, "height"), Severity::error, "use of undeclared identifier 'height'"},
-        {on_word(19, "offset"), Severity::warning, "'offset' shadows a member of 'TextArea'"},
-        {on_word(18, "cw"), Severity::warning, "unused variable 'cw'"},
-    };
+    for (const auto& p : eemacs::core::sample_problems(eemacs::core::Frontend::gui)) {
+        const auto at = eemacs::core::find_word(cpp.text->line(p.line), p.word);
+        const Range r = at ? Range{{p.line, at->beg}, {p.line, at->end}} : Range{{p.line, 0}, {p.line, 0}};
+        cpp.diagnostics.push_back({r,
+                                   p.severity == eemacs::core::ProblemSeverity::error     ? Severity::error
+                                   : p.severity == eemacs::core::ProblemSeverity::warning ? Severity::warning
+                                                                                          : Severity::note,
+                                   std::string(p.message)});
+    }
     cpp.fringe = {
         {17, FringeMark::modified}, {18, FringeMark::modified}, {23, FringeMark::added},
         {24, FringeMark::added}, {26, FringeMark::removed}, {12, FringeMark::breakpoint},

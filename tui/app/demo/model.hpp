@@ -31,6 +31,7 @@ struct Buffer {
     std::shared_ptr<const Text> text;
     std::vector<FringeAt>   fringe;
     std::vector<Decoration> decorations;
+    std::vector<Diagnostic> diagnostics;
     std::vector<ScrollMark> scroll_marks;
     Pos                     point{};
 };

@@ -34,6 +34,18 @@ struct Decoration {
     Face  face = Face::lazy_highlight;
 };
 
+/// flymake / eglot diagnostic: its word underlined in the severity's colour,
+/// and (Display::sideline) its message at the end of the line when there's
+/// room. The gutter dot and scroll-bar tick come from the fringe and marks.
+enum class Severity : std::uint8_t { error, warning, note };
+struct Diagnostic {
+    Range       range;
+    Severity    severity = Severity::error;
+    std::string message;
+};
+/// The face a severity draws in (underline, sideline, card title).
+[[nodiscard]] Face severity_face(Severity s) noexcept;
+
 /// What part of which text, and where point and mark are.
 struct Viewport {
     std::shared_ptr<const Text> text = std::make_shared<const Text>();
@@ -42,6 +54,7 @@ struct Viewport {
     Pos                         point{};
     std::optional<Pos>          mark{};       // set ⇒ region active
     std::vector<Decoration>     decorations;
+    std::vector<Diagnostic>     diagnostics;
     std::vector<FringeAt>       fringe;
     std::vector<ScrollMark>     scroll_marks;
 };
@@ -53,6 +66,7 @@ struct Display {
     std::optional<int> fill_column = 80;
     bool               trailing_whitespace = true;
     bool               scroll_bar = true;
+    bool               sideline = true;   // inline problems at the end of their line
 };
 
 struct TextArea : widget {

@@ -1,0 +1,77 @@
+#include <eemacs/core/problems.hpp>
+
+#include <array>
+#include <cctype>
+
+namespace eemacs::core {
+
+namespace {
+
+using S = ProblemSeverity;
+
+// gui/src/text_area/text_area.cpp as the GUI preview shows it
+constexpr auto kGui = std::to_array<SampleProblem>({
+    {20, "height", S::error, "use of undeclared identifier 'height'"},
+    {19, "offset", S::warning, "'offset' shadows a member of 'TextArea'"},
+    {18, "cw", S::warning, "unused variable 'cw'"},
+});
+
+// tui/src/.../text_area.cpp as the terminal preview shows it
+constexpr auto kTui = std::to_array<SampleProblem>({
+    {31, "h", S::error, "use of undeclared identifier 'h'; did you mean 'maya::dsl::h'?"},
+    {23, "t", S::warning, "unused variable 't'"},
+    {44, "kTabWidth", S::warning, "unused variable 'kTabWidth'"},
+});
+
+[[nodiscard]] bool word_byte(char c) noexcept {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+}
+
+[[nodiscard]] int cols_to(std::string_view s, std::size_t byte) noexcept {
+    int c = 0;
+    for (std::size_t i = 0; i < byte && i < s.size(); ++i)
+        if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80) ++c;
+    return c;
+}
+
+} // namespace
+
+std::span<const SampleProblem> sample_problems(Frontend f) noexcept {
+    if (f == Frontend::gui) return kGui;
+    return kTui;
+}
+
+std::optional<WordSpan> find_word(std::string_view line, std::string_view word) noexcept {
+    if (word.empty()) return std::nullopt;
+    for (std::size_t at = line.find(word); at != std::string_view::npos; at = line.find(word, at + 1)) {
+        const std::size_t end = at + word.size();
+        if ((at == 0 || !word_byte(line[at - 1])) && (end >= line.size() || !word_byte(line[end]))) {
+            const int c = cols_to(line, at);
+            return WordSpan{c, c + cols_to(word, word.size())};
+        }
+    }
+    return std::nullopt;
+}
+
+ProblemCounts count_problems(std::span<const SampleProblem> ps) noexcept {
+    ProblemCounts n;
+    for (const auto& p : ps) {
+        switch (p.severity) {
+        case S::error: ++n.errors; break;
+        case S::warning: ++n.warnings; break;
+        case S::note: ++n.notes; break;
+        }
+    }
+    return n;
+}
+
+std::string_view problem_label(ProblemSeverity s, bool beginner) noexcept {
+    switch (s) {
+    case S::error: return beginner ? "Error" : "error";
+    case S::warning: return beginner ? "Warning" : "warning";
+    case S::note: return beginner ? "Note" : "note";
+    }
+    return {};
+}
+
+} // namespace eemacs::core

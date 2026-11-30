@@ -4,6 +4,8 @@
 
 #include <maya/device/theme_canvas.hpp>
 
+#include <eemacs/core/problems.hpp>
+
 namespace demo {
 
 namespace {
@@ -156,12 +158,23 @@ A modern Emacs, TUI first.
     cpp.decorations = matches_of(*cpp.text, "rows", Face::lazy_highlight);
     if (!cpp.decorations.empty()) cpp.decorations[2].face = Face::match;
     cpp.scroll_marks = marks_of(cpp.decorations);
-    cpp.scroll_marks.push_back({33, Face::fringe_error});
     cpp.fringe = {
         {21, FringeMark::modified}, {22, FringeMark::modified}, {23, FringeMark::added},
-        {24, FringeMark::added}, {33, FringeMark::error}, {48, FringeMark::warning},
-        {49, FringeMark::warning}, {15, FringeMark::breakpoint}, {41, FringeMark::removed},
+        {24, FringeMark::added}, {15, FringeMark::breakpoint}, {41, FringeMark::removed},
     };
+    // problems: the word underlined, a dot in the gutter, a tick on the scroll bar
+    for (const auto& p : eemacs::core::sample_problems(eemacs::core::Frontend::tui)) {
+        const auto at = eemacs::core::find_word(cpp.text->line(p.line), p.word);
+        if (!at) continue;
+        const bool err = p.severity == eemacs::core::ProblemSeverity::error;
+        const Severity s = err ? Severity::error
+                         : p.severity == eemacs::core::ProblemSeverity::warning ? Severity::warning : Severity::note;
+        cpp.diagnostics.push_back({{{p.line, at->beg}, {p.line, at->end}}, s, std::string(p.message)});
+        cpp.fringe.push_back({p.line, err ? FringeMark::error : FringeMark::warning});
+        cpp.scroll_marks.push_back({p.line, err ? Face::fringe_error : Face::fringe_warning});
+    }
+    const auto n = eemacs::core::count_problems(eemacs::core::sample_problems(eemacs::core::Frontend::tui));
+    cpp.info.diagnostics = {.errors = n.errors, .warnings = n.warnings, .notes = n.notes};
     cpp.point = {27, 18};
     bs.push_back(std::move(cpp));
 
@@ -222,6 +235,7 @@ void show(Model& m, Window& w, const Buffer& b) {
         .top = std::max(0, b.point.line - 6),
         .point = b.point,
         .decorations = b.decorations,
+        .diagnostics = b.diagnostics,
         .fringe = b.fringe,
         .scroll_marks = b.scroll_marks,
     };

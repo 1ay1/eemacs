@@ -25,7 +25,25 @@ namespace {
 
 [[nodiscard]] bool in(ColSpan s, int c) noexcept { return c >= s.first && c < s.last; }
 
+[[nodiscard]] Face sideline_face(Severity s) noexcept {
+    switch (s) {
+    case Severity::error: return Face::sideline_error;
+    case Severity::warning: return Face::sideline_warning;
+    case Severity::note: return Face::sideline_note;
+    }
+    return Face::sideline_note;
+}
+
 } // namespace
+
+Face severity_face(Severity s) noexcept {
+    switch (s) {
+    case Severity::error: return Face::flymake_error;
+    case Severity::warning: return Face::flymake_warning;
+    case Severity::note: return Face::flymake_note;
+    }
+    return Face::flymake_note;
+}
 
 Element TextArea::view() const {
     return sized([self = *this](int w, int h) { return self.render(w, h); });
@@ -85,6 +103,14 @@ Element TextArea::line(int li, int width) const {
     for (const auto& d : vp.decorations)
         if (const auto sp = span_on(d.range, li); sp.last > sp.first) decos.emplace_back(sp, d.face);
 
+    // problems: the word underlined; the worst one on the line goes at its end
+    const Diagnostic* worst = nullptr;
+    for (const auto& d : vp.diagnostics) {
+        if (d.range.beg.line > li || d.range.end.line < li) continue;
+        if (const auto sp = span_on(d.range, li); sp.last > sp.first) decos.emplace_back(sp, severity_face(d.severity));
+        if (d.range.beg.line == li && (!worst || d.severity < worst->severity)) worst = &d;
+    }
+
     // first trailing-whitespace column
     int trail_from = kEol;
     if (display.trailing_whitespace && !(cur_line && selected)) {
@@ -135,6 +161,17 @@ Element TextArea::line(int li, int width) const {
     } else if (region_span.last == kEol && used < width) {
         row.add(" ", base + Face::region);   // the newline is in the region
         ++used;
+    }
+    // inline problem (sideline): after the code with a gap, when there's room for it
+    if (display.sideline && worst) {
+        const int start = used + 3;
+        const int room = width - start;
+        if (room >= 12) {
+            const std::string text = ellipsize(std::string(glyph::bullet) + " " + worst->message, room);
+            row.pad_to(start, base);
+            row.add(text, base + sideline_face(worst->severity));
+            used = start + width_of(text);
+        }
     }
     if (display.fill_column) {
         const int fc = *display.fill_column - vp.hscroll;

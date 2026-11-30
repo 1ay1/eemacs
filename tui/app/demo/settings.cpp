@@ -1,6 +1,6 @@
 // demo — Settings in the terminal: core's settings table, read from and
 // written to this model. Only the settings the terminal's widgets draw are
-// offered (no indent guides or inline problems here).
+// offered (no indent guides here).
 
 #include "demo/reduce.hpp"
 
@@ -45,6 +45,7 @@ template <class F> void each_code_window(Model& m, F&& f) {
     case Setting::hl_line:       return d.hl_line;
     case Setting::fill_column:   return d.fill_column.has_value();
     case Setting::trailing_ws:   return d.trailing_whitespace;
+    case Setting::sideline:      return d.sideline;
     case Setting::scroll_bar:    return d.scroll_bar;
     case Setting::file_tabs:     return w && w->tabs.has_value();
     case Setting::breadcrumbs:   return w && w->header_line;
@@ -67,6 +68,7 @@ void set(Model& m, Setting s, int v) {
         each_code_window(m, [&](Window& w) { w.display.fill_column = v ? std::optional<int>(80) : std::nullopt; });
         break;
     case Setting::trailing_ws: each_code_window(m, [&](Window& w) { w.display.trailing_whitespace = v; }); break;
+    case Setting::sideline:    each_code_window(m, [&](Window& w) { w.display.sideline = v; }); break;
     case Setting::scroll_bar:  each_code_window(m, [&](Window& w) { w.display.scroll_bar = v; }); break;
     case Setting::file_tabs: {
         std::vector<TabLine::Tab> tabs;
@@ -94,7 +96,7 @@ bool is_page(std::string_view buffer) noexcept { return buffer == "Welcome" || b
 
 std::vector<Setting> offered_settings() {
     return {Setting::theme, Setting::line_numbers, Setting::hl_line, Setting::fill_column, Setting::trailing_ws,
-            Setting::scroll_bar, Setting::file_tabs, Setting::breadcrumbs, Setting::project_panel,
+            Setting::sideline, Setting::scroll_bar, Setting::file_tabs, Setting::breadcrumbs, Setting::project_panel,
             Setting::emacs_mode};
 }
 

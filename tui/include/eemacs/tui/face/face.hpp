@@ -74,6 +74,13 @@ using S = maya::ThemeSlot;
     X(fringe_error,          fg(S::Error))                                            \
     X(fringe_warning,        fg(S::Warning))                                          \
     X(fringe_breakpoint,     fg(S::Error).with_bold())                                \
+    /* ── problems (flymake) ───────────────────────────────────────────────── */       \
+    X(flymake_error,         fg(S::Error).with_underline())                           \
+    X(flymake_warning,       fg(S::Warning).with_underline())                         \
+    X(flymake_note,          fg(S::Info).with_underline())                            \
+    X(sideline_error,        fg(S::Error).with_italic())                              \
+    X(sideline_warning,      fg(S::Warning).with_italic())                            \
+    X(sideline_note,         fg(S::Info).with_italic())                               \
     /* ── scroll bar ────────────────────────────────────────────────────── */       \
     X(scroll_bar_track,      fg(S::Surface))                                          \
     X(scroll_bar_thumb,      fg(S::Border))                                           \

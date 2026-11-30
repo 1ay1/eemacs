@@ -6,7 +6,7 @@ if(NOT TARGET eemacs_core)
                                    ${CMAKE_CURRENT_LIST_DIR}/src/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/settings.cpp
                                    ${CMAKE_CURRENT_LIST_DIR}/src/setup.cpp ${CMAKE_CURRENT_LIST_DIR}/src/config.cpp
                                    ${CMAKE_CURRENT_LIST_DIR}/src/settings_store.cpp ${CMAKE_CURRENT_LIST_DIR}/src/tree_menu.cpp
-                                   ${CMAKE_CURRENT_LIST_DIR}/src/hover.cpp)
+                                   ${CMAKE_CURRENT_LIST_DIR}/src/hover.cpp ${CMAKE_CURRENT_LIST_DIR}/src/problems.cpp)
     add_library(eemacs::core ALIAS eemacs_core)
     target_include_directories(eemacs_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/include)
     target_compile_features(eemacs_core PUBLIC cxx_std_23)

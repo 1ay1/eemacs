@@ -287,6 +287,25 @@ void test_tooltip_wraps() {
     CHECK(out.find("eldoc") != std::string::npos && out.find("with the file.") != std::string::npos);
 }
 
+void test_problems_inline() {
+    std::printf("text area: a problem underlines its word and shows at the end of its line\n");
+    TextArea ta{.window = WindowId{1}, .selected = false};
+    ta.vp.text = Text::make("int x = y;\nint z;\n", Lang::cpp);
+    ta.vp.diagnostics = {{{{0, 8}, {0, 9}}, Severity::error, "use of undeclared identifier 'y'"},
+                         {{{0, 4}, {0, 5}}, Severity::warning, "unused variable 'x'"}};
+    ta.display.fill_column.reset();
+    using namespace maya::dsl;
+    auto render = [&](int w) { return maya::render_to_string((box()(ta.build()) | width(w) | height(3)).build(), w); };
+    const auto out = render(70);
+    CHECK(out.find("use of undeclared identifier 'y'") != std::string::npos);   // the worst one wins the line
+    CHECK(out.find("unused variable") == std::string::npos);
+    const auto ansi = maya::render_to_string_ansi((box()(ta.build()) | width(70) | height(3)).build(), 70);
+    CHECK(ansi.find("4m") != std::string::npos || ansi.find(";4") != std::string::npos);   // underline SGR
+    CHECK(render(24).find("undeclared") == std::string::npos);   // no room: no sideline
+    ta.display.sideline = false;
+    CHECK(render(70).find("undeclared") == std::string::npos);
+}
+
 void test_start_page() {
     std::printf("page: start page rows are click targets\n");
     Window w{.id = WindowId{3}, .selected = true, .buffer = {.name = "Welcome"}, .mode_line = false};
@@ -372,6 +391,7 @@ int main() {
     test_panel_and_status();
     test_tree_menu();
     test_tooltip_wraps();
+    test_problems_inline();
     test_start_page();
     test_settings_page();
     test_chooser();

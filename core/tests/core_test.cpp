@@ -10,6 +10,7 @@
 #include <eemacs/core/project.hpp>
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/hover.hpp>
+#include <eemacs/core/problems.hpp>
 #include <eemacs/core/tree_menu.hpp>
 
 namespace {
@@ -218,6 +219,21 @@ int main() {
         CHECK(hover_footer(false, true).empty() && hover_footer(false, false) == "eldoc");
         CHECK(hover_footer(true, false).starts_with("flymake"));
         CHECK(kHoverDelay.count() > 200 && kHoverDelay.count() < 1000);
+    }
+    {
+        std::printf("problems: whole words, counts, labels\n");
+        const auto h = find_word("    return h(g, v(x));", "h");   // the whole word, not the h in "return"
+        CHECK(h && h->beg == 11 && h->end == 12);
+        CHECK(find_word("const Text& t = *vp.text;", "t")->beg == 12);   // skips const, Text, text
+        CHECK(!find_word("height", "h") && !find_word("abc", ""));
+        CHECK(find_word("// \u2014 x", "x")->beg == 5);   // code-point columns
+        for (const Frontend f : {Frontend::gui, Frontend::tui}) {
+            const auto ps = sample_problems(f);
+            const auto n = count_problems(ps);
+            CHECK(!ps.empty() && n.errors == 1 && n.warnings == 2 && n.notes == 0);
+        }
+        CHECK(problem_label(ProblemSeverity::warning, true) == "Warning");
+        CHECK(problem_label(ProblemSeverity::error, false) == "error");
     }
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

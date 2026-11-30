@@ -86,9 +86,10 @@ void scene(Model& m, std::string_view name) {
     return (box()(demo::frame(m).build()) | width(w) | height(h)).build();
 }
 
-/// "hover": rest the pointer on `render` in the code window and let the
+/// "hover": rest the pointer on a word in the code window and let the
 /// delay run out — the same mouse event and timer message a terminal sends.
-void rest_pointer_on_word(Model& m, int w, int h) {
+/// `needle` finds the line; `into` is the column offset inside it.
+void rest_pointer_on_word(Model& m, int w, int h, std::string_view needle, int into) {
     (void)maya::render_to_string(root_of(m, w, h), w);   // hit rects for the pointer
     const Window* win = find_window(m.tree.root, WindowId{1});
     const auto rect = maya::hit_rect(encode(target::TextArea{WindowId{1}}));
@@ -97,9 +98,9 @@ void rest_pointer_on_word(Model& m, int w, int h) {
     for (int r = 0; r < rect->h; ++r) {
         const int li = win->vp.top + r;
         const std::string_view line = t.line(li);
-        const auto at = line.find("TextArea::render");
+        const auto at = line.find(needle);
         if (at == std::string_view::npos) continue;
-        const int col = col_count(line.substr(0, at)) + 12;   // inside "render"
+        const int col = col_count(line.substr(0, at)) + into;
         const int x = rect->x + display_width_to(line, col) - display_width_to(line, win->vp.hscroll);
         const maya::MouseEvent ev{maya::MouseButton::None, maya::MouseEventKind::Move,
                                   maya::Columns{x + 1}, maya::Rows{rect->y + r + 1}, {}};
@@ -110,7 +111,8 @@ void rest_pointer_on_word(Model& m, int w, int h) {
 }
 
 void render(Model& m, int w, int h, bool ansi, std::string_view name) {
-    if (name == "hover") rest_pointer_on_word(m, w, h);
+    if (name == "hover") rest_pointer_on_word(m, w, h, "TextArea::render", 12);   // inside "render"
+    if (name == "hover-problem") rest_pointer_on_word(m, w, h, "return h(", 7);    // the undeclared h
     (void)maya::render_to_string(root_of(m, w, h), w);   // pass 1: populate hit rects
     const auto out = ansi ? maya::render_to_string_ansi(root_of(m, w, h), w) : maya::render_to_string(root_of(m, w, h), w);
     std::fwrite(out.data(), 1, out.size(), stdout);
@@ -128,7 +130,7 @@ int main(int argc, char** argv) {
 
     constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context", "treemenu",
                                           "corfu", "whichkey", "magit", "help", "split", "emacs",
-                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover"};
+                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem"};
     for (const auto s : kAll) {
         if (name != "all" && name != s) continue;
         Model m = initial_model();
