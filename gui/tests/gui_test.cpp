@@ -784,6 +784,25 @@ void test_change_card() {
         CHECK(app.model().buffers[0].info.diagnostics.warnings == 1);   // 'cw' went with the old line
         const auto* msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
         CHECK(msg && msg->text.starts_with("Put back 2 lines"));
+        // C-/ brings the change back (the new text, its marks, the 'cw' warning); C-? undoes that again
+        const std::string reverted17(w1->vp.text->line(17));
+        mayag::KeyEvent undo_key = key(mayag::Key::slash, true);
+        app.send(KeyMsg{undo_key});
+        w1 = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
+        CHECK(w1 && std::string(w1->vp.text->line(17)) != reverted17);
+        bool back = false;
+        for (const auto& f : w1 ? w1->vp.fringe : std::vector<eemacs::gui::FringeAt>{}) back = back || f.line == 17;
+        CHECK(back && app.model().buffers[0].info.diagnostics.warnings == 2);
+        msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
+        CHECK(msg && msg->text == "Undid putting back 2 lines");
+        mayag::KeyEvent redo_key = key(mayag::Key::slash, true);
+        redo_key.mods.shift = true;
+        app.send(KeyMsg{redo_key});
+        w1 = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
+        CHECK(w1 && std::string(w1->vp.text->line(17)) == reverted17 && app.model().buffers[0].info.diagnostics.warnings == 1);
+        app.send(KeyMsg{redo_key});   // nothing more to redo
+        msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
+        CHECK(msg && msg->text == "Nothing to redo");
         // an added line can't be reverted in the preview: the item is greyed out, C-x v n says why
         auto& mm = const_cast<Model&>(app.model());
         mm.selected = eemacs::gui::WindowId{1};

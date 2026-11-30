@@ -21,6 +21,7 @@
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/tabs.hpp>
+#include <eemacs/core/undo.hpp>
 #include <eemacs/tui/tui.hpp>
 
 namespace demo {
@@ -91,6 +92,8 @@ struct Model {
     std::uint16_t            next_window = 10;
     std::uint16_t            next_split = 10;
 
+    /// Edits (reverted hunks), for C-/ and C-?: the whole buffer before and after.
+    eemacs::core::UndoHistory<Buffer> undo;
     eemacs::core::Tabs       tabs;   // workspace tabs (tab-bar-mode): names + current
     /// Each tab's window layout, keyed by Tabs::ids; the current tab's lives in `tree`.
     struct TabLayout { WindowTree tree; WindowId selected{1}; };

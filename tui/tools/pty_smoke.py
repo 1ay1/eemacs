@@ -93,12 +93,13 @@ def main():
     code7, text7 = session(["--beginner", "--no-config"], [b"", b"", mouse(35, 30, 5)] + [b""] * 8 + [b"\x11"])
     change_card = code7 == 0 and near("intwidth,intheight", re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text7))
     print(f"gutter change card: {change_card}")
-    # right-click that mark, Enter on "Undo This Change": the old signature is back in the code
+    # right-click that mark, Enter on "Undo This Change": the old signature is back in the code;
+    # then C-/ takes the revert back
     code8, text8 = session(["--beginner", "--no-config"],
-                           [b"", b"", mouse(2, 30, 5), mouse(2, 30, 5, True), b"\x1b[B", b"\r", b"", b"\x11"])
+                           [b"", b"", mouse(2, 30, 5), mouse(2, 30, 5, True), b"\x1b[B", b"\r", b"", b"\x1f", b"", b"\x11"])
     flat8 = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text8)
-    reverted = code8 == 0 and near("Putback2lines", flat8)
-    print(f"revert from the change menu: {reverted}")
+    reverted = code8 == 0 and near("Putback2lines", flat8) and near("Undidputtingback2lines", flat8)
+    print(f"revert from the change menu, then C-/: {reverted}")
     print(f"first launch: asked={asked} saved={saved} exit={code1}; "
           f"second launch: remembered={remembered} exit={code2}")
 

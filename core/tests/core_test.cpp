@@ -17,6 +17,7 @@
 #include <eemacs/core/tabs.hpp>
 #include <eemacs/core/changes.hpp>
 #include <eemacs/core/layout.hpp>
+#include <eemacs/core/undo.hpp>
 
 namespace {
 
@@ -164,6 +165,20 @@ void test_table() {
         const std::vector<SampleProblem> ps = {{0, "a", ProblemSeverity::warning, "unused a"}, {1, "q", ProblemSeverity::error, "no q"}};
         const auto live = live_problems(ps, [&](int i) { return std::string_view(buf[static_cast<std::size_t>(i)]); });
         CHECK(live.size() == 1 && live[0].word == "a");
+        // undo history: undo gives "before", redo "after"; a new step drops the redo
+        UndoHistory<int> u;
+        CHECK(!u.can_undo() && !u.undo() && !u.redo());
+        u.record(1, 2, "one");
+        u.record(2, 3, "two");
+        auto s1 = u.undo();
+        CHECK(s1 && s1->before == 2 && s1->label == "two" && u.can_redo());
+        auto s2 = u.redo();
+        CHECK(s2 && s2->after == 3 && !u.can_redo());
+        (void)u.undo();
+        u.record(2, 9, "other");
+        CHECK(!u.can_redo() && u.depth() == 2);
+        CHECK(undo_message(revert_label(2), false, true) == "Undid putting back 2 lines");
+        CHECK(undo_message("x", true, false) == "Redo" && nothing_to_undo(false, false) == "No further undo information");
     }
 }
 

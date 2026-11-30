@@ -6,6 +6,7 @@
 #include <eemacs/core/changes.hpp>
 #include <eemacs/core/problems.hpp>
 #include <eemacs/core/tabs.hpp>
+#include <eemacs/core/undo.hpp>
 
 namespace demo {
 
@@ -107,6 +108,38 @@ namespace {
 
 } // namespace
 
+void show_edit(Model& m, const Buffer& b) {
+    // every window showing it follows, keeping its cursor and view
+    std::vector<WindowId> showing;
+    for_each_window(std::as_const(m.tree), [&](const Window& x) { if (x.buffer.name == b.info.name) showing.push_back(x.id); });
+    for (const WindowId wid : showing)
+        if (Window* x = window(m, wid)) {
+            x->vp.text = b.text;
+            x->vp.fringe = b.fringe;
+            x->vp.decorations = b.decorations;
+            x->vp.diagnostics = b.diagnostics;
+            x->vp.point.line = std::clamp(x->vp.point.line, 0, std::max(0, b.text->line_count() - 1));
+            x->vp.point.col = std::min(x->vp.point.col, col_count(b.text->line(x->vp.point.line)));
+            x->buffer.modified = b.info.modified;
+            x->buffer.diagnostics = b.info.diagnostics;
+        }
+}
+
+Cmd undo_or_redo(Model& m, bool redo) {
+    const bool easy = beginner(m);
+    auto step = redo ? m.undo.redo() : m.undo.undo();
+    if (!step) { message(m, eemacs::core::nothing_to_undo(redo, easy), echo::Severity::hint); return {}; }
+    const Buffer& state = redo ? step->after : step->before;
+    for (auto& b : m.buffers)
+        if (b.info.name == state.info.name) {
+            b = state;
+            show_edit(m, b);
+        }
+    clear_hover(m);
+    message(m, eemacs::core::undo_message(step->label, redo, easy));
+    return {};
+}
+
 void revert_change_at(Model& m, WindowId id, int line) {
     Window* w = window(m, id);
     if (!w) return;
@@ -123,6 +156,7 @@ void revert_change_at(Model& m, WindowId id, int line) {
                                                          : std::span<const eemacs::core::LineHistory>{};
     const auto plan = eemacs::core::revert_plan(*h, history);
     if (!plan) { message(m, eemacs::core::revert_refusal(h->kind, easy), echo::Severity::hint); return; }
+    Buffer before = *b;   // for undo
     // the buffer's text with those lines put back (same line count: nothing else moves)
     std::vector<std::string> lines = b->text->lines;
     for (const auto& r : *plan) lines[static_cast<std::size_t>(r.line)] = std::string(r.was);
@@ -140,19 +174,8 @@ void revert_change_at(Model& m, WindowId id, int line) {
         b->info.diagnostics = {.errors = c.errors, .warnings = c.warnings, .notes = c.notes};
     }
     const int n = static_cast<int>(plan->size());
-    // every window showing it follows, keeping its cursor and view
-    std::vector<WindowId> showing;
-    for_each_window(std::as_const(m.tree), [&](const Window& x) { if (x.buffer.name == b->info.name) showing.push_back(x.id); });
-    for (const WindowId wid : showing)
-        if (Window* x = window(m, wid)) {
-            x->vp.text = b->text;
-            x->vp.fringe = b->fringe;
-            x->vp.decorations = b->decorations;
-            x->vp.diagnostics = b->diagnostics;
-            x->vp.point.col = std::min(x->vp.point.col, col_count(b->text->line(x->vp.point.line)));
-            x->buffer.modified = true;
-            x->buffer.diagnostics = b->info.diagnostics;
-        }
+    show_edit(m, *b);
+    m.undo.record(std::move(before), *b, eemacs::core::revert_label(n));
     clear_hover(m);
     message(m, eemacs::core::revert_message(n, easy), echo::Severity::success);
 }
@@ -266,6 +289,8 @@ Cmd run(Model& m, Command c) {
     case Command::next_change:     step_through_changes(m, true); break;
     case Command::prev_change:     step_through_changes(m, false); break;
     case Command::revert_change:   if (w) revert_change_at(m, w->id, w->vp.point.line); break;
+    case Command::undo:            return undo_or_redo(m, false);
+    case Command::redo:            return undo_or_redo(m, true);
     case Command::switch_buffer:
     case Command::find_file:       open_minibuffer(m, Reading::buffer); break;
     case Command::load_theme:      open_minibuffer(m, Reading::theme); break;

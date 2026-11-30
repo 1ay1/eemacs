@@ -50,6 +50,10 @@ void sync_tab_layout(Model& m);
 /// C-x v n (diff-hl-revert-hunk), or the change mark's menu: put the changed lines
 /// at `line` of window `id` back as they were (modified hunks only, in the preview).
 void revert_change_at(Model& m, WindowId id, int line);
+/// After an edit (or its undo): every window showing `b` takes its text, marks and problems.
+void show_edit(Model& m, const Buffer& b);
+/// C-/ and C-? (undo / undo-redo): step back or forward through the edits.
+[[nodiscard]] Cmd undo_or_redo(Model& m, bool redo);
 /// The change mark on `line` of window `id`, if there is one.
 [[nodiscard]] std::optional<eemacs::core::ChangeKind> change_kind_at(const Model& m, WindowId id, int line);
 /// Right-click on a change mark: core's menu as Menu entries, and picking entry `item`.

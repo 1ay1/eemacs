@@ -294,6 +294,7 @@ std::span<const KeyBinding> c_x_map() noexcept {
         {"k", "kill-buffer", "Close File", false, Command::kill_buffer},
         {"g", "magit-dispatch", "Git", false, Command::magit_status},
         {"h", "mark-whole-buffer", "Select All", false, Command::mark_whole_buffer},
+        {"u", "undo", "Undo", false, Command::undo},
         {"(", "kmacro-start-macro", "Record Keystrokes", false, Command::record_macro},
         {"C-f", "find-file", "Open File", false, Command::find_file},
         {"C-s", "save-buffer", "Save", false, Command::save_buffer},

@@ -244,7 +244,8 @@ Cmd update(Model& m, Key key) {
     if (meta(k, 'g')) { m.keys = "M-g-"; m.overlay = overlay::WhichKey{"M-g"}; return {}; }
     if (ctrl(k, 'x')) { m.keys = "C-x-"; m.overlay = overlay::WhichKey{"C-x"}; return {}; }
     if (meta(k, 'x')) return run(m, Command::execute_command);
-    if (meta(k, 'w')) return run(m, Command::copy);   // kill-ring-save: also the system clipboard (OSC 52)
+    if (meta(k, 'w')) return run(m, Command::copy);
+    if (ctrl(k, '/')) return run(m, Command::undo);   // C-/ (C-? for redo can't be typed in a terminal: the menu has it)   // kill-ring-save: also the system clipboard (OSC 52)
     if (meta(k, '/')) return run(m, Command::complete_at_point);
     if (ctrl(k, 'c')) { m.keys = "C-c-"; m.overlay = overlay::WhichKey{"C-c"}; return {}; }
     return buffer_key(m, k);

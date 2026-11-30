@@ -200,7 +200,8 @@ Cmd update(Model& m, const KeyMsg& key) {
     if (ctrl(k, Key::x)) { m.keys = "C-x"; m.overlay = overlay::WhichKey{"C-x"}; return {}; }
     if (ctrl(k, Key::c)) { m.keys = "C-c"; m.overlay = overlay::WhichKey{"C-c"}; return {}; }
     if (meta(k, Key::x)) return run(m, Command::execute_command);
-    if (meta(k, Key::w)) return run(m, Command::copy);   // kill-ring-save: also the system clipboard
+    if (meta(k, Key::w)) return run(m, Command::copy);
+    if (k.key == Key::slash && k.mods.ctrl && !k.mods.alt) return run(m, k.mods.shift ? Command::redo : Command::undo);   // C-/ and C-?   // kill-ring-save: also the system clipboard
     if (meta(k, Key::slash)) return run(m, Command::complete_at_point);
     return buffer_key(m, k);
 }
