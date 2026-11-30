@@ -355,7 +355,7 @@ Model initial_model() {
     root.children.push_back({std::move(top_right)});
     m.tree = WindowNode{std::move(root)};
     m.selected = WindowId{1};
-    m.tabs.names = {"main"};
+    m.tabs = eemacs::core::Tabs::named({"main"});
     for (const auto& n : project_tree()) m.tree_open.push_back(n.open);
     const Profile start = m.profile;
     m.profile = Profile::beginner;

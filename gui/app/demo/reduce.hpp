@@ -39,6 +39,9 @@ inline void clear_hover(Model& m) { m.hover.reset(); m.hover_pending.reset(); }
 
 /// Every surface (menu, M-x, which-key, context menu, keys) funnels here.
 [[nodiscard]] Cmd run(Model& m, Command c);
+/// Workspace tabs each keep their own window layout: stash the old tab's windows,
+/// bring the current tab's back (a new tab starts as one window).
+void sync_tab_layout(Model& m);
 [[nodiscard]] Cmd accept(Model& m);
 [[nodiscard]] Cmd activate_menu(Model& m, MenuId id, int i);
 /// Item `item` of the project panel's right-click menu for row `row`.

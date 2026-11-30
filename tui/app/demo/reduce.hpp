@@ -9,6 +9,11 @@ namespace demo {
 /// menu, keys) funnels through here.
 [[nodiscard]] Cmd run(Model& m, Command c);
 
+/// Workspace tabs each keep their own window layout: after anything that may have
+/// changed the current tab, stash the old tab's windows and bring the new tab's back
+/// (a new tab starts as one window). Called once per key / mouse update.
+void sync_tab_layout(Model& m);
+
 /// Close every transient surface (C-g).
 void dismiss(Model& m);
 

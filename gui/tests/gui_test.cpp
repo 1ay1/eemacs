@@ -732,6 +732,29 @@ void test_prefix_popups() {
         CHECK(app.model().tabs.names.size() == 1);
         const auto* msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
         CHECK(msg && msg->text.starts_with("Closed "));
+        // each tab keeps its own windows: a new tab is one window; splitting it
+        // leaves the first tab's layout as it was, and switching back restores it
+        int panes_main = 0;
+        eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++panes_main; });
+        cx_t(mayag::Key::n2);
+        int panes = 0;
+        eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++panes; });
+        CHECK(panes == 1);
+        (void)demo::run(const_cast<Model&>(app.model()), Command::split_right);
+        (void)demo::run(const_cast<Model&>(app.model()), Command::split_below);
+        cx_t(mayag::Key::o);   // back to the first tab
+        panes = 0;
+        eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++panes; });
+        CHECK(panes == panes_main);
+        cx_t(mayag::Key::o);   // and the new tab's three windows are still there
+        panes = 0;
+        eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++panes; });
+        CHECK(panes == 3);
+        CHECK(eemacs::gui::find_window(app.model().tree, app.model().selected) != nullptr);
+        cx_t(mayag::Key::n0);   // close it: the first tab's layout again
+        panes = 0;
+        eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++panes; });
+        CHECK(panes == panes_main && app.model().tab_layouts.empty());
     });
 }
 

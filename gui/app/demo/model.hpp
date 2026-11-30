@@ -82,6 +82,10 @@ struct Model {
     std::uint16_t            next_split = 10;
 
     eemacs::core::Tabs       tabs;   // workspace tabs (tab-bar-mode): names + current
+    /// Each tab's window layout, keyed by Tabs::ids; the current tab's lives in `tree`.
+    struct TabLayout { WindowNode tree; WindowId selected{1}; };
+    std::map<int, TabLayout> tab_layouts;
+    int                      shown_tab = 0;   // the tab id whose layout is in `tree`
 
     std::optional<MenuId>    open_menu;
     std::optional<int>       menu_sel;

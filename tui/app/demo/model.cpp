@@ -275,7 +275,7 @@ Model initial_model() {
     root.children.push_back({std::move(right)});
     m.tree.root = WindowNode{std::move(root)};
     m.selected = WindowId{1};
-    m.tabs.names = {"main"};
+    m.tabs = eemacs::core::Tabs::named({"main"});
     m.tree_open = eemacs::core::initial_open(eemacs::core::sample_project());
     set_profile(m, Profile::beginner);
     m.echo = echo::Message{echo::Severity::hint,
@@ -313,7 +313,7 @@ void set_profile(Model& m, Profile p) {
             split_window(m.tree.root, *readme, Axis::column, scratch, sid);
             if (Split* s = find_split(m.tree.root, sid)) s->weights = {2.f, 1.f};
         }
-        if (m.tabs.names.size() == 1) m.tabs.names = {"main", "notes", "magit"};
+        if (m.tabs.names.size() == 1) m.tabs = eemacs::core::Tabs::named({"main", "notes", "magit"});
     } else if (changed) {
         std::vector<WindowId> gone;
         for_each_window(m.tree.root, [&](const Window& w) { if (w.buffer.name.starts_with('*')) gone.push_back(w.id); });

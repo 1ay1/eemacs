@@ -169,10 +169,18 @@ Cmd update(Model& m, const Click& c) {
             return activate_menu(m, x.menu, x.item);
         },
         [&](const target::Tab& x) -> Cmd {
+            if (middle) {   // close that tab, staying where you are
+                if (m.tabs.close_at(x.index)) { sync_tab_layout(m); message(m, eemacs::core::tab_message(m.tabs, beginner(m))); }
+                return {};
+            }
             m.tabs.select(x.index);
-            return middle ? run(m, Command::close_tab) : Cmd{};
+            sync_tab_layout(m);
+            return {};
         },
-        [&](const target::TabClose& x) { m.tabs.select(x.index); return run(m, Command::close_tab); },
+        [&](const target::TabClose& x) -> Cmd {
+            if (m.tabs.close_at(x.index)) { sync_tab_layout(m); message(m, eemacs::core::tab_message(m.tabs, beginner(m))); }
+            return {};
+        },
         [&](const target::TabNew&) { return run(m, Command::new_tab); },
         [&](const target::BufferTab& x) -> Cmd {
             m.selected = x.window;
@@ -335,6 +343,7 @@ Cmd update(Model& m, const Wheel& wh) {
     }
     if (std::holds_alternative<target::Tab>(*t) && dir != 0) {
         if (dir > 0) m.tabs.next(); else m.tabs.previous();
+        sync_tab_layout(m);
         return {};
     }
     if (const auto id = window_of(*t)) {

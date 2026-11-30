@@ -219,14 +219,16 @@ void on_click(Model& m, const gesture::Click& c, Cmds& cmds) {
         },
         [&](const target::MenuItem& x) { cmds.push_back(activate_menu(m, x.menu, x.item)); },
         [&](const target::Tab& x) {
-            if (c.button == Button::middle) {
-                m.tabs.select(x.index);
-                cmds.push_back(run(m, Command::close_tab));
+            if (c.button == Button::middle) {   // close that tab, staying where you are
+                if (m.tabs.close_at(x.index)) { sync_tab_layout(m); message(m, eemacs::core::tab_message(m.tabs, beginner(m))); }
             } else {
                 m.tabs.select(x.index);
+                sync_tab_layout(m);
             }
         },
-        [&](const target::TabClose& x) { m.tabs.select(x.index); cmds.push_back(run(m, Command::close_tab)); },
+        [&](const target::TabClose& x) {
+            if (m.tabs.close_at(x.index)) { sync_tab_layout(m); message(m, eemacs::core::tab_message(m.tabs, beginner(m))); }
+        },
         [&](const target::TabNew&) { cmds.push_back(run(m, Command::new_tab)); },
         [&](const target::BufferTab& x) {
             select_window(m, x.window);
@@ -415,6 +417,7 @@ void on_wheel(Model& m, const gesture::Wheel& wh) {
     }
     if (std::holds_alternative<target::Tab>(t) || std::holds_alternative<target::TabClose>(t)) {
         if (dir > 0) m.tabs.next(); else m.tabs.previous();
+        sync_tab_layout(m);
         return;
     }
     if (const auto* bt = std::get_if<target::BufferTab>(&t)) {

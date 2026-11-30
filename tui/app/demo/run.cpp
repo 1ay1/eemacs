@@ -24,6 +24,31 @@ void select_window(Model& m, WindowId id) {
     if (window(m, id)) m.selected = id;
 }
 
+void sync_tab_layout(Model& m) {
+    const int want = m.tabs.current_id();
+    const auto alive = [&](int id) { return std::ranges::find(m.tabs.ids, id) != m.tabs.ids.end(); };
+    if (want != m.shown_tab) {
+        // the layout on screen belongs to the tab we're leaving (unless it was just closed)
+        if (alive(m.shown_tab)) m.tab_layouts[m.shown_tab] = {m.tree, m.selected};
+        if (auto it = m.tab_layouts.find(want); it != m.tab_layouts.end()) {
+            m.tree = it->second.tree;
+            m.selected = it->second.selected;
+            m.tab_layouts.erase(it);
+        } else {
+            // a new tab: one window, showing what the selected window showed
+            const Window* from = find_window(m.tree.root, m.selected);
+            Window w = from ? *from : Window{};
+            w.id = WindowId{m.next_window++};
+            w.selected = true;
+            w.tabs.reset();
+            m.tree.root = WindowNode{std::move(w)};
+            m.selected = std::get<Window>(m.tree.root.node).id;
+        }
+        m.shown_tab = want;
+    }
+    std::erase_if(m.tab_layouts, [&](const auto& kv) { return !alive(kv.first); });
+}
+
 int rows_of(WindowId id) {
     if (const auto r = maya::hit_rect(encode(target::TextArea{id}))) return r->h;
     return 20;
@@ -209,15 +234,16 @@ Cmd run(Model& m, Command c) {
         else say(m.macro ? "Defining kbd macro..." : "Keyboard macro defined");
         break;
     // workspace tabs: core's tab-bar-mode model; the echo area says where you are
-    case Command::new_tab:  m.tabs.add(); say(eemacs::core::tab_message(m.tabs, beginner(m))); break;
-    case Command::next_tab: m.tabs.next(); say(eemacs::core::tab_message(m.tabs, beginner(m))); break;
-    case Command::prev_tab: m.tabs.previous(); say(eemacs::core::tab_message(m.tabs, beginner(m))); break;
+    case Command::new_tab:  m.tabs.add(); sync_tab_layout(m); say(eemacs::core::tab_message(m.tabs, beginner(m))); break;
+    case Command::next_tab: m.tabs.next(); sync_tab_layout(m); say(eemacs::core::tab_message(m.tabs, beginner(m))); break;
+    case Command::prev_tab: m.tabs.previous(); sync_tab_layout(m); say(eemacs::core::tab_message(m.tabs, beginner(m))); break;
     case Command::close_tab:
-        if (m.tabs.close()) say(eemacs::core::tab_message(m.tabs, beginner(m)));
+        if (m.tabs.close()) { sync_tab_layout(m); say(eemacs::core::tab_message(m.tabs, beginner(m))); }
         else say(beginner(m) ? "This is the only tab" : "Attempt to delete the sole tab");
         break;
     case Command::close_other_tabs: {
         const int n = m.tabs.close_others();
+        sync_tab_layout(m);
         say(n == 0 ? std::string(beginner(m) ? "This is the only tab" : "No other tabs")
                    : "Closed " + std::to_string(n) + (n == 1 ? " other tab" : " other tabs"));
         break;

@@ -43,6 +43,7 @@ void scene(Model& m, std::string_view name) {
             (void)update(m, Key{maya::KeyEvent{.key = maya::CharKey{ch}, .mods = {.ctrl = ctrl}}});
         };
         for (const char32_t last : {U'2', U'2', U'0'}) { key(U'x', true); key(U't'); key(last); }
+        key(U'x', true); key(U'3');   // split the second tab: the first tab keeps its own layout
     } else if (name == "whichkey-goto") {
         (void)update(m, Key{maya::KeyEvent{.key = maya::CharKey{U'g'}, .mods = {.alt = true}}});
     } else if (name == "filter") {

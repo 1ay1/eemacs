@@ -67,6 +67,21 @@ void test_table() {
         t.rename("notes");
         CHECK(t.current_name() == "notes" && tab_message(t, true) == "Tab 2 of 2: notes");
         CHECK(t.close_others() == 1 && t.names == std::vector<std::string>({"notes"}) && t.current == 0);
+        CHECK(t.ids.size() == t.names.size());
+        // ids are stable: they follow their tab through adds and closes, and never repeat
+        Tabs u = Tabs::named({"main", "notes", "magit"});
+        CHECK(u.ids == std::vector<int>({0, 1, 2}) && u.current_id() == 0);
+        u.select(1);
+        u.add();                                            // between notes and magit
+        CHECK(u.ids == std::vector<int>({0, 1, 3, 2}) && u.current_id() == 3);
+        CHECK(u.close() && u.current_id() == 1 && u.ids == std::vector<int>({0, 1, 2}));
+        u.add();
+        CHECK(u.current_id() == 4);                         // 3 is never reused
+        u.select(0);
+        CHECK(u.close_at(2) && u.current_id() == 0);        // closing another tab keeps this one
+        u.select(2);
+        const int keep = u.current_id();
+        CHECK(u.close_at(0) && u.current_id() == keep);     // even when it's to the left
     }
 }
 
