@@ -89,6 +89,15 @@ void scene(A& app, std::string_view name) {
                             ta->origin.y + (static_cast<float>(line) + 0.5f) * l.line_h}});
             app.send(HoverFire{app.model().hover_seq});
         }
+    } else if (name == "hover-change") {
+        // rest on the gutter's change mark beside line 18 (modified): what it used to be
+        if (const auto ta = app.node_rect(encode(target::TextArea{eemacs::gui::WindowId{1}}))) {
+            const auto& l = app.model().look;
+            const auto* w = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
+            const float off = w ? w->vp.scroll->offset.y : 0.0f;
+            app.send(Moved{{ta->origin.x - 6, ta->origin.y + (17.5f) * l.line_h - off}});
+            app.send(HoverFire{app.model().hover_seq});
+        }
     } else if (name == "filter") {
         // C-x p / then "tac": the panel narrows to text_area.cpp with its folders
         (void)demo::run(const_cast<demo::Model&>(app.model()), eemacs::core::Command::filter_tree);
@@ -145,7 +154,7 @@ int main(int argc, char** argv) {
     const auto fonts = demo::fonts();
     constexpr std::string_view kScenes[] = {"base", "select", "mx", "buffers", "menu", "context", "corfu",
                                             "eldoc", "whichkey", "magit", "split", "light", "emacs", "settings",
-                                            "onboarding", "quickopen", "treemenu", "filter", "hover", "hover-error",
+                                            "onboarding", "quickopen", "treemenu", "filter", "hover", "hover-error", "hover-change",
                                             "settings-init"};
     int failures = 0;
     for (const auto s : kScenes) {

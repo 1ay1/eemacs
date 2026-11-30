@@ -97,6 +97,15 @@ void test_table() {
         CHECK(change_summary({}, true) == "No changes since the last commit");
         CHECK(hunk_message(h, 1, false, true) == "Change 2 of 4 \u00B7 2 lines added");
         CHECK(hunk_message(h, 0, true, true).starts_with("Back to the first"));
+        // gutter cards: what a line used to be
+        const auto hist = sample_history(false);
+        CHECK(!hist.empty() && !sample_history(true).empty());
+        const auto mod = change_card(K::modified, hist[1].was, true);
+        CHECK(mod.title == "Changed since the last commit" && mod.body.size() == 2 && mod.body[0] == "Was:");
+        CHECK(mod.body[1].find("int width, int height") != std::string::npos);
+        const auto add = change_card(K::added, {}, false);
+        CHECK(add.title == "diff-hl: added" && add.footer.find("C-x v ]") != std::string::npos);
+        CHECK(change_card(K::removed, hist[2].was, true).body.size() == 3);   // "Removed:" + two lines
     }
 }
 

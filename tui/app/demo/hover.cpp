@@ -1,11 +1,13 @@
 // demo — hover cards in the terminal: rest the pointer on a word in code and,
 // after a moment, a card explains it: a problem on the word first (flymake),
-// else its documentation (eldoc). What a card says and how long
-// to wait come from eemacs::core, so the GUI and the terminal agree. Moving
-// to another word, typing, clicking or scrolling dismisses it.
+// else its documentation (eldoc). Rest it on a change mark in the gutter and
+// the card says what the line used to be (diff-hl). What a card says and how
+// long to wait come from eemacs::core, so the GUI and the terminal agree.
+// Moving on, typing, clicking or scrolling dismisses it.
 
 #include "demo/reduce.hpp"
 
+#include <eemacs/core/changes.hpp>
 #include <eemacs/core/hover.hpp>
 #include <eemacs/core/problems.hpp>
 
@@ -21,10 +23,33 @@ namespace {
     return line.substr(a, b - a);
 }
 
-/// The word under the pointer, if it rests on a code window's text.
+/// The version-control change marked on `line` of `w`'s gutter, if any.
+[[nodiscard]] std::optional<eemacs::core::ChangeKind> change_on(const Window& w, int line) {
+    for (const auto& f : w.vp.fringe) {
+        if (f.line != line) continue;
+        if (f.mark == FringeMark::added) return eemacs::core::ChangeKind::added;
+        if (f.mark == FringeMark::modified) return eemacs::core::ChangeKind::modified;
+        if (f.mark == FringeMark::removed) return eemacs::core::ChangeKind::removed;
+    }
+    return std::nullopt;
+}
+
+/// What the pointer rests on: a word in a code window's text, or a change
+/// mark in its gutter.
 [[nodiscard]] std::optional<HoverTarget> word_under(const Model& m) {
     const auto& hv = m.pointer.hovered();
     if (!hv) return std::nullopt;
+    if (const auto* gt = std::get_if<target::Gutter>(&hv->target)) {
+        const Window* w = find_window(m.tree.root, gt->window);
+        if (!w || is_page(w->buffer.name)) return std::nullopt;
+        const int li = w->vp.top + hv->local.y;
+        if (li < 0 || li >= w->vp.text->line_count() || !change_on(*w, li)) return std::nullopt;
+        const Cell p = m.pointer.position();
+        // the card hangs from the gutter's left edge on that line
+        HoverTarget h{gt->window, li, 0, 0, {p.x - hv->local.x, p.y}};
+        h.gutter = true;
+        return h;
+    }
     const auto* ta = std::get_if<target::TextArea>(&hv->target);
     if (!ta) return std::nullopt;
     const Window* w = find_window(m.tree.root, ta->window);
@@ -50,6 +75,21 @@ std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h) {
     const Window* w = find_window(m.tree.root, h.window);
     if (!w) return std::nullopt;
     const bool easy = beginner(m);
+    if (h.gutter) {   // a change mark: what the line was (core's sample history; git in a real build)
+        const auto kind = change_on(*w, h.line);
+        if (!kind) return std::nullopt;
+        std::vector<std::string_view> was;
+        if (w->buffer.name == "text_area.cpp")
+            for (const auto& lh : eemacs::core::sample_history(false))
+                if (lh.line == h.line) was = lh.was;
+        auto card = eemacs::core::change_card(*kind, was, easy);
+        return Tooltip{.title = std::move(card.title),
+                       .body = std::move(card.body),
+                       .footer = std::move(card.footer),
+                       .title_face = *kind == eemacs::core::ChangeKind::added ? Face::fringe_added
+                                   : *kind == eemacs::core::ChangeKind::removed ? Face::fringe_removed : Face::fringe_modified,
+                       .max_width = 60};
+    }
     // a problem on the word wins: flymake's message, titled in its severity's colour
     for (const Diagnostic& d : w->vp.diagnostics)
         if (d.range.beg.line == h.line && d.range.beg.col < h.end && h.beg < d.range.end.col) {

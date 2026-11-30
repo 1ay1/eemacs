@@ -72,6 +72,7 @@ struct HoverTarget {
     WindowId    window{};
     Range       word{};
     mayag::Vec2 at{};
+    bool        gutter = false;   // a change mark in the gutter (word.beg.line is its line)
 };
 
 struct Model {

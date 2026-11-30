@@ -132,6 +132,17 @@ void rest_pointer_on_word(Model& m, int w, int h, std::string_view needle, int i
 }
 
 void render(Model& m, int w, int h, bool ansi, std::string_view name) {
+    if (name == "hover-change") {   // rest on the gutter's change mark beside render's (changed) signature
+        (void)maya::render_to_string(root_of(m, w, h), w);
+        const Window* win = find_window(m.tree.root, WindowId{1});
+        const auto g = maya::hit_rect(encode(target::Gutter{WindowId{1}}));
+        if (win && g && 22 >= win->vp.top && 22 < win->vp.top + g->h) {
+            const maya::MouseEvent ev{maya::MouseButton::None, maya::MouseEventKind::Move, maya::Columns{g->x + 1},
+                                      maya::Rows{g->y + (22 - win->vp.top) + 1}, {}};
+            (void)demo::update(m, Mouse{ev});
+            (void)demo::update(m, HoverFire{m.hover_seq});
+        }
+    }
     if (name == "hover") rest_pointer_on_word(m, w, h, "TextArea::render", 12);   // inside "render"
     if (name == "hover-problem") rest_pointer_on_word(m, w, h, "return h(", 7);    // the undeclared h
     (void)maya::render_to_string(root_of(m, w, h), w);   // pass 1: populate hit rects
@@ -151,7 +162,7 @@ int main(int argc, char** argv) {
 
     constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context", "treemenu",
                                           "corfu", "whichkey", "magit", "help", "split", "emacs",
-                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter", "filter-folder", "whichkey-goto", "tabs"};
+                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter", "filter-folder", "whichkey-goto", "tabs", "hover-change"};
     for (const auto s : kAll) {
         if (name != "all" && name != s) continue;
         Model m = initial_model();

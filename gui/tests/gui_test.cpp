@@ -689,6 +689,34 @@ void test_tree_filter() {
     });
 }
 
+void test_change_card() {
+    std::printf("hover: a gutter change mark's card says what the line was\n");
+    with_app([](auto& app) {
+        const auto ta = app.node_rect(encode(t_::TextArea{eemacs::gui::WindowId{1}}));
+        CHECK(ta.has_value());
+        if (!ta) return;
+        const auto& l = app.model().look;
+        const auto* w = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
+        const float off = w ? w->vp.scroll->offset.y : 0.0f;
+        app.send(Moved{{ta->origin.x - 6, ta->origin.y + 17.5f * l.line_h - off}});   // line 18: modified
+        app.send(HoverFire{app.model().hover_seq});
+        CHECK(app.model().hover && app.model().hover->gutter && app.model().hover->word.beg.line == 17);
+        if (app.model().hover) {
+            const auto card = demo::hover_card(app.model(), *app.model().hover);
+            CHECK(card && card->title == "Changed since the last commit");
+            bool was = false;
+            for (const auto& b : card ? card->body : std::vector<std::string>{}) was = was || b.find("Text& text") != std::string::npos;
+            CHECK(was);
+        }
+        app.tick();
+        const auto issues = mayag::layout::audit(app.tree());
+        CHECK(issues.empty());
+        // a gutter line without a mark: no card
+        app.send(Moved{{ta->origin.x - 6, ta->origin.y + 1.5f * l.line_h - off}});
+        CHECK(!app.model().hover_pending);
+    });
+}
+
 void test_prefix_popups() {
     std::printf("which-key: M-g and C-x p show their own keys; a nested prefix opens its popup\n");
     with_app([](auto& app) {
@@ -814,6 +842,7 @@ int main() {
     test_problems_list();
     test_tree_filter();
     test_prefix_popups();
+    test_change_card();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

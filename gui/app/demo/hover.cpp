@@ -5,6 +5,7 @@
 
 #include "demo/reduce.hpp"
 
+#include <eemacs/core/changes.hpp>
 #include <eemacs/core/hover.hpp>
 
 namespace demo {
@@ -29,6 +30,15 @@ namespace {
         const auto it = m.text_rects.find(std::to_underlying(w.id));
         if (it == m.text_rects.end() || !it->second.ready()) return;
         const mayag::Rect r{it->second.position.target(), it->second.extent.target()};
+        // the gutter is the strip just left of the text column: a change mark there gets its own card
+        const float gw = Gutter{.look = m.look, .total_lines = w.vp.text->line_count(), .numbers = w.display.numbers}.px_width();
+        if (at.x >= r.origin.x - gw && at.x < r.origin.x && at.y >= r.origin.y && at.y < r.origin.y + r.size.y) {
+            const int li = static_cast<int>((at.y - r.origin.y + w.vp.scroll->offset.y) / m.look.line_h);
+            for (const auto& f : w.vp.fringe)
+                if (f.line == li && f.mark != FringeMark::breakpoint)
+                    out = HoverTarget{w.id, Range{{li, 0}, {li, 0}}, {r.origin.x - gw, at.y}, true};
+            return;
+        }
         if (!r.contains(at)) return;
         const mayag::Vec2 local{at.x - r.origin.x, at.y - r.origin.y};
         const Text& t = *w.vp.text;
@@ -58,6 +68,25 @@ std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h) {
     const Window* w = find_window(m.tree, h.window);
     if (!w) return std::nullopt;
     const bool easy = beginner(m);
+    if (h.gutter) {   // a change mark: what the line was (core's sample history; git in a real build)
+        const int li = h.word.beg.line;
+        std::optional<eemacs::core::ChangeKind> kind;
+        for (const auto& f : w->vp.fringe)
+            if (f.line == li)
+                kind = f.mark == FringeMark::added      ? std::optional(eemacs::core::ChangeKind::added)
+                     : f.mark == FringeMark::modified ? std::optional(eemacs::core::ChangeKind::modified)
+                     : f.mark == FringeMark::removed  ? std::optional(eemacs::core::ChangeKind::removed)
+                                                      : kind;
+        if (!kind) return std::nullopt;
+        std::vector<std::string_view> was;
+        if (w->buffer.name == "text_area.cpp")
+            for (const auto& lh : eemacs::core::sample_history(true))
+                if (lh.line == li) was = lh.was;
+        auto card = eemacs::core::change_card(*kind, was, easy);
+        Tooltip t{.title = std::move(card.title), .body = std::move(card.body), .max_width = 460};
+        t.footer = std::move(card.footer);
+        return t;
+    }
     for (const Diagnostic& d : w->vp.diagnostics)
         if (overlaps(d.range, h.word)) {
             Tooltip t{.title = d.message, .max_width = 420};
@@ -84,7 +113,7 @@ Cmd update(Model& m, const Moved& mv) {
     const auto under = word_under(m, mv.at);
     const auto same = [&](const std::optional<HoverTarget>& h) {
         return h && under && h->window == under->window && h->word.beg.line == under->word.beg.line &&
-               h->word.beg.col == under->word.beg.col;
+               h->word.beg.col == under->word.beg.col && h->gutter == under->gutter;
     };
     if (same(m.hover) || same(m.hover_pending)) return {};   // still resting on the same word
     m.hover.reset();

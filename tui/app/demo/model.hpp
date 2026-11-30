@@ -77,8 +77,9 @@ struct HoverTarget {
     WindowId window{};
     int      line = 0, beg = 0, end = 0;   // the word: line, [beg, end) code-point columns
     Cell     at{};                          // screen cell of the word's first character
+    bool     gutter = false;                // a change mark in the gutter, not a word
     friend bool operator==(const HoverTarget& a, const HoverTarget& b) {
-        return a.window == b.window && a.line == b.line && a.beg == b.beg;
+        return a.window == b.window && a.line == b.line && a.beg == b.beg && a.gutter == b.gutter;
     }
 };
 
