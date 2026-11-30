@@ -76,6 +76,9 @@ void on_press(Model& m, const gesture::Press& p, Cmds&) {
     if (std::holds_alternative<overlay::Corfu>(m.overlay) && !std::holds_alternative<target::PopupItem>(t))
         m.overlay = overlay::None{};
     m.grab = grab::None{};
+    // a press outside the panel hands the keys back to the file (the filter stays shown)
+    if (m.tree_filter && !std::holds_alternative<target::SidebarRow>(t) && !std::holds_alternative<target::SidebarFilter>(t))
+        m.tree_filter->typing = false;
 
     std::visit(overloaded{
         [&](const target::TextArea& x) {
@@ -194,6 +197,7 @@ void on_click(Model& m, const gesture::Click& c, Cmds& cmds) {
             if (c.button == Button::left) activate_tree(m, x.index);
             else if (c.button == Button::right) m.overlay = overlay::TreeMenu{m.pointer.position(), x.index};
         },
+        [&](const target::SidebarFilter&) { if (c.button == Button::left) start_tree_filter(m); },
         [&](const target::PageAction& x) {
             select_window(m, x.window);
             const Window* pw = window(m, x.window);

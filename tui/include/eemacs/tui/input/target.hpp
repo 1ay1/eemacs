@@ -49,6 +49,7 @@ struct Tab             { std::uint8_t index; };
 struct TabClose        { std::uint8_t index; };
 struct TabNew          {};
 struct SidebarRow      { std::uint16_t index; };   // a row in the project panel
+struct SidebarFilter   {};                         // the panel's header / filter line
 // ── windows ───────────────────────────────────────────────────────────────
 struct BufferTab       { WindowId window; std::uint8_t index; };
 struct BufferTabClose  { WindowId window; std::uint8_t index; };
@@ -83,7 +84,7 @@ using Target = std::variant<
     target::Divider, target::Split, target::EchoArea, target::Minibuffer, target::Candidate,
     target::PopupItem, target::WhichKeyEntry, target::TransientSuffix, target::Tooltip,
     target::SidebarRow, target::PageAction, target::PageRecent, target::PageSetting, target::ChooserOption,
-    target::Palette>;
+    target::Palette, target::SidebarFilter>;
 
 // ── the isomorphism ───────────────────────────────────────────────────────
 

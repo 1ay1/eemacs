@@ -101,6 +101,12 @@ struct Model {
     bool                     sidebar = true;           // project panel (beginners: on)
     std::vector<bool>        tree_open;                // per project_tree() node: expanded
     std::shared_ptr<mayag::ScrollState> sidebar_scroll = std::make_shared<mayag::ScrollState>();
+    /// Filtering the project panel (C-x p /, the panel's search button).
+    struct TreeFilterState { std::string query; bool typing = true; int cursor = 0; };
+    std::optional<TreeFilterState> tree_filter;
+    /// The key that finished a prefix (C-x p /) also arrives as text right after;
+    /// that text is the key's, not something typed. Set by a prefix key, cleared by the next key.
+    bool                     swallow_text = false;
     mayag::Keymap            keymap = mayag::native_keymap();   // which accelerator glyphs to show
 
     // hover cards: the pointer rests on a word → after a short delay, a card

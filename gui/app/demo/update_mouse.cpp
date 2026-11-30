@@ -53,6 +53,9 @@ Cmd update(Model& m, const Press& p) {
     if (!t) return {};
     close_transients_for(m, *t);
     m.grab = grab::None{};
+    // a press outside the panel hands the keys back to the file (the filter stays shown)
+    if (m.tree_filter && !std::holds_alternative<target::SidebarRow>(*t) && !std::holds_alternative<target::SidebarFilter>(*t))
+        m.tree_filter->typing = false;
     std::visit(overloaded{
         [&](const target::SidebarRow& x) {
             if (p.g.button == mayag::MouseButton::right) m.overlay = overlay::TreeMenu{x.index};
@@ -124,6 +127,10 @@ Cmd update(Model& m, const Click& c) {
             return {};
         },
         [&](const target::CommandSearch&) { return run(m, Command::execute_command); },
+        [&](const target::SidebarFilter&) -> Cmd {
+            if (c.g.button == mayag::MouseButton::left) start_tree_filter(m);
+            return {};
+        },
         [&](const target::SidebarRow& x) -> Cmd {
             if (c.g.button != mayag::MouseButton::left) return {};   // right-click opened the menu on press
             activate_tree(m, x.index);

@@ -32,22 +32,38 @@ Element Sidebar::view() const {
     return sized([self = *this, inner, base](int, int rows_h) {
         std::vector<Element> lines;
 
-        // header: project name, branch at the right
-        Runs head(base);
-        head.pad(1, base).add(self.title, Face::sidebar_title);
+        // header: project name, a search glyph (click: filter), branch at the right
+        const auto ft = target::SidebarFilter{};
+        const maya::Style hb = self.ix.hot(ft) && !self.filter ? style(Face::sidebar_hot) : base;
+        Runs head(hb);
+        head.pad(1, hb).add(self.title, Face::sidebar_title).pad(1, hb).add(glyph::search, hb + Face::sidebar_chevron);
         if (self.branch) {
             const std::string br = std::string(glyph::branch) + " " + *self.branch;
-            head.pad_to(inner - maya::string_width(br) - 1, base).add(br, base + Face::sidebar_chevron);
+            head.pad_to(inner - maya::string_width(br) - 1, hb).add(br, hb + Face::sidebar_chevron);
         }
-        head.pad_to(inner, base);
-        lines.push_back(chip(std::move(head)));
+        head.pad_to(inner, hb);
+        lines.push_back(chip(std::move(head), ft));
 
-        const int body_rows = std::max(0, rows_h - 1);
+        // the filter line: glyph, query with the cursor, count at the right
+        if (self.filter) {
+            const Filter& f = *self.filter;
+            const maya::Style fb = style(Face::sidebar_current);
+            Runs fl(fb);
+            fl.pad(1, fb).add(glyph::search, fb + Face::minibuffer_prompt).pad(1, fb);
+            const int room = inner - fl.width() - width_of(f.count) - 3;
+            fl.add(fit(f.query, std::max(1, room)), fb + Face::minibuffer_input);
+            if (f.typing) fl.add(" ", fb + Face::cursor);
+            fl.pad_to(inner - width_of(f.count) - 1, fb).add(f.count, fb + Face::minibuffer_count);
+            fl.pad_to(inner, fb);
+            lines.push_back(chip(std::move(fl), ft));
+        }
+
+        const int body_rows = std::max(0, rows_h - static_cast<int>(lines.size()));
         const int last = std::min(static_cast<int>(self.rows.size()), self.top + body_rows);
         for (int i = self.top; i < last; ++i) {
             const Row& r = self.rows[static_cast<std::size_t>(i)];
             const auto t = target::SidebarRow{static_cast<std::uint16_t>(i)};
-            const bool hot = self.ix.hot(t) || r.marked;
+            const bool hot = self.ix.hot(t) || r.marked || self.cursor == i;
             const maya::Style bg = r.current ? style(Face::sidebar_current) : hot ? style(Face::sidebar_hot) : base;
 
             // the right edge: git state or the unsaved dot (fixed 2 columns)
@@ -71,7 +87,17 @@ Element Sidebar::view() const {
                                  : r.git == 'A' ? Face::sidebar_git_added
                                  : r.git == 'M' ? Face::sidebar_git_modified
                                  : r.dir ? Face::sidebar_dir : Face::sidebar_file;
-            row.add(fit(r.name, room), r.current ? bg : bg + name_face);
+            const maya::Style ns = r.current ? bg : bg + name_face;
+            const std::string shown = fit(r.name, room);
+            if (r.matches.empty()) {
+                row.add(shown, ns);
+            } else {   // the filter's matched letters, lit (names are ASCII: bytes = columns)
+                for (std::size_t b = 0; b < shown.size(); ++b) {
+                    const bool hit = std::ranges::find(r.matches, static_cast<int>(b)) != r.matches.end();
+                    if ((static_cast<unsigned char>(shown[b]) & 0x80) != 0) { row.add(std::string_view(shown).substr(b), ns); break; }
+                    row.add(std::string_view(shown).substr(b, 1), hit ? ns + Face::completions_match : ns);
+                }
+            }
             row.pad_to(inner - 2, bg);
             if (!mark.empty()) row.add(mark, bg + mark_face);
             row.pad_to(inner, bg);

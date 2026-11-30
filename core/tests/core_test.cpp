@@ -261,6 +261,23 @@ int main() {
         CHECK(step_problem(at, 31, 5, true)->index == 0);                  // same line, further along
     }
     {
+        std::printf("project filter: matching files keep their folders, best match first for Enter\n");
+        const auto tree = sample_project();
+        const auto f = filter_tree(tree, "tac");
+        CHECK(f.files >= 1 && f.best && f.rows.size() == f.matches.size());
+        CHECK(tree[static_cast<std::size_t>(f.rows[*f.best])].name == "text_area.cpp");
+        // every row is a matching file or a folder above one, in tree order
+        for (std::size_t r = 1; r < f.rows.size(); ++r) CHECK(f.rows[r] > f.rows[r - 1]);
+        for (std::size_t r = 0; r < f.rows.size(); ++r) {
+            const auto& n = tree[static_cast<std::size_t>(f.rows[r])];
+            CHECK(n.dir ? f.matches[r].empty() : !f.matches[r].empty());
+        }
+        CHECK(tree[static_cast<std::size_t>(f.rows[0])].dir);   // its top folder comes first
+        CHECK(filter_tree(tree, "").rows.empty() && filter_tree(tree, "zzqq").files == 0);
+        CHECK(filter_count(2, true) == "2 files" && filter_count(1, false) == "1 file");
+        CHECK(filter_count(0, true) == "No matching files");
+    }
+    {
         std::printf("palette: wording per reading, counts, key hints\n");
         CHECK(palette_text(PaletteFor::command).placeholder.starts_with("Type a command"));
         CHECK(palette_text(PaletteFor::theme).hint.empty());

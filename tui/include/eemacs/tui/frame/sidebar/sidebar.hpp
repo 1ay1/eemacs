@@ -8,7 +8,8 @@
 // pointer, and the row whose right-click menu is open stays lit with it.
 // A │ rule separates it from the windows.
 //
-// Targets: `SidebarRow{i}` (i = visible row).
+// Targets: `SidebarRow{i}` (i = visible row), `SidebarFilter{}` (the header:
+// a click starts filtering; with a filter, the filter line).
 
 #include <optional>
 #include <string>
@@ -29,11 +30,21 @@ struct Sidebar : widget {
         bool        modified = false; // unsaved
         bool        current = false;  // shown in the selected window
         bool        marked = false;   // its right-click menu is open: stays lit
+        std::vector<int> matches;     // matched name bytes while filtering (lit in the match face)
+    };
+
+    /// Filtering: a search line under the header ("⌕ tac▏   2 files").
+    struct Filter {
+        std::string query;
+        std::string count;            // "2 files"
+        bool        typing = true;    // keys go to the filter (cursor shown)
     };
 
     std::string                title;    // "EEMACS"
     std::optional<std::string> branch;   // "main"
     std::vector<Row>           rows;
+    std::optional<Filter>      filter;
+    std::optional<int>         cursor;   // keyboard row while filtering (lit like hover)
     int                        top = 0;  // first row shown (scroll)
     int                        width = 28;
     Interaction                ix{};

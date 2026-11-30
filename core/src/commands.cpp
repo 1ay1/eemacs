@@ -81,6 +81,8 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Next Problem", "Jump to the next error or warning", Category::code, ""},
     {Command::prev_problem, "flymake-goto-prev-error", "M-g p", "Go to Nth previous flymake diagnostic",
      "Previous Problem", "Jump to the previous error or warning", Category::code, ""},
+    {Command::filter_tree, "eemacs-filter-project-panel", "C-x p /", "Filter the project panel by file name",
+     "Filter Files\u2026", "Type part of a name to narrow the project panel", Category::file, ""},
     {Command::record_macro, "kmacro-start-macro", "C-x (", "Record subsequent keyboard input",
      "Record Keystrokes", "Record keys now, replay them later", Category::edit, ""},
     {Command::execute_command, "execute-extended-command", "M-x", "Read a command name, then call it",

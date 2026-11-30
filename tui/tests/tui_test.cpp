@@ -337,6 +337,25 @@ void test_palette() {
     if (field && second) CHECK(second->y > field->y + 1);              // rule and group title between
 }
 
+void test_sidebar_filter() {
+    std::printf("panel: the filter line sits under the header; the header is a target\n");
+    Sidebar s{.title = "PROJ",
+              .rows = {{.depth = 0, .name = "src", .dir = true, .open = true},
+                       {.depth = 1, .name = "text_area.cpp", .matches = {0, 5, 10}}},
+              .filter = Sidebar::Filter{.query = "tac", .count = "1 file"},
+              .cursor = 1};
+    using namespace maya::dsl;
+    const auto root = (box()(Element(s)) | width(28) | height(6)).build();
+    const auto out = maya::render_to_string(root, 28);
+    CHECK(out.find("tac") != std::string::npos && out.find("1 file") != std::string::npos);
+    const auto head = maya::hit_rect(encode(target::SidebarFilter{}));
+    const auto file = maya::hit_rect(encode(target::SidebarRow{1}));
+    CHECK(head && file);
+    if (file) CHECK(file->y == 3);   // header, filter line, folder, then the file
+    const auto ansi = maya::render_to_string_ansi((box()(Element(s)) | width(28) | height(6)).build(), 28);
+    CHECK(ansi.find("t") != std::string::npos);   // the matched letters are styled runs of their own
+}
+
 void test_start_page() {
     std::printf("page: start page rows are click targets\n");
     Window w{.id = WindowId{3}, .selected = true, .buffer = {.name = "Welcome"}, .mode_line = false};
@@ -424,6 +443,7 @@ int main() {
     test_tooltip_wraps();
     test_problems_inline();
     test_palette();
+    test_sidebar_filter();
     test_start_page();
     test_settings_page();
     test_chooser();

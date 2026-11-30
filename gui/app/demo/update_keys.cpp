@@ -19,6 +19,7 @@ using mayag::Key;
     if (k.key == Key::equal && k.mods.shift) base = "+";
     else if (k.key == Key::n9 && k.mods.shift) base = "(";
     else if (k.key == Key::n1 && k.mods.shift) base = "!";
+    else if (k.key == Key::slash && !k.mods.shift) base = "/";
     else if (k.key >= Key::a && k.key <= Key::z) base = std::string(1, static_cast<char>('a' + (u - std::to_underlying(Key::a))));
     else if (k.key >= Key::n0 && k.key <= Key::n9)
         base = std::string(1, static_cast<char>('0' + (u - std::to_underlying(Key::n0))));
@@ -83,6 +84,7 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
     const std::string key = key_name(k);
     if (key.empty()) return {};   // a bare modifier: keep waiting
     m.keys.clear();
+    m.swallow_text = true;        // its TextEvent follows: it belongs to this key sequence
     m.overlay = overlay::None{};
     const KeyStyle ks = key_style(m);
     const auto undefined = [&](const std::string& seq) {
@@ -90,6 +92,16 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
                                : seq + " is undefined",
                 echo::Severity::warning);
     };
+    if (prefix == "C-x p") {   // project: C-x p f finds a file, C-x p / filters the panel
+        if (key == "f") return run(m, Command::quick_open);
+        if (key == "/") return run(m, Command::filter_tree);
+        undefined("C-x p " + key);
+        return {};
+    }
+    if (prefix == "C-x" && key == "p") {
+        m.keys = "C-x p";
+        return {};
+    }
     if (prefix == "M-g") {   // goto: M-g n / M-g p step through problems
         if (key == "n") return run(m, Command::next_problem);
         if (key == "p") return run(m, Command::prev_problem);
@@ -147,6 +159,7 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
 
 Cmd update(Model& m, const KeyMsg& key) {
     const auto& k = key.ev;
+    m.swallow_text = false;   // only the text right after a prefix-finishing key is swallowed
     clear_hover(m);
     if (ctrl(k, Key::q)) return run(m, Command::quit);
     // Beginner: the platform's ⌘ shortcuts work everywhere (they never clash
@@ -165,6 +178,7 @@ Cmd update(Model& m, const KeyMsg& key) {
         return {};
     }
     if (m.open_menu) return menu_key(m, k);
+    if (m.keys.empty() && tree_filter_key(m, k)) return {};   // typing into the project panel's filter
     if (!m.keys.empty()) return prefix_key(m, k);
 
     if (auto* c = std::get_if<overlay::Corfu>(&m.overlay)) {
@@ -202,6 +216,8 @@ Cmd update(Model& m, const KeyMsg& key) {
 }
 
 Cmd update(Model& m, const Typed& t) {
+    if (std::exchange(m.swallow_text, false)) return {};   // the text of a key that finished a prefix
+    if (!m.minibuffer && m.keys.empty() && tree_filter_text(m, t.text)) return {};
     if (m.minibuffer) {
         auto& mb = *m.minibuffer;
         mb.input.insert(byte_of_col(mb.input, mb.cursor), t.text);

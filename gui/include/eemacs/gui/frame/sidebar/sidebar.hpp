@@ -10,7 +10,8 @@
 // In Emacs terms it is treemacs / dired-sidebar; the Frame hides it when the
 // window is too narrow to spare the width.
 //
-// Targets: `SidebarRow{i}` (i = visible row).
+// Targets: `SidebarRow{i}` (i = visible row), `SidebarFilter{}` (the header's
+// search button, and the filter line while filtering).
 
 #include <memory>
 #include <optional>
@@ -34,12 +35,21 @@ struct Sidebar {
         bool        modified = false;  // unsaved changes
         bool        current = false;   // the selected window shows it
         bool        marked = false;    // its context menu is open
+        std::vector<int> matches;      // matched name code points while filtering
+    };
+    /// Filtering: a search line under the header.
+    struct Filter {
+        std::string query;
+        std::string count;             // "2 files"
+        bool        typing = true;     // keys go to it (cursor shown)
     };
 
     Look                                look{};
     std::string                         title;    // "EEMACS"
     std::optional<std::string>          branch;   // "main"
     std::vector<Row>                    rows;
+    std::optional<Filter>               filter;
+    std::optional<int>                  cursor;   // keyboard row while filtering
     std::shared_ptr<mayag::ScrollState> scroll;
 
     static constexpr float kWidth = 224;

@@ -15,22 +15,92 @@ Sidebar sidebar_of(const Model& m) {
     const Window* sel = find_window(m.tree.root, m.selected);
     Sidebar s{.title = "EEMACS", .branch = std::string("main"), .top = m.sidebar_top};
     const auto* menu_for = std::get_if<overlay::TreeMenu>(&m.overlay);
-    for (const int i : visible_tree(m)) {
-        const auto k = static_cast<std::size_t>(i);
+    // filtering: core's rows with their matched letters; folders all open
+    const bool filtering = m.tree_filter && !m.tree_filter->query.empty();
+    const auto filtered = filtering ? eemacs::core::filter_tree(tree, m.tree_filter->query) : eemacs::core::TreeFilter{};
+    if (m.tree_filter) {
+        s.filter = Sidebar::Filter{.query = m.tree_filter->query,
+                                   .count = filtering ? eemacs::core::filter_count(filtered.files, beginner(m)) : std::string(),
+                                   .typing = m.tree_filter->typing};
+        if (filtering && filtered.files > 0) s.cursor = m.tree_filter->cursor;
+    }
+    const auto rows = filtering ? filtered.rows : visible_tree(m);
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+        const auto k = static_cast<std::size_t>(rows[r]);
         const auto& n = tree[k];
         const Buffer* b = n.dir ? nullptr : buffer_named(m, n.name);
         s.rows.push_back({
             .depth = n.depth,
             .name = std::string(n.name),
             .dir = n.dir,
-            .open = n.dir && k < m.tree_open.size() && m.tree_open[k],
+            .open = n.dir && (filtering || (k < m.tree_open.size() && m.tree_open[k])),
             .git = n.git,
             .modified = b && b->info.modified,
             .current = !n.dir && sel && sel->buffer.name == n.name,
             .marked = menu_for && menu_for->row == static_cast<int>(s.rows.size()),
+            .matches = filtering ? filtered.matches[r] : std::vector<int>{},
         });
     }
     return s;
+}
+
+void start_tree_filter(Model& m) {
+    m.sidebar = true;   // filtering a hidden panel would be invisible
+    m.overlay = overlay::None{};
+    if (m.tree_filter) m.tree_filter->typing = true;
+    else m.tree_filter = Model::TreeFilterState{};
+    m.sidebar_top = 0;
+    if (beginner(m)) message(m, "Type part of a file name \u00B7 \u2191\u2193 choose \u00B7 Enter open \u00B7 Esc clear", echo::Severity::hint);
+}
+
+void stop_tree_filter(Model& m) {
+    m.tree_filter.reset();
+    m.sidebar_top = 0;
+}
+
+bool tree_filter_key(Model& m, const maya::KeyEvent& k) {
+    if (!m.tree_filter || !m.tree_filter->typing) return false;
+    auto& f = *m.tree_filter;
+    const auto refilter = [&] {
+        // the strongest match gets the keyboard row, and the panel scrolls back to the top
+        const auto r = eemacs::core::filter_tree(eemacs::core::sample_project(), f.query);
+        f.cursor = r.best ? static_cast<int>(*r.best) : 0;
+        m.sidebar_top = std::max(0, f.cursor - 8);
+    };
+    const auto* sk = std::get_if<maya::SpecialKey>(&k.key);
+    const auto* ck = std::get_if<maya::CharKey>(&k.key);
+    if (sk && *sk == maya::SpecialKey::Escape) { stop_tree_filter(m); return true; }
+    if (ck && k.mods.ctrl && (ck->codepoint == U'g' || ck->codepoint == U'G')) { stop_tree_filter(m); return true; }
+    if (sk && *sk == maya::SpecialKey::Backspace) {
+        if (f.query.empty()) { stop_tree_filter(m); return true; }
+        std::size_t cut = f.query.size() - 1;
+        while (cut > 0 && (static_cast<unsigned char>(f.query[cut]) & 0xC0) == 0x80) --cut;
+        f.query.erase(cut);
+        refilter();
+        return true;
+    }
+    const auto rows = visible_tree(m);
+    const auto tree = eemacs::core::sample_project();
+    const auto step = [&](int d) {   // up/down over the files (folders are just context)
+        for (int i = f.cursor + d; i >= 0 && i < static_cast<int>(rows.size()); i += d)
+            if (!tree[static_cast<std::size_t>(rows[static_cast<std::size_t>(i)])].dir) { f.cursor = i; break; }
+        m.sidebar_top = std::clamp(m.sidebar_top, std::max(0, f.cursor - 12), f.cursor);
+    };
+    if (sk && *sk == maya::SpecialKey::Down) { step(1); return true; }
+    if (sk && *sk == maya::SpecialKey::Up) { step(-1); return true; }
+    if (sk && *sk == maya::SpecialKey::Enter) {
+        if (f.query.empty() || f.cursor >= static_cast<int>(rows.size())) { stop_tree_filter(m); return true; }
+        const int row = f.cursor;
+        f.typing = false;   // the filter stays up; keys go back to the file
+        activate_tree(m, row);
+        return true;
+    }
+    if (ck && !k.mods.ctrl && !k.mods.alt && ck->codepoint >= 0x20 && ck->codepoint < 0x7F) {
+        f.query += static_cast<char>(ck->codepoint);   // file names here are ASCII
+        refilter();
+        return true;
+    }
+    return false;
 }
 
 void activate_tree(Model& m, int row) {
@@ -39,6 +109,7 @@ void activate_tree(Model& m, int row) {
     const auto i = static_cast<std::size_t>(rows[static_cast<std::size_t>(row)]);
     const auto& n = eemacs::core::sample_project()[i];
     if (n.dir) {
+        if (m.tree_filter && !m.tree_filter->query.empty()) return;   // folders stay open while filtering
         if (i < m.tree_open.size()) m.tree_open[i] = !m.tree_open[i];
         return;
     }

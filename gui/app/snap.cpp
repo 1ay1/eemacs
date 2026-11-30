@@ -89,6 +89,15 @@ void scene(A& app, std::string_view name) {
                             ta->origin.y + (static_cast<float>(line) + 0.5f) * l.line_h}});
             app.send(HoverFire{app.model().hover_seq});
         }
+    } else if (name == "filter") {
+        // C-x p / then "tac": the panel narrows to text_area.cpp with its folders
+        (void)demo::run(const_cast<demo::Model&>(app.model()), eemacs::core::Command::filter_tree);
+        for (const auto [k, t] : {std::pair{mayag::Key::t, "t"}, {mayag::Key::a, "a"}, {mayag::Key::c, "c"}}) {
+            mayag::KeyEvent e;
+            e.key = k;
+            app.send(demo::KeyMsg{e});
+            app.send(demo::Typed{t});
+        }
     } else if (name == "treemenu") {
         // right-click text_area.cpp in the project panel (row 10 with the default folders)
         app.send(Press{mayag::Pressed{.node = encode(target::SidebarRow{10}), .local = {80, 12},
@@ -136,7 +145,7 @@ int main(int argc, char** argv) {
     const auto fonts = demo::fonts();
     constexpr std::string_view kScenes[] = {"base", "select", "mx", "buffers", "menu", "context", "corfu",
                                             "eldoc", "whichkey", "magit", "split", "light", "emacs", "settings",
-                                            "onboarding", "quickopen", "treemenu", "hover", "hover-error",
+                                            "onboarding", "quickopen", "treemenu", "filter", "hover", "hover-error",
                                             "settings-init"};
     int failures = 0;
     for (const auto s : kScenes) {

@@ -643,6 +643,44 @@ void test_problems_list() {
     });
 }
 
+void test_tree_filter() {
+    std::printf("panel filter: C-x p / then typing narrows the tree; Enter opens the best match\n");
+    with_app([](auto& app) {
+        // a window sends each printable key twice: the KeyEvent, then its TextEvent
+        const auto type = [&](mayag::Key k, std::string_view text, bool ctrl = false) {
+            app.send(KeyMsg{key(k, ctrl)});
+            if (!ctrl) app.send(Typed{std::string(text)});
+        };
+        type(mayag::Key::x, "", true);
+        type(mayag::Key::p, "p");
+        type(mayag::Key::slash, "/");
+        CHECK(app.model().tree_filter && app.model().tree_filter->query.empty());   // the "/" isn't typed in
+        type(mayag::Key::t, "t");
+        type(mayag::Key::a, "a");
+        type(mayag::Key::c, "c");
+        app.tick();
+        CHECK(app.model().tree_filter && app.model().tree_filter->query == "tac");
+        const auto s = demo::sidebar_of(app.model());
+        CHECK(s.filter && s.filter->count.ends_with("file") || (s.filter && s.filter->count.ends_with("files")));
+        bool has = false;
+        for (const auto& r : s.rows) has = has || (r.name == "text_area.cpp" && !r.matches.empty());
+        CHECK(has && !s.rows.empty() && s.rows.size() < 8);
+        CHECK(app.node_rect(encode(t_::SidebarFilter{})).has_value());
+        const auto issues = mayag::layout::audit(app.tree());
+        if (!issues.empty()) std::printf("%s", mayag::layout::format_issues(issues, 10).c_str());
+        CHECK(issues.empty());
+        app.send(KeyMsg{key(mayag::Key::enter)});
+        const auto* w = eemacs::gui::find_window(app.model().tree, app.model().selected);
+        CHECK(w && w->buffer.name == "text_area.cpp");
+        CHECK(app.model().tree_filter && !app.model().tree_filter->typing);   // stays shown, keys back to the file
+        // the panel's search button starts it again; Esc clears it
+        app.click(encode(t_::SidebarFilter{}));
+        CHECK(app.model().tree_filter->typing);
+        app.send(KeyMsg{key(mayag::Key::escape)});
+        CHECK(!app.model().tree_filter);
+    });
+}
+
 } // namespace
 
 int main() {
@@ -658,6 +696,7 @@ int main() {
     test_narrow();
     test_wide_page_stable();
     test_problems_list();
+    test_tree_filter();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

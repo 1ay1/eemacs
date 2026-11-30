@@ -110,6 +110,10 @@ struct Model {
     bool                     sidebar = true;    // project panel (beginners: on)
     std::vector<bool>        tree_open;         // per project node: expanded
     int                      sidebar_top = 0;   // first visible row (wheel scrolls)
+    /// Filtering the project panel (C-x p /, or click its ⌕): the query, whether
+    /// keys go to it, and the keyboard row (an index into the filtered rows).
+    struct TreeFilterState { std::string query; bool typing = true; int cursor = 0; };
+    std::optional<TreeFilterState> tree_filter;
     int                      page_top = 0;      // Settings page scroll (the wheel)
     // hover cards: the pointer rests on a word → after a short delay, a card
     std::optional<HoverTarget> hover;           // the card on screen

@@ -79,8 +79,16 @@ using eemacs::core::TreeNode;
 [[nodiscard]] inline std::vector<ProjectFile> project_files() { return eemacs::core::files_of(project_tree()); }
 /// project_tree() indices of the rows on screen (closed directories hide their children).
 [[nodiscard]] inline std::vector<int> visible_tree(const Model& m) {
+    // filtering: the matching files and the folders above them; otherwise what's open
+    if (m.tree_filter && !m.tree_filter->query.empty()) return eemacs::core::filter_tree(project_tree(), m.tree_filter->query).rows;
     return eemacs::core::visible_rows(project_tree(), m.tree_open);
 }
+/// The panel's filter: start it (shows the panel), a key while typing (false:
+/// not the filter's key), and stop.
+void start_tree_filter(Model& m);
+[[nodiscard]] bool tree_filter_key(Model& m, const mayag::KeyEvent& k);
+[[nodiscard]] bool tree_filter_text(Model& m, std::string_view text);
+void stop_tree_filter(Model& m);
 /// The panel widget for the frame.
 [[nodiscard]] Sidebar sidebar_of(const Model& m);
 /// SidebarRow{i} clicked: a directory opens / closes, a file opens in the selected pane.

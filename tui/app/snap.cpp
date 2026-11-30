@@ -38,6 +38,10 @@ void scene(Model& m, std::string_view name) {
         m.menu_sel = 2;
     } else if (name == "context") {
         m.overlay = overlay::Context{{30, 14}};
+    } else if (name == "filter") {
+        (void)run(m, Command::filter_tree);
+        for (const char ch : std::string_view("tac"))
+            (void)update(m, Key{maya::KeyEvent{.key = maya::CharKey{static_cast<char32_t>(ch)}}});
     } else if (name == "problems") {
         (void)run(m, Command::show_problems);
     } else if (name == "problems-emacs") {
@@ -135,7 +139,7 @@ int main(int argc, char** argv) {
 
     constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context", "treemenu",
                                           "corfu", "whichkey", "magit", "help", "split", "emacs",
-                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs"};
+                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter"};
     for (const auto s : kAll) {
         if (name != "all" && name != s) continue;
         Model m = initial_model();

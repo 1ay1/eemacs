@@ -13,22 +13,96 @@ Sidebar sidebar_of(const Model& m) {
     const Window* sel = find_window(m.tree, m.selected);
     Sidebar s{.title = "EEMACS", .branch = std::string("main"), .scroll = m.sidebar_scroll};
     const auto* menu_for = std::get_if<overlay::TreeMenu>(&m.overlay);
-    for (const int i : visible_tree(m)) {
-        const TreeNode& n = tree[static_cast<std::size_t>(i)];
+    // filtering: core's rows with their matched letters; folders all open
+    const bool filtering = m.tree_filter && !m.tree_filter->query.empty();
+    const auto filtered = filtering ? eemacs::core::filter_tree(tree, m.tree_filter->query) : eemacs::core::TreeFilter{};
+    if (m.tree_filter) {
+        s.filter = Sidebar::Filter{.query = m.tree_filter->query,
+                                   .count = filtering ? eemacs::core::filter_count(filtered.files, beginner(m)) : std::string(),
+                                   .typing = m.tree_filter->typing};
+        if (filtering && filtered.files > 0) s.cursor = m.tree_filter->cursor;
+    }
+    const auto rows = filtering ? filtered.rows : visible_tree(m);
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+        const auto i = static_cast<std::size_t>(rows[r]);
+        const TreeNode& n = tree[i];
         const Buffer* b = n.dir ? nullptr : buffer_named(m, n.name);
         const bool marked = menu_for && menu_for->row == static_cast<int>(s.rows.size());
         s.rows.push_back({
             .depth = n.depth,
             .name = std::string(n.name),
             .dir = n.dir,
-            .open = n.dir && m.tree_open[static_cast<std::size_t>(i)],
+            .open = n.dir && (filtering || m.tree_open[i]),
             .git = n.git,
             .modified = b && b->info.modified,
             .current = !n.dir && sel && sel->buffer.name == n.name,
             .marked = marked,
+            .matches = filtering ? filtered.matches[r] : std::vector<int>{},
         });
     }
     return s;
+}
+
+void start_tree_filter(Model& m) {
+    m.sidebar = true;   // filtering a hidden panel would be invisible
+    m.overlay = overlay::None{};
+    if (m.tree_filter) m.tree_filter->typing = true;
+    else m.tree_filter = Model::TreeFilterState{};
+    m.sidebar_scroll->scroll_to({0, 0});
+}
+
+void stop_tree_filter(Model& m) {
+    m.tree_filter.reset();
+    m.sidebar_scroll->scroll_to({0, 0});
+}
+
+namespace {
+
+void refilter(Model& m) {
+    auto& f = *m.tree_filter;
+    const auto r = eemacs::core::filter_tree(project_tree(), f.query);
+    f.cursor = r.best ? static_cast<int>(*r.best) : 0;   // the strongest match gets the keyboard row
+    m.sidebar_scroll->scroll_to({0, 0});
+}
+
+} // namespace
+
+bool tree_filter_key(Model& m, const mayag::KeyEvent& k) {
+    if (!m.tree_filter || !m.tree_filter->typing) return false;
+    auto& f = *m.tree_filter;
+    using mayag::Key;
+    if (k.key == Key::escape || (k.key == Key::g && k.mods.ctrl)) { stop_tree_filter(m); return true; }
+    if (k.mods.ctrl || k.mods.alt || k.mods.super) return false;
+    if (k.key == Key::backspace) {
+        if (f.query.empty()) { stop_tree_filter(m); return true; }
+        f.query.pop_back();   // names here are ASCII
+        refilter(m);
+        return true;
+    }
+    const auto rows = visible_tree(m);
+    const auto step = [&](int d) {   // up/down over the files (folders are just context)
+        for (int i = f.cursor + d; i >= 0 && i < static_cast<int>(rows.size()); i += d)
+            if (!project_tree()[static_cast<std::size_t>(rows[static_cast<std::size_t>(i)])].dir) { f.cursor = i; break; }
+    };
+    if (k.key == Key::down) { step(1); return true; }
+    if (k.key == Key::up) { step(-1); return true; }
+    if (k.key == Key::enter) {
+        if (f.query.empty() || f.cursor >= static_cast<int>(rows.size())) { stop_tree_filter(m); return true; }
+        f.typing = false;   // the filter stays shown; keys go back to the file
+        activate_tree(m, f.cursor);
+        return true;
+    }
+    // printable keys arrive as Typed text (tree_filter_text); swallow them here so they don't move point
+    return (k.key >= Key::a && k.key <= Key::z) || (k.key >= Key::n0 && k.key <= Key::n9) || k.key == Key::space ||
+           k.key == Key::period || k.key == Key::minus || k.key == Key::slash;
+}
+
+bool tree_filter_text(Model& m, std::string_view text) {
+    if (!m.tree_filter || !m.tree_filter->typing) return false;
+    for (const char ch : text)
+        if (static_cast<unsigned char>(ch) >= 0x20 && static_cast<unsigned char>(ch) < 0x7F) m.tree_filter->query += ch;
+    refilter(m);
+    return true;
 }
 
 void activate_tree(Model& m, int row) {
@@ -37,6 +111,7 @@ void activate_tree(Model& m, int row) {
     const auto i = static_cast<std::size_t>(rows[static_cast<std::size_t>(row)]);
     const TreeNode& n = project_tree()[i];
     if (n.dir) {
+        if (m.tree_filter && !m.tree_filter->query.empty()) return;   // folders stay open while filtering
         m.tree_open[i] = !m.tree_open[i];
         return;
     }

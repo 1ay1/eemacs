@@ -92,6 +92,7 @@ Cmd run(Model& m, Command c) {
     case Command::show_problems:   open_minibuffer(m, Reading::problem); break;
     case Command::next_problem:    step_through_problems(m, true); break;
     case Command::prev_problem:    step_through_problems(m, false); break;
+    case Command::filter_tree:     start_tree_filter(m); break;
     case Command::switch_buffer:
     case Command::find_file:       open_minibuffer(m, Reading::buffer); break;
     case Command::load_theme:      open_minibuffer(m, Reading::theme); break;

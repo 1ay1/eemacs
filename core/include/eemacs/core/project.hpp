@@ -4,6 +4,7 @@
 // depth + 1. Until a real file system is wired in, `sample_project()` is the
 // demo's project (the eemacs repo itself).
 
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -47,5 +48,20 @@ struct FileMatch {
 [[nodiscard]] std::vector<FileMatch> search_files(std::span<const TreeNode> tree, std::string_view query,
                                                   bool (*is_open)(std::string_view, const void*) = nullptr,
                                                   const void* ctx = nullptr);
+
+/// The project panel's filter: files whose NAME fuzzy-matches `query`, with
+/// the folders above them (so each match keeps its place in the tree), in
+/// tree order. Folders are shown open whatever their state. An empty query
+/// filters nothing (rows is empty: the caller shows the normal tree).
+struct TreeFilter {
+    std::vector<int>              rows;      // node indices
+    std::vector<std::vector<int>> matches;   // parallel to rows: matched name bytes (empty for folders)
+    std::optional<std::size_t>    best;      // into rows: the strongest file match (Enter opens it)
+    int                           files = 0; // files matched
+};
+[[nodiscard]] TreeFilter filter_tree(std::span<const TreeNode> tree, std::string_view query);
+
+/// "3 files", "1 file", "No files" (beginners: "No matching files").
+[[nodiscard]] std::string filter_count(int files, bool beginner);
 
 } // namespace eemacs::core

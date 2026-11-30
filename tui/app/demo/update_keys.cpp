@@ -185,6 +185,7 @@ Cmd update(Model& m, Key key) {
         return {};
     }
     if (m.open_menu) return menu_key(m, k);
+    if (m.keys.empty() && tree_filter_key(m, k)) return {};   // typing into the project panel's filter
     if (!m.keys.empty()) {
         if (m.keys == "C-c-") {
             m.keys.clear();
@@ -205,9 +206,10 @@ Cmd update(Model& m, Key key) {
         if (m.keys == "C-x p-") {   // project prefix: C-x p f finds a file
             m.keys.clear();
             if (char_of(k) == U'f') return run(m, Command::quick_open);
-            message(m, beginner(m) ? pretty_keys("C-x p", key_style(m)) + " then F opens a project file"
+            if (char_of(k) == U'/') return run(m, Command::filter_tree);
+            message(m, beginner(m) ? pretty_keys("C-x p", key_style(m)) + " then F opens a project file, / filters the panel"
                                    : "C-x p " + std::string(1, static_cast<char>(char_of(k).value_or('?'))) +
-                                         " is undefined (UI demo: only C-x p f)",
+                                         " is undefined (UI demo: C-x p f, C-x p /)",
                     echo::Severity::hint);
             return {};
         }

@@ -108,4 +108,37 @@ std::vector<FileMatch> search_files(std::span<const TreeNode> tree, std::string_
     return hits;
 }
 
+TreeFilter filter_tree(std::span<const TreeNode> tree, std::string_view query) {
+    TreeFilter out;
+    if (query.empty()) return out;
+    std::vector<int> above;   // the folders on the path to the current node
+    std::vector<bool> shown(tree.size(), false);
+    std::vector<std::vector<int>> marks(tree.size());
+    int best_node = -1, best_score = 0;
+    for (int i = 0; i < static_cast<int>(tree.size()); ++i) {
+        const TreeNode& n = tree[static_cast<std::size_t>(i)];
+        above.resize(static_cast<std::size_t>(n.depth));
+        if (n.dir) { above.push_back(i); continue; }
+        const auto m = fuzzy(n.name, query);
+        if (!m) continue;
+        ++out.files;
+        shown[static_cast<std::size_t>(i)] = true;
+        marks[static_cast<std::size_t>(i)] = m->matches;
+        for (const int d : above) shown[static_cast<std::size_t>(d)] = true;
+        if (best_node < 0 || m->score > best_score) { best_node = i; best_score = m->score; }
+    }
+    for (int i = 0; i < static_cast<int>(tree.size()); ++i) {
+        if (!shown[static_cast<std::size_t>(i)]) continue;
+        if (i == best_node) out.best = out.rows.size();
+        out.rows.push_back(i);
+        out.matches.push_back(std::move(marks[static_cast<std::size_t>(i)]));
+    }
+    return out;
+}
+
+std::string filter_count(int files, bool beginner) {
+    if (files <= 0) return beginner ? "No matching files" : "No files";
+    return std::to_string(files) + (files == 1 ? " file" : " files");
+}
+
 } // namespace eemacs::core

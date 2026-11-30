@@ -49,11 +49,19 @@ inline constexpr std::array<std::string_view, 6> kBeginnerMenuTitles{"File", "Ed
 
 // ── the project panel (the tree lives in eemacs::core) ────────────────────────────
 [[nodiscard]] inline std::vector<int> visible_tree(const Model& m) {
+    // filtering: the matching files and the folders above them; otherwise what's open
+    if (m.tree_filter && !m.tree_filter->query.empty())
+        return eemacs::core::filter_tree(eemacs::core::sample_project(), m.tree_filter->query).rows;
     return eemacs::core::visible_rows(eemacs::core::sample_project(), m.tree_open);
 }
 [[nodiscard]] Sidebar sidebar_of(const Model& m);
 /// SidebarRow{i} clicked: a folder opens / closes, a file opens in the selected window.
 void activate_tree(Model& m, int row);
+/// The panel's filter: start it (shows the panel), a key while typing (false:
+/// not the filter's key), and stop.
+void start_tree_filter(Model& m);
+[[nodiscard]] bool tree_filter_key(Model& m, const maya::KeyEvent& k);
+void stop_tree_filter(Model& m);
 /// Right-click on SidebarRow{row}: core's menu for that folder or file.
 [[nodiscard]] std::vector<menu::Entry> tree_menu_entries(const Model& m, int row);
 /// Entry `item` of that menu picked: closes it and does what it says.

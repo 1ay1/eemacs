@@ -125,6 +125,7 @@ Cmd run(Model& m, Command c) {
     case Command::quick_open:      open_minibuffer(m, Reading::file); break;
     case Command::show_problems:   open_minibuffer(m, Reading::problem); break;
     case Command::next_problem:    step_through_problems(m, true); break;
+    case Command::filter_tree:     start_tree_filter(m); break;
     case Command::prev_problem:    step_through_problems(m, false); break;
     case Command::load_theme:      open_minibuffer(m, Reading::theme); break;
     case Command::next_theme:      apply_theme(m, m.theme + 1); break;
