@@ -83,6 +83,21 @@ void test_table() {
         u.select(2);
         const int keep = u.current_id();
         CHECK(u.close_at(0) && u.current_id() == keep);     // even when it's to the left
+        // remembered in custom.el, per frontend; strings escaped like Lisp
+        const std::vector<std::string> odd = {"main", "say \"hi\"", "back\\slash"};
+        CHECK(lisp_string_list(odd) == "'(\"main\" \"say \\\"hi\\\"\" \"back\\\\slash\")");
+        CHECK(parse_lisp_string_list(lisp_string_list(odd)) == odd);
+        CHECK(!parse_lisp_string_list("'(main)") && !parse_lisp_string_list("t") && !parse_lisp_string_list("'(\"a\""));
+        Tabs saved = Tabs::named({"main", "notes", "magit"});
+        saved.select(2);
+        Config cfg;
+        save_tabs(cfg, saved, Frontend::tui);
+        CHECK(cfg.get("eemacs-tui-tabs") == "'(\"main\" \"notes\" \"magit\")" && cfg.get("eemacs-tui-current-tab") == "2");
+        const auto back = restore_tabs(parse_custom(format_custom(cfg)), Frontend::tui);   // through the file format
+        CHECK(back && back->names == saved.names && back->current == 2 && back->ids.size() == 3);
+        CHECK(!restore_tabs(cfg, Frontend::gui));             // the other frontend's tabs are its own
+        cfg.set("eemacs-tui-current-tab", "9");
+        CHECK(restore_tabs(cfg, Frontend::tui)->current == 2);   // clamped
     }
     {
         // version-control hunks from gutter marks (diff-hl)

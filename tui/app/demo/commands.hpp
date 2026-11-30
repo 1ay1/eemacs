@@ -94,6 +94,8 @@ void choose_setup(Model& m, int option);
 [[nodiscard]] eemacs::core::Config settings_snapshot(const Model& m);
 /// Apply a saved config; false if it holds no saved setup (a first run).
 bool restore_settings(Model& m, const eemacs::core::Config& c);
+/// The open tabs saved in custom.el (if any) become this launch's tabs.
+void restore_tabs(Model& m, const eemacs::core::Config& c);
 /// Read `path` and restore it (empty path: nothing); true if a setup was saved.
 bool load_settings(Model& m, const std::string& path);
 /// Write `path` if anything changed since the last write (empty path: nothing).

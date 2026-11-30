@@ -508,7 +508,12 @@ void test_persist() {
         CHECK(app.model().profile == Profile::emacs);
         Model& mm = const_cast<Model&>(app.model());
         demo::apply_setting(mm, 1, 1);   // Line numbers: Absolute
+        (void)demo::run(mm, Command::new_tab);   // a second tab, renamed: remembered next launch
+        mm.tabs.rename("notes \"draft\"");
+        (void)demo::run(mm, Command::prev_tab);  // the first tab current
+        const auto saved_count = mm.tabs.names.size();
         demo::persist_settings(mm);
+        CHECK(saved_count >= 2);
     });
     std::string text;
     {
@@ -521,12 +526,20 @@ void test_persist() {
     CHECK(text.find("'(eemacs-profile 'emacs)") != std::string::npos);
     CHECK(text.find("'(display-line-numbers-type t)") != std::string::npos);
     CHECK(text.find("'(eemacs-gui-theme 'eemacs-mocha)") != std::string::npos);
+    CHECK(text.find("eemacs-gui-tabs") != std::string::npos && text.find("\\\"draft\\\"") != std::string::npos);
 
     // the user's init.el turns the current-line highlight off: it wins, and the page locks it
     { std::ofstream(dir / "init.el") << ";;; init.el\n\n(global-hl-line-mode -1)\n"; }
     with_app([&](auto& app) {
         CHECK(!std::holds_alternative<overlay::Onboarding>(app.model().overlay));  // answered last time
         CHECK(app.model().profile == Profile::emacs);
+        // the tabs came back: the renamed one is there, the first one current, one window layout
+        bool notes = false;
+        for (const auto& n : app.model().tabs.names) notes = notes || n == "notes \"draft\"";
+        CHECK(notes && app.model().tabs.names.size() >= 2);
+        CHECK(app.model().tabs.names[static_cast<std::size_t>(app.model().tabs.current)] != "notes \"draft\"");
+        CHECK(app.model().tab_layouts.empty() && app.model().shown_tab == app.model().tabs.current_id());
+        CHECK(app.model().tabs.ids.size() == app.model().tabs.names.size());
         const auto* w = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
         CHECK(w && w->display.numbers == eemacs::gui::LineNumbers::absolute);
         CHECK(w && !w->display.hl_line);

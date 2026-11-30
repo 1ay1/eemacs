@@ -66,14 +66,18 @@ def main():
     code1, text1 = session([], [b"", b"\x1b[C", b"\r", b"\x11"])
     asked = "How do you want to use eemacs?" in text1
     saved = os.path.exists(CUSTOM) and "'(eemacs-profile 'emacs)" in open(CUSTOM).read()
-    # 2. the next launch doesn't ask again and comes up in Emacs Mode (its menu says "Options")
-    code2, text2 = session([], [b"", b"\x11"])
+    # 2. the next launch doesn't ask again and comes up in Emacs Mode (its menu says "Options");
+    #    it opens a workspace tab (C-x t 2), which custom.el remembers
+    code2, text2 = session([], [b"", b"\x18", b"t", b"2", b"\x11"])
     remembered = "How do you want to use eemacs?" not in text2 and "Options" in text2
+    tabs_saved = "eemacs-tui-tabs" in open(CUSTOM).read() and '"tab 2"' in open(CUSTOM).read()
     # init.el loads after custom.el: setting the profile there wins ("View" is the beginner menu)
     with open(os.path.join(CONFIG_DIR, "init.el"), "w") as f:
         f.write(";;; init.el\n(setq eemacs-profile 'beginner)\n")
     code3, text3 = session([], [b"", b"\x11"])
     init_wins = "View" in text3 and "'(eemacs-profile 'emacs)" in open(CUSTOM).read()
+    tabs_back = near("tab2", re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text3))   # the remembered tab, in the tab bar
+    print(f"tabs remembered: saved={tabs_saved} restored={tabs_back}")
     os.remove(os.path.join(CONFIG_DIR, "init.el"))
     print(f"init.el wins over custom.el: {init_wins} exit={code3}")
     # resting the pointer on a word in code brings up its card after a moment
@@ -154,7 +158,7 @@ def main():
     copied = code5 == 0 and "\x1b]52;c;" in text5
     print(f"clipboard written: {copied}")
     ok = (code == 0 and "text_area.cpp" in text and paletted and copied and jumped and stepped and filtered and goto_popup and tabbed and hunked and "Rename\u2026" in text and
-          hovered and code4 == 0 and change_card and
+          hovered and code4 == 0 and change_card and tabs_saved and tabs_back and
           asked and saved and remembered and init_wins and code1 == 0 and code2 == 0 and code3 == 0)
     print(f"exit={code} bytes={len(text)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "
           f"mouse-on={'yes' if '?1006h' in text else 'no'} mouse-off={'yes' if '?1006l' in text else 'no'}")

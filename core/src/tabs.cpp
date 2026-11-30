@@ -64,6 +64,82 @@ void Tabs::rename(std::string_view name) {
     if (!name.empty()) names[static_cast<std::size_t>(current)] = std::string(name);
 }
 
+std::string_view tabs_symbol(Frontend f) noexcept {
+    return f == Frontend::gui ? "eemacs-gui-tabs" : "eemacs-tui-tabs";
+}
+
+std::string_view current_tab_symbol(Frontend f) noexcept {
+    return f == Frontend::gui ? "eemacs-gui-current-tab" : "eemacs-tui-current-tab";
+}
+
+void save_tabs(Config& c, const Tabs& t, Frontend f) {
+    c.set(tabs_symbol(f), lisp_string_list(t.names));
+    c.set(current_tab_symbol(f), std::to_string(t.current));
+}
+
+std::optional<Tabs> restore_tabs(const Config& c, Frontend f) {
+    const auto list = c.get(tabs_symbol(f));
+    if (!list) return std::nullopt;
+    auto names = parse_lisp_string_list(*list);
+    if (!names || names->empty()) return std::nullopt;
+    Tabs t = Tabs::named(std::move(*names));
+    if (const auto cur = c.get(current_tab_symbol(f))) {
+        int i = 0;
+        for (const char ch : *cur) {
+            if (ch < '0' || ch > '9') { i = 0; break; }
+            i = i * 10 + (ch - '0');
+        }
+        t.select(i);
+    }
+    return t;
+}
+
+std::string lisp_string_list(std::span<const std::string> items) {
+    std::string out = "'(";
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (i) out += ' ';
+        out += '"';
+        for (const char ch : items[i]) {
+            if (ch == '"' || ch == '\\') out += '\\';
+            out += ch;
+        }
+        out += '"';
+    }
+    return out + ")";
+}
+
+std::optional<std::vector<std::string>> parse_lisp_string_list(std::string_view s) {
+    std::size_t i = 0;
+    const auto ws = [&] { while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n')) ++i; };
+    ws();
+    if (i < s.size() && s[i] == '\'') ++i;
+    ws();
+    if (i >= s.size() || s[i] != '(') return std::nullopt;
+    ++i;
+    std::vector<std::string> out;
+    for (;;) {
+        ws();
+        if (i >= s.size()) return std::nullopt;
+        if (s[i] == ')') break;
+        if (s[i] != '"') return std::nullopt;
+        ++i;
+        std::string item;
+        for (;;) {
+            if (i >= s.size()) return std::nullopt;
+            const char ch = s[i++];
+            if (ch == '"') break;
+            if (ch == '\\') {
+                if (i >= s.size()) return std::nullopt;
+                item += s[i++];
+            } else {
+                item += ch;
+            }
+        }
+        out.push_back(std::move(item));
+    }
+    return out;
+}
+
 std::string tab_message(const Tabs& t, bool beginner) {
     const std::string pos = std::to_string(t.current + 1) + " of " + std::to_string(t.names.size());
     return beginner ? "Tab " + pos + ": " + t.current_name() : "Tab " + pos + " \u00B7 " + t.current_name();

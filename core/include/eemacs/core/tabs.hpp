@@ -3,9 +3,14 @@
 // and which one is current, with the operations C-x t binds. Both frontends
 // keep a Tabs in their model and draw it in their tab bar.
 
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "config.hpp"
+#include "settings.hpp"
 
 namespace eemacs::core {
 
@@ -41,5 +46,20 @@ struct Tabs {
 
 /// What the echo area says after a tab command, e.g. "Tab 2 of 3: notes".
 [[nodiscard]] std::string tab_message(const Tabs& t, bool beginner);
+
+/// The open tabs, remembered across launches in custom.el, one pair of
+/// variables per frontend (like the theme):
+///   eemacs-tui-tabs         '("main" "notes")
+///   eemacs-tui-current-tab  1
+[[nodiscard]] std::string_view tabs_symbol(Frontend f) noexcept;
+[[nodiscard]] std::string_view current_tab_symbol(Frontend f) noexcept;
+void save_tabs(Config& c, const Tabs& t, Frontend f);
+/// The saved tabs (fresh ids, the saved one current), or nothing if none are
+/// saved or the value isn't a list of strings.
+[[nodiscard]] std::optional<Tabs> restore_tabs(const Config& c, Frontend f);
+
+/// '("a" "b\"c") ⇄ {a, b"c}: a quoted Lisp list of strings.
+[[nodiscard]] std::string lisp_string_list(std::span<const std::string> items);
+[[nodiscard]] std::optional<std::vector<std::string>> parse_lisp_string_list(std::string_view lisp);
 
 } // namespace eemacs::core

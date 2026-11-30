@@ -109,6 +109,8 @@ inline std::string g_config_path;
 [[nodiscard]] eemacs::core::Config settings_snapshot(const Model& m);
 /// Apply a saved config; false if it holds no saved setup (a first run).
 bool restore_settings(Model& m, const eemacs::core::Config& c);
+/// The open tabs saved in custom.el (if any) become this launch's tabs.
+void restore_tabs(Model& m, const eemacs::core::Config& c);
 /// Read custom.el then scan init.el in g_config_path; true if a setup was saved.
 bool load_settings(Model& m);
 /// Write custom.el if anything changed since the last write.

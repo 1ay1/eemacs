@@ -33,6 +33,8 @@ configuration never fight:
 ```
 
 Load order is defaults → custom.el → init.el, so code you wrote always wins.
+custom.el also remembers your open workspace tabs (`eemacs-gui-tabs` /
+`eemacs-tui-tabs` and which one was current), so they come back next launch.
 Every setting is a real Emacs variable (`display-line-numbers-type`,
 `global-hl-line-mode`, `eemacs-profile`, …). If init.el sets one, the Settings
 page shows it as "Set in init.el, line N" and locks it, instead of saving a

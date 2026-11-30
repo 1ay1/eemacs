@@ -8,6 +8,7 @@
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/settings_store.hpp>
 #include <eemacs/core/setup.hpp>
+#include <eemacs/core/tabs.hpp>
 
 #include <filesystem>
 
@@ -420,11 +421,20 @@ bool restore_settings(Model& m, const eemacs::core::Config& c) {
     return r;
 }
 
+void restore_tabs(Model& m, const eemacs::core::Config& c) {
+    if (auto t = eemacs::core::restore_tabs(c, eemacs::core::Frontend::gui)) {
+        m.tabs = std::move(*t);
+        m.tab_layouts.clear();             // the windows on screen are the current tab's
+        m.shown_tab = m.tabs.current_id();
+    }
+}
+
 bool load_settings(Model& m) {
     if (g_config_path.empty()) return false;
     const std::filesystem::path dir = g_config_path;
     g_config_base = eemacs::core::load_custom(dir);
     const bool restored = restore_settings(m, g_config_base);
+    restore_tabs(m, g_config_base);   // after the profile: switching it reshapes the layout
     // init.el loads after custom.el: what it sets wins, and is locked
     const EchoState keep = m.echo;
     m.locks = eemacs::core::apply_init(access(m), eemacs::core::load_init(dir));
@@ -437,6 +447,7 @@ void persist_settings(const Model& m) {
     // nothing to write: no folder (tests, snapshots), or the first-run question is still up
     if (g_config_path.empty() || std::holds_alternative<overlay::Onboarding>(m.overlay)) return;
     auto c = eemacs::core::merged_for_save(g_config_base, access(const_cast<Model&>(m)), m.locks);
+    eemacs::core::save_tabs(c, m.tabs, eemacs::core::Frontend::gui);   // the open tabs, for next time
     if (c == g_config_last) return;
     if (eemacs::core::save_custom(g_config_path, c)) g_config_last = std::move(c);
 }
