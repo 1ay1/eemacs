@@ -70,7 +70,16 @@ Element Frame::render(int w, int h, const std::vector<Placed>& placed) const {
     if (tab_bar)  { TabBar t = *tab_bar;   t.ix = ix; rows.push_back(t); }
     WindowTree wt = windows;
     wt.ix = ix;
-    rows.push_back(wt);
+    if (sidebar && w >= 100) {
+        Sidebar s = *sidebar;
+        s.ix = ix;
+        // the panel takes its width (never squeezed); the windows take the rest
+        Element panel = maya::detail::box().shrink(0.f)((maya::dsl::v(Element(s)) | width(s.width)).build());
+        Element body = (maya::dsl::v(Element(wt)) | grow(1)).build();
+        rows.push_back((maya::dsl::h(std::move(panel), std::move(body)) | grow(1)).build());
+    } else {
+        rows.push_back(wt);
+    }
     EchoArea ea = echo;
     ea.ix = ix;
     rows.push_back(ea);

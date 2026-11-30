@@ -215,6 +215,37 @@ void test_regions_match_paint() {
 
 } // namespace
 
+namespace {
+
+void test_panel_and_status() {
+    std::printf("frame: project panel left, one status bar at the bottom\n");
+    Window a{.id = WindowId{1}, .selected = true, .buffer = {.name = "a.cpp", .vc_branch = "main"},
+             .mode_line = false};
+    a.vp.text = Text::make("alpha\nbeta\n", Lang::cpp);
+    a.vp.point = {1, 2};
+    Frame f{
+        .sidebar = Sidebar{.title = "PROJ", .rows = {{.depth = 0, .name = "src", .dir = true, .open = true},
+                                                     {.depth = 1, .name = "a.cpp", .git = 'M', .current = true}}},
+        .windows = WindowTree{.root = WindowNode{a}},
+        .echo = EchoArea{.state = echo::Message{echo::Severity::info, "hello"},
+                         .status = FrameStatus{.window = WindowId{1}, .buffer = a.buffer, .point = a.vp.point}},
+    };
+    using namespace maya::dsl;
+    const auto root = (box()(f.build()) | width(120) | height(20)).build();
+    const auto out = maya::render_to_string(root, 120);
+    CHECK(out.find("PROJ") != std::string::npos);
+    CHECK(out.find("Ln 2, Col 3") != std::string::npos);   // the status bar, 1-based
+    const auto row1 = maya::hit_rect(encode(target::SidebarRow{1}));
+    const auto ta = maya::hit_rect(encode(target::TextArea{WindowId{1}}));
+    const auto pos = maya::hit_rect(encode(target::ModeLineSeg{WindowId{1}, ModeSeg::position}));
+    CHECK(row1 && ta && pos);
+    if (row1 && ta) CHECK(row1->x + row1->w <= ta->x);         // panel left of the windows
+    if (pos) CHECK(pos->y == 19 && pos->x > 60);               // bottom row, right side
+    CHECK(!maya::hit_rect(encode(target::ModeLine{WindowId{1}})));   // no per-window mode line
+}
+
+} // namespace
+
 int main() {
     test_click_and_multiclick();
     test_capture();
@@ -224,6 +255,7 @@ int main() {
     test_scroll_bar_math();
     test_text();
     test_regions_match_paint();
+    test_panel_and_status();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

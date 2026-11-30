@@ -39,17 +39,48 @@ Element EchoArea::view() const {
     Runs keys_r;
     if (!keys.empty()) keys_r.add(keys, Face::echo_hint).add(" ");
 
+    // the frame's status bar: problems · Ln, Col · branch · language · unsaved
+    std::vector<Element> status_chips;
+    if (status) {
+        const FrameStatus& s = *status;
+        const auto add = [&](ModeSeg seg, Runs r) {
+            const auto t = target::ModeLineSeg{s.window, seg};
+            Runs padded(ix.hot(t) ? style(Face::mode_line_hot) : maya::Style{});
+            const maya::Style b = ix.hot(t) ? style(Face::mode_line_hot) : maya::Style{};
+            padded.pad(1, b).append(r).pad(1, b);
+            status_chips.push_back(chip(std::move(padded), t));
+        };
+        const auto& d = s.buffer.diagnostics;
+        Runs pos;
+        if (d.errors) pos.add(glyph::error, Face::echo_error).add(" " + std::to_string(d.errors) + "  ", Face::mode_line_dim);
+        if (d.warnings) pos.add(glyph::warning, Face::echo_warning).add(" " + std::to_string(d.warnings) + "  ", Face::mode_line_dim);
+        if (!d.any()) pos.add(glyph::check, Face::menu_check).add(" No problems  ", Face::mode_line_dim);
+        pos.add("Ln " + std::to_string(s.point.line + 1) + ", Col " + std::to_string(s.point.col + 1), Face::mode_line_dim);
+        add(ModeSeg::position, std::move(pos));
+        if (s.buffer.vc_branch)
+            add(ModeSeg::vc, Runs().add(glyph::branch, Face::mode_line_vc).add(" " + *s.buffer.vc_branch, Face::mode_line_dim));
+        add(ModeSeg::major_mode, Runs().add(s.buffer.major_mode, Face::mode_line_mode));
+        if (s.buffer.modified)
+            add(ModeSeg::modified, Runs().add(glyph::modified, Face::mode_line_modified).add(" Unsaved", Face::mode_line_dim));
+    }
+    const auto right = [&] {
+        std::vector<Element> kids;
+        kids.push_back(std::move(keys_r).element());
+        for (auto& e : status_chips) kids.push_back(std::move(e));
+        return h(std::move(kids)).build();
+    };
+
     return std::visit(overloaded{
         [&](const echo::Idle&) -> Element {
-            return (h(spacer(), std::move(keys_r).element()) | one_row |
-                    region(target::EchoArea{})).build();
+            return (h(spacer(), right()) | one_row | region(target::EchoArea{})).build();
         },
         [&](const echo::Message& m) -> Element {
             const Look l = look(m.severity);
             Runs r;
             if (!l.icon.empty()) r.add(l.icon, l.face).add(" ");
             r.add(m.text, l.face);
-            return (h(std::move(r).element(), spacer(), std::move(keys_r).element()) | one_row |
+            Element msg = maya::detail::box().shrink(1.f)(std::move(r).element());
+            return (h(std::move(msg), spacer(), right()) | one_row | overflow(maya::Overflow::Hidden) |
                     region(target::EchoArea{})).build();
         },
         [&](const echo::Prompt& p) -> Element {

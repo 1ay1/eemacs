@@ -90,6 +90,9 @@ struct Model {
     std::size_t              theme = 0;
     bool                     macro = false;
     eemacs::core::Profile    profile = eemacs::core::Profile::beginner;
+    bool                     sidebar = true;    // project panel (beginners: on)
+    std::vector<bool>        tree_open;         // per project node: expanded
+    int                      sidebar_top = 0;   // first visible row (wheel scrolls)
 };
 
 struct Key   { maya::KeyEvent ev; };

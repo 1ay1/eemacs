@@ -108,6 +108,17 @@ using S = maya::ThemeSlot;
     X(tab_bar_index,         fg(S::Accent).with_bold())                               \
     X(tab_bar_close,         fg(S::Muted))                                            \
     X(tab_bar_close_hot,     fg(S::Error).with_bold())                                \
+    /* ── project panel ────────────────────────────────────────────────────── */       \
+    X(sidebar,               on(S::Muted, S::Shadow))                                 \
+    X(sidebar_title,         on(S::Muted, S::Shadow).with_bold())                     \
+    X(sidebar_dir,           fg(S::Text))                                             \
+    X(sidebar_file,          fg(S::Muted))                                            \
+    X(sidebar_current,       on(S::Text, S::Selection).with_bold())                   \
+    X(sidebar_hot,           on(S::Text, S::Surface))                                 \
+    X(sidebar_chevron,       fg(S::Placeholder))                                      \
+    X(sidebar_git_modified,  fg(S::Warning))                                          \
+    X(sidebar_git_added,     fg(S::Success))                                          \
+    X(sidebar_border,        on(S::Border, S::Shadow))                                \
     /* ── tab line (per window) ─────────────────────────────────────────── */       \
     X(tab_line,              on(S::Muted, S::Shadow))                                 \
     X(tab_line_tab,          on(S::Text, S::Background))                              \

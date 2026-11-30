@@ -65,6 +65,7 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
          .add(Command::mark_whole_buffer);
         break;
     case 2:   // Options / View
+        if (easy) b.add(Command::toggle_sidebar, on(m.sidebar)).sep();
         b.header("Display")
          .add(Command::toggle_line_numbers, "Line Numbers", on(w && w->display.numbers != LineNumbers::off))
          .add(Command::toggle_hl_line, "Highlight Current Line", on(w && w->display.hl_line))

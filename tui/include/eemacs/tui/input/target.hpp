@@ -47,6 +47,7 @@ struct MenuItem        { MenuId menu; std::uint8_t item; };
 struct Tab             { std::uint8_t index; };
 struct TabClose        { std::uint8_t index; };
 struct TabNew          {};
+struct SidebarRow      { std::uint16_t index; };   // a row in the project panel
 // ── windows ───────────────────────────────────────────────────────────────
 struct BufferTab       { WindowId window; std::uint8_t index; };
 struct BufferTabClose  { WindowId window; std::uint8_t index; };
@@ -74,7 +75,8 @@ using Target = std::variant<
     target::BufferTab, target::BufferTabClose, target::HeaderCrumb, target::TextArea,
     target::Gutter, target::ScrollBar, target::ModeLine, target::ModeLineSeg,
     target::Divider, target::Split, target::EchoArea, target::Minibuffer, target::Candidate,
-    target::PopupItem, target::WhichKeyEntry, target::TransientSuffix, target::Tooltip>;
+    target::PopupItem, target::WhichKeyEntry, target::TransientSuffix, target::Tooltip,
+    target::SidebarRow>;
 
 // ── the isomorphism ───────────────────────────────────────────────────────
 

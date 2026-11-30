@@ -16,6 +16,7 @@
 
 #include "../../core/widget.hpp"
 #include "../../input/interaction.hpp"
+#include "../window_tree/window/mode_line/mode_line.hpp"
 #include "completions/completions.hpp"
 #include "minibuffer/minibuffer.hpp"
 
@@ -36,9 +37,19 @@ struct Prompt {
 
 using EchoState = std::variant<echo::Idle, echo::Message, echo::Prompt>;
 
+/// The selected pane's status at the right of the echo row: one status bar
+/// for the frame instead of a mode line per window (beginners). Its chips are
+/// `ModeLineSeg{window, seg}` targets, so a click does what the mode line's would.
+struct FrameStatus {
+    WindowId   window{};
+    BufferInfo buffer{};
+    Pos        point{};
+};
+
 struct EchoArea : widget {
     EchoState   state = echo::Idle{};
     std::string keys;          // pending prefix keys, e.g. "C-x-"
+    std::optional<FrameStatus> status;
     Interaction ix{};
 
     [[nodiscard]] Element view() const;

@@ -1,0 +1,42 @@
+#pragma once
+// Frame › Sidebar
+//
+// The project panel in a terminal: a column of rows on the left, one per
+// visible entry of the project tree. Indent, ▾/▸ for directories, a nerd-font
+// icon, the name, and git state (M / A) or an unsaved ● at the right edge.
+// The file in the selected window is lit; hover lights the row under the
+// pointer. A │ rule separates it from the windows.
+//
+// Targets: `SidebarRow{i}` (i = visible row).
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "../../core/widget.hpp"
+#include "../../input/interaction.hpp"
+
+namespace eemacs::tui {
+
+struct Sidebar : widget {
+    struct Row {
+        int         depth = 0;
+        std::string name;
+        bool        dir = false;
+        bool        open = false;
+        char        git = 0;          // 'M' / 'A' / 0
+        bool        modified = false; // unsaved
+        bool        current = false;  // shown in the selected window
+    };
+
+    std::string                title;    // "EEMACS"
+    std::optional<std::string> branch;   // "main"
+    std::vector<Row>           rows;
+    int                        top = 0;  // first row shown (scroll)
+    int                        width = 28;
+    Interaction                ix{};
+
+    [[nodiscard]] Element view() const;
+};
+
+} // namespace eemacs::tui

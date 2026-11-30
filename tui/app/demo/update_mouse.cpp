@@ -178,6 +178,7 @@ void on_press(Model& m, const gesture::Press& p, Cmds&) {
 
 void on_click(Model& m, const gesture::Click& c, Cmds& cmds) {
     std::visit(overloaded{
+        [&](const target::SidebarRow& x) { if (c.button == Button::left) activate_tree(m, x.index); },
         [&](const target::MenuItem& x) { cmds.push_back(activate_menu(m, x.menu, x.item)); },
         [&](const target::Tab& x) {
             if (c.button == Button::middle) {
@@ -332,6 +333,12 @@ void on_wheel(Model& m, const gesture::Wheel& wh) {
     if (!wh.over) return;
     const Target& t = wh.over->target;
     const int dir = wh.dy != 0 ? wh.dy : wh.dx;
+
+    if (std::holds_alternative<target::SidebarRow>(t)) {
+        const int n = static_cast<int>(visible_tree(m).size());
+        m.sidebar_top = std::clamp(m.sidebar_top + dir * 3, 0, std::max(0, n - 4));
+        return;
+    }
 
     if (const auto c = as<target::Candidate>(std::optional<Target>(t)); c || std::holds_alternative<target::Minibuffer>(t)) {
         if (!m.minibuffer) return;

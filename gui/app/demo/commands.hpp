@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <eemacs/core/commands.hpp>
+#include <eemacs/core/project.hpp>
 
 #include "demo/model.hpp"
 
@@ -69,23 +70,16 @@ void apply_setting(Model& m, int index, int option);
 /// Pick a setup: set the profile, close the chooser, say what changed.
 void choose_setup(Model& m, int option);
 
-// ── the project panel ──────────────────────────────────────────────────────────────
+// ── the project panel (the tree itself lives in eemacs::core) ─────────────────────
 
-/// One entry of the (sample) project, depth-first: a directory's children
-/// follow it with depth + 1.
-struct TreeNode {
-    int              depth;
-    std::string_view name;
-    bool             dir;
-    char             git;    // 'M' / 'A' / 0
-    bool             open;   // directories: expanded at start
-};
-[[nodiscard]] std::span<const TreeNode> project_tree() noexcept;
-/// Every file in the project as {folder path, file name}, for Quick Open.
-struct ProjectFile { std::string dir; std::string name; };
-[[nodiscard]] std::vector<ProjectFile> project_files();
+using eemacs::core::ProjectFile;
+using eemacs::core::TreeNode;
+[[nodiscard]] inline std::span<const TreeNode> project_tree() noexcept { return eemacs::core::sample_project(); }
+[[nodiscard]] inline std::vector<ProjectFile> project_files() { return eemacs::core::files_of(project_tree()); }
 /// project_tree() indices of the rows on screen (closed directories hide their children).
-[[nodiscard]] std::vector<int> visible_tree(const Model& m);
+[[nodiscard]] inline std::vector<int> visible_tree(const Model& m) {
+    return eemacs::core::visible_rows(project_tree(), m.tree_open);
+}
 /// The panel widget for the frame.
 [[nodiscard]] Sidebar sidebar_of(const Model& m);
 /// SidebarRow{i} clicked: a directory opens / closes, a file opens in the selected pane.

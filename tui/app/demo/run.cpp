@@ -152,6 +152,9 @@ Cmd run(Model& m, Command c) {
                                : "Emacs Mode on \u2014 Lisp names, C-x notation, *scratch* and init.el are back",
                 echo::Severity::info);
         break;
+    case Command::toggle_sidebar:
+        m.sidebar = !m.sidebar;
+        break;
     case Command::about:
         say("eemacs 0.1 \u2014 a type-driven Emacs UI on maya (C++26)"); break;
     default:

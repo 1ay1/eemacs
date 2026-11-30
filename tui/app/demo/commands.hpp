@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <eemacs/core/commands.hpp>
+#include <eemacs/core/project.hpp>
 
 #include "demo/model.hpp"
 
@@ -43,6 +44,14 @@ void set_profile(Model& m, Profile p);
 
 inline constexpr std::array<std::string_view, 6> kBeginnerMenuTitles{"File", "Edit", "View", "Go", "Tools", "Help"};
 [[nodiscard]] std::span<const std::string_view> menu_titles(const Model& m) noexcept;
+
+// ── the project panel (the tree lives in eemacs::core) ────────────────────────────
+[[nodiscard]] inline std::vector<int> visible_tree(const Model& m) {
+    return eemacs::core::visible_rows(eemacs::core::sample_project(), m.tree_open);
+}
+[[nodiscard]] Sidebar sidebar_of(const Model& m);
+/// SidebarRow{i} clicked: a folder opens / closes, a file opens in the selected window.
+void activate_tree(Model& m, int row);
 
 /// A menu as the widget sees it, plus what each entry does.
 struct MenuSpec {

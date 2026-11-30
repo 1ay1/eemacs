@@ -23,6 +23,7 @@ Element Window::view() const {
     rows.push_back(TextArea{
         .window = id, .selected = selected, .vp = vp, .display = display, .ix = ix,
     });
+    if (mode_line)
     rows.push_back(ModeLine{
         .window = id,
         .number = number,

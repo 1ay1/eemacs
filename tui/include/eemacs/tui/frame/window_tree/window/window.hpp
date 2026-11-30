@@ -28,6 +28,7 @@ struct Window : widget {
     std::optional<std::vector<TabLine::Tab>> tabs;   // tab-line-mode
     int         current_tab = 0;
     bool        header_line = true;  // breadcrumb header
+    bool        mode_line = true;    // off: the frame's status bar speaks for this window
     std::optional<std::string> recording;
     Interaction ix{};
 

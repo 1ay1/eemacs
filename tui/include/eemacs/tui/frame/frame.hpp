@@ -22,6 +22,7 @@
 #include "echo_area/echo_area.hpp"
 #include "menu_bar/menu_bar.hpp"
 #include "popup/popup.hpp"
+#include "sidebar/sidebar.hpp"
 #include "tab_bar/tab_bar.hpp"
 #include "window_tree/window_tree.hpp"
 
@@ -30,6 +31,7 @@ namespace eemacs::tui {
 struct Frame : widget {
     std::optional<MenuBar> menu_bar;
     std::optional<TabBar>  tab_bar;
+    std::optional<Sidebar> sidebar;   // project panel (hidden below 100 columns)
     WindowTree             windows{};
     EchoArea               echo{};
     std::vector<Layer>     layers;

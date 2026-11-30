@@ -257,6 +257,7 @@ Model initial_model() {
     m.tree.root = WindowNode{std::move(root)};
     m.selected = WindowId{1};
     m.frame_tabs = {"main"};
+    m.tree_open = eemacs::core::initial_open(eemacs::core::sample_project());
     set_profile(m, Profile::beginner);
     m.echo = echo::Message{echo::Severity::hint,
         "Welcome to eemacs \u2014 everything is clickable. " + keys_for(m, Command::execute_command) +
@@ -272,6 +273,7 @@ void set_profile(Model& m, Profile p) {
     };
     // The layout follows the profile: Emacs splits the README pane into
     // init.el over *scratch*; Beginner closes *scratch* and puts the README back.
+    if (changed) m.sidebar = p == Profile::beginner;   // treemacs is opt-in for Emacs users
     if (changed && p == Profile::emacs) {
         std::optional<WindowId> readme;
         for_each_window(m.tree.root, [&](const Window& w) { if (!readme && w.buffer.name == "README.md") readme = w.id; });
