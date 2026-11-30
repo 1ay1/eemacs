@@ -11,7 +11,7 @@ Element Window::view() const {
         rows.push_back(TabLine{
             .window = id, .tabs = *tabs, .current = current_tab, .active = selected, .ix = ix,
         });
-    if (header_line)
+    if (header_line && !page)
         rows.push_back(HeaderLine{
             .window = id,
             .dirs = buffer.dirs,
@@ -20,9 +20,17 @@ Element Window::view() const {
             .active = selected,
             .ix = ix,
         });
-    rows.push_back(TextArea{
-        .window = id, .selected = selected, .vp = vp, .display = display, .ix = ix,
-    });
+    if (page) {
+        Page p = *page;
+        p.window = id;
+        p.active = selected;
+        p.ix = ix;
+        rows.push_back((v(Element(p)) | grow(1)).build());
+    } else {
+        rows.push_back(TextArea{
+            .window = id, .selected = selected, .vp = vp, .display = display, .ix = ix,
+        });
+    }
     if (mode_line)
     rows.push_back(ModeLine{
         .window = id,

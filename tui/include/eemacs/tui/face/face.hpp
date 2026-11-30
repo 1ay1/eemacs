@@ -119,6 +119,19 @@ using S = maya::ThemeSlot;
     X(sidebar_git_modified,  fg(S::Warning))                                          \
     X(sidebar_git_added,     fg(S::Success))                                          \
     X(sidebar_border,        on(S::Border, S::Shadow))                                \
+    /* ── rendered pages (start page) ──────────────────────────────────────── */       \
+    X(page_logo,             on(S::InverseText, S::Accent).with_bold())               \
+    X(page_title,            fg(S::Text).with_bold())                                 \
+    X(page_tagline,          fg(S::Muted))                                            \
+    X(page_heading,          fg(S::Placeholder).with_bold())                          \
+    X(page_card,             on(S::Text, S::Surface))                                 \
+    X(page_card_hot,         on(S::Text, S::Selection))                               \
+    X(page_card_icon,        fg(S::Accent).with_bold())                               \
+    X(page_card_title,       fg(S::Text).with_bold())                                 \
+    X(page_card_summary,     fg(S::Muted))                                            \
+    X(page_key,              fg(S::Accent))                                           \
+    X(page_rule,             fg(S::Surface))                                          \
+    X(page_link,             fg(S::Accent).with_bold().with_underline())              \
     /* ── tab line (per window) ─────────────────────────────────────────── */       \
     X(tab_line,              on(S::Muted, S::Shadow))                                 \
     X(tab_line_tab,          on(S::Text, S::Background))                              \

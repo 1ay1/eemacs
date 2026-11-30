@@ -52,6 +52,8 @@ struct SidebarRow      { std::uint16_t index; };   // a row in the project panel
 struct BufferTab       { WindowId window; std::uint8_t index; };
 struct BufferTabClose  { WindowId window; std::uint8_t index; };
 struct HeaderCrumb     { WindowId window; std::uint8_t index; };
+struct PageAction      { WindowId window; std::uint8_t index; };   // a command row on a start page
+struct PageRecent      { WindowId window; std::uint8_t index; };   // a recent-file row
 struct TextArea        { WindowId window; };
 struct Gutter          { WindowId window; };
 struct ScrollBar       { WindowId window; };
@@ -76,7 +78,7 @@ using Target = std::variant<
     target::Gutter, target::ScrollBar, target::ModeLine, target::ModeLineSeg,
     target::Divider, target::Split, target::EchoArea, target::Minibuffer, target::Candidate,
     target::PopupItem, target::WhichKeyEntry, target::TransientSuffix, target::Tooltip,
-    target::SidebarRow>;
+    target::SidebarRow, target::PageAction, target::PageRecent>;
 
 // ── the isomorphism ───────────────────────────────────────────────────────
 

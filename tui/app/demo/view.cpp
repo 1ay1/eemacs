@@ -70,6 +70,7 @@ Frame frame(const Model& m) {
         w.selected = w.id == m.selected;
         w.number = n++;
         w.recording = m.macro && w.selected ? std::optional<std::string>("Def") : std::nullopt;
+        if (w.buffer.name == "Welcome") w.page = welcome_page(m);
         if (beginner(m)) {
             // the mode line speaks plainly: a language, not a list of packages
             w.buffer.major_mode = friendly_mode(w.buffer.major_mode);

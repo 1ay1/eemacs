@@ -13,6 +13,7 @@
 #include "../../../input/interaction.hpp"
 #include "header_line/header_line.hpp"
 #include "mode_line/mode_line.hpp"
+#include "page/page.hpp"
 #include "tab_line/tab_line.hpp"
 #include "text_area/text_area.hpp"
 
@@ -30,6 +31,7 @@ struct Window : widget {
     bool        header_line = true;  // breadcrumb header
     bool        mode_line = true;    // off: the frame's status bar speaks for this window
     std::optional<std::string> recording;
+    std::optional<Page> page;          // a rendered page (start page) instead of the text
     Interaction ix{};
 
     [[nodiscard]] Element view() const;

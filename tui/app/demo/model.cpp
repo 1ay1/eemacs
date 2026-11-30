@@ -191,6 +191,9 @@ A modern Emacs, TUI first.
                  .vc_branch = "main"},
         .text = Text::make(kReadme, Lang::plain),
     });
+    // drawn as the start page (welcome_page), never as text
+    bs.push_back(Buffer{.info = {.name = "Welcome", .readonly = true, .major_mode = "Start Page"},
+                        .text = Text::make("", Lang::plain)});
     return bs;
 }
 
@@ -242,12 +245,12 @@ Model initial_model() {
     m.buffers = sample_buffers();
     const auto tabs = tabs_for(m.buffers);
 
-    // Beginner: code | README, two calm panes. set_profile(emacs) turns the
-    // right pane into the classic init.el-over-*scratch* column.
+    // Beginner: code | start page, two calm panes. set_profile(emacs) turns
+    // the right pane into the classic init.el-over-*scratch* column.
     Window left{.id = WindowId{1}, .tabs = tabs};
     show(m, left, m.buffers[0]);
     Window right{.id = WindowId{2}, .tabs = tabs};
-    show(m, right, *buffer_named(m, "README.md"));
+    show(m, right, *buffer_named(m, "Welcome"));
     right.display.numbers = LineNumbers::off;
     right.display.fill_column.reset();
 
@@ -276,7 +279,9 @@ void set_profile(Model& m, Profile p) {
     if (changed) m.sidebar = p == Profile::beginner;   // treemacs is opt-in for Emacs users
     if (changed && p == Profile::emacs) {
         std::optional<WindowId> readme;
-        for_each_window(m.tree.root, [&](const Window& w) { if (!readme && w.buffer.name == "README.md") readme = w.id; });
+        for_each_window(m.tree.root, [&](const Window& w) {
+            if (!readme && (w.buffer.name == "Welcome" || w.buffer.name == "README.md")) readme = w.id;
+        });
         if (readme) {
             Window* w = find_window(m.tree.root, *readme);
             Window scratch = *w;
@@ -309,7 +314,7 @@ void set_profile(Model& m, Profile p) {
         if (w.tabs) w.tabs = tabs;
         if (changed && p == Profile::beginner) {
             if (const Buffer* b = buffer_named(m, w.buffer.name); b && hidden_for(m, *b)) {
-                swap_in(w, "README.md");
+                swap_in(w, "Welcome");
                 w.display.numbers = LineNumbers::off;
                 w.display.fill_column.reset();
             }

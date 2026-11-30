@@ -44,6 +44,8 @@ void scroll(Window& w, int lines, int cols) {
         [](const target::ModeLine& x) -> std::optional<WindowId> { return x.window; },
         [](const target::ModeLineSeg& x) -> std::optional<WindowId> { return x.window; },
         [](const target::HeaderCrumb& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::PageAction& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::PageRecent& x) -> std::optional<WindowId> { return x.window; },
         [](const auto&) -> std::optional<WindowId> { return std::nullopt; },
     }, t);
 }
@@ -179,6 +181,16 @@ void on_press(Model& m, const gesture::Press& p, Cmds&) {
 void on_click(Model& m, const gesture::Click& c, Cmds& cmds) {
     std::visit(overloaded{
         [&](const target::SidebarRow& x) { if (c.button == Button::left) activate_tree(m, x.index); },
+        [&](const target::PageAction& x) {
+            select_window(m, x.window);
+            const auto page_cmds = welcome_commands();
+            if (x.index < page_cmds.size()) cmds.push_back(run(m, page_cmds[x.index]));
+        },
+        [&](const target::PageRecent& x) {
+            select_window(m, x.window);
+            const auto files = welcome_recent(m);
+            if (Window* w = window(m, x.window); w && x.index < files.size()) show(m, *w, *files[x.index]);
+        },
         [&](const target::MenuItem& x) { cmds.push_back(activate_menu(m, x.menu, x.item)); },
         [&](const target::Tab& x) {
             if (c.button == Button::middle) {

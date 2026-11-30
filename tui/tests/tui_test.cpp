@@ -244,6 +244,25 @@ void test_panel_and_status() {
     CHECK(!maya::hit_rect(encode(target::ModeLine{WindowId{1}})));   // no per-window mode line
 }
 
+void test_start_page() {
+    std::printf("page: start page rows are click targets\n");
+    Window w{.id = WindowId{3}, .selected = true, .buffer = {.name = "Welcome"}, .mode_line = false};
+    w.page = Page{.tagline = "hello there",
+                  .actions = {{"*", "Quick Open", "Find a file", "Ctrl+X, p, f"}, {"", "", "", ""}},
+                  .recent = {{"a.cpp", "src"}},
+                  .footer = "Coming from Emacs?",
+                  .footer_link = "Turn on Emacs Mode"};
+    using namespace maya::dsl;
+    const auto root = (box()(Element(w)) | width(90) | height(24)).build();
+    const auto out = maya::render_to_string(root, 90);
+    CHECK(out.find("Quick Open") != std::string::npos && out.find("Ctrl+X, p, f") != std::string::npos);
+    CHECK(out.find("Turn on Emacs Mode") != std::string::npos);
+    CHECK(maya::hit_rect(encode(target::PageAction{WindowId{3}, 0})).has_value());
+    CHECK(maya::hit_rect(encode(target::PageAction{WindowId{3}, 1})).has_value());   // the footer link
+    CHECK(maya::hit_rect(encode(target::PageRecent{WindowId{3}, 0})).has_value());
+    CHECK(!maya::hit_rect(encode(target::TextArea{WindowId{3}})));               // a page, not text
+}
+
 } // namespace
 
 int main() {
@@ -256,6 +275,7 @@ int main() {
     test_text();
     test_regions_match_paint();
     test_panel_and_status();
+    test_start_page();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

@@ -53,6 +53,14 @@ inline constexpr std::array<std::string_view, 6> kBeginnerMenuTitles{"File", "Ed
 /// SidebarRow{i} clicked: a folder opens / closes, a file opens in the selected window.
 void activate_tree(Model& m, int row);
 
+// ── the start page ─────────────────────────────────────────────────────────────────
+/// The commands a start page row runs, its footer link last.
+[[nodiscard]] std::vector<Command> welcome_commands();
+/// Files the start page lists under RECENT.
+[[nodiscard]] std::vector<const Buffer*> welcome_recent(const Model& m);
+/// The start page for a window showing the Welcome buffer.
+[[nodiscard]] Page welcome_page(const Model& m);
+
 /// A menu as the widget sees it, plus what each entry does.
 struct MenuSpec {
     std::vector<menu::Entry>            entries;
