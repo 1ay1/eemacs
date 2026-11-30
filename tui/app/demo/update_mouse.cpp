@@ -217,6 +217,10 @@ void on_click(Model& m, const gesture::Click& c, Cmds& cmds) {
         },
         [&](const target::ChooserOption& x) {
             if (std::holds_alternative<overlay::Onboarding>(m.overlay)) choose_setup(m, x.index);
+            else if (std::holds_alternative<overlay::QuitPrompt>(m.overlay)) {
+                if (x.index == 1) cmds.push_back(run(m, Command::quit));
+                else m.overlay = overlay::None{};
+            }
         },
         [&](const target::PageRecent& x) {
             select_window(m, x.window);

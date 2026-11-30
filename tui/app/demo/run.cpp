@@ -8,6 +8,7 @@
 #include <eemacs/core/changes.hpp>
 #include <eemacs/core/problems.hpp>
 #include <eemacs/core/tabs.hpp>
+#include <eemacs/core/quit.hpp>
 #include <eemacs/core/undo.hpp>
 
 namespace demo {
@@ -313,7 +314,25 @@ Cmd run(Model& m, Command c) {
     const auto say = [&](std::string s) { message(m, std::move(s)); };
     switch (c) {
     case Command::quit:
+        // edits not saved: ask first (Enter / Esc keep editing; the dialog's second card really quits)
+        if (m.undo.unsaved() && !std::holds_alternative<overlay::QuitPrompt>(m.overlay)) {
+            dismiss(m);
+            m.overlay = overlay::QuitPrompt{};
+            return {};
+        }
         return Cmd::batch(Cmd(maya::osc(22, "default")), Cmd::quit(0));
+    case Command::save_buffer:
+        if (w) {
+            Buffer* b = nullptr;
+            for (auto& x : m.buffers)
+                if (x.info.name == w->buffer.name) b = &x;
+            if (!b || (!b->info.modified && !m.undo.unsaved())) { say(eemacs::core::nothing_to_save(beginner(m))); break; }
+            b->info.modified = false;   // in memory: the preview never writes the file
+            m.undo.mark_saved();
+            show_edit(m, *b);
+            say(eemacs::core::save_message(b->info.name, beginner(m)));
+        }
+        break;
     case Command::execute_command: open_minibuffer(m, Reading::command); break;
     case Command::switch_buffer:   open_minibuffer(m, Reading::buffer); break;
     case Command::quick_open:      open_minibuffer(m, Reading::file); break;

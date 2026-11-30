@@ -21,12 +21,20 @@ class UndoHistory {
     };
 
     void record(State before, State after, std::string label) {
+        if (done_.size() < saved_) dirty_since_save_ = true;   // the saved state can't come back by undo any more
         done_.push_back({std::move(before), std::move(after), std::move(label)});
         undone_.clear();
     }
     [[nodiscard]] bool can_undo() const noexcept { return !done_.empty(); }
     [[nodiscard]] bool can_redo() const noexcept { return !undone_.empty(); }
     [[nodiscard]] std::size_t depth() const noexcept { return done_.size(); }
+    /// The steps that are in effect (oldest first): what has been done and not undone.
+    [[nodiscard]] const std::vector<Step>& done() const noexcept { return done_; }
+
+    /// Save: the state as it is now is what's on "disk". Unsaved means the
+    /// history moved since (a new edit, an undo or a redo).
+    void mark_saved() noexcept { saved_ = done_.size(); dirty_since_save_ = false; }
+    [[nodiscard]] bool unsaved() const noexcept { return done_.size() != saved_ || dirty_since_save_; }
 
     /// The step undone (its `before` is the state to restore), or nothing to undo.
     [[nodiscard]] std::optional<Step> undo() {
@@ -47,6 +55,8 @@ class UndoHistory {
 
   private:
     std::vector<Step> done_, undone_;
+    std::size_t       saved_ = 0;              // depth of the saved state (the start counts as saved)
+    bool              dirty_since_save_ = false;
 };
 
 /// "Undid putting back 2 lines" / "Redid …" (beginners); Emacs's "Undo" / "Redo".

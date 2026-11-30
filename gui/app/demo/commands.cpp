@@ -7,6 +7,7 @@
 #include <eemacs/core/problems.hpp>
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/settings_store.hpp>
+#include <eemacs/core/quit.hpp>
 #include <eemacs/core/setup.hpp>
 #include <eemacs/core/layout.hpp>
 #include <eemacs/core/tabs.hpp>
@@ -238,6 +239,28 @@ Page welcome_page(const Model& m) {
 }
 
 bool is_page(std::string_view buffer) noexcept { return buffer == "Welcome" || buffer == "Settings"; }
+
+std::vector<std::string> unsaved_files(const Model& m) {
+    std::vector<std::string> out;
+    if (!m.undo.unsaved()) return out;
+    for (const auto& step : m.undo.done())
+        if (std::ranges::find(out, step.after.info.name) == out.end()) out.push_back(step.after.info.name);
+    if (out.empty()) out.push_back("your files");   // undone past the save: the file differs from what was saved
+    return out;
+}
+
+Chooser quit_chooser(const Model& m, int selected) {
+    using I = mayag::dsl::Icon;
+    const auto files = unsaved_files(m);
+    const auto q = eemacs::core::quit_question(files, beginner(m));
+    Chooser c{.title = std::string(q.title), .subtitle = std::string(q.subtitle), .selected = selected,
+              .hint = std::string(q.hint)};
+    const I icons[] = {I::pencil, I::power};
+    for (std::size_t i = 0; i < q.options.size() && i < 2; ++i)
+        c.options.push_back({icons[i], std::string(q.options[i].title), std::string(q.options[i].summary),
+                             q.options[i].points});
+    return c;
+}
 
 Chooser setup_chooser(const Model& m, int selected) {
     using I = mayag::dsl::Icon;

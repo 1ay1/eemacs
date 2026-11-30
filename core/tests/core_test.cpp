@@ -18,6 +18,7 @@
 #include <eemacs/core/changes.hpp>
 #include <eemacs/core/layout.hpp>
 #include <eemacs/core/undo.hpp>
+#include <eemacs/core/quit.hpp>
 
 namespace {
 
@@ -179,6 +180,27 @@ void test_table() {
         CHECK(!u.can_redo() && u.depth() == 2);
         CHECK(undo_message(revert_label(2), false, true) == "Undid putting back 2 lines");
         CHECK(undo_message("x", true, false) == "Redo" && nothing_to_undo(false, false) == "No further undo information");
+        // saved state: the start is saved; an edit isn't; save; undo past it isn't either
+        UndoHistory<int> h2;
+        CHECK(!h2.unsaved());
+        h2.record(0, 1, "a");
+        CHECK(h2.unsaved() && h2.done().size() == 1);
+        h2.mark_saved();
+        CHECK(!h2.unsaved());
+        (void)h2.undo();
+        CHECK(h2.unsaved());
+        (void)h2.redo();
+        CHECK(!h2.unsaved());                      // back to what was saved
+        (void)h2.undo();
+        h2.record(0, 5, "b");                      // a different edit at the same depth
+        CHECK(h2.unsaved());
+        // the quit question
+        const std::vector<std::string> one = {"text_area.cpp"}, three = {"a", "b", "c"};
+        const auto qq = quit_question(one, true);
+        CHECK(qq.options.size() == 2 && qq.options[0].title == "Keep editing" && qq.options[0].points[0] == "Unsaved: text_area.cpp");
+        CHECK(quit_question(one, false).title == "Modified buffers exist; exit anyway?");
+        CHECK(files_phrase(three) == "3 files" && files_phrase(std::vector<std::string>{"a", "b"}) == "a and b");
+        CHECK(save_message("x.cpp", false).starts_with("Wrote x.cpp") && nothing_to_save(false) == "(No changes need to be saved)");
     }
 }
 

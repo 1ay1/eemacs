@@ -100,6 +100,13 @@ def main():
     flat8 = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text8)
     reverted = code8 == 0 and near("Putback2lines", flat8) and near("Undidputtingback2lines", flat8)
     print(f"revert from the change menu, then C-/: {reverted}")
+    # an unsaved edit: C-q asks first; Enter keeps editing; C-q, → (Quit without saving), Enter exits
+    code9, text9 = session(["--beginner", "--no-config"],
+                           [b"", b"", mouse(2, 30, 5), mouse(2, 30, 5, True), b"\x1b[B", b"\r",
+                            b"\x11", b"", b"\r", b"", b"\x11", b"\x1b[C", b"\r"])
+    flat9 = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text9)
+    quit_asked = code9 == 0 and near("Quitwithunsavedchanges?", flat9) and near("Stillhere", flat9)
+    print(f"quit asks about unsaved edits: {quit_asked} exit={code9}")
     print(f"first launch: asked={asked} saved={saved} exit={code1}; "
           f"second launch: remembered={remembered} exit={code2}")
 
@@ -169,7 +176,7 @@ def main():
     copied = code5 == 0 and "\x1b]52;c;" in text5
     print(f"clipboard written: {copied}")
     ok = (code == 0 and "text_area.cpp" in text and paletted and copied and jumped and stepped and filtered and goto_popup and tabbed and hunked and "Rename\u2026" in text and
-          hovered and code4 == 0 and change_card and reverted and tabs_saved and tabs_back and layout_saved and
+          hovered and code4 == 0 and change_card and reverted and quit_asked and tabs_saved and tabs_back and layout_saved and
           asked and saved and remembered and init_wins and code1 == 0 and code2 == 0 and code3 == 0)
     print(f"exit={code} bytes={len(text)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "
           f"mouse-on={'yes' if '?1006h' in text else 'no'} mouse-off={'yes' if '?1006l' in text else 'no'}")

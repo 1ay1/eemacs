@@ -56,10 +56,11 @@ struct Eldoc { WindowId window; };
 struct Onboarding { int selected = 0; };   // first run: "I'm new" / "I know Emacs"
 struct TreeMenu { int row = 0; };          // right-click on project panel row `row`
 struct ChangeMenu { WindowId window; int line = 0; };   // right-click on a gutter change mark
+struct QuitPrompt { int selected = 0; };   // quitting with unsaved edits
 } // namespace overlay
 using Overlay = std::variant<overlay::None, overlay::WhichKey, overlay::Magit, overlay::Corfu,
                              overlay::Context, overlay::Eldoc, overlay::Onboarding, overlay::TreeMenu,
-                             overlay::ChangeMenu>;
+                             overlay::ChangeMenu, overlay::QuitPrompt>;
 
 /// What a press grabbed (drives the drags that follow).
 namespace grab {

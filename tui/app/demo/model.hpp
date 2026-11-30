@@ -61,9 +61,11 @@ struct TreeMenu { Cell at; int row = 0; int selected = -1; };   // right-click o
 struct ChangeMenu { Cell at; WindowId window; int line = 0; int selected = -1; };   // right-click on a gutter change mark
 struct Help { Cell at; std::string title; std::vector<std::string> body; };
 struct Onboarding { int selected = 0; };   // first run: "I'm new" / "I know Emacs"
+struct QuitPrompt { int selected = 0; };   // quitting with unsaved edits: "Keep editing" / "Quit without saving"
 } // namespace overlay
 using Overlay = std::variant<overlay::None, overlay::WhichKey, overlay::Magit, overlay::Corfu,
-                             overlay::Context, overlay::TreeMenu, overlay::ChangeMenu, overlay::Help, overlay::Onboarding>;
+                             overlay::Context, overlay::TreeMenu, overlay::ChangeMenu, overlay::Help, overlay::Onboarding,
+                             overlay::QuitPrompt>;
 
 /// Captured-drag bookkeeping (what the press grabbed).
 namespace grab {

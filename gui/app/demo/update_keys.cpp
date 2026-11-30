@@ -151,6 +151,19 @@ Cmd update(Model& m, const KeyMsg& key) {
     const auto& k = key.ev;
     m.swallow_text = false;   // only the text right after a prefix-finishing key is swallowed
     clear_hover(m);
+    if (auto* q = std::get_if<overlay::QuitPrompt>(&m.overlay)) {
+        // modal: arrows / Tab move, Enter picks, Esc / C-g keep editing; quitting again means quit
+        const auto acc = accelerator(m, k);
+        if (plain(k, Key::left) || plain(k, Key::up) || plain(k, Key::tab) || plain(k, Key::right) || plain(k, Key::down))
+            q->selected = 1 - q->selected;
+        else if (ctrl(k, Key::q) || acc == Command::quit || (plain(k, Key::enter) && q->selected == 1))
+            return run(m, Command::quit);
+        else if (plain(k, Key::enter) || plain(k, Key::escape) || ctrl(k, Key::g)) {
+            m.overlay = overlay::None{};
+            message(m, beginner(m) ? "Still here \u2014 save to keep your changes" : "Quit cancelled", echo::Severity::hint);
+        }
+        return {};
+    }
     if (ctrl(k, Key::q)) return run(m, Command::quit);
     // Beginner: the platform's ⌘ shortcuts work everywhere (they never clash
     // with an Emacs key); while a menu or prompt is up they close it first.

@@ -158,6 +158,10 @@ Cmd update(Model& m, const Click& c) {
         },
         [&](const target::ChooserOption& x) -> Cmd {
             if (std::holds_alternative<overlay::Onboarding>(m.overlay)) choose_setup(m, x.index);
+            else if (std::holds_alternative<overlay::QuitPrompt>(m.overlay)) {
+                if (x.index == 1) return run(m, Command::quit);
+                m.overlay = overlay::None{};
+            }
             return {};
         },
         [&](const target::PageRecent& x) -> Cmd {

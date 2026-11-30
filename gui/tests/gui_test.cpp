@@ -816,6 +816,45 @@ void test_change_card() {
     });
 }
 
+void test_quit_prompt() {
+    std::printf("quit: unsaved edits ask first; Esc keeps editing; after Save it just quits\n");
+    with_app([](auto& app) {
+        app.send(KeyMsg{key(mayag::Key::q, true)});   // nothing edited: no question (and this would quit)
+        CHECK(app.finished());
+    });
+    with_app([](auto& app) {
+        auto& mm = const_cast<Model&>(app.model());
+        mm.selected = eemacs::gui::WindowId{1};
+        eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})->vp.point = {17, 0};
+        (void)demo::run(mm, Command::revert_change);   // an edit
+        app.send(KeyMsg{key(mayag::Key::q, true)});
+        CHECK(!app.finished() && std::holds_alternative<overlay::QuitPrompt>(app.model().overlay));
+        app.tick();
+        CHECK(app.node_rect(encode(t_::ChooserOption{1})).has_value());
+        CHECK(mayag::layout::audit(app.tree()).empty());
+        CHECK(demo::quit_chooser(app.model(), 0).options[0].points[0] == "Unsaved: text_area.cpp");
+        app.send(KeyMsg{key(mayag::Key::escape)});    // keep editing
+        CHECK(!app.finished() && std::holds_alternative<overlay::None>(app.model().overlay));
+        app.send(KeyMsg{key(mayag::Key::x, true)});    // C-x C-s: saved (in memory)
+        app.send(KeyMsg{key(mayag::Key::s, true)});
+        const auto* msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
+        CHECK(msg && msg->text.starts_with("Saved text_area.cpp") && !app.model().buffers[0].info.modified);
+        CHECK(demo::unsaved_files(app.model()).empty());
+        app.send(KeyMsg{key(mayag::Key::q, true)});    // now it just quits
+        CHECK(app.finished());
+    });
+    with_app([](auto& app) {
+        auto& mm = const_cast<Model&>(app.model());
+        mm.selected = eemacs::gui::WindowId{1};
+        eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})->vp.point = {17, 0};
+        (void)demo::run(mm, Command::revert_change);
+        app.send(KeyMsg{key(mayag::Key::q, true)});
+        app.tick();
+        app.click(encode(t_::ChooserOption{1}));      // "Quit without saving"
+        CHECK(app.finished());
+    });
+}
+
 void test_prefix_popups() {
     std::printf("which-key: M-g and C-x p show their own keys; a nested prefix opens its popup\n");
     with_app([](auto& app) {
@@ -942,6 +981,7 @@ int main() {
     test_tree_filter();
     test_prefix_popups();
     test_change_card();
+    test_quit_prompt();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

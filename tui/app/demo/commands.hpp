@@ -94,6 +94,12 @@ void apply_setting(Model& m, int index, int option);
 /// Pick a setup (0 beginner, 1 Emacs): set the profile, close the dialog, say so.
 void choose_setup(Model& m, int option);
 
+// ── quitting with unsaved edits ───────────────────────────────────────────────────────
+/// The edited files not saved yet (from the undo history; empty: quit right away).
+[[nodiscard]] std::vector<std::string> unsaved_files(const Model& m);
+/// The "quit with unsaved changes?" dialog, `selected` card lit.
+[[nodiscard]] Chooser quit_chooser(const Model& m, int selected);
+
 // ── the settings file ──────────────────────────────────────────────────────────────────
 [[nodiscard]] eemacs::core::Config settings_snapshot(const Model& m);
 /// Apply a saved config; false if it holds no saved setup (a first run).

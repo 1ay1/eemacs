@@ -164,6 +164,18 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
 Cmd update(Model& m, Key key) {
     const auto& k = key.ev;
     clear_hover(m);   // typing dismisses a hover card
+    if (auto* q = std::get_if<overlay::QuitPrompt>(&m.overlay)) {
+        // modal: arrows / Tab move, Enter picks, Esc / C-g keep editing; C-q again means quit
+        if (special(k, SpecialKey::Left) || special(k, SpecialKey::Right) || special(k, SpecialKey::Up) ||
+            special(k, SpecialKey::Down) || special(k, SpecialKey::Tab))
+            q->selected = 1 - q->selected;
+        else if (ctrl(k, 'q') || (special(k, SpecialKey::Enter) && q->selected == 1)) return run(m, Command::quit);
+        else if (special(k, SpecialKey::Enter) || special(k, SpecialKey::Escape) || ctrl(k, 'g')) {
+            m.overlay = overlay::None{};
+            message(m, beginner(m) ? "Still here \u2014 save with Ctrl+X, Ctrl+S" : "Quit cancelled", echo::Severity::hint);
+        }
+        return {};
+    }
     if (ctrl(k, 'q')) return run(m, Command::quit);
 
     if (m.minibuffer) return minibuffer_key(m, k);

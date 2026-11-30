@@ -154,6 +154,9 @@ Frame frame(const Model& m) {
         [&](const overlay::ChangeMenu& c) {
             f.floats.push_back({Menu{.id = kChangeMenu, .entries = change_menu_entries(m, c.window, c.line)}, anchor::At{}});
         },
+        [&](const overlay::QuitPrompt& q) {
+            f.floats.push_back({quit_chooser(m, q.selected), anchor::Docked{}});
+        },
         [&](const overlay::Onboarding& o) {
             f.floats.push_back({setup_chooser(m, o.selected), anchor::Docked{}});
         },

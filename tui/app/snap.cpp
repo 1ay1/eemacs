@@ -52,6 +52,13 @@ void scene(Model& m, std::string_view name) {
             w->vp.point = {22, 0};
         }
         (void)run(m, Command::revert_change);
+    } else if (name == "quit-prompt") {   // put a change back, then quit: the dialog asks first
+        if (Window* w = find_window(m.tree.root, WindowId{1})) {
+            m.selected = w->id;
+            w->vp.point = {22, 0};
+        }
+        (void)run(m, Command::revert_change);
+        (void)run(m, Command::quit);
     } else if (name == "whichkey-goto") {
         (void)update(m, Key{maya::KeyEvent{.key = maya::CharKey{U'g'}, .mods = {.alt = true}}});
     } else if (name == "filter-folder") {   // "tui/fr": tui's frame.cpp only, the folder letters lit
@@ -170,7 +177,7 @@ int main(int argc, char** argv) {
 
     constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context", "treemenu",
                                           "corfu", "whichkey", "magit", "help", "split", "emacs",
-                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter", "filter-folder", "whichkey-goto", "tabs", "hover-change", "change-menu", "revert"};
+                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter", "filter-folder", "whichkey-goto", "tabs", "hover-change", "change-menu", "revert", "quit-prompt"};
     for (const auto s : kAll) {
         if (name != "all" && name != s) continue;
         Model m = initial_model();

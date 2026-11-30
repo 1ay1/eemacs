@@ -164,6 +164,9 @@ Frame frame(const Model& m) {
             f.layers.push_back({Tooltip{.title = h.title, .body = h.body},
                                 anchor::AtCell{h.at, anchor::Side::above}});
         },
+        [&](const overlay::QuitPrompt& q) {
+            f.layers.push_back({quit_chooser(m, q.selected), anchor::Centered{}});
+        },
         [&](const overlay::Onboarding& o) {
             f.layers.push_back({setup_chooser(o.selected), anchor::Centered{}});
         },

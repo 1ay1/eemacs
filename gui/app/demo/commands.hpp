@@ -69,6 +69,10 @@ void apply_setting(Model& m, int index, int option);
 
 /// The first-run chooser: "I'm new to Emacs" (0) / "I know Emacs" (1).
 [[nodiscard]] Chooser setup_chooser(const Model& m, int selected);
+/// The edited files not saved yet (from the undo history; empty: quit right away).
+[[nodiscard]] std::vector<std::string> unsaved_files(const Model& m);
+/// The "quit with unsaved changes?" dialog, `selected` card lit.
+[[nodiscard]] Chooser quit_chooser(const Model& m, int selected);
 /// Pick a setup: set the profile, close the chooser, say what changed.
 void choose_setup(Model& m, int option);
 
