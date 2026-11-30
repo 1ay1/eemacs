@@ -105,7 +105,9 @@ def main():
     code, text = session(["--beginner"], steps)
     if code is None:
         print("FAIL: eemacs did not exit on C-q"); return 1
-    ok = (code == 0 and "text_area.cpp" in text and "Open file:" in text and "Rename\u2026" in text and
+    flat = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text)   # spaces may be cursor moves
+    paletted = "Searchfilesbyname" in flat   # C-x p f opens the floating palette for beginners
+    ok = (code == 0 and "text_area.cpp" in text and paletted and "Rename\u2026" in text and
           hovered and code4 == 0 and
           asked and saved and remembered and init_wins and code1 == 0 and code2 == 0 and code3 == 0)
     print(f"exit={code} bytes={len(text)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "

@@ -141,5 +141,7 @@ void open_minibuffer(Model& m, Reading r);
 void apply_theme(Model& m, std::size_t index);
 /// Columns left of the minibuffer input (count + prompt), for click → cursor.
 [[nodiscard]] int minibuffer_input_offset(const Model& m);
+/// The floating command palette (beginners read there instead of the minibuffer).
+[[nodiscard]] Palette palette_of(const Model& m);
 
 } // namespace demo

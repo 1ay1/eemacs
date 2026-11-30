@@ -2,6 +2,8 @@
 
 #include "demo/commands.hpp"
 
+#include <eemacs/core/palette.hpp>
+
 namespace demo {
 
 namespace {
@@ -18,7 +20,8 @@ namespace {
 }
 
 [[nodiscard]] EchoState echo_state(const Model& m) {
-    if (!m.minibuffer) return m.echo;
+    // beginners read in the floating palette; Emacs Mode in the minibuffer
+    if (!m.minibuffer || beginner(m)) return m.echo;
     const auto& mb = *m.minibuffer;
     auto cands = candidates(m);
     const int n = static_cast<int>(cands.size());
@@ -45,7 +48,25 @@ template <class... F> struct overloaded : F... { using F::operator()...; };
 
 } // namespace
 
+Palette palette_of(const Model& m) {
+    const auto& mb = *m.minibuffer;
+    const auto f = static_cast<eemacs::core::PaletteFor>(mb.reading);
+    const auto txt = eemacs::core::palette_text(f);
+    auto cands = candidates(m);
+    const int n = static_cast<int>(cands.size());
+    return Palette{
+        .input = mb.input,
+        .cursor = mb.cursor,
+        .placeholder = std::string(txt.placeholder),
+        .count = eemacs::core::result_count(n),
+        .hint = std::string(txt.hint),
+        .keys_hint = eemacs::core::palette_keys(f),
+        .list = Completions{.candidates = std::move(cands), .selected = mb.selected, .offset = mb.offset, .rows = 9},
+    };
+}
+
 int minibuffer_input_offset(const Model& m) {
+    if (m.minibuffer && beginner(m)) return Palette::field_offset();
     const auto st = echo_state(m);
     if (const auto* p = std::get_if<echo::Prompt>(&st)) return p->minibuffer.input_offset();
     return 0;
@@ -146,6 +167,9 @@ Frame frame(const Model& m) {
     if (m.hover && std::holds_alternative<overlay::None>(m.overlay) && !m.open_menu)
         if (auto card = hover_card(m, *m.hover))
             f.layers.push_back({std::move(*card), anchor::AtCell{m.hover->at, anchor::Side::below}});
+
+    // the palette floats near the top, over everything below it (row 2: under the menu bar)
+    if (m.minibuffer && beginner(m)) f.layers.push_back({palette_of(m), anchor::TopCentre{2}});
 
     if (const auto& hv = m.pointer.hovered()) f.ix.hover = hv->target;
     if (m.pointer.dragging()) f.ix.held = m.pointer.captured();

@@ -73,6 +73,7 @@ struct PopupItem       { std::uint16_t index; };
 struct WhichKeyEntry   { std::uint16_t index; };
 struct TransientSuffix { std::uint16_t index; };
 struct Tooltip         {};
+struct Palette         {};   // the command palette's panel (a press outside it closes it)
 } // namespace target
 
 using Target = std::variant<
@@ -81,7 +82,8 @@ using Target = std::variant<
     target::Gutter, target::ScrollBar, target::ModeLine, target::ModeLineSeg,
     target::Divider, target::Split, target::EchoArea, target::Minibuffer, target::Candidate,
     target::PopupItem, target::WhichKeyEntry, target::TransientSuffix, target::Tooltip,
-    target::SidebarRow, target::PageAction, target::PageRecent, target::PageSetting, target::ChooserOption>;
+    target::SidebarRow, target::PageAction, target::PageRecent, target::PageSetting, target::ChooserOption,
+    target::Palette>;
 
 // ── the isomorphism ───────────────────────────────────────────────────────
 

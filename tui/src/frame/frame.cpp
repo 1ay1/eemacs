@@ -61,6 +61,9 @@ Element Frame::view() const {
             [&](const anchor::Centered&) {
                 placed.push_back({std::move(p), {}, anchor::Side::over, false, true});
             },
+            [&](const anchor::TopCentre& a) {
+                placed.push_back({std::move(p), {0, a.row}, anchor::Side::over, false, false, true});
+            },
         }, layer.anchor);
     }
     return sized([self = *this, placed = std::move(placed)](int w, int h) {
@@ -100,12 +103,21 @@ Element Frame::render(int w, int h, const std::vector<Placed>& placed) const {
             std::visit([&](auto& x) {
                 if constexpr (requires { x.card_w = 1; }) x.card_w = std::clamp((w - 12) / 2, 24, 36);
             }, p);
+        if (pl.top_centre)   // the palette: at most 76 wide, 4 columns of air each side
+            std::visit([&](auto& x) {
+                if constexpr (std::is_same_v<std::decay_t<decltype(x)>, Palette>)
+                    x.width = std::clamp(w - 8, 32, 76);
+            }, p);
         const Extent e = std::visit([](const auto& x) { return x.extent(); }, p);
         Element content = std::visit([](const auto& x) { return x.view(); }, p);
         maya::Float f{.content = std::move(content), .w = e.w, .h = e.h};
         if (pl.centered) {
             f.cx = std::max(0, (w - e.w) / 2);
             f.cy = std::max(0, (h - e.h) / 2);
+            f.side = maya::Float::Side::Over;
+        } else if (pl.top_centre) {
+            f.cx = std::max(0, (w - e.w) / 2);
+            f.cy = std::clamp(pl.cell.y, 0, std::max(0, h - e.h));
             f.side = maya::Float::Side::Over;
         } else if (pl.bottom_edge) {
             f.cx = 0;

@@ -66,6 +66,13 @@ void on_press(Model& m, const gesture::Press& p, Cmds&) {
         !std::holds_alternative<target::MenuItem>(t))
         m.overlay = overlay::None{};
     if (std::holds_alternative<overlay::Help>(m.overlay)) m.overlay = overlay::None{};
+    // the floating palette closes on a press outside it (the minibuffer of Emacs Mode stays)
+    if (m.minibuffer && beginner(m) && !std::holds_alternative<target::Palette>(t) &&
+        !std::holds_alternative<target::Minibuffer>(t) && !std::holds_alternative<target::Candidate>(t)) {
+        m.minibuffer.reset();
+        m.grab = grab::None{};
+        return;
+    }
     if (std::holds_alternative<overlay::Corfu>(m.overlay) && !std::holds_alternative<target::PopupItem>(t))
         m.overlay = overlay::None{};
     m.grab = grab::None{};

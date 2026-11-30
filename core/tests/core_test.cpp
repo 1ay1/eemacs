@@ -11,6 +11,7 @@
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/hover.hpp>
 #include <eemacs/core/problems.hpp>
+#include <eemacs/core/palette.hpp>
 #include <eemacs/core/tree_menu.hpp>
 
 namespace {
@@ -234,6 +235,14 @@ int main() {
         }
         CHECK(problem_label(ProblemSeverity::warning, true) == "Warning");
         CHECK(problem_label(ProblemSeverity::error, false) == "error");
+    }
+    {
+        std::printf("palette: wording per reading, counts, key hints\n");
+        CHECK(palette_text(PaletteFor::command).placeholder.starts_with("Type a command"));
+        CHECK(palette_text(PaletteFor::theme).hint.empty());
+        CHECK(result_count(0).empty() && result_count(1) == "1 result" && result_count(12) == "12 results");
+        CHECK(palette_keys(PaletteFor::file).find("Enter open") != std::string::npos);
+        CHECK(palette_keys(PaletteFor::command).find("Enter run") != std::string::npos);
     }
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

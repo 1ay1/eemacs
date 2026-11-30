@@ -2,6 +2,8 @@
 
 #include "demo/reduce.hpp"
 
+#include <eemacs/core/palette.hpp>
+
 namespace demo {
 
 namespace {
@@ -43,18 +45,13 @@ Palette palette_of(const Model& m) {
     const auto& mb = *m.minibuffer;
     auto cands = candidates(m);
     const int n = static_cast<int>(cands.size());
-    std::string_view ph = mb.reading == Reading::buffer ? "Switch to an open file"
-                        : mb.reading == Reading::file   ? "Search files by name \u2014 try \u201Ctac\u201D"
-                        : mb.reading == Reading::theme  ? "Pick a theme"
-                                                        : "Type a command \u2014 save, split, theme, git\u2026";
+    const auto txt = eemacs::core::palette_text(static_cast<eemacs::core::PaletteFor>(mb.reading));
     return Palette{
         .input = mb.input,
         .cursor = mb.cursor,
-        .placeholder = std::string(ph),
-        .count = n ? std::to_string(n) + (n == 1 ? " result" : " results") : std::string(),
-        .hint = mb.reading == Reading::file    ? "Type letters from the name, in order: \u201Ctac\u201D finds text_area.cpp"
-              : mb.reading == Reading::command ? "Search matches names, descriptions and Lisp symbols"
-                                               : std::string(),
+        .placeholder = std::string(txt.placeholder),
+        .count = eemacs::core::result_count(n),
+        .hint = std::string(txt.hint),
         .list = Completions{.candidates = std::move(cands), .selected = mb.selected, .offset = mb.offset, .rows = 10},
     };
 }

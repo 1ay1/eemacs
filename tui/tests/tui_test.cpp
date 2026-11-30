@@ -306,6 +306,37 @@ void test_problems_inline() {
     CHECK(render(70).find("undeclared") == std::string::npos);
 }
 
+void test_palette() {
+    std::printf("palette: floats near the top, centred; field, candidates and footer are targets\n");
+    Window a{.id = WindowId{1}, .selected = true, .buffer = {.name = "a.cpp"}, .mode_line = false};
+    a.vp.text = Text::make("alpha\n", Lang::cpp);
+    Frame f{.windows = WindowTree{.root = WindowNode{a}}};
+    f.layers.push_back({Palette{.input = "sp",
+                                .cursor = 2,
+                                .count = "2 results",
+                                .hint = "Search matches names",
+                                .keys_hint = "Enter run",
+                                .list = Completions{.candidates = {{.text = "Split Right", .group = "PANES"},
+                                                                   {.text = "Split Below", .group = "PANES"}},
+                                                    .rows = 9}},
+                        anchor::TopCentre{2}});
+    using namespace maya::dsl;
+    const auto root = (box()(f.build()) | width(120) | height(30)).build();
+    (void)maya::render_to_string(root, 120);
+    const auto out = maya::render_to_string((box()(f.build()) | width(120) | height(30)).build(), 120);
+    CHECK(out.find("Split Below") != std::string::npos && out.find("2 results") != std::string::npos);
+    CHECK(out.find("PANES") != std::string::npos && out.find("Enter run") != std::string::npos);
+    const auto panel = maya::hit_rect(encode(target::Palette{}));
+    const auto field = maya::hit_rect(encode(target::Minibuffer{}));
+    const auto second = maya::hit_rect(encode(target::Candidate{1}));
+    CHECK(panel && field && second);
+    if (panel) {
+        CHECK(panel->y == 2 && panel->w == 76);                          // clamped width, under the top rows
+        CHECK(std::abs((panel->x + panel->w / 2) - 60) <= 1);            // centred
+    }
+    if (field && second) CHECK(second->y > field->y + 1);              // rule and group title between
+}
+
 void test_start_page() {
     std::printf("page: start page rows are click targets\n");
     Window w{.id = WindowId{3}, .selected = true, .buffer = {.name = "Welcome"}, .mode_line = false};
@@ -392,6 +423,7 @@ int main() {
     test_tree_menu();
     test_tooltip_wraps();
     test_problems_inline();
+    test_palette();
     test_start_page();
     test_settings_page();
     test_chooser();

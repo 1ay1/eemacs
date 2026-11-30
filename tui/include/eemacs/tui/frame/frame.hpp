@@ -7,7 +7,7 @@
 //     ├── WindowTree ── Split* ── Window ── TabLine? · HeaderLine? · TextArea · ModeLine
 //     │                                                            └ Gutter · text · ScrollBar
 //     ├── EchoArea ── Minibuffer · Completions?
-//     └── [Layer]  ── Menu | CompletionPopup | WhichKey | Transient | Tooltip   (floating)
+//     └── [Layer]  ── Menu | CompletionPopup | WhichKey | Transient | Tooltip | Chooser | Palette   (floating)
 //
 // The Frame is where the Interaction enters the tree (every child gets the
 // same hover/held state), and where popups are placed: anchors are
@@ -49,6 +49,7 @@ private:
         anchor::Side side;
         bool         bottom_edge;
         bool         centered = false;
+        bool         top_centre = false;   // cell.y is the row
     };
     [[nodiscard]] Element render(int w, int h, const std::vector<Placed>& placed) const;
 };
