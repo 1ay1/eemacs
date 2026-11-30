@@ -62,7 +62,8 @@ void on_press(Model& m, const gesture::Press& p, Cmds&) {
     const Target& t = p.at.target;
     const bool on_menu = std::holds_alternative<target::MenuTitle>(t) || std::holds_alternative<target::MenuItem>(t);
     if (!on_menu) { m.open_menu.reset(); m.menu_sel.reset(); }
-    if ((std::holds_alternative<overlay::Context>(m.overlay) || std::holds_alternative<overlay::TreeMenu>(m.overlay)) &&
+    if ((std::holds_alternative<overlay::Context>(m.overlay) || std::holds_alternative<overlay::TreeMenu>(m.overlay) ||
+         std::holds_alternative<overlay::ChangeMenu>(m.overlay)) &&
         !std::holds_alternative<target::MenuItem>(t))
         m.overlay = overlay::None{};
     if (std::holds_alternative<overlay::Help>(m.overlay)) m.overlay = overlay::None{};
@@ -129,6 +130,11 @@ void on_press(Model& m, const gesture::Press& p, Cmds&) {
             Window* w = window(m, x.window);
             if (!w) return;
             const int line = std::clamp(w->vp.top + p.at.local.y, 0, w->vp.text->line_count() - 1);
+            if (p.button == Button::right && change_kind_at(m, x.window, line)) {   // a change mark: its menu
+                clear_hover(m);
+                m.overlay = overlay::ChangeMenu{m.pointer.position(), x.window, line};
+                return;
+            }
             const Range r = line_range(*w->vp.text, line, line);
             w->vp.mark = r.beg;
             w->vp.point = r.end;

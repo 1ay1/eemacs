@@ -5,6 +5,7 @@
 
 #include <span>
 
+#include <eemacs/core/changes.hpp>
 #include <eemacs/core/layout.hpp>
 
 namespace demo {
@@ -45,6 +46,14 @@ void step_through_problems(Model& m, bool forward);
 void step_through_changes(Model& m, bool forward);
 /// C-x v =: what changed in the selected file, in the echo area.
 void summarise_changes(Model& m);
+/// C-x v n (diff-hl-revert-hunk), or the change mark's menu: put the changed lines
+/// at `line` of window `id` back as they were (modified hunks only, in the preview).
+void revert_change_at(Model& m, WindowId id, int line);
+/// The change mark on `line` of window `id`, if there is one (for its menu and card).
+[[nodiscard]] std::optional<eemacs::core::ChangeKind> change_kind_at(const Model& m, WindowId id, int line);
+/// Right-click on a change mark: core's menu as Menu entries, and picking entry `item`.
+[[nodiscard]] std::vector<menu::Entry> change_menu_entries(const Model& m, WindowId id, int line);
+[[nodiscard]] Cmd activate_change_menu(Model& m, int item);
 
 /// Activate entry `i` of the open menu (or the context menu).
 [[nodiscard]] Cmd activate_menu(Model& m, MenuId id, int i);

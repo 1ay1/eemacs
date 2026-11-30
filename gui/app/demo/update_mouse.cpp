@@ -80,6 +80,11 @@ Cmd update(Model& m, const Press& p) {
             Window* w = window(m, x.window);
             if (!w) return;
             const Pos pos = TextArea::pos_at(*w->vp.text, *w->vp.scroll, m.look, p.g.local);
+            if (p.g.button == mayag::MouseButton::right && change_kind_at(m, x.window, pos.line)) {   // its menu
+                clear_hover(m);
+                m.overlay = overlay::ChangeMenu{x.window, pos.line};
+                return;
+            }
             const Range r = line_range(*w->vp.text, pos.line, pos.line);
             w->vp.mark = r.beg;
             w->vp.point = r.end;
@@ -162,6 +167,7 @@ Cmd update(Model& m, const Click& c) {
             return {};
         },
         [&](const target::MenuItem& x) -> Cmd {
+            if (x.menu == kChangeMenu) return activate_change_menu(m, x.item);
             if (x.menu == kTreeMenu) {
                 const auto* tm = std::get_if<overlay::TreeMenu>(&m.overlay);
                 return tm ? activate_tree_menu(m, tm->row, x.item) : Cmd{};

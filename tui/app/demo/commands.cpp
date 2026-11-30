@@ -166,6 +166,13 @@ const std::vector<CompletionItem>& corfu_items() {
     return items;
 }
 
+std::vector<eemacs::core::SampleProblem> problems_now(const Model& m) {
+    const Buffer* b = buffer_named(m, "text_area.cpp");
+    const auto all = eemacs::core::sample_problems(eemacs::core::Frontend::tui);
+    if (!b) return {all.begin(), all.end()};
+    return eemacs::core::live_problems(all, [&](int i) { return b->text->line(i); });
+}
+
 std::vector<Candidate> candidates(const Model& m) {
     std::vector<Candidate> out;
     if (!m.minibuffer) return out;
@@ -199,10 +206,11 @@ std::vector<Candidate> candidates(const Model& m) {
             if (auto hits = orderless(t.name, mb.input))
                 out.push_back({std::string(t.name), "", std::nullopt, std::move(*hits)});
         break;
-    case Reading::problem:
+    case Reading::problem: {
         // the Problems list: core's search over the buffer's problems, worst first;
         // beginners see them grouped, Emacs Mode reads flymake's columns
-        for (auto& h : eemacs::core::search_problems(eemacs::core::sample_problems(eemacs::core::Frontend::tui), mb.input)) {
+        const auto live = problems_now(m);
+        for (auto& h : eemacs::core::search_problems(live, mb.input)) {
             const auto& p = *h.problem;
             std::string where = eemacs::core::problem_location("text_area.cpp", p.line);
             if (!easy) where += "  " + std::string(eemacs::core::problem_label(p.severity, false));
@@ -211,6 +219,7 @@ std::vector<Candidate> candidates(const Model& m) {
                            std::move(h.matches)});
         }
         break;
+    }
     case Reading::file: {
         // Quick Open: core's fuzzy finder over the project ("tac" → text_area.cpp),
         // best first, the folder as the annotation. Same ranking as the GUI.

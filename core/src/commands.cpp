@@ -79,6 +79,8 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Next Change", "Jump to the next changed lines", Category::git, ""},
     {Command::prev_change, "diff-hl-previous-hunk", "C-x v [", "Go to the beginning of the previous hunk",
      "Previous Change", "Jump to the previous changed lines", Category::git, ""},
+    {Command::revert_change, "diff-hl-revert-hunk", "C-x v n", "Revert the diff hunk with changes at or above point",
+     "Undo This Change", "Put the changed lines here back as they were in the last commit", Category::git, ""},
     {Command::complete_at_point, "completion-at-point", "M-/", "Complete the symbol at point (corfu)",
      "Suggest Completions", "Finish the word you're typing", Category::code, ""},
     {Command::eldoc, "eldoc-box-help-at-point", "C-h .", "Show documentation for the thing at point",
@@ -330,6 +332,7 @@ std::span<const KeyBinding> prefix_map(std::string_view prefix) noexcept {
         {"=", "vc-diff", "Show Changes", false, Command::vc_diff},
         {"]", "diff-hl-next-hunk", "Next Change", false, Command::next_change},
         {"[", "diff-hl-previous-hunk", "Previous Change", false, Command::prev_change},
+        {"n", "diff-hl-revert-hunk", "Undo This Change", false, Command::revert_change},
     });
     if (prefix == "C-x") return c_x_map();
     if (prefix == "C-x v") return vc;

@@ -151,6 +151,9 @@ Frame frame(const Model& m) {
         [&](const overlay::TreeMenu& t) {
             f.floats.push_back({Menu{.id = kTreeMenu, .entries = tree_menu_entries(m, t.row)}, anchor::At{}});
         },
+        [&](const overlay::ChangeMenu& c) {
+            f.floats.push_back({Menu{.id = kChangeMenu, .entries = change_menu_entries(m, c.window, c.line)}, anchor::At{}});
+        },
         [&](const overlay::Onboarding& o) {
             f.floats.push_back({setup_chooser(m, o.selected), anchor::Docked{}});
         },

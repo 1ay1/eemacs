@@ -8,7 +8,7 @@ template <class... F> struct overloaded : F... { using F::operator()...; };
 
 Layer layer_of(const Popup& p) noexcept {
     return std::visit(overloaded{
-        [](const Menu& m) { return m.id == kContextMenu || m.id == kTreeMenu ? Layer::context_menu : Layer::menu; },
+        [](const Menu& m) { return m.id == kContextMenu || m.id == kTreeMenu || m.id == kChangeMenu ? Layer::context_menu : Layer::menu; },
         [](const CompletionPopup&) { return Layer::completion; },
         [](const WhichKey&) { return Layer::which_key; },
         [](const Transient&) { return Layer::transient; },

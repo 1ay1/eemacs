@@ -8,6 +8,7 @@
 
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/config.hpp>
+#include <eemacs/core/problems.hpp>
 #include <eemacs/core/project.hpp>
 #include <eemacs/core/settings.hpp>
 
@@ -54,6 +55,9 @@ inline constexpr std::array<std::string_view, 6> kBeginnerMenuTitles{"File", "Ed
         return eemacs::core::filter_tree(eemacs::core::sample_project(), m.tree_filter->query).rows;
     return eemacs::core::visible_rows(eemacs::core::sample_project(), m.tree_open);
 }
+/// The sample buffer's problems that are still there (a reverted or edited line's
+/// problem is gone). Keep the result in a variable: problem searches point into it.
+[[nodiscard]] std::vector<eemacs::core::SampleProblem> problems_now(const Model& m);
 [[nodiscard]] Sidebar sidebar_of(const Model& m);
 /// SidebarRow{i} clicked: a folder opens / closes, a file opens in the selected window.
 void activate_tree(Model& m, int row);

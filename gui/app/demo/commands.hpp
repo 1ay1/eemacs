@@ -9,6 +9,7 @@
 
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/config.hpp>
+#include <eemacs/core/problems.hpp>
 #include <eemacs/core/project.hpp>
 
 #include "demo/model.hpp"
@@ -90,6 +91,9 @@ void start_tree_filter(Model& m);
 [[nodiscard]] bool tree_filter_text(Model& m, std::string_view text);
 void stop_tree_filter(Model& m);
 /// The panel widget for the frame.
+/// The sample buffer's problems that are still there (a reverted or edited line's
+/// problem is gone). Keep the result in a variable: problem searches point into it.
+[[nodiscard]] std::vector<eemacs::core::SampleProblem> problems_now(const Model& m);
 [[nodiscard]] Sidebar sidebar_of(const Model& m);
 /// SidebarRow{i} clicked: a directory opens / closes, a file opens in the selected pane.
 void activate_tree(Model& m, int row);

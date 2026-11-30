@@ -54,4 +54,31 @@ struct ChangeCard {
 };
 [[nodiscard]] ChangeCard change_card(ChangeKind kind, std::span<const std::string_view> was, bool beginner);
 
+/// Revert a hunk (diff-hl-revert-hunk): the lines to put back, as
+/// {line, old text}. Only for a modified hunk whose every line has exactly
+/// one old line — reverting it changes no line numbers. Added and removed
+/// hunks shift the rest of the buffer and need the editing core: nullopt.
+struct LineRevert {
+    int              line = 0;
+    std::string_view was;
+};
+[[nodiscard]] std::optional<std::vector<LineRevert>> revert_plan(const Hunk& h, std::span<const LineHistory> history);
+/// "Put back 2 lines" / "Reverted hunk (2 lines)".
+[[nodiscard]] std::string revert_message(int lines, bool beginner);
+/// Why a hunk can't be reverted in the preview, or that there's none at point.
+[[nodiscard]] std::string revert_refusal(std::optional<ChangeKind> kind, bool beginner);
+
+/// Right-click on a change mark: a header, then what you can do with the hunk.
+/// `revertible`: revert_plan has a plan for it.
+enum class ChangeAction : unsigned char { revert, next, previous, summary };
+struct ChangeMenuRow {
+    enum class Kind : unsigned char { header, item, separator };
+    Kind                        kind = Kind::item;
+    std::string                 label;
+    std::string                 keys;      // Emacs Mode only
+    std::optional<ChangeAction> action;
+    bool                        enabled = true;
+};
+[[nodiscard]] std::vector<ChangeMenuRow> change_menu(ChangeKind kind, bool revertible, bool beginner);
+
 } // namespace eemacs::core

@@ -149,6 +149,21 @@ void test_table() {
         const auto add = change_card(K::added, {}, false);
         CHECK(add.title == "diff-hl: added" && add.footer.find("C-x v ]") != std::string::npos);
         CHECK(change_card(K::removed, hist[2].was, true).body.size() == 3);   // "Removed:" + two lines
+        // reverting: a modified hunk whose lines all have their old text can be; others can't
+        const auto plan = revert_plan(Hunk{21, 22, K::modified}, hist);
+        CHECK(plan && plan->size() == 2 && (*plan)[1].line == 22 && (*plan)[1].was.find("int width") != std::string_view::npos);
+        CHECK(!revert_plan(Hunk{23, 24, K::added}, hist) && !revert_plan(Hunk{41, 41, K::removed}, hist));
+        CHECK(!revert_plan(Hunk{20, 22, K::modified}, hist));   // line 20 has no old text
+        CHECK(revert_message(2, true) == "Put back 2 lines as they were in the last commit");
+        CHECK(revert_refusal(K::added, true).find("editing core") != std::string::npos);
+        const auto cmenu = change_menu(K::added, false, false);
+        CHECK(cmenu.front().kind == ChangeMenuRow::Kind::header && cmenu[1].action == ChangeAction::revert && !cmenu[1].enabled);
+        CHECK(cmenu[1].keys == "C-x v n" && change_menu(K::modified, true, true)[1].keys.empty());
+        // a problem whose word left its line is gone
+        const std::vector<std::string> buf = {"int a;", "int b = c;"};
+        const std::vector<SampleProblem> ps = {{0, "a", ProblemSeverity::warning, "unused a"}, {1, "q", ProblemSeverity::error, "no q"}};
+        const auto live = live_problems(ps, [&](int i) { return std::string_view(buf[static_cast<std::size_t>(i)]); });
+        CHECK(live.size() == 1 && live[0].word == "a");
     }
 }
 

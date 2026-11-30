@@ -176,6 +176,24 @@ Cmd update(Model& m, Key key) {
         else if (special(k, SpecialKey::Escape) || ctrl(k, 'g')) choose_setup(m, beginner(m) ? 0 : 1);
         return {};
     }
+    if (auto* cm = std::get_if<overlay::ChangeMenu>(&m.overlay)) {
+        // a change mark's menu: ↑/↓ over the enabled items, Enter picks, anything else closes it
+        const auto entries = change_menu_entries(m, cm->window, cm->line);
+        const int n = static_cast<int>(entries.size());
+        const auto step = [&](int d) {
+            int i = cm->selected >= 0 ? cm->selected : (d > 0 ? -1 : n);
+            for (int tries = 0; tries < n; ++tries) {
+                i = (i + d + n) % n;
+                const auto* it = std::get_if<menu::Item>(&entries[static_cast<std::size_t>(i)]);
+                if (it && it->enabled) { cm->selected = i; return; }
+            }
+        };
+        if (special(k, SpecialKey::Down)) step(1);
+        else if (special(k, SpecialKey::Up)) step(-1);
+        else if (special(k, SpecialKey::Enter) && cm->selected >= 0) return activate_change_menu(m, cm->selected);
+        else m.overlay = overlay::None{};
+        return {};
+    }
     if (auto* t = std::get_if<overlay::TreeMenu>(&m.overlay)) {
         // ↑/↓ skip the header and rules, Enter picks, anything else closes it
         const auto entries = tree_menu_entries(m, t->row);

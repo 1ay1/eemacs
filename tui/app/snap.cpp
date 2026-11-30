@@ -44,6 +44,14 @@ void scene(Model& m, std::string_view name) {
         };
         for (const char32_t last : {U'2', U'2', U'0'}) { key(U'x', true); key(U't'); key(last); }
         key(U'x', true); key(U'3');   // split the second tab: the first tab keeps its own layout
+    } else if (name == "change-menu") {   // right-click on the mark beside render's changed signature
+        m.overlay = overlay::ChangeMenu{{30, 6}, WindowId{1}, 22};
+    } else if (name == "revert") {        // C-x v n on it: the old signature is back, its mark gone
+        if (Window* w = find_window(m.tree.root, WindowId{1})) {
+            m.selected = w->id;
+            w->vp.point = {22, 0};
+        }
+        (void)run(m, Command::revert_change);
     } else if (name == "whichkey-goto") {
         (void)update(m, Key{maya::KeyEvent{.key = maya::CharKey{U'g'}, .mods = {.alt = true}}});
     } else if (name == "filter-folder") {   // "tui/fr": tui's frame.cpp only, the folder letters lit
@@ -162,7 +170,7 @@ int main(int argc, char** argv) {
 
     constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context", "treemenu",
                                           "corfu", "whichkey", "magit", "help", "split", "emacs",
-                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter", "filter-folder", "whichkey-goto", "tabs", "hover-change"};
+                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs", "filter", "filter-folder", "whichkey-goto", "tabs", "hover-change", "change-menu", "revert"};
     for (const auto s : kAll) {
         if (name != "all" && name != s) continue;
         Model m = initial_model();

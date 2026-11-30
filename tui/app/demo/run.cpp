@@ -123,15 +123,123 @@ void summarise_changes(Model& m) {
     if (const Window* w = problem_window(m)) message(m, eemacs::core::change_summary(hunks_in(*w), beginner(m)));
 }
 
+void revert_change_at(Model& m, WindowId id, int line) {
+    Window* w = window(m, id);
+    if (!w) return;
+    const bool easy = beginner(m);
+    const auto hunks = hunks_in(*w);
+    const eemacs::core::Hunk* h = nullptr;
+    for (const auto& x : hunks)
+        if (line >= x.first && line <= x.last) h = &x;
+    Buffer* b = nullptr;
+    for (auto& x : m.buffers)
+        if (x.info.name == w->buffer.name) b = &x;
+    if (!h || !b) { message(m, eemacs::core::revert_refusal(std::nullopt, easy), echo::Severity::hint); return; }
+    const auto history = b->info.name == "text_area.cpp" ? eemacs::core::sample_history(false)
+                                                         : std::span<const eemacs::core::LineHistory>{};
+    const auto plan = eemacs::core::revert_plan(*h, history);
+    if (!plan) { message(m, eemacs::core::revert_refusal(h->kind, easy), echo::Severity::hint); return; }
+    // the buffer's text with those lines put back (same line count: nothing else moves)
+    std::vector<std::string> lines = b->text->lines;
+    for (const auto& r : *plan) lines[static_cast<std::size_t>(r.line)] = std::string(r.was);
+    std::string src;
+    for (std::size_t i = 0; i < lines.size(); ++i) src += lines[i] + (i + 1 < lines.size() ? "\n" : "");
+    b->text = Text::make(src, b->text->lang);
+    const auto on_hunk = [&](int li) { return li >= h->first && li <= h->last; };
+    std::erase_if(b->fringe, [&](const FringeAt& f) { return on_hunk(f.line); });
+    std::erase_if(b->decorations, [&](const Decoration& d) { return on_hunk(d.range.beg.line) || on_hunk(d.range.end.line); });
+    std::erase_if(b->diagnostics, [&](const Diagnostic& d) { return on_hunk(d.range.beg.line); });
+    std::erase_if(b->scroll_marks, [&](const ScrollMark& s) { return on_hunk(s.line); });
+    b->info.modified = true;
+    {   // the status bar's counts: a problem on a reverted line is gone
+        const auto live = problems_now(m);
+        const auto c = eemacs::core::count_problems(live);
+        b->info.diagnostics = {.errors = c.errors, .warnings = c.warnings, .notes = c.notes};
+    }
+    const int n = static_cast<int>(plan->size());
+    // every window showing it follows, keeping its cursor and view
+    std::vector<WindowId> showing;
+    for_each_window(std::as_const(m.tree.root), [&](const Window& x) { if (x.buffer.name == b->info.name) showing.push_back(x.id); });
+    for (const WindowId wid : showing)
+        if (Window* x = window(m, wid)) {
+            x->vp.text = b->text;
+            x->vp.fringe = b->fringe;
+            x->vp.decorations = b->decorations;
+            x->vp.diagnostics = b->diagnostics;
+            x->vp.scroll_marks = b->scroll_marks;
+            x->vp.point.col = std::min(x->vp.point.col, col_count(b->text->line(x->vp.point.line)));
+            x->buffer.modified = true;
+            x->buffer.diagnostics = b->info.diagnostics;
+        }
+    clear_hover(m);
+    message(m, eemacs::core::revert_message(n, easy));
+}
+
+std::optional<eemacs::core::ChangeKind> change_kind_at(const Model& m, WindowId id, int line) {
+    const Window* w = find_window(m.tree.root, id);
+    if (!w) return std::nullopt;
+    for (const auto& h : hunks_in(*w))
+        if (line >= h.first && line <= h.last) return h.kind;
+    return std::nullopt;
+}
+
+namespace {
+
+[[nodiscard]] std::vector<eemacs::core::ChangeMenuRow> change_rows(const Model& m, WindowId id, int line) {
+    const Window* w = find_window(m.tree.root, id);
+    if (!w) return {};
+    for (const auto& h : hunks_in(*w))
+        if (line >= h.first && line <= h.last) {
+            const auto history = w->buffer.name == "text_area.cpp" ? eemacs::core::sample_history(false)
+                                                                  : std::span<const eemacs::core::LineHistory>{};
+            return eemacs::core::change_menu(h.kind, eemacs::core::revert_plan(h, history).has_value(), beginner(m));
+        }
+    return {};
+}
+
+} // namespace
+
+std::vector<menu::Entry> change_menu_entries(const Model& m, WindowId id, int line) {
+    std::vector<menu::Entry> out;
+    for (auto& r : change_rows(m, id, line)) {
+        using K = eemacs::core::ChangeMenuRow::Kind;
+        if (r.kind == K::header) out.push_back(menu::Header{std::move(r.label)});
+        else if (r.kind == K::separator) out.push_back(menu::Separator{});
+        else out.push_back(menu::Item{.label = std::move(r.label), .keys = std::move(r.keys), .enabled = r.enabled});
+    }
+    return out;
+}
+
+Cmd activate_change_menu(Model& m, int item) {
+    const auto* cm = std::get_if<overlay::ChangeMenu>(&m.overlay);
+    if (!cm) return {};
+    const auto at = *cm;
+    m.overlay = overlay::None{};
+    const auto rows = change_rows(m, at.window, at.line);
+    if (item < 0 || item >= static_cast<int>(rows.size()) || !rows[static_cast<std::size_t>(item)].action ||
+        !rows[static_cast<std::size_t>(item)].enabled)
+        return {};
+    select_window(m, at.window);
+    if (Window* w = window(m, at.window)) w->vp.point = {at.line, 0};   // the menu was about this line
+    switch (*rows[static_cast<std::size_t>(item)].action) {
+    case eemacs::core::ChangeAction::revert: revert_change_at(m, at.window, at.line); break;
+    case eemacs::core::ChangeAction::next: step_through_changes(m, true); break;
+    case eemacs::core::ChangeAction::previous: step_through_changes(m, false); break;
+    case eemacs::core::ChangeAction::summary: summarise_changes(m); break;
+    }
+    return {};
+}
+
 void go_to_problem(Model& m, std::string_view input, int index) {
-    const auto hits = eemacs::core::search_problems(eemacs::core::sample_problems(eemacs::core::Frontend::tui), input);
+    const auto live = problems_now(m);
+    const auto hits = eemacs::core::search_problems(live, input);
     if (index < 0 || index >= static_cast<int>(hits.size())) return;
     if (Window* w = problem_window(m); w && buffer_named(m, "text_area.cpp"))
         land_on(m, *w, *hits[static_cast<std::size_t>(index)].problem, "");
 }
 
 void step_through_problems(Model& m, bool forward) {
-    const auto ps = eemacs::core::sample_problems(eemacs::core::Frontend::tui);
+    const auto ps = problems_now(m);
     const Buffer* b = buffer_named(m, "text_area.cpp");
     Window* w = problem_window(m);
     if (!w || !b) return;
@@ -193,6 +301,7 @@ Cmd run(Model& m, Command c) {
     case Command::vc_diff:         summarise_changes(m); break;
     case Command::next_change:     step_through_changes(m, true); break;
     case Command::prev_change:     step_through_changes(m, false); break;
+    case Command::revert_change:   if (w) revert_change_at(m, w->id, w->vp.point.line); break;
     case Command::prev_problem:    step_through_problems(m, false); break;
     case Command::load_theme:      open_minibuffer(m, Reading::theme); break;
     case Command::next_theme:      apply_theme(m, m.theme + 1); break;
@@ -374,6 +483,7 @@ Cmd activate_menu(Model& m, MenuId id, int i) {
         const auto* t = std::get_if<overlay::TreeMenu>(&m.overlay);
         return t ? activate_tree_menu(m, t->row, i) : Cmd{};
     }
+    if (id == kChangeMenu) return activate_change_menu(m, i);
     const MenuSpec spec = id == kContextMenu ? context_spec(m) : menu_spec(m, id);
     if (i < 0 || i >= static_cast<int>(spec.entries.size())) return {};
     const auto* it = std::get_if<menu::Item>(&spec.entries[static_cast<std::size_t>(i)]);

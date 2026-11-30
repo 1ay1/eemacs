@@ -44,6 +44,14 @@ std::span<const SampleProblem> sample_problems(Frontend f) noexcept {
     return kTui;
 }
 
+std::vector<SampleProblem> live_problems(std::span<const SampleProblem> ps,
+                                        const std::function<std::string_view(int)>& line) {
+    std::vector<SampleProblem> out;
+    for (const auto& p : ps)
+        if (find_word(line(p.line), p.word)) out.push_back(p);
+    return out;
+}
+
 std::optional<WordSpan> find_word(std::string_view line, std::string_view word) noexcept {
     if (word.empty()) return std::nullopt;
     for (std::size_t at = line.find(word); at != std::string_view::npos; at = line.find(word, at + 1)) {

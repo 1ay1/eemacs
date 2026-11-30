@@ -765,6 +765,35 @@ void test_change_card() {
         // a gutter line without a mark: no card
         app.send(Moved{{ta->origin.x - 6, ta->origin.y + 1.5f * l.line_h - off}});
         CHECK(!app.model().hover_pending);
+        // right-click the mark: its menu; Undo This Change puts lines 18-19 back, the warning on
+        // 'cw' (line 19) goes with it, and the marks there are gone
+        const std::string old17("    const Text& text = *vp.text;");
+        app.send(Press{mayag::Pressed{.node = encode(t_::Gutter{eemacs::gui::WindowId{1}}),
+                                      .local = {4, 17.5f * l.line_h - off}, .button = mayag::MouseButton::right}});
+        app.tick();
+        const auto* cm = std::get_if<overlay::ChangeMenu>(&app.model().overlay);
+        CHECK(cm && cm->line == 17);
+        app.tick();
+        CHECK(mayag::layout::audit(app.tree()).empty());
+        app.click(encode(t_::MenuItem{eemacs::gui::kChangeMenu, 1}));   // Undo This Change
+        const auto* w1 = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
+        CHECK(w1 && std::string(w1->vp.text->line(17)) == old17);
+        bool marked = false;
+        for (const auto& f : w1 ? w1->vp.fringe : std::vector<eemacs::gui::FringeAt>{}) marked = marked || f.line == 17 || f.line == 18;
+        CHECK(!marked && w1->buffer.modified);
+        CHECK(app.model().buffers[0].info.diagnostics.warnings == 1);   // 'cw' went with the old line
+        const auto* msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
+        CHECK(msg && msg->text.starts_with("Put back 2 lines"));
+        // an added line can't be reverted in the preview: the item is greyed out, C-x v n says why
+        auto& mm = const_cast<Model&>(app.model());
+        mm.selected = eemacs::gui::WindowId{1};
+        const_cast<eemacs::gui::Window*>(w1)->vp.point = {23, 0};
+        (void)demo::run(mm, Command::revert_change);
+        msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
+        CHECK(msg && msg->text.find("editing core") != std::string::npos);
+        const auto entries = demo::change_menu_entries(app.model(), eemacs::gui::WindowId{1}, 23);
+        const auto* undo = entries.size() > 1 ? std::get_if<eemacs::gui::menu::Item>(&entries[1]) : nullptr;
+        CHECK(undo && !undo->enabled);
     });
 }
 

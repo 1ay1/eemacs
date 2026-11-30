@@ -7,6 +7,7 @@
 // first in a hover card.
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -30,6 +31,11 @@ struct SampleProblem {
 
 /// The GUI and the terminal show different sample code, so each has its own.
 [[nodiscard]] std::span<const SampleProblem> sample_problems(Frontend f) noexcept;
+
+/// The problems still in the buffer: a problem whose word is no longer on its
+/// line (that line was edited or reverted) is gone. `line(i)` is buffer line i.
+[[nodiscard]] std::vector<SampleProblem> live_problems(std::span<const SampleProblem> ps,
+                                                       const std::function<std::string_view(int)>& line);
 
 /// The first whole-word occurrence of `word` in `line`, in code-point columns.
 [[nodiscard]] std::optional<WordSpan> find_word(std::string_view line, std::string_view word) noexcept;

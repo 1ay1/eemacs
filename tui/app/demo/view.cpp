@@ -1,6 +1,6 @@
 // demo — view: the Model projected into the widget tree.
 
-#include "demo/commands.hpp"
+#include "demo/reduce.hpp"
 
 #include <eemacs/core/palette.hpp>
 
@@ -154,6 +154,11 @@ Frame frame(const Model& m) {
             f.layers.push_back({Menu{.id = kTreeMenu, .entries = tree_menu_entries(m, t.row),
                                      .selected = t.selected >= 0 ? std::optional<int>(t.selected) : std::nullopt},
                                 anchor::AtCell{t.at, anchor::Side::over}});
+        },
+        [&](const overlay::ChangeMenu& c) {
+            f.layers.push_back({Menu{.id = kChangeMenu, .entries = change_menu_entries(m, c.window, c.line),
+                                     .selected = c.selected >= 0 ? std::optional<int>(c.selected) : std::nullopt},
+                                anchor::AtCell{c.at, anchor::Side::over}});
         },
         [&](const overlay::Help& h) {
             f.layers.push_back({Tooltip{.title = h.title, .body = h.body},

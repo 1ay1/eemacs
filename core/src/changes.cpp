@@ -84,8 +84,50 @@ ChangeCard change_card(ChangeKind kind, std::span<const std::string_view> was, b
         break;
     }
     for (const auto& l : was) c.body.push_back("  " + std::string(l));
-    c.footer = beginner ? "All changes: Tools \u203A Show Changes" : "C-x v ] next hunk \u00B7 C-x v = diff";
+    if (kind == ChangeKind::modified && !was.empty())
+        c.footer = beginner ? "Right-click to put it back" : "C-x v n revert \u00B7 C-x v ] next hunk";
+    else
+        c.footer = beginner ? "All changes: Tools \u203A Show Changes" : "C-x v ] next hunk \u00B7 C-x v = diff";
     return c;
+}
+
+std::optional<std::vector<LineRevert>> revert_plan(const Hunk& h, std::span<const LineHistory> history) {
+    if (h.kind != ChangeKind::modified) return std::nullopt;
+    std::vector<LineRevert> out;
+    for (int li = h.first; li <= h.last; ++li) {
+        const LineHistory* found = nullptr;
+        for (const auto& lh : history)
+            if (lh.line == li) found = &lh;
+        if (!found || found->was.size() != 1) return std::nullopt;   // would change the line count
+        out.push_back({li, found->was.front()});
+    }
+    return out;
+}
+
+std::string revert_message(int lines, bool beginner) {
+    const std::string n = std::to_string(lines) + (lines == 1 ? " line" : " lines");
+    return beginner ? "Put back " + n + " as they were in the last commit" : "Reverted hunk (" + n + ")";
+}
+
+std::string revert_refusal(std::optional<ChangeKind> kind, bool beginner) {
+    if (!kind) return beginner ? "There's no change here to put back" : "diff-hl-revert-hunk: no hunk at point";
+    if (*kind == ChangeKind::modified)
+        return beginner ? "This preview doesn't know what these lines were" : "diff-hl-revert-hunk: no base text (UI demo)";
+    return beginner ? "Putting back added or removed lines comes with the editing core"
+                    : "diff-hl-revert-hunk: only modified hunks in the UI demo";
+}
+
+std::vector<ChangeMenuRow> change_menu(ChangeKind kind, bool revertible, bool beginner) {
+    using K = ChangeMenuRow::Kind;
+    std::vector<ChangeMenuRow> out;
+    out.push_back({K::header, change_card(kind, {}, beginner).title, {}, std::nullopt, true});
+    const auto key = [&](std::string_view k) { return beginner ? std::string() : std::string(k); };
+    out.push_back({K::item, beginner ? "Undo This Change" : "Revert Hunk", key("C-x v n"), ChangeAction::revert, revertible});
+    out.push_back({K::separator, {}, {}, std::nullopt, true});
+    out.push_back({K::item, beginner ? "Next Change" : "Next Hunk", key("C-x v ]"), ChangeAction::next, true});
+    out.push_back({K::item, beginner ? "Previous Change" : "Previous Hunk", key("C-x v ["), ChangeAction::previous, true});
+    out.push_back({K::item, beginner ? "All Changes in This File" : "Diff Summary", key("C-x v ="), ChangeAction::summary, true});
+    return out;
 }
 
 std::string hunk_message(std::span<const Hunk> hunks, std::size_t index, bool wrapped, bool beginner) {

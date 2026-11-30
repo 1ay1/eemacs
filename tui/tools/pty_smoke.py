@@ -93,6 +93,12 @@ def main():
     code7, text7 = session(["--beginner", "--no-config"], [b"", b"", mouse(35, 30, 5)] + [b""] * 8 + [b"\x11"])
     change_card = code7 == 0 and near("intwidth,intheight", re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text7))
     print(f"gutter change card: {change_card}")
+    # right-click that mark, Enter on "Undo This Change": the old signature is back in the code
+    code8, text8 = session(["--beginner", "--no-config"],
+                           [b"", b"", mouse(2, 30, 5), mouse(2, 30, 5, True), b"\x1b[B", b"\r", b"", b"\x11"])
+    flat8 = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text8)
+    reverted = code8 == 0 and near("Putback2lines", flat8)
+    print(f"revert from the change menu: {reverted}")
     print(f"first launch: asked={asked} saved={saved} exit={code1}; "
           f"second launch: remembered={remembered} exit={code2}")
 
@@ -162,7 +168,7 @@ def main():
     copied = code5 == 0 and "\x1b]52;c;" in text5
     print(f"clipboard written: {copied}")
     ok = (code == 0 and "text_area.cpp" in text and paletted and copied and jumped and stepped and filtered and goto_popup and tabbed and hunked and "Rename\u2026" in text and
-          hovered and code4 == 0 and change_card and tabs_saved and tabs_back and layout_saved and
+          hovered and code4 == 0 and change_card and reverted and tabs_saved and tabs_back and layout_saved and
           asked and saved and remembered and init_wins and code1 == 0 and code2 == 0 and code3 == 0)
     print(f"exit={code} bytes={len(text)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "
           f"mouse-on={'yes' if '?1006h' in text else 'no'} mouse-off={'yes' if '?1006l' in text else 'no'}")

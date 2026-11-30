@@ -5,6 +5,7 @@
 
 #include <span>
 
+#include <eemacs/core/changes.hpp>
 #include <eemacs/core/layout.hpp>
 
 namespace demo {
@@ -46,6 +47,14 @@ inline void clear_hover(Model& m) { m.hover.reset(); m.hover_pending.reset(); }
 /// Workspace tabs each keep their own window layout: stash the old tab's windows,
 /// bring the current tab's back (a new tab starts as one window).
 void sync_tab_layout(Model& m);
+/// C-x v n (diff-hl-revert-hunk), or the change mark's menu: put the changed lines
+/// at `line` of window `id` back as they were (modified hunks only, in the preview).
+void revert_change_at(Model& m, WindowId id, int line);
+/// The change mark on `line` of window `id`, if there is one.
+[[nodiscard]] std::optional<eemacs::core::ChangeKind> change_kind_at(const Model& m, WindowId id, int line);
+/// Right-click on a change mark: core's menu as Menu entries, and picking entry `item`.
+[[nodiscard]] std::vector<menu::Entry> change_menu_entries(const Model& m, WindowId id, int line);
+[[nodiscard]] Cmd activate_change_menu(Model& m, int item);
 /// Every tab's window layout, parallel to m.tabs.ids, for custom.el (a tab not
 /// shown this session has none); and rebuilding them from what was saved.
 [[nodiscard]] std::vector<std::optional<eemacs::core::LayoutNode>> tab_layouts_for_save(const Model& m);
