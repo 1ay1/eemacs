@@ -14,6 +14,7 @@ enum class WindowId : std::uint16_t {};
 enum class SplitId  : std::uint16_t {};
 enum class MenuId   : std::uint8_t {};
 inline constexpr MenuId kContextMenu{0xFF};
+inline constexpr MenuId kTreeMenu{0xFE};      // right-click on the project panel
 
 /// `row` lays children side by side (C-x 3), `column` stacks them (C-x 2).
 enum class Axis : std::uint8_t { row, column };

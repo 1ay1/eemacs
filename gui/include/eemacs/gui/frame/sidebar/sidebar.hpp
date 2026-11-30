@@ -33,6 +33,7 @@ struct Sidebar {
         char        git = 0;           // 'M' modified, 'A' added, 0 clean
         bool        modified = false;  // unsaved changes
         bool        current = false;   // the selected window shows it
+        bool        marked = false;    // its context menu is open
     };
 
     Look                                look{};

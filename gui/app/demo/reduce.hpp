@@ -32,5 +32,7 @@ using Cmd = mayag::Cmd<Msg>;
 [[nodiscard]] Cmd run(Model& m, Command c);
 [[nodiscard]] Cmd accept(Model& m);
 [[nodiscard]] Cmd activate_menu(Model& m, MenuId id, int i);
+/// Item `item` of the project panel's right-click menu for row `row`.
+[[nodiscard]] Cmd activate_tree_menu(Model& m, int row, int item);
 
 } // namespace demo

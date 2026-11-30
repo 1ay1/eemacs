@@ -90,6 +90,8 @@ struct ProjectFile { std::string dir; std::string name; };
 [[nodiscard]] Sidebar sidebar_of(const Model& m);
 /// SidebarRow{i} clicked: a directory opens / closes, a file opens in the selected pane.
 void activate_tree(Model& m, int row);
+/// The right-click menu for project panel row `row` (empty if out of range).
+[[nodiscard]] std::vector<menu::Entry> tree_menu_entries(const Model& m, int row);
 
 /// Set by the window app (not tests / snapshots): show the chooser at launch.
 inline bool g_first_run = false;

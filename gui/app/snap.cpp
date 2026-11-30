@@ -79,6 +79,10 @@ void scene(A& app, std::string_view name) {
         cmd_p.mods = mayag::Mods{.super = true, .keymap = mayag::Keymap::mac};
         app.send(KeyMsg{cmd_p});
         app.send(Typed{"tac"});
+    } else if (name == "treemenu") {
+        // right-click text_area.cpp in the project panel (row 10 with the default folders)
+        app.send(Press{mayag::Pressed{.node = encode(target::SidebarRow{10}), .local = {80, 12},
+                                      .button = mayag::MouseButton::right}});
     } else if (name == "onboarding") {
         app.send(Click{mayag::Clicked{.node = encode(target::MenuTitle{eemacs::gui::MenuId{5}})}});
         app.send(Click{mayag::Clicked{.node = encode(target::MenuItem{eemacs::gui::MenuId{5}, 4})}});
@@ -122,7 +126,7 @@ int main(int argc, char** argv) {
     const auto fonts = demo::fonts();
     constexpr std::string_view kScenes[] = {"base", "select", "mx", "buffers", "menu", "context", "corfu",
                                             "eldoc", "whichkey", "magit", "split", "light", "emacs", "settings",
-                                            "onboarding", "quickopen"};
+                                            "onboarding", "quickopen", "treemenu"};
     int failures = 0;
     for (const auto s : kScenes) {
         if (which != "all" && which != s) continue;

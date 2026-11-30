@@ -53,6 +53,9 @@ Cmd update(Model& m, const Press& p) {
     close_transients_for(m, *t);
     m.grab = grab::None{};
     std::visit(overloaded{
+        [&](const target::SidebarRow& x) {
+            if (p.g.button == mayag::MouseButton::right) m.overlay = overlay::TreeMenu{x.index};
+        },
         [&](const target::TextArea& x) {
             m.selected = x.window;
             Window* w = window(m, x.window);
@@ -121,6 +124,7 @@ Cmd update(Model& m, const Click& c) {
         },
         [&](const target::CommandSearch&) { return run(m, Command::execute_command); },
         [&](const target::SidebarRow& x) -> Cmd {
+            if (c.g.button != mayag::MouseButton::left) return {};   // right-click opened the menu on press
             activate_tree(m, x.index);
             return {};
         },
@@ -149,7 +153,13 @@ Cmd update(Model& m, const Click& c) {
             if (Window* w = window(m, x.window); w && x.index < files.size()) show(*w, *files[x.index]);
             return {};
         },
-        [&](const target::MenuItem& x) { return activate_menu(m, x.menu, x.item); },
+        [&](const target::MenuItem& x) -> Cmd {
+            if (x.menu == kTreeMenu) {
+                const auto* tm = std::get_if<overlay::TreeMenu>(&m.overlay);
+                return tm ? activate_tree_menu(m, tm->row, x.item) : Cmd{};
+            }
+            return activate_menu(m, x.menu, x.item);
+        },
         [&](const target::Tab& x) -> Cmd {
             m.frame_tab = x.index;
             return middle ? run(m, Command::close_tab) : Cmd{};

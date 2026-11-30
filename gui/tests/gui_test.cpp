@@ -350,6 +350,39 @@ void test_profiles() {
         CHECK(!app.model().sidebar);
         (void)demo::run(const_cast<Model&>(app.model()), Command::toggle_sidebar);
 
+        // right-click a folder: its menu (header = the folder) opens and the row is marked;
+        // Collapse All closes every folder; Copy Path on a file says the path
+        app.send(Press{mayag::Pressed{.node = encode(t_::SidebarRow{1}), .local = {40, 10},
+                                      .button = mayag::MouseButton::right}});
+        app.tick();
+        CHECK(std::holds_alternative<overlay::TreeMenu>(app.model().overlay));
+        {
+            const auto entries = demo::tree_menu_entries(app.model(), 1);
+            const auto* hd = entries.empty() ? nullptr : std::get_if<eemacs::gui::menu::Header>(&entries[0]);
+            CHECK(hd && hd->label == "gui");
+            CHECK(demo::sidebar_of(app.model()).rows[1].marked);
+            int collapse_all = -1;
+            for (std::size_t k = 0; k < entries.size(); ++k)
+                if (const auto* it = std::get_if<eemacs::gui::menu::Item>(&entries[k]); it && it->label == "Collapse All")
+                    collapse_all = static_cast<int>(k);
+            CHECK(collapse_all >= 0);
+            app.click(encode(t_::MenuItem{eemacs::gui::kTreeMenu, static_cast<std::uint8_t>(collapse_all)}));
+            CHECK(std::holds_alternative<overlay::None>(app.model().overlay));
+            for (const int i : demo::visible_tree(app.model())) CHECK(demo::project_tree()[static_cast<std::size_t>(i)].depth == 0);
+        }
+        {
+            const auto rows = demo::visible_tree(app.model());
+            int readme = -1;
+            for (std::size_t r = 0; r < rows.size(); ++r)
+                if (demo::project_tree()[static_cast<std::size_t>(rows[r])].name == "README.md") readme = static_cast<int>(r);
+            const_cast<Model&>(app.model()).overlay = overlay::TreeMenu{readme};
+            (void)demo::activate_tree_menu(const_cast<Model&>(app.model()), readme, 4);   // Copy Path
+            const auto* msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
+            CHECK(msg && msg->text.ends_with("/README.md"));
+        }
+        for (std::size_t k = 0; k < demo::project_tree().size(); ++k)   // restore the default folders
+            const_cast<Model&>(app.model()).tree_open[k] = demo::project_tree()[k].open;
+
         // key notation: Emacs keys in platform style, ⌘ where the Mac has one
         CHECK(demo::pretty_keys("C-x C-f", KeyStyle::mac) == "\u2303X \u2303F");
         CHECK(demo::pretty_keys("C-x C-f", KeyStyle::pc) == "Ctrl+X, Ctrl+F");

@@ -58,7 +58,12 @@ Node Sidebar::view(const Ctx& c) const {
         auto row = h_list(std::move(cells), 6) | height(kRow) | pad(0, 10, 0, 8) | align(mayag::Align::center) |
                    radius(6) | sheet::row | on(target::SidebarRow{static_cast<std::uint16_t>(i)}) |
                    role(mayag::a11y::Role::list_item) | label(r.name);
-        list.push_back(r.current ? (std::move(row) | bg(face::bg_selected)).build() : std::move(row).build());
+        // the row a context menu belongs to keeps an accent ring while it's open
+        const auto ring = [&](auto&& rw) {
+            return r.marked ? (std::forward<decltype(rw)>(rw) | border(1, face::fade(face::fg_accent, 0.75f))).build()
+                            : std::forward<decltype(rw)>(rw).build();
+        };
+        list.push_back(r.current ? ring(std::move(row) | bg(face::bg_selected)) : ring(std::move(row)));
     }
     auto body = v_list(std::move(list), 1) | pad(2, 6, 10, 6);
     Node scroller = scroll ? (v(std::move(body)) | mayag::dsl::scroll(*scroll, mayag::ScrollAxis::vertical) | grow() |

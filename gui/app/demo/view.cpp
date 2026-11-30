@@ -136,6 +136,9 @@ Frame frame(const Model& m) {
             auto spec = context_spec(m);
             f.floats.push_back({Menu{.id = kContextMenu, .entries = std::move(spec.entries)}, anchor::At{c.at}});
         },
+        [&](const overlay::TreeMenu& t) {
+            f.floats.push_back({Menu{.id = kTreeMenu, .entries = tree_menu_entries(m, t.row)}, anchor::At{}});
+        },
         [&](const overlay::Onboarding& o) {
             f.floats.push_back({setup_chooser(m, o.selected), anchor::Docked{}});
         },
