@@ -154,6 +154,7 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
 
 Cmd update(Model& m, Key key) {
     const auto& k = key.ev;
+    clear_hover(m);   // typing dismisses a hover card
     if (ctrl(k, 'q')) return run(m, Command::quit);
 
     if (m.minibuffer) return minibuffer_key(m, k);

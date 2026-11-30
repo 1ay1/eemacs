@@ -9,6 +9,7 @@
 #include <eemacs/core/fuzzy.hpp>
 #include <eemacs/core/project.hpp>
 #include <eemacs/core/settings.hpp>
+#include <eemacs/core/hover.hpp>
 #include <eemacs/core/tree_menu.hpp>
 
 namespace {
@@ -200,6 +201,23 @@ int main() {
         const auto rn = tree_echo(TreeAction::rename, "a/b.cpp", false, false);
         CHECK(rn && !rn->success && rn->text.starts_with("rename-file: a/b.cpp"));
         CHECK(tree_echo(TreeAction::remove, "x", true, false)->text == "Delete isn't available in this preview yet");
+    }
+    {
+        std::printf("hover: the word under a column, docs per frontend\n");
+        const auto w = word_at_col("    lines.push_back(x);", 12);   // inside push_back
+        CHECK(w && w->beg == 10 && w->end == 19);
+        CHECK(!word_at_col("a + b", 1) && !word_at_col("ab", 2) && !word_at_col("ab", -1));
+        const auto u = word_at_col("// \u2014 Gutter", 6);   // after a 3-byte dash: columns, not bytes
+        CHECK(u && u->beg == 5 && u->end == 11);
+        CHECK(symbol_doc("render", Frontend::tui) && !symbol_doc("render", Frontend::gui));
+        CHECK(symbol_doc("Node", Frontend::gui) && !symbol_doc("Node", Frontend::tui));
+        const auto g = symbol_doc("TextArea", Frontend::gui), t = symbol_doc("TextArea", Frontend::tui);
+        CHECK(g && t && g->signature != t->signature);
+        CHECK(symbol_doc("clamp", Frontend::gui) && symbol_doc("clamp", Frontend::tui));   // the standard library
+        CHECK(!symbol_doc("nonsense", Frontend::tui));
+        CHECK(hover_footer(false, true).empty() && hover_footer(false, false) == "eldoc");
+        CHECK(hover_footer(true, false).starts_with("flymake"));
+        CHECK(kHoverDelay.count() > 200 && kHoverDelay.count() < 1000);
     }
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

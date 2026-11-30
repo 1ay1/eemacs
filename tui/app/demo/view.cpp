@@ -142,6 +142,11 @@ Frame frame(const Model& m) {
         },
     }, m.overlay);
 
+    // a hover card hangs below the word (above it near the bottom), over everything but menus
+    if (m.hover && std::holds_alternative<overlay::None>(m.overlay) && !m.open_menu)
+        if (auto card = hover_card(m, *m.hover))
+            f.layers.push_back({std::move(*card), anchor::AtCell{m.hover->at, anchor::Side::below}});
+
     if (const auto& hv = m.pointer.hovered()) f.ix.hover = hv->target;
     if (m.pointer.dragging()) f.ix.held = m.pointer.captured();
     return f;

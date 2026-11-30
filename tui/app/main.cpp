@@ -45,6 +45,7 @@ struct App {
         demo::persist_settings(m, g_config);
         return c;
     }
+    static Cmd update(Model& m, demo::HoverFire h) { return demo::update(m, h); }
     static Cmd update(Model&, demo::Quit)      { return Cmd::quit(0); }
 
     static maya::Element view(const Model& m) { return demo::frame(m); }

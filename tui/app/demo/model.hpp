@@ -69,6 +69,16 @@ struct Thumb { WindowId window; };
 } // namespace grab
 using Grab = std::variant<grab::None, grab::Select, grab::Seam, grab::Thumb>;
 
+/// A word in code the pointer rests on, and the cell its card hangs from.
+struct HoverTarget {
+    WindowId window{};
+    int      line = 0, beg = 0, end = 0;   // the word: line, [beg, end) code-point columns
+    Cell     at{};                          // screen cell of the word's first character
+    friend bool operator==(const HoverTarget& a, const HoverTarget& b) {
+        return a.window == b.window && a.line == b.line && a.beg == b.beg;
+    }
+};
+
 struct Model {
     std::vector<Buffer>      buffers;
     WindowTree               tree;
@@ -100,17 +110,25 @@ struct Model {
     std::vector<bool>        tree_open;         // per project node: expanded
     int                      sidebar_top = 0;   // first visible row (wheel scrolls)
     int                      page_top = 0;      // Settings page scroll (the wheel)
+    // hover cards: the pointer rests on a word → after a short delay, a card
+    std::optional<HoverTarget> hover;           // the card on screen
+    std::optional<HoverTarget> hover_pending;   // waiting out the delay
+    std::uint32_t              hover_seq = 0;   // the latest delay's id (older timers are stale)
 };
 
-struct Key   { maya::KeyEvent ev; };
-struct Mouse { maya::MouseEvent ev; };
-struct Quit  {};
-using Msg = std::variant<Key, Mouse, Quit>;
+struct Key       { maya::KeyEvent ev; };
+struct Mouse     { maya::MouseEvent ev; };
+struct HoverFire { std::uint32_t seq; };   // a hover delay ran out
+struct Quit      {};
+using Msg = std::variant<Key, Mouse, HoverFire, Quit>;
 using Cmd = maya::terminal_cmd<Msg>;
 
 [[nodiscard]] Model initial_model();
 [[nodiscard]] Cmd   update(Model& m, Key k);
 [[nodiscard]] Cmd   update(Model& m, Mouse mo);
+[[nodiscard]] Cmd   update(Model& m, HoverFire h);
+/// The card for a hover target (eldoc), or nothing for words the preview doesn't know.
+[[nodiscard]] std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h);
 [[nodiscard]] Frame frame(const Model& m);
 
 // ── shared helpers (reducer internals, exposed for the snapshot tool) ───

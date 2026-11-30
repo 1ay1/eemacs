@@ -271,6 +271,22 @@ void test_tree_menu() {
     CHECK(!maya::hit_rect(encode(target::MenuItem{kTreeMenu, 0})));   // the header isn't an item
 }
 
+void test_tooltip_wraps() {
+    std::printf("tooltip: a hover card wraps at words and ends with its footer\n");
+    const auto lines = wrap_words("Draw the visible rows only, so the cost doesn't grow", 20);
+    CHECK(lines.size() == 3 && lines[0] == "Draw the visible" && lines[2] == "cost doesn't grow");
+    CHECK(wrap_words("", 10).size() == 1);
+    const Tooltip t{.title = std::string("Element TextArea::render(int w, int rows) const"),
+                    .body = {"Draw the visible rows only, so the cost doesn't grow with the file."},
+                    .footer = "eldoc",
+                    .max_width = 30};
+    const Extent e = t.extent();
+    CHECK(e.w <= 30 && e.h >= 8);   // 2 title lines, rule, 3 body lines, footer, border
+    using namespace maya::dsl;
+    const auto out = maya::render_to_string((box()(t.build()) | width(40) | height(e.h)).build(), 40);
+    CHECK(out.find("eldoc") != std::string::npos && out.find("with the file.") != std::string::npos);
+}
+
 void test_start_page() {
     std::printf("page: start page rows are click targets\n");
     Window w{.id = WindowId{3}, .selected = true, .buffer = {.name = "Welcome"}, .mode_line = false};
@@ -355,6 +371,7 @@ int main() {
     test_regions_match_paint();
     test_panel_and_status();
     test_tree_menu();
+    test_tooltip_wraps();
     test_start_page();
     test_settings_page();
     test_chooser();

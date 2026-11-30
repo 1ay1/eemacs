@@ -4,7 +4,7 @@
 Never touches the desktop session: everything happens inside a private pty.
 Exits non-zero if eemacs crashes, hangs, or fails to quit on C-q.
 """
-import os, pty, select, signal, struct, sys, tempfile, time, fcntl, termios
+import os, pty, re, select, signal, struct, sys, tempfile, time, fcntl, termios
 
 BIN = sys.argv[1] if len(sys.argv) > 1 else "build/bin/eemacs-tui"
 COLS, ROWS = 120, 34
@@ -69,6 +69,11 @@ def main():
     init_wins = "View" in text3 and "'(eemacs-profile 'emacs)" in open(CUSTOM).read()
     os.remove(os.path.join(CONFIG_DIR, "init.el"))
     print(f"init.el wins over custom.el: {init_wins} exit={code3}")
+    # resting the pointer on a word in code brings up its card after a moment
+    # (--no-config: the Emacs setup saved above would hide the project panel and move the code)
+    code4, text4 = session(["--beginner", "--no-config"], [b"", mouse(35, 54, 5)] + [b""] * 6 + [b"\x11"])
+    hovered = "Drawthevisiblerowsonly" in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text4)   # spaces may be cursor moves
+    print(f"hover card: {hovered} exit={code4}")
     print(f"first launch: asked={asked} saved={saved} exit={code1}; "
           f"second launch: remembered={remembered} exit={code2}")
 
@@ -101,6 +106,7 @@ def main():
     if code is None:
         print("FAIL: eemacs did not exit on C-q"); return 1
     ok = (code == 0 and "text_area.cpp" in text and "Open file:" in text and "Rename\u2026" in text and
+          hovered and code4 == 0 and
           asked and saved and remembered and init_wins and code1 == 0 and code2 == 0 and code3 == 0)
     print(f"exit={code} bytes={len(text)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "
           f"mouse-on={'yes' if '?1006h' in text else 'no'} mouse-off={'yes' if '?1006l' in text else 'no'}")

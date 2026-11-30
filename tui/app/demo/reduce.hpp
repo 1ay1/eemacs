@@ -26,4 +26,9 @@ void clamp_view(Window& w, int rows);
 /// Activate entry `i` of the open menu (or the context menu).
 [[nodiscard]] Cmd activate_menu(Model& m, MenuId id, int i);
 
+/// The pointer moved without a button: start (or keep) a hover card's delay.
+[[nodiscard]] Cmd hover_moved(Model& m);
+/// Drop the card and any pending delay (a key, a click, a scroll).
+inline void clear_hover(Model& m) { m.hover.reset(); m.hover_pending.reset(); }
+
 } // namespace demo

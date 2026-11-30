@@ -449,6 +449,13 @@ Cmd update(Model& m, Mouse mo) {
             [&](const gesture::Hover& h) { on_hover(m, h); },
         }, g);
 
+    // hover cards: a plain move rests on a word; any button or wheel drops the card
+    if (mo.ev.kind == maya::MouseEventKind::Move && !m.pointer.captured()) {
+        if (Cmd c = hover_moved(m); !c.is_none()) cmds.push_back(std::move(c));
+    } else {
+        clear_hover(m);
+    }
+
     // OSC 22: show the real pointer shape (I-beam over text, resize over seams…)
     if (const Shape s = m.pointer.shape(); s != m.shape) {
         m.shape = s;
