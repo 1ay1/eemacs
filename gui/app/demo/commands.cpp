@@ -125,10 +125,12 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
         if (easy) {
             b.add(Command::execute_command).sep()
              .add(Command::magit_status).add(Command::complete_at_point).add(Command::eldoc).add(Command::show_problems)
+             .add(Command::next_problem).add(Command::prev_problem)
              .add(Command::record_macro, on(m.macro));
         } else {
             b.add(Command::magit_status, "Version Control").add(Command::complete_at_point, "Complete at Point")
              .add(Command::eldoc, "Documentation at Point").add(Command::show_problems, "List Errors (Flymake)")
+             .add(Command::next_problem, "Next Error").add(Command::prev_problem, "Previous Error")
              .add(Command::record_macro, "Record Keyboard Macro", on(m.macro)).sep()
              .add(Command::execute_command, "Execute Command\u2026");
         }

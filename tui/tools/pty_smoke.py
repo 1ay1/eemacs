@@ -101,6 +101,7 @@ def main():
         b"\x1b/", b"\x1b[B", b"\r",             # corfu, down, accept
         b"\x18", b"p", b"f", b"readme", b"\r",  # C-x p f: Quick Open README.md
         b"\x03", b"!", b"\r",               # C-c !: Problems list, Enter jumps to the error
+        b"\x1b[19~", b"\x1b[19~",             # F8, F8: the last warning, then wrap to the first
         b"\x11",                                # C-q
     ]
     code, text = session(["--beginner"], steps)
@@ -113,13 +114,18 @@ def main():
     # characters already on screen, so "Error" can arrive as "Eror".
     jumped = "didyoumean'maya::dsl::h'?" in flat
     print(f"problems list: {jumped}")
+    # F8 past the last problem wraps and says "Back to the first · Warning: …". Letters already
+    # on screen get skipped ("Bcktothefirst"), so match the shape: a middle dot, a label, a
+    # colon (the palette footer's dots are never followed by a colon).
+    stepped = re.search(r"\u00b7[A-Za-z]{0,8}:", flat) is not None
+    print(f"F8 steps and wraps: {stepped}")
     # select some code and M-w: the text goes to the system clipboard as OSC 52
     # (--no-config for the same reason as the hover check: the code must be where the pointer is)
     code5, text5 = session(["--beginner", "--no-config"],
                            [b"", mouse(0, 40, 5), mouse(32, 50, 5), mouse(0, 50, 5, True), b"\x1bw", b"\x11"])
     copied = code5 == 0 and "\x1b]52;c;" in text5
     print(f"clipboard written: {copied}")
-    ok = (code == 0 and "text_area.cpp" in text and paletted and copied and jumped and "Rename\u2026" in text and
+    ok = (code == 0 and "text_area.cpp" in text and paletted and copied and jumped and stepped and "Rename\u2026" in text and
           hovered and code4 == 0 and
           asked and saved and remembered and init_wins and code1 == 0 and code2 == 0 and code3 == 0)
     print(f"exit={code} bytes={len(text)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "

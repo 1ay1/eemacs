@@ -25,6 +25,8 @@ void clamp_view(Window& w, int rows);
 
 /// Problems list entry `index` (for `input`) picked: show its line, point on its word.
 void go_to_problem(Model& m, std::string_view input, int index);
+/// M-g n / M-g p (F8 / Shift+F8): the next or previous problem from point, wrapping.
+void step_through_problems(Model& m, bool forward);
 
 /// Activate entry `i` of the open menu (or the context menu).
 [[nodiscard]] Cmd activate_menu(Model& m, MenuId id, int i);

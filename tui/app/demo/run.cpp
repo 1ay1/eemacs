@@ -28,30 +28,65 @@ int rows_of(WindowId id) {
     return 20;
 }
 
-void go_to_problem(Model& m, std::string_view input, int index) {
-    const auto hits = eemacs::core::search_problems(eemacs::core::sample_problems(eemacs::core::Frontend::tui), input);
-    if (index < 0 || index >= static_cast<int>(hits.size())) return;
-    const auto& p = *hits[static_cast<std::size_t>(index)].problem;
-    const Buffer* b = buffer_named(m, "text_area.cpp");
-    if (!b) return;
-    // the selected window if it shows code, else the first one that does
+namespace {
+
+/// The window problems are shown in: the selected one if it shows code, else
+/// the first that does.
+[[nodiscard]] Window* problem_window(Model& m) {
     Window* w = selected_window(m);
     if (!w || is_page(w->buffer.name)) {
         std::optional<WindowId> code;
         for_each_window(m.tree.root, [&](const Window& x) { if (!code && !is_page(x.buffer.name)) code = x.id; });
         w = code ? window(m, *code) : w;
     }
-    if (!w) return;
-    if (w->buffer.name != b->info.name) show(m, *w, *b);
-    m.selected = w->id;
-    const auto at = eemacs::core::find_word(w->vp.text->line(p.line), p.word);
-    w->vp.point = {p.line, at ? at->beg : 0};
-    w->vp.mark.reset();
-    const int rows = rows_of(w->id);
-    w->vp.top = std::max(0, p.line - rows / 3);   // the line in the upper third, with context above
-    clamp_view(*w, rows);
-    message(m, std::string(eemacs::core::problem_label(p.severity, beginner(m))) + ": " + std::string(p.message),
+    return w;
+}
+
+/// Show problem `p` in `w`: the sample file, point on its word, the line in
+/// the upper third, the message in the echo area (after `note`, if any).
+void land_on(Model& m, Window& w, const eemacs::core::SampleProblem& p, std::string_view note) {
+    if (const Buffer* b = buffer_named(m, "text_area.cpp"); b && w.buffer.name != b->info.name) show(m, w, *b);
+    m.selected = w.id;
+    const auto at = eemacs::core::find_word(w.vp.text->line(p.line), p.word);
+    w.vp.point = {p.line, at ? at->beg : 0};
+    w.vp.mark.reset();
+    const int rows = rows_of(w.id);
+    w.vp.top = std::max(0, p.line - rows / 3);   // the line in the upper third, with context above
+    clamp_view(w, rows);
+    message(m, std::string(note) + std::string(eemacs::core::problem_label(p.severity, beginner(m))) + ": " +
+                   std::string(p.message),
             p.severity == eemacs::core::ProblemSeverity::error ? echo::Severity::error : echo::Severity::warning);
+}
+
+} // namespace
+
+void go_to_problem(Model& m, std::string_view input, int index) {
+    const auto hits = eemacs::core::search_problems(eemacs::core::sample_problems(eemacs::core::Frontend::tui), input);
+    if (index < 0 || index >= static_cast<int>(hits.size())) return;
+    if (Window* w = problem_window(m); w && buffer_named(m, "text_area.cpp"))
+        land_on(m, *w, *hits[static_cast<std::size_t>(index)].problem, "");
+}
+
+void step_through_problems(Model& m, bool forward) {
+    const auto ps = eemacs::core::sample_problems(eemacs::core::Frontend::tui);
+    const Buffer* b = buffer_named(m, "text_area.cpp");
+    Window* w = problem_window(m);
+    if (!w || !b) return;
+    std::vector<eemacs::core::ProblemAt> at;
+    for (const auto& p : ps) {
+        const auto span = eemacs::core::find_word(b->text->line(p.line), p.word);
+        at.push_back({p.line, span ? span->beg : 0});
+    }
+    // from point in the sample file; from another file, start at the first (or last) one
+    const bool here = w->buffer.name == b->info.name;
+    const Pos from = here ? w->vp.point : forward ? Pos{-1, 0} : Pos{b->text->line_count(), 0};
+    const auto step = eemacs::core::step_problem(at, from.line, from.col, forward);
+    if (!step) {
+        message(m, beginner(m) ? "No problems \u2014 nice" : "No more Flymake diagnostics");
+        return;
+    }
+    const std::string_view note = step->wrapped && here ? (forward ? "Back to the first \u00B7 " : "Back to the last \u00B7 ") : "";
+    land_on(m, *w, ps[step->index], note);
 }
 
 void clamp_view(Window& w, int rows) {
@@ -89,6 +124,8 @@ Cmd run(Model& m, Command c) {
     case Command::switch_buffer:   open_minibuffer(m, Reading::buffer); break;
     case Command::quick_open:      open_minibuffer(m, Reading::file); break;
     case Command::show_problems:   open_minibuffer(m, Reading::problem); break;
+    case Command::next_problem:    step_through_problems(m, true); break;
+    case Command::prev_problem:    step_through_problems(m, false); break;
     case Command::load_theme:      open_minibuffer(m, Reading::theme); break;
     case Command::next_theme:      apply_theme(m, m.theme + 1); break;
     case Command::find_file:       open_minibuffer(m, Reading::buffer); break;

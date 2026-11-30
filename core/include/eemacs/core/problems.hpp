@@ -58,4 +58,16 @@ struct ProblemHit {
 /// The group a beginner's list files a problem under: "ERRORS", "WARNINGS", "NOTES".
 [[nodiscard]] std::string_view problem_group(ProblemSeverity s) noexcept;
 
+/// Next / previous problem (flymake-goto-next-error, M-g n / M-g p): given
+/// where each problem sits and where point is, the index of the problem
+/// after point (or before it, going back), in buffer order. Past the last
+/// it wraps to the first and says so.
+struct ProblemAt { int line = 0, col = 0; };
+struct ProblemStep {
+    std::size_t index = 0;    // into the `at` span
+    bool        wrapped = false;
+};
+[[nodiscard]] std::optional<ProblemStep> step_problem(std::span<const ProblemAt> at, int line, int col,
+                                                     bool forward) noexcept;
+
 } // namespace eemacs::core

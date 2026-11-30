@@ -101,4 +101,23 @@ std::string_view problem_group(ProblemSeverity s) noexcept {
     return {};
 }
 
+std::optional<ProblemStep> step_problem(std::span<const ProblemAt> at, int line, int col, bool forward) noexcept {
+    if (at.empty()) return std::nullopt;
+    const auto before = [](ProblemAt a, ProblemAt b) { return a.line < b.line || (a.line == b.line && a.col < b.col); };
+    const ProblemAt here{line, col};
+    std::optional<std::size_t> best, edge;   // nearest past point; the wrap target
+    for (std::size_t i = 0; i < at.size(); ++i) {
+        const ProblemAt p = at[i];
+        if (forward) {
+            if (before(here, p) && (!best || before(p, at[*best]))) best = i;
+            if (!edge || before(p, at[*edge])) edge = i;   // the first
+        } else {
+            if (before(p, here) && (!best || before(at[*best], p))) best = i;
+            if (!edge || before(at[*edge], p)) edge = i;   // the last
+        }
+    }
+    if (best) return ProblemStep{*best, false};
+    return ProblemStep{*edge, true};
+}
+
 } // namespace eemacs::core

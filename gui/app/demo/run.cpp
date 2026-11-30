@@ -9,6 +9,64 @@ namespace demo {
 
 namespace {
 
+/// The window problems are shown in: the selected one if it shows code, else
+/// the first that does.
+[[nodiscard]] Window* problem_window(Model& m) {
+    Window* w = selected_window(m);
+    if (!w || is_page(w->buffer.name)) {
+        std::optional<WindowId> code;
+        for_each_window(m.tree, [&](const Window& x) { if (!code && !is_page(x.buffer.name)) code = x.id; });
+        if (code) w = find_window(m.tree, *code);
+    }
+    return w;
+}
+
+/// Show problem `p`: the sample file in a code window, point on its word, the
+/// line in the upper third, the message in the echo area (after `note`).
+void land_on_problem(Model& m, const eemacs::core::SampleProblem& p, std::string_view note) {
+    const Buffer* b = buffer_named(m, "text_area.cpp");
+    Window* w = problem_window(m);
+    if (!w || !b) return;
+    if (w->buffer.name != b->info.name) { show(*w, *b); w->display = Display{}; }
+    m.selected = w->id;
+    const auto at = eemacs::core::find_word(w->vp.text->line(p.line), p.word);
+    w->vp.point = {p.line, at ? at->beg : 0};
+    w->vp.mark.reset();
+    auto& s = *w->vp.scroll;   // the line in the upper third, with context above
+    const float vh = s.viewport.y > 0 ? s.viewport.y : 600.0f;
+    s.scroll_to({0, std::max(0.0f, static_cast<float>(p.line) * m.look.line_h - vh / 3)});
+    message(m, std::string(note) + std::string(eemacs::core::problem_label(p.severity, beginner(m))) + ": " +
+                   std::string(p.message),
+            p.severity == eemacs::core::ProblemSeverity::error ? echo::Severity::error : echo::Severity::warning);
+}
+
+/// M-g n / M-g p (F8 / Shift+F8): the next or previous problem from point, wrapping.
+void step_through_problems(Model& m, bool forward) {
+    const auto ps = eemacs::core::sample_problems(eemacs::core::Frontend::gui);
+    const Buffer* b = buffer_named(m, "text_area.cpp");
+    const Window* w = problem_window(m);
+    if (!w || !b) return;
+    std::vector<eemacs::core::ProblemAt> at;
+    for (const auto& p : ps) {
+        const auto span = eemacs::core::find_word(b->text->line(p.line), p.word);
+        at.push_back({p.line, span ? span->beg : 0});
+    }
+    // from point in the sample file; from another file, start at the first (or last) one
+    const bool here = w->buffer.name == b->info.name;
+    const Pos from = here ? w->vp.point : forward ? Pos{-1, 0} : Pos{b->text->line_count(), 0};
+    const auto step = eemacs::core::step_problem(at, from.line, from.col, forward);
+    if (!step) {
+        message(m, beginner(m) ? "No problems \u2014 nice" : "No more Flymake diagnostics", echo::Severity::success);
+        return;
+    }
+    land_on_problem(m, ps[step->index],
+                    step->wrapped && here ? (forward ? "Back to the first \u00B7 " : "Back to the last \u00B7 ") : "");
+}
+
+} // namespace
+
+namespace {
+
 [[nodiscard]] Window fresh_from(Model& m, const Window& like) {
     Window w = like;
     w.id = WindowId{m.next_window++};
@@ -32,6 +90,8 @@ Cmd run(Model& m, Command c) {
     case Command::execute_command: open_minibuffer(m, Reading::command); break;
     case Command::quick_open:      open_minibuffer(m, Reading::file); break;
     case Command::show_problems:   open_minibuffer(m, Reading::problem); break;
+    case Command::next_problem:    step_through_problems(m, true); break;
+    case Command::prev_problem:    step_through_problems(m, false); break;
     case Command::switch_buffer:
     case Command::find_file:       open_minibuffer(m, Reading::buffer); break;
     case Command::load_theme:      open_minibuffer(m, Reading::theme); break;
@@ -211,27 +271,8 @@ Cmd accept(Model& m) {
             if (themes::all()[i]->name == pick) apply_theme(m, i);
         break;
     case Reading::problem: {
-        // show the problem's line in a code window, point on its word
         const auto hits = eemacs::core::search_problems(eemacs::core::sample_problems(eemacs::core::Frontend::gui), input);
-        const auto& p = *hits[static_cast<std::size_t>(sel)].problem;
-        const Buffer* b = buffer_named(m, "text_area.cpp");
-        Window* w = selected_window(m);
-        if (!w || is_page(w->buffer.name)) {
-            std::optional<WindowId> code;
-            for_each_window(m.tree, [&](const Window& x) { if (!code && !is_page(x.buffer.name)) code = x.id; });
-            if (code) w = find_window(m.tree, *code);
-        }
-        if (!w || !b) break;
-        if (w->buffer.name != b->info.name) { show(*w, *b); w->display = Display{}; }
-        m.selected = w->id;
-        const auto at = eemacs::core::find_word(w->vp.text->line(p.line), p.word);
-        w->vp.point = {p.line, at ? at->beg : 0};
-        w->vp.mark.reset();
-        auto& s = *w->vp.scroll;   // the line in the upper third, with context above
-        const float vh = s.viewport.y > 0 ? s.viewport.y : 600.0f;
-        s.scroll_to({0, std::max(0.0f, static_cast<float>(p.line) * m.look.line_h - vh / 3)});
-        message(m, std::string(eemacs::core::problem_label(p.severity, beginner(m))) + ": " + std::string(p.message),
-                p.severity == eemacs::core::ProblemSeverity::error ? echo::Severity::error : echo::Severity::warning);
+        land_on_problem(m, *hits[static_cast<std::size_t>(sel)].problem, "");
         break;
     }
     }

@@ -194,6 +194,14 @@ Cmd update(Model& m, Key key) {
                     echo::Severity::warning);
             return {};
         }
+        if (m.keys == "M-g-") {   // goto prefix: M-g n / M-g p step through problems
+            m.keys.clear();
+            if (char_of(k) == U'n') return run(m, Command::next_problem);
+            if (char_of(k) == U'p') return run(m, Command::prev_problem);
+            message(m, "M-g " + std::string(1, static_cast<char>(char_of(k).value_or('?'))) + " is undefined",
+                    echo::Severity::warning);
+            return {};
+        }
         if (m.keys == "C-x p-") {   // project prefix: C-x p f finds a file
             m.keys.clear();
             if (char_of(k) == U'f') return run(m, Command::quick_open);
@@ -236,6 +244,8 @@ Cmd update(Model& m, Key key) {
         return {};
     }
     if (special(k, SpecialKey::F10)) { m.open_menu = MenuId{0}; m.menu_sel.reset(); return {}; }
+    if (special(k, SpecialKey::F8)) return run(m, k.mods.shift ? Command::prev_problem : Command::next_problem);
+    if (meta(k, 'g')) { m.keys = "M-g-"; return {}; }
     if (ctrl(k, 'x')) { m.keys = "C-x-"; m.overlay = overlay::WhichKey{"C-x"}; return {}; }
     if (meta(k, 'x')) return run(m, Command::execute_command);
     if (meta(k, 'w')) return run(m, Command::copy);   // kill-ring-save: also the system clipboard (OSC 52)

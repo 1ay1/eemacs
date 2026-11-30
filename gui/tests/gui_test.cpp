@@ -617,6 +617,29 @@ void test_problems_list() {
         bang.mods.shift = true;
         app.send(KeyMsg{bang});
         CHECK(app.model().minibuffer && app.model().minibuffer->reading == demo::Reading::problem);
+        app.send(KeyMsg{key(mayag::Key::escape)});
+        app.tick();
+        // F8 steps through them in buffer order (lines 19, 20, 21 in the GUI sample), then wraps
+        const auto point_line = [&] {
+            const auto* sw = eemacs::gui::find_window(app.model().tree, app.model().selected);
+            return sw ? sw->vp.point.line : -1;
+        };
+        CHECK(point_line() == 18);   // still on the warning the list jumped to
+        app.send(KeyMsg{key(mayag::Key::f8)});
+        CHECK(point_line() == 19);
+        app.send(KeyMsg{key(mayag::Key::f8)});
+        CHECK(point_line() == 20);
+        app.send(KeyMsg{key(mayag::Key::f8)});
+        CHECK(point_line() == 18);
+        const auto* wrapped = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
+        CHECK(wrapped && wrapped->text.starts_with("Back to the first"));
+        mayag::KeyEvent back = key(mayag::Key::f8);
+        back.mods.shift = true;
+        app.send(KeyMsg{back});   // Shift+F8: back to the last
+        CHECK(point_line() == 20);
+        app.send(KeyMsg{key(mayag::Key::g, false, true)});   // M-g p
+        app.send(KeyMsg{key(mayag::Key::p)});
+        CHECK(point_line() == 19);
     });
 }
 

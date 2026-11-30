@@ -245,6 +245,20 @@ int main() {
         CHECK(search_problems(sample_problems(Frontend::gui), "zzz").empty());
         CHECK(problem_location("a.cpp", 31) == "a.cpp:32" && problem_group(ProblemSeverity::warning) == "WARNINGS");
         CHECK(command_named("flymake-show-buffer-diagnostics") == Command::show_problems);
+        // next / previous: buffer order from point, wrapping
+        const std::vector<ProblemAt> at = {{31, 11}, {23, 16}, {44, 14}};   // not in buffer order
+        auto s = step_problem(at, 0, 0, true);
+        CHECK(s && s->index == 1 && !s->wrapped);                          // line 23 first
+        s = step_problem(at, 23, 16, true);
+        CHECK(s && s->index == 0 && !s->wrapped);                          // on one: the next
+        s = step_problem(at, 44, 14, true);
+        CHECK(s && s->index == 1 && s->wrapped);                           // past the last: wraps
+        s = step_problem(at, 31, 11, false);
+        CHECK(s && s->index == 1 && !s->wrapped);
+        s = step_problem(at, 10, 0, false);
+        CHECK(s && s->index == 2 && s->wrapped);                           // before the first: the last
+        CHECK(!step_problem({}, 0, 0, true));
+        CHECK(step_problem(at, 31, 5, true)->index == 0);                  // same line, further along
     }
     {
         std::printf("palette: wording per reading, counts, key hints\n");

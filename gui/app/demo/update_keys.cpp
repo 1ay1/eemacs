@@ -90,6 +90,12 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
                                : seq + " is undefined",
                 echo::Severity::warning);
     };
+    if (prefix == "M-g") {   // goto: M-g n / M-g p step through problems
+        if (key == "n") return run(m, Command::next_problem);
+        if (key == "p") return run(m, Command::prev_problem);
+        undefined("M-g " + key);
+        return {};
+    }
     if (prefix == "C-c") {
         if (key == "t") return run(m, Command::next_theme);
         if (key == "!") return run(m, Command::show_problems);
@@ -185,6 +191,8 @@ Cmd update(Model& m, const KeyMsg& key) {
         return {};
     }
     if (plain(k, Key::f10)) { m.open_menu = MenuId{0}; m.menu_sel.reset(); return {}; }
+    if (plain(k, Key::f8)) return run(m, k.mods.shift ? Command::prev_problem : Command::next_problem);
+    if (meta(k, Key::g)) { m.keys = "M-g"; return {}; }
     if (ctrl(k, Key::x)) { m.keys = "C-x"; m.overlay = overlay::WhichKey{"C-x"}; return {}; }
     if (ctrl(k, Key::c)) { m.keys = "C-c"; return {}; }
     if (meta(k, Key::x)) return run(m, Command::execute_command);
