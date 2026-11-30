@@ -40,7 +40,9 @@ struct App {
     static Cmd update(Model& m, const Resized& r)   { m.size = r.size; return {}; }
     static Cmd update(Model& m, const Moved& mv)    { return demo::update(m, mv); }
     static Cmd update(Model& m, const HoverFire& h) { return demo::update(m, h); }
-    static Cmd update(Model&, const Quit&)          { return Cmd::quit(); }
+    // the window's close button (and ⌘Q from the Dock / logout): the same as C-q, so unsaved
+    // edits ask first; with nothing unsaved it quits
+    static Cmd update(Model& m, const Quit&)        { return demo::run(m, eemacs::core::Command::quit); }
 
     /// The whole frame is one widget tree. The measured metrics are kept on
     /// the model (mutable, derived) so update() can map clicks to positions.

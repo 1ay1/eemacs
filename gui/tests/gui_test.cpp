@@ -853,6 +853,24 @@ void test_quit_prompt() {
         app.click(encode(t_::ChooserOption{1}));      // "Quit without saving"
         CHECK(app.finished());
     });
+    // the window's close button goes through the same question
+    with_app([](auto& app) {
+        app.window().push(mayag::CloseRequest{});
+        app.tick();
+        CHECK(app.finished());                         // nothing edited: it closes
+    });
+    with_app([](auto& app) {
+        auto& mm = const_cast<Model&>(app.model());
+        mm.selected = eemacs::gui::WindowId{1};
+        eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})->vp.point = {17, 0};
+        (void)demo::run(mm, Command::revert_change);
+        app.window().push(mayag::CloseRequest{});
+        app.tick();
+        CHECK(!app.finished() && std::holds_alternative<overlay::QuitPrompt>(app.model().overlay));
+        app.window().push(mayag::CloseRequest{});      // closing again while asked: quit
+        app.tick();
+        CHECK(app.finished());
+    });
 }
 
 void test_prefix_popups() {
