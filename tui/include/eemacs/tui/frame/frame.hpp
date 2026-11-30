@@ -48,6 +48,7 @@ private:
         Cell         cell;
         anchor::Side side;
         bool         bottom_edge;
+        bool         centered = false;
     };
     [[nodiscard]] Element render(int w, int h, const std::vector<Placed>& placed) const;
 };

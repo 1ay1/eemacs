@@ -1,5 +1,7 @@
 #include <eemacs/tui/frame/frame.hpp>
 
+#include <algorithm>
+
 #include <maya/core/hit.hpp>
 #include <maya/device/floating.hpp>
 #include <maya/dsl.hpp>
@@ -56,6 +58,9 @@ Element Frame::view() const {
             [&](const anchor::BottomEdge&) {
                 placed.push_back({std::move(p), {}, anchor::Side::above, true});
             },
+            [&](const anchor::Centered&) {
+                placed.push_back({std::move(p), {}, anchor::Side::over, false, true});
+            },
         }, layer.anchor);
     }
     return sized([self = *this, placed = std::move(placed)](int w, int h) {
@@ -91,10 +96,18 @@ Element Frame::render(int w, int h, const std::vector<Placed>& placed) const {
         Popup p = pl.popup;
         if (pl.bottom_edge)
             std::visit([&](auto& x) { if constexpr (requires { x.width = w; }) x.width = w; }, p);
+        if (pl.centered)   // cards share the screen width: two side by side, up to 36 each
+            std::visit([&](auto& x) {
+                if constexpr (requires { x.card_w = 1; }) x.card_w = std::clamp((w - 12) / 2, 24, 36);
+            }, p);
         const Extent e = std::visit([](const auto& x) { return x.extent(); }, p);
         Element content = std::visit([](const auto& x) { return x.view(); }, p);
         maya::Float f{.content = std::move(content), .w = e.w, .h = e.h};
-        if (pl.bottom_edge) {
+        if (pl.centered) {
+            f.cx = std::max(0, (w - e.w) / 2);
+            f.cy = std::max(0, (h - e.h) / 2);
+            f.side = maya::Float::Side::Over;
+        } else if (pl.bottom_edge) {
             f.cx = 0;
             f.cy = h - ea.height();
             f.side = maya::Float::Side::Above;

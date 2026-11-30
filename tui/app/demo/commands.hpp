@@ -71,6 +71,12 @@ void activate_tree(Model& m, int row);
 /// PageSetting{index, option} clicked: flip the switch / pick the option.
 void apply_setting(Model& m, int index, int option);
 
+// ── first run ───────────────────────────────────────────────────────────────────
+/// The "how do you want to use eemacs?" dialog, `selected` card lit.
+[[nodiscard]] Chooser setup_chooser(int selected);
+/// Pick a setup (0 beginner, 1 Emacs): set the profile, close the dialog, say so.
+void choose_setup(Model& m, int option);
+
 /// A menu as the widget sees it, plus what each entry does.
 struct MenuSpec {
     std::vector<menu::Entry>            entries;

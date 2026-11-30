@@ -102,7 +102,7 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
         break;
     default:  // Help
         b.add(Command::describe_mouse).sep()
-         .add(Command::toggle_profile, easy ? menu::Check::off : menu::Check::on).sep()
+         .add(Command::toggle_profile, easy ? menu::Check::off : menu::Check::on).add(Command::choose_setup).sep()
          .add(Command::about);
         break;
     }

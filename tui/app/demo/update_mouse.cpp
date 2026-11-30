@@ -193,6 +193,9 @@ void on_click(Model& m, const gesture::Click& c, Cmds& cmds) {
             select_window(m, x.window);
             apply_setting(m, x.index, x.option);
         },
+        [&](const target::ChooserOption& x) {
+            if (std::holds_alternative<overlay::Onboarding>(m.overlay)) choose_setup(m, x.index);
+        },
         [&](const target::PageRecent& x) {
             select_window(m, x.window);
             const auto files = welcome_recent(m);

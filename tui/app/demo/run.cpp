@@ -156,6 +156,10 @@ Cmd run(Model& m, Command c) {
     case Command::toggle_sidebar:
         m.sidebar = !m.sidebar;
         break;
+    case Command::choose_setup:
+        dismiss(m);
+        m.overlay = overlay::Onboarding{beginner(m) ? 0 : 1};
+        break;
     case Command::settings:
         if (w) if (const Buffer* b = buffer_named(m, "Settings")) {
             show(m, *w, *b);

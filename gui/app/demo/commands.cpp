@@ -4,6 +4,7 @@
 
 #include <eemacs/core/fuzzy.hpp>
 #include <eemacs/core/settings.hpp>
+#include <eemacs/core/setup.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -229,31 +230,20 @@ bool is_page(std::string_view buffer) noexcept { return buffer == "Welcome" || b
 
 Chooser setup_chooser(const Model& m, int selected) {
     using I = mayag::dsl::Icon;
-    const bool mac = m.keymap == mayag::Keymap::mac;
-    return Chooser{
-        .title = "How do you want to use eemacs?",
-        .subtitle = "Same editor, same power \u2014 this only changes how it talks to you.",
-        .options = {
-            {I::sparkles, "I'm new to Emacs", "Plain names, familiar shortcuts and a start page. No Lisp in sight.",
-             {std::string("Commands like \u201CSplit Right\u201D and \u201CSave\u201D"),
-              mac ? std::string("\u2318S, \u2318O, \u2318Z \u2014 the shortcuts you know")
-                  : std::string("Shortcuts shown the way your keyboard writes them"),
-              std::string("Settings with switches, not code")}},
-            {I::terminal, "I know Emacs", "Lisp command names, C-x notation, *scratch* and your init.el.",
-             {std::string("M-x with every symbol, which-key, magit"), std::string("Every Emacs key, exactly as you expect"),
-              std::string("The modern look, none of the hand-holding")}},
-        },
-        .selected = selected,
-        .hint = "You can switch any time in Settings.",
-    };
+    const auto q = eemacs::core::setup_question(m.keymap == mayag::Keymap::mac);
+    Chooser c{.title = std::string(q.title), .subtitle = std::string(q.subtitle), .selected = selected,
+              .hint = std::string(q.hint)};
+    const I icons[] = {I::sparkles, I::terminal};
+    for (std::size_t i = 0; i < q.options.size() && i < 2; ++i)
+        c.options.push_back({icons[i], std::string(q.options[i].title), std::string(q.options[i].summary),
+                             q.options[i].points});
+    return c;
 }
 
 void choose_setup(Model& m, int option) {
     m.overlay = overlay::None{};
     set_profile(m, option == 1 ? Profile::emacs : Profile::beginner);
-    message(m, option == 1 ? "Emacs setup \u2014 M-x, C-x and init.el are all yours"
-                           : "You're set. " + keys_for(m, Command::execute_command) + " finds any command.",
-            echo::Severity::success);
+    message(m, eemacs::core::setup_message(option, keys_for(m, Command::execute_command)), echo::Severity::success);
 }
 
 std::vector<Command> page_commands(const Model& m, std::string_view page) {
@@ -369,7 +359,7 @@ Page settings_page(const Model& m) {
         p.footer_link = "Open init.el";
         p.footer_action = 0;
     } else {
-        p.footer = "Settings save automatically.";
+        p.footer = "Settings apply to this session.";
     }
     return p;
 }

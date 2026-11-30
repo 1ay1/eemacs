@@ -6,11 +6,16 @@
 // lines to resize, wheel (S-wheel: hscroll), right-click menus, hover.
 // Keys: M-x · C-x (which-key) · C-x g · M-/ · F10 · C-c t · C-g · C-q.
 
+#include <string_view>
+
 #include <maya/host/run.hpp>
 
-#include "demo/model.hpp"
+#include "demo/commands.hpp"
 
 namespace {
+
+bool g_first_run = true;     // ask "new to Emacs / know Emacs" at launch
+bool g_start_emacs = false;  // --emacs: start in Emacs Mode
 
 struct App {
     using Model = demo::Model;
@@ -19,6 +24,8 @@ struct App {
 
     static Cmd init(Model& m) {
         m = demo::initial_model();
+        if (g_start_emacs) demo::set_profile(m, demo::Profile::emacs);
+        if (g_first_run) m.overlay = demo::overlay::Onboarding{};
         return {};
     }
 
@@ -36,7 +43,13 @@ static_assert(maya::Program<App>);
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    // --emacs / --beginner skip the first-run question
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        if (a == "--emacs" || a == "--beginner") g_first_run = false;
+        if (a == "--emacs") g_start_emacs = true;
+    }
     return maya::run<App>({
         .title        = "eemacs",
         .mouse        = true,

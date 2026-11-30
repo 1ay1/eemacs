@@ -286,6 +286,28 @@ void test_settings_page() {
     CHECK(maya::hit_rect(encode(target::PageSetting{WindowId{4}, 2, 0})).has_value());   // the switch row
 }
 
+void test_chooser() {
+    std::printf("chooser: centred, two cards side by side\n");
+    Window a{.id = WindowId{1}, .selected = true, .buffer = {.name = "a.cpp"}};
+    a.vp.text = Text::make("alpha\n", Lang::cpp);
+    Frame f{.windows = WindowTree{.root = WindowNode{a}}};
+    f.layers.push_back({Chooser{.title = "Pick", .subtitle = "one of two",
+                                .options = {{"New", "plain", {"a"}}, {"Emacs", "keys", {"b"}}}},
+                        anchor::Centered{}});
+    using namespace maya::dsl;
+    const auto root = (box()(f.build()) | width(120) | height(30)).build();
+    const auto out = maya::render_to_string(root, 120);
+    CHECK(out.find("Pick") != std::string::npos);
+    const auto c0 = maya::hit_rect(encode(target::ChooserOption{0}));
+    const auto c1 = maya::hit_rect(encode(target::ChooserOption{1}));
+    CHECK(c0 && c1);
+    if (c0 && c1) {
+        CHECK(c0->y == c1->y && c0->x + c0->w <= c1->x);               // side by side
+        const int mid = (c0->x + c1->x + c1->w) / 2;
+        CHECK(mid > 50 && mid < 70);                                   // centred on a 120-wide screen
+    }
+}
+
 } // namespace
 
 int main() {
@@ -300,6 +322,7 @@ int main() {
     test_panel_and_status();
     test_start_page();
     test_settings_page();
+    test_chooser();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

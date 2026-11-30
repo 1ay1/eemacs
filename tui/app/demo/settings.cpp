@@ -5,6 +5,7 @@
 #include "demo/reduce.hpp"
 
 #include <eemacs/core/settings.hpp>
+#include <eemacs/core/setup.hpp>
 #include <eemacs/tui/core/glyphs.hpp>
 
 namespace demo {
@@ -140,6 +141,20 @@ void apply_setting(Model& m, int index, int option) {
     const int v = d.options.empty() && !d.themes ? !get(m, id) : option;
     set(m, id, v);
     if (const auto msg = eemacs::core::setting_message(id, v, beginner(m)); !msg.empty()) message(m, msg);
+}
+
+Chooser setup_chooser(int selected) {
+    const auto q = eemacs::core::setup_question(false);   // a terminal has no ⌘
+    Chooser c{.title = std::string(q.title), .subtitle = std::string(q.subtitle), .selected = selected,
+              .hint = std::string(q.hint), .keys_hint = "\u2190\u2192 choose  Enter continue"};
+    for (const auto& o : q.options) c.options.push_back({std::string(o.title), std::string(o.summary), o.points});
+    return c;
+}
+
+void choose_setup(Model& m, int option) {
+    m.overlay = overlay::None{};
+    set_profile(m, option == 1 ? Profile::emacs : Profile::beginner);
+    message(m, eemacs::core::setup_message(option, keys_for(m, Command::execute_command)));
 }
 
 } // namespace demo

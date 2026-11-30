@@ -157,6 +157,15 @@ Cmd update(Model& m, Key key) {
     if (ctrl(k, 'q')) return run(m, Command::quit);
 
     if (m.minibuffer) return minibuffer_key(m, k);
+    if (auto* o = std::get_if<overlay::Onboarding>(&m.overlay)) {
+        // the setup dialog is modal: arrows / Tab move, Enter picks, Esc keeps the current setup
+        if (special(k, SpecialKey::Left) || special(k, SpecialKey::Right) || special(k, SpecialKey::Up) ||
+            special(k, SpecialKey::Down) || special(k, SpecialKey::Tab))
+            o->selected = 1 - o->selected;
+        else if (special(k, SpecialKey::Enter)) choose_setup(m, o->selected);
+        else if (special(k, SpecialKey::Escape) || ctrl(k, 'g')) choose_setup(m, beginner(m) ? 0 : 1);
+        return {};
+    }
     if (m.open_menu) return menu_key(m, k);
     if (!m.keys.empty()) {
         if (m.keys == "C-c-") {

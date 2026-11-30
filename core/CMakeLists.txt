@@ -3,7 +3,8 @@
 # on nothing but the standard library.
 if(NOT TARGET eemacs_core)
     add_library(eemacs_core STATIC ${CMAKE_CURRENT_LIST_DIR}/src/commands.cpp ${CMAKE_CURRENT_LIST_DIR}/src/fuzzy.cpp
-                                   ${CMAKE_CURRENT_LIST_DIR}/src/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/settings.cpp)
+                                   ${CMAKE_CURRENT_LIST_DIR}/src/project.cpp ${CMAKE_CURRENT_LIST_DIR}/src/settings.cpp
+                                   ${CMAKE_CURRENT_LIST_DIR}/src/setup.cpp)
     add_library(eemacs::core ALIAS eemacs_core)
     target_include_directories(eemacs_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/include)
     target_compile_features(eemacs_core PUBLIC cxx_std_23)

@@ -22,6 +22,7 @@
 #include "../../core/widget.hpp"
 #include "../../input/pointer.hpp"
 #include "../../input/target.hpp"
+#include "chooser/chooser.hpp"
 #include "completion_popup/completion_popup.hpp"
 #include "menu/menu.hpp"
 #include "tooltip/tooltip.hpp"
@@ -30,7 +31,7 @@
 
 namespace eemacs::tui {
 
-using Popup = std::variant<Menu, CompletionPopup, WhichKey, Transient, Tooltip>;
+using Popup = std::variant<Menu, CompletionPopup, WhichKey, Transient, Tooltip, Chooser>;
 
 namespace anchor {
 enum class Side : std::uint8_t { below, above, right, left, over };
@@ -38,9 +39,10 @@ struct Below      { Target target; };
 struct AtCell     { Cell cell; Side side = Side::below; };
 struct AtPoint    { WindowId window; };
 struct BottomEdge {};
+struct Centered   {};   // a dialog in the middle of the screen
 } // namespace anchor
 
-using Anchor = std::variant<anchor::Below, anchor::AtCell, anchor::AtPoint, anchor::BottomEdge>;
+using Anchor = std::variant<anchor::Below, anchor::AtCell, anchor::AtPoint, anchor::BottomEdge, anchor::Centered>;
 
 struct Layer {
     Popup  popup;
