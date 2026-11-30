@@ -5,7 +5,8 @@
 // visible entry of the project tree. Indent, ▾/▸ for directories, a nerd-font
 // icon, the name, and git state (M / A) or an unsaved ● at the right edge.
 // The file in the selected window is lit; hover lights the row under the
-// pointer. A │ rule separates it from the windows.
+// pointer, and the row whose right-click menu is open stays lit with it.
+// A │ rule separates it from the windows.
 //
 // Targets: `SidebarRow{i}` (i = visible row).
 
@@ -27,6 +28,7 @@ struct Sidebar : widget {
         char        git = 0;          // 'M' / 'A' / 0
         bool        modified = false; // unsaved
         bool        current = false;  // shown in the selected window
+        bool        marked = false;   // its right-click menu is open: stays lit
     };
 
     std::string                title;    // "EEMACS"

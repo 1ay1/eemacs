@@ -62,7 +62,8 @@ void on_press(Model& m, const gesture::Press& p, Cmds&) {
     const Target& t = p.at.target;
     const bool on_menu = std::holds_alternative<target::MenuTitle>(t) || std::holds_alternative<target::MenuItem>(t);
     if (!on_menu) { m.open_menu.reset(); m.menu_sel.reset(); }
-    if (std::holds_alternative<overlay::Context>(m.overlay) && !std::holds_alternative<target::MenuItem>(t))
+    if ((std::holds_alternative<overlay::Context>(m.overlay) || std::holds_alternative<overlay::TreeMenu>(m.overlay)) &&
+        !std::holds_alternative<target::MenuItem>(t))
         m.overlay = overlay::None{};
     if (std::holds_alternative<overlay::Help>(m.overlay)) m.overlay = overlay::None{};
     if (std::holds_alternative<overlay::Corfu>(m.overlay) && !std::holds_alternative<target::PopupItem>(t))
@@ -181,7 +182,10 @@ void on_press(Model& m, const gesture::Press& p, Cmds&) {
 
 void on_click(Model& m, const gesture::Click& c, Cmds& cmds) {
     std::visit(overloaded{
-        [&](const target::SidebarRow& x) { if (c.button == Button::left) activate_tree(m, x.index); },
+        [&](const target::SidebarRow& x) {
+            if (c.button == Button::left) activate_tree(m, x.index);
+            else if (c.button == Button::right) m.overlay = overlay::TreeMenu{m.pointer.position(), x.index};
+        },
         [&](const target::PageAction& x) {
             select_window(m, x.window);
             const Window* pw = window(m, x.window);

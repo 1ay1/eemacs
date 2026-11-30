@@ -37,6 +37,8 @@ void scene(Model& m, std::string_view name) {
         m.menu_sel = 2;
     } else if (name == "context") {
         m.overlay = overlay::Context{{30, 14}};
+    } else if (name == "treemenu") {
+        m.overlay = overlay::TreeMenu{{14, 11}, 8, 2};   // gutter.cpp, "Open to the Side" selected
     } else if (name == "corfu") {
         m.overlay = overlay::Corfu{WindowId{1}, 1, 0};
     } else if (name == "whichkey") {
@@ -98,7 +100,7 @@ int main(int argc, char** argv) {
     bool ansi = false;
     for (int i = 1; i < argc; ++i) ansi |= std::strcmp(argv[i], "--ansi") == 0;
 
-    constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context",
+    constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context", "treemenu",
                                           "corfu", "whichkey", "magit", "help", "split", "emacs",
                                           "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding"};
     for (const auto s : kAll) {

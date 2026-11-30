@@ -5,12 +5,15 @@
 
 #include <eemacs/tui/core/glyphs.hpp>
 
+#include <eemacs/core/tree_menu.hpp>
+
 namespace demo {
 
 Sidebar sidebar_of(const Model& m) {
     const auto tree = eemacs::core::sample_project();
     const Window* sel = find_window(m.tree.root, m.selected);
     Sidebar s{.title = "EEMACS", .branch = std::string("main"), .top = m.sidebar_top};
+    const auto* menu_for = std::get_if<overlay::TreeMenu>(&m.overlay);
     for (const int i : visible_tree(m)) {
         const auto k = static_cast<std::size_t>(i);
         const auto& n = tree[k];
@@ -23,6 +26,7 @@ Sidebar sidebar_of(const Model& m) {
             .git = n.git,
             .modified = b && b->info.modified,
             .current = !n.dir && sel && sel->buffer.name == n.name,
+            .marked = menu_for && menu_for->row == static_cast<int>(s.rows.size()),
         });
     }
     return s;
@@ -59,6 +63,67 @@ std::vector<const Buffer*> welcome_recent(const Model& m) {
     for (const auto& b : m.buffers)
         if (!hidden_for(m, b) && !is_page(b.info.name)) out.push_back(&b);
     return out;
+}
+
+// ── right-click on a row ────────────────────────────────────────────────────────────
+
+namespace {
+
+using eemacs::core::TreeAction;
+using eemacs::core::TreeMenuRow;
+
+[[nodiscard]] std::vector<TreeMenuRow> tree_items(const Model& m, int row) {
+    const auto rows = visible_tree(m);
+    if (row < 0 || row >= static_cast<int>(rows.size())) return {};
+    const auto i = static_cast<std::size_t>(rows[static_cast<std::size_t>(row)]);
+    const auto& n = eemacs::core::sample_project()[i];
+    // a terminal can't tell which desktop it's on; "File Manager" reads right everywhere
+    return eemacs::core::tree_menu({.name = n.name,
+                                    .dir = n.dir,
+                                    .open = n.dir && i < m.tree_open.size() && m.tree_open[i],
+                                    .emacs = !beginner(m)});
+}
+
+} // namespace
+
+std::vector<menu::Entry> tree_menu_entries(const Model& m, int row) {
+    std::vector<menu::Entry> out;
+    for (auto& r : tree_items(m, row)) {
+        switch (r.kind) {
+        case TreeMenuRow::Kind::header: out.push_back(menu::Header{std::move(r.label)}); break;
+        case TreeMenuRow::Kind::separator: out.push_back(menu::Separator{}); break;
+        case TreeMenuRow::Kind::item: out.push_back(menu::Item{.label = std::move(r.label), .keys = std::move(r.keys)}); break;
+        }
+    }
+    return out;
+}
+
+Cmd activate_tree_menu(Model& m, int row, int item) {
+    const auto items = tree_items(m, row);
+    m.overlay = overlay::None{};
+    if (item < 0 || item >= static_cast<int>(items.size())) return {};
+    const auto action = items[static_cast<std::size_t>(item)].action;
+    if (!action) return {};
+    const auto i = static_cast<std::size_t>(visible_tree(m)[static_cast<std::size_t>(row)]);
+    const auto tree = eemacs::core::sample_project();
+    // copying a path and the file-system actions only say something
+    if (auto e = eemacs::core::tree_echo(*action, eemacs::core::path_of(tree, i), beginner(m), false)) {
+        message(m, std::move(e->text), e->success ? echo::Severity::info : echo::Severity::hint);
+        return {};
+    }
+    switch (*action) {
+    case TreeAction::open_side: {
+        const Buffer* b = buffer_named(m, tree[i].name);
+        if (!b) break;   // falls through to open: says it isn't loaded
+        Cmd c = run(m, Command::split_right);
+        if (Window* w = selected_window(m)) show(m, *w, *b);
+        return c;
+    }
+    case TreeAction::collapse_all: std::ranges::fill(m.tree_open, false); return {};
+    default: break;
+    }
+    activate_tree(m, row);   // open, toggle (and open_side of a file the preview doesn't have)
+    return {};
 }
 
 Page welcome_page(const Model& m) {

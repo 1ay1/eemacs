@@ -2,6 +2,8 @@
 
 #include "demo/reduce.hpp"
 
+#include <eemacs/core/tree_menu.hpp>
+
 
 namespace demo {
 
@@ -53,58 +55,35 @@ void activate_tree(Model& m, int row) {
 
 namespace {
 
-enum class TreeAction : std::uint8_t {
-    open, open_side, toggle, collapse_all, new_file, new_folder, copy_path, copy_relative, reveal, rename, remove,
-};
-struct TreeItem {
-    menu::Entry               entry;
-    std::optional<TreeAction> action;
-};
+using eemacs::core::TreeAction;
+using eemacs::core::TreeMenuRow;
 
-[[nodiscard]] std::vector<TreeItem> tree_items(const Model& m, int row) {
+/// core's rows for `row` (empty when it isn't a row).
+[[nodiscard]] std::vector<TreeMenuRow> tree_items(const Model& m, int row) {
     const auto rows = visible_tree(m);
     if (row < 0 || row >= static_cast<int>(rows.size())) return {};
     const auto i = static_cast<std::size_t>(rows[static_cast<std::size_t>(row)]);
     const TreeNode& n = project_tree()[i];
-    // Emacs Mode shows the dired / treemacs key for each action: the menu
-    // teaches the keyboard instead of hiding it.
-    const bool emacs = !beginner(m);
-    const auto item = [&](std::string_view label, std::string_view key, TreeAction a) -> TreeItem {
-        return {menu::Item{std::string(label), emacs ? std::string(key) : std::string(), true, menu::Check::none, false}, a};
-    };
-    const TreeItem sep{menu::Separator{}, std::nullopt};
-    const std::string_view reveal = m.keymap == mayag::Keymap::mac ? "Reveal in Finder" : "Reveal in File Manager";
-    std::vector<TreeItem> out;
-    out.push_back({menu::Header{std::string(n.name)}, std::nullopt});
-    if (n.dir) {
-        const bool open = m.tree_open[i];
-        out.push_back(item("New File\u2026", "C-x C-f", TreeAction::new_file));
-        out.push_back(item("New Folder\u2026", "+", TreeAction::new_folder));
-        out.push_back(sep);
-        out.push_back(item(open ? "Collapse" : "Expand", "TAB", TreeAction::toggle));
-        out.push_back(item("Collapse All", "C-c C-w", TreeAction::collapse_all));
-        out.push_back(sep);
-        out.push_back(item("Copy Path", "w", TreeAction::copy_path));
-        out.push_back(item(reveal, "", TreeAction::reveal));
-    } else {
-        out.push_back(item("Open", "RET", TreeAction::open));
-        out.push_back(item("Open to the Side", "o", TreeAction::open_side));
-        out.push_back(sep);
-        out.push_back(item("Copy Path", "w", TreeAction::copy_path));
-        out.push_back(item("Copy Relative Path", "", TreeAction::copy_relative));
-        out.push_back(item(reveal, "", TreeAction::reveal));
-    }
-    out.push_back(sep);
-    out.push_back(item("Rename\u2026", "R", TreeAction::rename));
-    out.push_back(item("Delete", "D", TreeAction::remove));
-    return out;
+    return eemacs::core::tree_menu({.name = n.name,
+                                    .dir = n.dir,
+                                    .open = n.dir && m.tree_open[i],
+                                    .emacs = !beginner(m),
+                                    .mac = m.keymap == mayag::Keymap::mac});
 }
 
 } // namespace
 
 std::vector<menu::Entry> tree_menu_entries(const Model& m, int row) {
     std::vector<menu::Entry> out;
-    for (auto& it : tree_items(m, row)) out.push_back(std::move(it.entry));
+    for (auto& r : tree_items(m, row)) {
+        switch (r.kind) {
+        case TreeMenuRow::Kind::header: out.push_back(menu::Header{std::move(r.label)}); break;
+        case TreeMenuRow::Kind::separator: out.push_back(menu::Separator{}); break;
+        case TreeMenuRow::Kind::item:
+            out.push_back(menu::Item{std::move(r.label), std::move(r.keys), true, menu::Check::none, false});
+            break;
+        }
+    }
     return out;
 }
 
@@ -116,13 +95,12 @@ Cmd activate_tree_menu(Model& m, int row, int item) {
     if (!action) return {};
     const auto i = static_cast<std::size_t>(visible_tree(m)[static_cast<std::size_t>(row)]);
     const TreeNode& n = project_tree()[i];
-    const std::string path = eemacs::core::path_of(project_tree(), i);
-    const bool easy = beginner(m);
-    const auto preview = [&](std::string_view what, std::string_view lisp) {
-        message(m, easy ? std::string(what) + " isn't available in this preview yet"
-                        : std::string(lisp) + ": " + path + " (UI demo: no file system yet)",
-                echo::Severity::hint);
-    };
+    // copying a path and the file-system actions only say something
+    if (auto e = eemacs::core::tree_echo(*action, eemacs::core::path_of(project_tree(), i), beginner(m),
+                                         m.keymap == mayag::Keymap::mac)) {
+        message(m, std::move(e->text), e->success ? echo::Severity::success : echo::Severity::hint);
+        return {};
+    }
     switch (*action) {
     case TreeAction::open: activate_tree(m, row); break;
     case TreeAction::open_side: {
@@ -134,16 +112,7 @@ Cmd activate_tree_menu(Model& m, int row, int item) {
     }
     case TreeAction::toggle: m.tree_open[i] = !m.tree_open[i]; break;
     case TreeAction::collapse_all: std::ranges::fill(m.tree_open, false); break;
-    case TreeAction::copy_path:
-        message(m, (easy ? "Copied " : "Copied to kill ring: ") + std::string("~/projects/eemacs/") + path,
-                echo::Severity::success);
-        break;
-    case TreeAction::copy_relative: message(m, "Copied " + path, echo::Severity::success); break;
-    case TreeAction::reveal: preview(m.keymap == mayag::Keymap::mac ? "Reveal in Finder" : "Reveal", "reveal-in-folder"); break;
-    case TreeAction::new_file: preview("New File", "find-file"); break;
-    case TreeAction::new_folder: preview("New Folder", "make-directory"); break;
-    case TreeAction::rename: preview("Rename", "rename-file"); break;
-    case TreeAction::remove: preview("Delete", "delete-file"); break;
+    default: break;
     }
     return {};
 }

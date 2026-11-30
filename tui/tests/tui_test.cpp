@@ -244,6 +244,33 @@ void test_panel_and_status() {
     CHECK(!maya::hit_rect(encode(target::ModeLine{WindowId{1}})));   // no per-window mode line
 }
 
+void test_tree_menu() {
+    std::printf("frame: right-click menu floats over the project panel\n");
+    Window a{.id = WindowId{1}, .selected = true, .buffer = {.name = "a.cpp"}, .mode_line = false};
+    a.vp.text = Text::make("alpha\n", Lang::cpp);
+    Frame f{
+        .sidebar = Sidebar{.title = "PROJ", .rows = {{.depth = 0, .name = "src", .dir = true, .open = true},
+                                                     {.depth = 1, .name = "a.cpp", .marked = true}}},
+        .windows = WindowTree{.root = WindowNode{a}},
+    };
+    f.layers.push_back({Menu{.id = kTreeMenu,
+                             .entries = {menu::Header{"a.cpp"}, menu::Item{.label = "Open", .keys = "RET"},
+                                         menu::Item{.label = "Open to the Side", .keys = "o"}, menu::Separator{},
+                                         menu::Item{.label = "Delete", .keys = "D"}},
+                             .selected = 2},
+                        anchor::AtCell{{6, 2}, anchor::Side::over}});
+    using namespace maya::dsl;
+    const auto root = (box()(f.build()) | width(120) | height(20)).build();
+    const auto out = maya::render_to_string(root, 120);
+    CHECK(out.find("Open to the Side") != std::string::npos);
+    const auto side = maya::hit_rect(encode(target::MenuItem{kTreeMenu, 2}));
+    const auto del = maya::hit_rect(encode(target::MenuItem{kTreeMenu, 4}));
+    CHECK(side && del);
+    if (side) CHECK(side->x <= 8 && side->y >= 2);          // at the pointer, over the panel
+    if (side && del) CHECK(del->y > side->y + 1);          // the rule between them
+    CHECK(!maya::hit_rect(encode(target::MenuItem{kTreeMenu, 0})));   // the header isn't an item
+}
+
 void test_start_page() {
     std::printf("page: start page rows are click targets\n");
     Window w{.id = WindowId{3}, .selected = true, .buffer = {.name = "Welcome"}, .mode_line = false};
@@ -327,6 +354,7 @@ int main() {
     test_text();
     test_regions_match_paint();
     test_panel_and_status();
+    test_tree_menu();
     test_start_page();
     test_settings_page();
     test_chooser();

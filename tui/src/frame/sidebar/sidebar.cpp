@@ -47,7 +47,7 @@ Element Sidebar::view() const {
         for (int i = self.top; i < last; ++i) {
             const Row& r = self.rows[static_cast<std::size_t>(i)];
             const auto t = target::SidebarRow{static_cast<std::uint16_t>(i)};
-            const bool hot = self.ix.hot(t);
+            const bool hot = self.ix.hot(t) || r.marked;
             const maya::Style bg = r.current ? style(Face::sidebar_current) : hot ? style(Face::sidebar_hot) : base;
 
             // the right edge: git state or the unsaved dot (fixed 2 columns)

@@ -83,6 +83,8 @@ def main():
         mouse(0, 66, 12), mouse(32, 60, 12), mouse(0, 60, 12, True),  # drag the divider
         mouse(2, 20, 10), mouse(2, 20, 10, True),           # right-click → context menu
         b"\x1b",                                # Esc
+        mouse(2, 6, 5), mouse(2, 6, 5, True),               # right-click a project-panel row → its menu
+        b"\x1b[B", b"\x1b",                     # down, Esc
         mouse(0, 14, 1), mouse(0, 14, 1, True),             # open a menu
         mouse(35, 22, 1),                                   # menu tracking
         b"\x1b",
@@ -98,7 +100,7 @@ def main():
     code, text = session(["--beginner"], steps)
     if code is None:
         print("FAIL: eemacs did not exit on C-q"); return 1
-    ok = (code == 0 and "text_area.cpp" in text and "Open file:" in text and
+    ok = (code == 0 and "text_area.cpp" in text and "Open file:" in text and "Rename\u2026" in text and
           asked and saved and remembered and init_wins and code1 == 0 and code2 == 0 and code3 == 0)
     print(f"exit={code} bytes={len(text)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "
           f"mouse-on={'yes' if '?1006h' in text else 'no'} mouse-off={'yes' if '?1006l' in text else 'no'}")

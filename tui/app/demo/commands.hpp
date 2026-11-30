@@ -54,6 +54,10 @@ inline constexpr std::array<std::string_view, 6> kBeginnerMenuTitles{"File", "Ed
 [[nodiscard]] Sidebar sidebar_of(const Model& m);
 /// SidebarRow{i} clicked: a folder opens / closes, a file opens in the selected window.
 void activate_tree(Model& m, int row);
+/// Right-click on SidebarRow{row}: core's menu for that folder or file.
+[[nodiscard]] std::vector<menu::Entry> tree_menu_entries(const Model& m, int row);
+/// Entry `item` of that menu picked: closes it and does what it says.
+[[nodiscard]] Cmd activate_tree_menu(Model& m, int row, int item);
 
 // ── the start page ─────────────────────────────────────────────────────────────────
 /// The commands a start page row runs, its footer link last.

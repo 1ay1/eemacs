@@ -34,6 +34,7 @@ namespace eemacs::tui {
 
 enum class MenuId : std::uint8_t {};
 inline constexpr MenuId kContextMenu{0xFF};
+inline constexpr MenuId kTreeMenu{0xFE};      // right-click on a project-panel row
 
 /// Mode-line segments that react to the mouse.
 enum class ModeSeg : std::uint8_t {

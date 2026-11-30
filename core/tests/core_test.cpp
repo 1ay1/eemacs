@@ -9,6 +9,7 @@
 #include <eemacs/core/fuzzy.hpp>
 #include <eemacs/core/project.hpp>
 #include <eemacs/core/settings.hpp>
+#include <eemacs/core/tree_menu.hpp>
 
 namespace {
 
@@ -173,6 +174,32 @@ int main() {
         CHECK(ov && lisp_unquote(ov->lisp) == "modus-vivendi" && ov->line == 8);
         CHECK(!init_override(s, Setting::scroll_bar, Frontend::gui));
         CHECK(!init_override(s, Setting::breadcrumbs, Frontend::gui));
+    }
+    {
+        std::printf("tree menu: folder vs file, keys only in Emacs Mode\n");
+        using K = TreeMenuRow::Kind;
+        const auto has = [](const std::vector<TreeMenuRow>& rows, std::string_view label) {
+            for (const auto& r : rows) if (r.label == label) return &r;
+            return static_cast<const TreeMenuRow*>(nullptr);
+        };
+        const auto file = tree_menu({.name = "frame.cpp", .emacs = true, .mac = true});
+        CHECK(file.front().kind == K::header && file.front().label == "frame.cpp");
+        CHECK(has(file, "Open") && has(file, "Open to the Side") && has(file, "Copy Relative Path"));
+        CHECK(has(file, "Open to the Side")->keys == "o" && has(file, "Reveal in Finder"));
+        CHECK(!has(file, "New File\u2026") && file.back().action == TreeAction::remove);
+        const auto dir = tree_menu({.name = "src", .dir = true, .open = true});
+        CHECK(has(dir, "New File\u2026") && has(dir, "Collapse") && !has(dir, "Expand") && !has(dir, "Open"));
+        CHECK(has(dir, "Reveal in File Manager"));
+        for (const auto& r : dir) CHECK(r.keys.empty());   // the beginner setup hides keys
+        CHECK(has(tree_menu({.name = "src", .dir = true}), "Expand"));
+        for (const auto& r : dir) CHECK((r.kind == K::item) == r.action.has_value());
+
+        CHECK(!tree_echo(TreeAction::open, "a/b.cpp", true, false));
+        const auto cp = tree_echo(TreeAction::copy_relative, "a/b.cpp", true, false);
+        CHECK(cp && cp->success && cp->text == "Copied a/b.cpp");
+        const auto rn = tree_echo(TreeAction::rename, "a/b.cpp", false, false);
+        CHECK(rn && !rn->success && rn->text.starts_with("rename-file: a/b.cpp"));
+        CHECK(tree_echo(TreeAction::remove, "x", true, false)->text == "Delete isn't available in this preview yet");
     }
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

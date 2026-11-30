@@ -218,6 +218,10 @@ Cmd accept(Model& m) {
 }
 
 Cmd activate_menu(Model& m, MenuId id, int i) {
+    if (id == kTreeMenu) {
+        const auto* t = std::get_if<overlay::TreeMenu>(&m.overlay);
+        return t ? activate_tree_menu(m, t->row, i) : Cmd{};
+    }
     const MenuSpec spec = id == kContextMenu ? context_spec(m) : menu_spec(m, id);
     if (i < 0 || i >= static_cast<int>(spec.entries.size())) return {};
     const auto* it = std::get_if<menu::Item>(&spec.entries[static_cast<std::size_t>(i)]);
