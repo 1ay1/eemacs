@@ -72,7 +72,7 @@ def main():
     remembered = "How do you want to use eemacs?" not in text2 and "Options" in text2
     custom = open(CUSTOM).read()
     tabs_saved = "eemacs-tui-tabs" in custom and '"tab 2"' in custom
-    layout_saved = re.search(r"eemacs-tui-tab-layouts '\(.*\(row \(.*\(column \(", custom) is not None
+    layout_saved = re.search(r"eemacs-tui-tab-layouts '\(.*\(row \(.*\(column \(", custom) is not None and ":point (" in custom
     print(f"tab layouts saved: {layout_saved}")
     # init.el loads after custom.el: setting the profile there wins ("View" is the beginner menu)
     with open(os.path.join(CONFIG_DIR, "init.el"), "w") as f:

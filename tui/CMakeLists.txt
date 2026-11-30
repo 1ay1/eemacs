@@ -66,6 +66,6 @@ target_link_libraries(eemacs-tui-snap PRIVATE eemacs_tui_demo)
 # ── tests ──────────────────────────────────────────────────────────────────
 enable_testing()
 add_executable(eemacs-tui-tests tests/tui_test.cpp)
-target_link_libraries(eemacs-tui-tests PRIVATE eemacs::tui)
+target_link_libraries(eemacs-tui-tests PRIVATE eemacs::tui eemacs_tui_demo)
 add_test(NAME tui COMMAND eemacs-tui-tests)
 set_tests_properties(tui PROPERTIES TIMEOUT 30)

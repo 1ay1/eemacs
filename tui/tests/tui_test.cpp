@@ -13,6 +13,11 @@
 
 #include <eemacs/tui/tui.hpp>
 
+#include "demo/reduce.hpp"
+
+#include <eemacs/core/layout.hpp>
+#include <eemacs/core/tabs.hpp>
+
 using namespace eemacs::tui;
 
 namespace {
@@ -356,6 +361,39 @@ void test_sidebar_filter() {
     CHECK(ansi.find("t") != std::string::npos);   // the matched letters are styled runs of their own
 }
 
+void test_layouts_restored() {
+    std::printf("demo: each tab's panes, cursor and scroll come back from custom.el\n");
+    demo::Model m = demo::initial_model();
+    eemacs::tui::Window* code = eemacs::tui::find_window(m.tree.root, WindowId{1});
+    CHECK(code != nullptr);
+    if (!code) return;
+    code->vp.point = {30, 4};
+    code->vp.top = 25;
+    m.selected = code->id;
+    (void)demo::run(m, demo::Command::new_tab);       // tab 2: one pane, split into three
+    (void)demo::run(m, demo::Command::split_right);
+    (void)demo::run(m, demo::Command::split_below);
+    (void)demo::run(m, demo::Command::prev_tab);
+    eemacs::core::Config c;
+    eemacs::core::save_tabs(c, m.tabs, eemacs::core::Frontend::tui);
+    eemacs::core::save_layouts(c, demo::tab_layouts_for_save(m), eemacs::core::Frontend::tui);
+    const auto file = eemacs::core::parse_custom(eemacs::core::format_custom(c));   // through the file format
+
+    demo::Model next = demo::initial_model();
+    demo::restore_tabs(next, file);
+    CHECK(next.tabs.names.size() == 2 && next.tabs.current == 0);
+    const eemacs::tui::Window* back = nullptr;
+    eemacs::tui::for_each_window(std::as_const(next.tree.root), [&](const eemacs::tui::Window& w) {
+        if (!back && w.buffer.name == "text_area.cpp") back = &w;
+    });
+    CHECK(back && back->vp.point.line == 30 && back->vp.point.col == 4 && back->vp.top == 25);
+    CHECK(back && eemacs::tui::find_window(next.tree.root, next.selected) == back);
+    (void)demo::run(next, demo::Command::next_tab);   // tab 2's three panes
+    int panes = 0;
+    eemacs::tui::for_each_window(std::as_const(next.tree.root), [&](const eemacs::tui::Window&) { ++panes; });
+    CHECK(panes == 3 && eemacs::tui::find_window(next.tree.root, next.selected) != nullptr);
+}
+
 void test_start_page() {
     std::printf("page: start page rows are click targets\n");
     Window w{.id = WindowId{3}, .selected = true, .buffer = {.name = "Welcome"}, .mode_line = false};
@@ -444,6 +482,7 @@ int main() {
     test_problems_inline();
     test_palette();
     test_sidebar_filter();
+    test_layouts_restored();
     test_start_page();
     test_settings_page();
     test_chooser();

@@ -508,6 +508,13 @@ void test_persist() {
         CHECK(app.model().profile == Profile::emacs);
         Model& mm = const_cast<Model&>(app.model());
         demo::apply_setting(mm, 1, 1);   // Line numbers: Absolute
+        // the code pane's cursor and scroll position: remembered with the layout
+        if (auto* cw = eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})) {
+            cw->vp.point = {30, 4};
+            cw->vp.scroll->offset = {0, 12.0f * mm.look.line_h};
+            mm.selected = cw->id;
+        }
+        const float saved_line_h = mm.look.line_h;
         (void)demo::run(mm, Command::new_tab);   // a second tab, renamed: remembered next launch
         mm.tabs.rename("notes \"draft\"");
         (void)demo::run(mm, Command::split_right);   // its own layout: two panes side by side
@@ -517,6 +524,7 @@ void test_persist() {
         CHECK(!mm.tab_layouts.empty());
         demo::persist_settings(mm);
         CHECK(saved_count >= 2);
+        CHECK(saved_line_h > 0);
     });
     std::string text;
     {
@@ -531,6 +539,7 @@ void test_persist() {
     CHECK(text.find("'(eemacs-gui-theme 'eemacs-mocha)") != std::string::npos);
     CHECK(text.find("eemacs-gui-tabs") != std::string::npos && text.find("\\\"draft\\\"") != std::string::npos);
     CHECK(text.find("eemacs-gui-tab-layouts") != std::string::npos && text.find("(row (") != std::string::npos);
+    CHECK(text.find(":point (30 4)") != std::string::npos && text.find(":top 12") != std::string::npos);
 
     // the user's init.el turns the current-line highlight off: it wins, and the page locks it
     { std::ofstream(dir / "init.el") << ";;; init.el\n\n(global-hl-line-mode -1)\n"; }
@@ -544,6 +553,17 @@ void test_persist() {
         CHECK(app.model().tabs.names[static_cast<std::size_t>(app.model().tabs.current)] != "notes \"draft\"");
         CHECK(app.model().shown_tab == app.model().tabs.current_id());
         CHECK(app.model().tabs.ids.size() == app.model().tabs.names.size());
+        // the code pane came back where it was: the cursor on line 31, scrolled to line 13
+        {
+            const eemacs::gui::Window* cw = nullptr;
+            eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& x) {
+                if (!cw && x.buffer.name == "text_area.cpp") cw = &x;
+            });
+            CHECK(cw && cw->vp.point.line == 30 && cw->vp.point.col == 4);
+            const float lh = app.model().look.line_h;
+            CHECK(cw && std::abs(cw->vp.scroll->offset.y - 12.0f * lh) < lh);   // within a line
+            CHECK(eemacs::gui::find_window(app.model().tree, app.model().selected) == cw);
+        }
         // the renamed tab's three panes came back too: switch to it and count them
         Model& mm = const_cast<Model&>(app.model());
         int notes_at = -1;

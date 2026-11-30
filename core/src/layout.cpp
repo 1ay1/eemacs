@@ -40,9 +40,19 @@ namespace {
     return v;
 }
 
+[[nodiscard]] std::optional<int> parse_int(std::string_view s) {
+    int v = 0;
+    const auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (ec != std::errc{} || p != s.data() + s.size() || v < 0) return std::nullopt;
+    return v;
+}
+
 void write(const LayoutNode& n, std::string& out) {
     if (n.kind == LayoutNode::Kind::window) {
-        out += "(window " + quote_string(n.buffer) + (n.selected ? " t)" : ")");
+        out += "(window " + quote_string(n.buffer) + (n.selected ? " t" : "");
+        if (n.line || n.col) out += " :point (" + std::to_string(n.line) + " " + std::to_string(n.col) + ")";
+        if (n.top) out += " :top " + std::to_string(n.top);
+        out += ')';
         return;
     }
     out += n.kind == LayoutNode::Kind::row ? "(row (" : "(column (";
@@ -62,12 +72,33 @@ void write(const LayoutNode& n, std::string& out) {
     const std::string_view h = d.head();
     if (h == "window") {
         if (d.kids.size() < 2 || d.kids[1].kind != sexp::Datum::Kind::string) return std::nullopt;
-        const bool sel = d.kids.size() >= 3 && d.kids[2].is_atom("t");
-        return LayoutNode::window(unescape(d.kids[1].text), sel);
+        LayoutNode w = LayoutNode::window(unescape(d.kids[1].text));
+        for (std::size_t i = 2; i < d.kids.size(); ++i) {
+            const auto& k = d.kids[i];
+            if (k.is_atom("t")) { w.selected = true; continue; }
+            if (k.is_atom(":point") && i + 1 < d.kids.size()) {
+                const auto& p = d.kids[++i];
+                if (p.kind != sexp::Datum::Kind::list || p.kids.size() != 2) return std::nullopt;
+                const auto l = parse_int(p.kids[0].text), c = parse_int(p.kids[1].text);
+                if (!l || !c) return std::nullopt;
+                w.line = *l;
+                w.col = *c;
+                continue;
+            }
+            if (k.is_atom(":top") && i + 1 < d.kids.size()) {
+                const auto t = parse_int(d.kids[++i].text);
+                if (!t) return std::nullopt;
+                w.top = *t;
+                continue;
+            }
+            // unknown keywords from a newer eemacs: skip the key and its value
+            if (k.kind == sexp::Datum::Kind::atom && k.text.starts_with(':') && i + 1 < d.kids.size()) ++i;
+        }
+        return w;
     }
     if (h != "row" && h != "column") return std::nullopt;
     if (d.kids.size() < 3 || d.kids[1].kind != sexp::Datum::Kind::list) return std::nullopt;
-    LayoutNode n{h == "row" ? LayoutNode::Kind::row : LayoutNode::Kind::column, {}, false, {}, {}};
+    LayoutNode n{h == "row" ? LayoutNode::Kind::row : LayoutNode::Kind::column, {}, false, {}, {}, 0, 0, 0};
     for (const auto& w : d.kids[1].kids) {
         if (w.kind != sexp::Datum::Kind::atom) return std::nullopt;
         const auto v = parse_number(w.text);

@@ -4,10 +4,12 @@
 // is selected. Frontends convert their own window trees to and from it;
 // custom.el remembers one per tab, as Lisp:
 //
-//   (row (2 1) (window "text_area.cpp" t) (column (1 1) (window "README.md") (window "*scratch*")))
+//   (row (2 1) (window "text_area.cpp" t :point (27 18) :top 21) (column (1 1) (window "README.md") (window "*scratch*")))
 //
 // row = side by side, column = stacked; the list after it is the children's
-// weights. `t` marks the selected window.
+// weights. `t` marks the selected window; :point and :top (where the cursor
+// is and the first line shown) are written when not at the start, and
+// optional when read.
 
 #include <optional>
 #include <span>
@@ -27,9 +29,11 @@ struct LayoutNode {
     bool                    selected = false;  // windows: the selected one
     std::vector<float>      weights;           // splits: one per child (missing = 1)
     std::vector<LayoutNode> children;          // splits
+    int                     line = 0, col = 0; // windows: point (0-based line, code-point column)
+    int                     top = 0;           // windows: the first line shown
 
     [[nodiscard]] static LayoutNode window(std::string buffer, bool selected = false) {
-        return {Kind::window, std::move(buffer), selected, {}, {}};
+        return {Kind::window, std::move(buffer), selected, {}, {}, 0, 0, 0};
     }
     [[nodiscard]] int windows() const noexcept;
     friend bool operator==(const LayoutNode&, const LayoutNode&) = default;

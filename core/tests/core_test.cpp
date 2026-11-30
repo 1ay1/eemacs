@@ -116,6 +116,16 @@ void test_table() {
         save_layouts(lc, per_tab, Frontend::gui);
         CHECK(restore_layouts(parse_custom(format_custom(lc)), Frontend::gui) == per_tab);
         CHECK(restore_layouts(lc, Frontend::tui).empty());
+        // a pane's cursor and scroll position travel with it
+        LayoutNode at = LayoutNode::window("text_area.cpp", true);
+        at.line = 27; at.col = 18; at.top = 21;
+        CHECK(layout_to_lisp(at) == "(window \"text_area.cpp\" t :point (27 18) :top 21)");
+        CHECK(layout_from_lisp(layout_to_lisp(at)) == at);
+        const auto older = layout_from_lisp("(window \"a\" t)");   // files from before: still read
+        CHECK(older && older->selected && older->line == 0 && older->top == 0);
+        const auto newer = layout_from_lisp("(window \"a\" :future (1 2) :top 3)");   // unknown keys skipped
+        CHECK(newer && newer->top == 3);
+        CHECK(!layout_from_lisp("(window \"a\" :point (1))") && !layout_from_lisp("(window \"a\" :top -2)"));
     }
     {
         // version-control hunks from gutter marks (diff-hl)
