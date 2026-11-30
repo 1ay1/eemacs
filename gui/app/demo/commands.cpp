@@ -2,6 +2,8 @@
 
 #include "demo/commands.hpp"
 
+#include <eemacs/core/fuzzy.hpp>
+
 #include <algorithm>
 #include <cctype>
 
@@ -65,7 +67,7 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
     switch (std::to_underlying(id)) {
     case 0:
         if (easy) {
-            b.add(Command::find_file).add(Command::switch_buffer).sep()
+            b.add(Command::quick_open).add(Command::find_file).add(Command::switch_buffer).sep()
              .add(Command::save_buffer).add(Command::kill_buffer).sep()
              .add(Command::new_tab).add(Command::close_tab).sep()
              .add(Command::quit);
@@ -109,7 +111,8 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
                                                 cur ? menu::Check::radio_on : menu::Check::radio_off});
             b.s.actions.emplace_back(Command::switch_buffer);
         }
-        b.sep().add(Command::switch_buffer, easy ? "Go to File\u2026" : "Switch to Buffer\u2026");
+        b.sep().add(Command::switch_buffer, easy ? "Switch Open File\u2026" : "Switch to Buffer\u2026");
+        if (easy) b.add(Command::quick_open);
         break;
     case 4:
         if (easy) {
@@ -179,7 +182,7 @@ bool hidden_for(const Model& m, const Buffer& b) noexcept {
 }
 
 std::vector<Command> welcome_commands(const Model& m) {
-    std::vector<Command> out{Command::execute_command, Command::find_file, Command::switch_buffer,
+    std::vector<Command> out{Command::execute_command, Command::find_file, Command::quick_open,
                              Command::split_right, Command::settings, Command::magit_status};
     out.push_back(Command::toggle_profile);   // the footer link
     (void)m;
@@ -435,7 +438,7 @@ std::string welcome_text(const Model& m) {
                     "## Get started\n\n";
     s += row(k(Command::execute_command), "Search every command");
     s += row(k(Command::find_file), "Open a file");
-    s += row(k(Command::switch_buffer), "Go to an open file");
+    s += row(k(Command::quick_open), "Find a file in the project");
     s += row(k(Command::save_buffer), "Save");
     s += row(k(Command::undo), "Undo");
     s += "\n## Panes\n\n";
@@ -475,6 +478,31 @@ std::vector<Candidate> candidates(const Model& m) {
                 out.push_back({std::string(f), "~/Projects/eemacs", std::nullopt, std::string("RECENT FILES"),
                                std::move(*hits)});
         break;
+    case Reading::file: {
+        // Quick Open: the whole project, fuzzy-matched on the path (so "gsta"
+        // finds gui/src/.../text_area.cpp), best first; the name leads, the
+        // folder follows quietly. Open files sort ahead on ties.
+        struct Hit { int score; Candidate c; };
+        std::vector<Hit> hits;
+        for (auto& f : project_files()) {
+            const std::string full = f.dir.empty() ? f.name : f.dir + "/" + f.name;
+            const auto on_name = eemacs::core::fuzzy(f.name, mb.input);
+            const auto on_path = eemacs::core::fuzzy(full, mb.input);
+            if (!on_name && !on_path) continue;
+            // A match only through scattered letters of the folder path is noise:
+            // keep path matches only when they're as tight as a good name match.
+            if (!on_name && on_path->score < 25 * static_cast<int>(on_path->matches.size())) continue;
+            int score = std::max(on_name ? on_name->score + 12 : -1000, on_path ? on_path->score : -1000);
+            const bool open = buffer_named(m, f.name) != nullptr;
+            if (open) score += 3;
+            std::vector<int> marks = on_name ? on_name->matches : std::vector<int>{};
+            hits.push_back({score, Candidate{f.name, f.dir.empty() ? std::string(easy ? "project root" : "./") : f.dir,
+                                             std::nullopt, std::nullopt, std::move(marks)}});
+        }
+        std::ranges::stable_sort(hits, [](const Hit& a, const Hit& b) { return a.score > b.score; });
+        for (auto& h : hits) out.push_back(std::move(h.c));
+        break;
+    }
     case Reading::theme:
         for (const auto* t : themes::all())
             if (auto hits = orderless(t->name, mb.input))

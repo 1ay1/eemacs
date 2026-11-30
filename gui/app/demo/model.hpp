@@ -27,7 +27,7 @@ struct Buffer {
     Pos                         point{};
 };
 
-enum class Reading : std::uint8_t { command, buffer, theme };
+enum class Reading : std::uint8_t { command, buffer, theme, file };
 
 /// Who the UI is talking to (eemacs::core::Profile): Beginner or Emacs.
 using eemacs::core::Profile;

@@ -41,6 +41,19 @@ std::span<const TreeNode> project_tree() noexcept {
     return tree;
 }
 
+std::vector<ProjectFile> project_files() {
+    std::vector<ProjectFile> out;
+    std::vector<std::string_view> path;   // directories above the current node
+    for (const TreeNode& n : project_tree()) {
+        path.resize(static_cast<std::size_t>(n.depth));
+        if (n.dir) { path.push_back(n.name); continue; }
+        std::string dir;
+        for (const auto p : path) dir += (dir.empty() ? "" : "/") + std::string(p);
+        out.push_back({std::move(dir), std::string(n.name)});
+    }
+    return out;
+}
+
 std::vector<int> visible_tree(const Model& m) {
     const auto tree = project_tree();
     std::vector<int> out;

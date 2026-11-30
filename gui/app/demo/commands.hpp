@@ -81,6 +81,9 @@ struct TreeNode {
     bool             open;   // directories: expanded at start
 };
 [[nodiscard]] std::span<const TreeNode> project_tree() noexcept;
+/// Every file in the project as {folder path, file name}, for Quick Open.
+struct ProjectFile { std::string dir; std::string name; };
+[[nodiscard]] std::vector<ProjectFile> project_files();
 /// project_tree() indices of the rows on screen (closed directories hide their children).
 [[nodiscard]] std::vector<int> visible_tree(const Model& m);
 /// The panel widget for the frame.

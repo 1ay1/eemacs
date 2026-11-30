@@ -267,6 +267,29 @@ void test_profiles() {
         CHECK(!c.empty() && c[0].text == "Split Right");
         app.send(KeyMsg{key(mayag::Key::escape)});
 
+        // Quick Open: fuzzy over the whole project, best match first; Enter opens it
+        const_cast<Model&>(app.model()).selected = eemacs::gui::WindowId{1};
+        (void)demo::run(const_cast<Model&>(app.model()), Command::quick_open);
+        app.send(Typed{"tac"});
+        app.tick();
+        c = demo::candidates(app.model());
+        CHECK(!c.empty() && c[0].text == "text_area.cpp" && c[0].annotation == "gui/src/text_area");
+        app.send(KeyMsg{key(mayag::Key::escape)});
+        (void)demo::run(const_cast<Model&>(app.model()), Command::quick_open);
+        app.send(Typed{"readme"});
+        app.send(KeyMsg{key(mayag::Key::enter)});
+        app.tick();
+        CHECK(eemacs::gui::find_window(app.model().tree, app.model().selected)->buffer.name == "README.md");
+        (void)demo::run(const_cast<Model&>(app.model()), Command::quick_open);
+        app.send(Typed{"zzzq"});
+        app.tick();
+        CHECK(demo::candidates(app.model()).empty());
+        app.send(KeyMsg{key(mayag::Key::escape)});
+        (void)demo::run(const_cast<Model&>(app.model()), Command::quick_open);   // back to the code
+        app.send(Typed{"text_area"});
+        app.send(KeyMsg{key(mayag::Key::enter)});
+        app.tick();
+
         // Settings: the start page card opens it; a switch flips every code pane;
         // a segmented choice picks; a theme tile switches the theme
         app.click(encode(t_::PageAction{eemacs::gui::WindowId{2}, 4}));

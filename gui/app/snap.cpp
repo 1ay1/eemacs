@@ -73,6 +73,12 @@ void scene(A& app, std::string_view name) {
         app.send(KeyMsg{key(mayag::Key::enter)});   // "Choose Theme…" (or load-theme in Emacs mode)
         app.send(Typed{"operandi"});
         app.send(KeyMsg{key(mayag::Key::enter)});
+    } else if (name == "quickopen") {
+        mayag::KeyEvent cmd_p;   // ⌘P, as a Mac keyboard sends it
+        cmd_p.key = mayag::Key::p;
+        cmd_p.mods = mayag::Mods{.super = true, .keymap = mayag::Keymap::mac};
+        app.send(KeyMsg{cmd_p});
+        app.send(Typed{"tac"});
     } else if (name == "onboarding") {
         app.send(Click{mayag::Clicked{.node = encode(target::MenuTitle{eemacs::gui::MenuId{5}})}});
         app.send(Click{mayag::Clicked{.node = encode(target::MenuItem{eemacs::gui::MenuId{5}, 4})}});
@@ -116,7 +122,7 @@ int main(int argc, char** argv) {
     const auto fonts = demo::fonts();
     constexpr std::string_view kScenes[] = {"base", "select", "mx", "buffers", "menu", "context", "corfu",
                                             "eldoc", "whichkey", "magit", "split", "light", "emacs", "settings",
-                                            "onboarding"};
+                                            "onboarding", "quickopen"};
     int failures = 0;
     for (const auto s : kScenes) {
         if (which != "all" && which != s) continue;

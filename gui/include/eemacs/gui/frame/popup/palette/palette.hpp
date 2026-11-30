@@ -25,6 +25,7 @@ struct Palette {
     int         cursor = 0;                    // code points into input
     std::string placeholder = "Type a command";
     std::string count;                         // "3 of 41"
+    std::string hint = "Search matches names, descriptions and Lisp symbols";   // footer, right
     Completions list{};
     float       window_w = 0;                  // set by the Frame
 

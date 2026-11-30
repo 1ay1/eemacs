@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include <eemacs/core/commands.hpp>
+#include <eemacs/core/fuzzy.hpp>
 
 namespace {
 
@@ -43,6 +44,7 @@ void test_keys() {
     CHECK(keys_for(emacs, Command::save_buffer) == "C-x C-s");
     CHECK(accelerator(mac_gui, 's', false) == Command::save_buffer);
     CHECK(accelerator(mac_gui, 'p', true) == Command::execute_command);
+    CHECK(accelerator(mac_gui, 'p', false) == Command::quick_open);
     CHECK(!accelerator(tui, 's', false));
     CHECK(!accelerator(emacs, 's', false));
 }
@@ -60,12 +62,26 @@ void test_search() {
     CHECK(!orderless("save-buffer", "split").has_value());
 }
 
+void test_fuzzy() {
+    std::printf("fuzzy: in-order letters, word starts and runs score higher\n");
+    const auto m = fuzzy("text_area.cpp", "tac");
+    CHECK(m && m->matches == std::vector<int>({0, 5, 10}));
+    CHECK(!fuzzy("text_area.cpp", "zz"));
+    CHECK(fuzzy("text_area.cpp", "") && fuzzy("text_area.cpp", "")->matches.empty());
+    CHECK(fuzzy("TextArea", "ta")->matches == std::vector<int>({0, 4}));   // camelCase humps
+    // "ta" means text_area more than it means tab_bar (two word starts beat one)
+    CHECK(fuzzy("text_area.cpp", "ta")->score > fuzzy("tab_bar.cpp", "ta")->score);
+    // a run beats scattered letters
+    CHECK(fuzzy("frame.cpp", "fram")->score > fuzzy("fxrxaxm.cpp", "fram")->score);
+}
+
 } // namespace
 
 int main() {
     test_table();
     test_keys();
     test_search();
+    test_fuzzy();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

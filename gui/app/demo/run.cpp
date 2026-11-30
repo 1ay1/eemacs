@@ -27,6 +27,7 @@ Cmd run(Model& m, Command c) {
     switch (c) {
     case Command::quit:            return Cmd::quit();
     case Command::execute_command: open_minibuffer(m, Reading::command); break;
+    case Command::quick_open:      open_minibuffer(m, Reading::file); break;
     case Command::switch_buffer:
     case Command::find_file:       open_minibuffer(m, Reading::buffer); break;
     case Command::load_theme:      open_minibuffer(m, Reading::theme); break;
@@ -183,8 +184,17 @@ Cmd accept(Model& m) {
             if (c.name == pick || c.title == pick) return run(m, c.id);
         break;
     case Reading::buffer:
-        if (const Buffer* b = buffer_named(m, pick); b && selected_window(m)) show(*selected_window(m), *b);
-        else message(m, "Opening " + pick + " (UI demo)", echo::Severity::hint);
+    case Reading::file:
+        if (const Buffer* b = buffer_named(m, pick); b && selected_window(m)) {
+            Window& w = *selected_window(m);
+            const bool was_page = is_page(w.buffer.name);
+            show(w, *b);
+            if (was_page && !is_page(pick)) w.display = Display{};
+        } else {
+            message(m, beginner(m) ? pick + " isn't loaded in this preview \u2014 try text_area.cpp or README.md"
+                                   : "find-file: " + pick + " (UI demo: not loaded)",
+                    echo::Severity::hint);
+        }
         break;
     case Reading::theme:
         for (std::size_t i = 0; i < themes::all().size(); ++i)

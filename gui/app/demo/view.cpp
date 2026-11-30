@@ -14,6 +14,7 @@ template <class... F> struct overloaded : F... { using F::operator()...; };
         case Reading::command: return easy ? "Run" : "M-x";
         case Reading::buffer:  return easy ? "Go to file" : "Switch to buffer";
         case Reading::theme:   return easy ? "Theme" : "Load theme";
+        case Reading::file:    return easy ? "Open" : "Find file in project";
     }
     return ">";
 }
@@ -42,7 +43,8 @@ Palette palette_of(const Model& m) {
     const auto& mb = *m.minibuffer;
     auto cands = candidates(m);
     const int n = static_cast<int>(cands.size());
-    std::string_view ph = mb.reading == Reading::buffer ? "Go to a file"
+    std::string_view ph = mb.reading == Reading::buffer ? "Switch to an open file"
+                        : mb.reading == Reading::file   ? "Search files by name \u2014 try \u201Ctac\u201D"
                         : mb.reading == Reading::theme  ? "Pick a theme"
                                                         : "Type a command \u2014 save, split, theme, git\u2026";
     return Palette{
@@ -50,6 +52,9 @@ Palette palette_of(const Model& m) {
         .cursor = mb.cursor,
         .placeholder = std::string(ph),
         .count = n ? std::to_string(n) + (n == 1 ? " result" : " results") : std::string(),
+        .hint = mb.reading == Reading::file    ? "Type letters from the name, in order: \u201Ctac\u201D finds text_area.cpp"
+              : mb.reading == Reading::command ? "Search matches names, descriptions and Lisp symbols"
+                                               : std::string(),
         .list = Completions{.candidates = std::move(cands), .selected = mb.selected, .offset = mb.offset, .rows = 10},
     };
 }

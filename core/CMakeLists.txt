@@ -2,7 +2,7 @@
 # Both tui/ and gui/ include it with add_subdirectory(../core); it depends
 # on nothing but the standard library.
 if(NOT TARGET eemacs_core)
-    add_library(eemacs_core STATIC ${CMAKE_CURRENT_LIST_DIR}/src/commands.cpp)
+    add_library(eemacs_core STATIC ${CMAKE_CURRENT_LIST_DIR}/src/commands.cpp ${CMAKE_CURRENT_LIST_DIR}/src/fuzzy.cpp)
     add_library(eemacs::core ALIAS eemacs_core)
     target_include_directories(eemacs_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/include)
     target_compile_features(eemacs_core PUBLIC cxx_std_23)

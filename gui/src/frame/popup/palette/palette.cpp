@@ -45,15 +45,15 @@ Node Palette::view(const Ctx& c) const {
     Node body = (h(node(cl.view(c))) | pad(6, 0, 0, 0)).build();
 
     // ── key hints ───────────────────────────────────────────────────────
-    const auto hint = [&](std::string_view k, std::string_view what) {
+    const auto key_hint = [&](std::string_view k, std::string_view what) {
         return (h(h(text_owned(std::string(k)) | font(l.ui_small - 0.5f) | fg(face::fg_dim)) | sheet::kbd,
                   text_owned(std::string(what)) | font(l.ui_small) | fg(face::fg_faint))
                 | gap(6) | align(mayag::Align::center))
             .build();
     };
-    Node footer = (h(node(hint("\u2191\u2193", "move")), node(hint("\u21A9", "run")), node(hint("esc", "close")),
+    Node footer = (h(node(key_hint("\u2191\u2193", "move")), node(key_hint("\u21A9", "run")), node(key_hint("esc", "close")),
                      spacer(),
-                     text<"Search matches names, descriptions and Lisp symbols"> | font(l.ui_small) |
+                     text_owned(hint) | font(l.ui_small) |
                          fg(face::fg_faint) | ellipsis | shrink())
                    | gap(16) | height(36) | pad(0, 16) | align(mayag::Align::center) |
                    bg(face::fade(face::fg_default, 0.025f)))

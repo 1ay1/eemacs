@@ -25,6 +25,7 @@ enum class Command : std::uint8_t {
     toggle_tab_line, toggle_header_line, toggle_indent_guides, toggle_sideline,
     magit_status, complete_at_point, eldoc, record_macro, execute_command, new_tab, close_tab,
     describe_mouse, about, toggle_profile, welcome, settings, open_config, choose_setup, toggle_sidebar,
+    quick_open,
 };
 
 /// Where a command lives for someone who doesn't know Emacs: the palette
