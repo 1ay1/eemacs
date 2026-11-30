@@ -48,6 +48,10 @@ void scene(Model& m, std::string_view name) {
         m.overlay = overlay::Help{{60, 22}, "Git: main", {"mouse-1: magit-dispatch"}};
     } else if (name == "split") {
         (void)run(m, Command::split_below);
+    } else if (name == "quickopen") {
+        (void)run(m, Command::quick_open);
+        m.minibuffer->input = "tac";
+        m.minibuffer->cursor = 3;
     } else if (name == "emacs") {
         set_profile(m, Profile::emacs);
     } else if (name == "emacs-mx") {
@@ -85,7 +89,7 @@ int main(int argc, char** argv) {
 
     constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context",
                                           "corfu", "whichkey", "magit", "help", "split", "emacs",
-                                          "emacs-mx"};
+                                          "emacs-mx", "quickopen"};
     for (const auto s : kAll) {
         if (name != "all" && name != s) continue;
         Model m = initial_model();

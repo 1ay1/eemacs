@@ -35,4 +35,17 @@ struct ProjectFile { std::string dir; std::string name; };
 /// Each node's starting open state (the initial `open` vector).
 [[nodiscard]] std::vector<bool> initial_open(std::span<const TreeNode> tree);
 
+/// Quick Open: every file fuzzy-matched on its name and its path, best
+/// first. Weak matches through scattered letters of folder names are
+/// dropped; `matches` highlight the file name. `boost(name)` nudges ranking
+/// (open files first on ties).
+struct FileMatch {
+    ProjectFile      file;
+    int              score = 0;
+    std::vector<int> matches;
+};
+[[nodiscard]] std::vector<FileMatch> search_files(std::span<const TreeNode> tree, std::string_view query,
+                                                  bool (*is_open)(std::string_view, const void*) = nullptr,
+                                                  const void* ctx = nullptr);
+
 } // namespace eemacs::core

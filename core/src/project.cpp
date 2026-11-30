@@ -2,7 +2,10 @@
 
 #include <eemacs/core/project.hpp>
 
+#include <algorithm>
 #include <array>
+
+#include <eemacs/core/fuzzy.hpp>
 
 namespace eemacs::core {
 
@@ -84,6 +87,25 @@ std::vector<bool> initial_open(std::span<const TreeNode> tree) {
     std::vector<bool> out;
     for (const auto& n : tree) out.push_back(n.open);
     return out;
+}
+
+std::vector<FileMatch> search_files(std::span<const TreeNode> tree, std::string_view query,
+                                    bool (*is_open)(std::string_view, const void*), const void* ctx) {
+    std::vector<FileMatch> hits;
+    for (auto& f : files_of(tree)) {
+        const std::string full = f.dir.empty() ? f.name : f.dir + "/" + f.name;
+        const auto on_name = fuzzy(f.name, query);
+        const auto on_path = fuzzy(full, query);
+        if (!on_name && !on_path) continue;
+        // a match only through scattered letters of the folder path is noise
+        if (!on_name && on_path->score < 25 * static_cast<int>(on_path->matches.size())) continue;
+        int score = std::max(on_name ? on_name->score + 12 : -1000, on_path ? on_path->score : -1000);
+        if (is_open && is_open(f.name, ctx)) score += 3;
+        std::vector<int> marks = on_name ? on_name->matches : std::vector<int>{};
+        hits.push_back({std::move(f), score, std::move(marks)});
+    }
+    std::ranges::stable_sort(hits, [](const FileMatch& a, const FileMatch& b) { return a.score > b.score; });
+    return hits;
 }
 
 } // namespace eemacs::core

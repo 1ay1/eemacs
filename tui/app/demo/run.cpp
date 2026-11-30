@@ -58,6 +58,7 @@ Cmd run(Model& m, Command c) {
         return Cmd::batch(Cmd(maya::osc(22, "default")), Cmd::quit(0));
     case Command::execute_command: open_minibuffer(m, Reading::command); break;
     case Command::switch_buffer:   open_minibuffer(m, Reading::buffer); break;
+    case Command::quick_open:      open_minibuffer(m, Reading::file); break;
     case Command::load_theme:      open_minibuffer(m, Reading::theme); break;
     case Command::next_theme:      apply_theme(m, m.theme + 1); break;
     case Command::find_file:       open_minibuffer(m, Reading::buffer); break;
@@ -187,10 +188,13 @@ Cmd accept(Model& m) {
         if (const auto c = eemacs::core::command_named(pick)) return run(m, *c);
         break;
     case Reading::buffer:
+    case Reading::file:
         if (const Buffer* b = buffer_named(m, pick); b && selected_window(m))
             show(m, *selected_window(m), *b);
         else
-            message(m, "Opening " + pick + " (UI demo)", echo::Severity::hint);
+            message(m, beginner(m) ? pick + " isn't loaded in this preview \u2014 try text_area.cpp or README.md"
+                                   : "find-file: " + pick + " (UI demo: not loaded)",
+                    echo::Severity::hint);
         break;
     case Reading::theme:
         for (std::size_t i = 0; i < themes::all().size(); ++i)

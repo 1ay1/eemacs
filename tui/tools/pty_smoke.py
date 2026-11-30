@@ -53,6 +53,7 @@ def main():
         b"\x03", b"t",                          # C-c t (next theme)
         b"\x18", b"g", b"\x1b",                 # magit transient, then Esc
         b"\x1b/", b"\x1b[B", b"\r",             # corfu, down, accept
+        b"\x18", b"p", b"f", b"readme", b"\r",  # C-x p f: Quick Open README.md
         b"\x11",                                # C-q
     ]
     for s in steps:
@@ -75,7 +76,7 @@ def main():
         print("FAIL: eemacs did not exit on C-q"); return 1
     code = os.waitstatus_to_exitcode(status)
     text = out.decode("utf-8", "replace")
-    ok = code == 0 and "text_area.cpp" in text
+    ok = code == 0 and "text_area.cpp" in text and "Open file:" in text
     print(f"exit={code} bytes={len(out)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "
           f"mouse-on={'yes' if '?1006h' in text else 'no'} mouse-off={'yes' if '?1006l' in text else 'no'}")
     print("PASS" if ok else "FAIL")

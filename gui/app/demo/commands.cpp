@@ -481,26 +481,13 @@ std::vector<Candidate> candidates(const Model& m) {
     case Reading::file: {
         // Quick Open: the whole project, fuzzy-matched on the path (so "gsta"
         // finds gui/src/.../text_area.cpp), best first; the name leads, the
-        // folder follows quietly. Open files sort ahead on ties.
-        struct Hit { int score; Candidate c; };
-        std::vector<Hit> hits;
-        for (auto& f : project_files()) {
-            const std::string full = f.dir.empty() ? f.name : f.dir + "/" + f.name;
-            const auto on_name = eemacs::core::fuzzy(f.name, mb.input);
-            const auto on_path = eemacs::core::fuzzy(full, mb.input);
-            if (!on_name && !on_path) continue;
-            // A match only through scattered letters of the folder path is noise:
-            // keep path matches only when they're as tight as a good name match.
-            if (!on_name && on_path->score < 25 * static_cast<int>(on_path->matches.size())) continue;
-            int score = std::max(on_name ? on_name->score + 12 : -1000, on_path ? on_path->score : -1000);
-            const bool open = buffer_named(m, f.name) != nullptr;
-            if (open) score += 3;
-            std::vector<int> marks = on_name ? on_name->matches : std::vector<int>{};
-            hits.push_back({score, Candidate{f.name, f.dir.empty() ? std::string(easy ? "project root" : "./") : f.dir,
-                                             std::nullopt, std::nullopt, std::move(marks)}});
-        }
-        std::ranges::stable_sort(hits, [](const Hit& a, const Hit& b) { return a.score > b.score; });
-        for (auto& h : hits) out.push_back(std::move(h.c));
+        // folder follows quietly. Open files sort ahead on ties (core ranks them).
+        const auto open = [](std::string_view name, const void* ctx) {
+            return buffer_named(*static_cast<const Model*>(ctx), name) != nullptr;
+        };
+        for (auto& h : eemacs::core::search_files(project_tree(), mb.input, open, &m))
+            out.push_back(Candidate{h.file.name, h.file.dir.empty() ? std::string(easy ? "project root" : "./") : h.file.dir,
+                                    std::nullopt, std::nullopt, std::move(h.matches)});
         break;
     }
     case Reading::theme:

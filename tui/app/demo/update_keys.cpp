@@ -166,6 +166,20 @@ Cmd update(Model& m, Key key) {
                     echo::Severity::warning);
             return {};
         }
+        if (m.keys == "C-x p-") {   // project prefix: C-x p f finds a file
+            m.keys.clear();
+            if (char_of(k) == U'f') return run(m, Command::quick_open);
+            message(m, beginner(m) ? pretty_keys("C-x p", key_style(m)) + " then F opens a project file"
+                                   : "C-x p " + std::string(1, static_cast<char>(char_of(k).value_or('?'))) +
+                                         " is undefined (UI demo: only C-x p f)",
+                    echo::Severity::hint);
+            return {};
+        }
+        if (m.keys == "C-x-" && char_of(k) == U'p' && !k.mods.ctrl) {
+            m.keys = "C-x p-";
+            m.overlay = overlay::None{};
+            return {};
+        }
         return c_x_key(m, k);
     }
 

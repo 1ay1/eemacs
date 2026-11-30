@@ -12,6 +12,7 @@ namespace {
         case Reading::command: return easy ? "Run: " : "M-x ";
         case Reading::buffer:  return easy ? "Go to file: " : "Switch to buffer: ";
         case Reading::theme:   return easy ? "Theme: " : "Load custom theme: ";
+        case Reading::file:    return easy ? "Open file: " : "Find file in project: ";
     }
     return "> ";
 }
@@ -83,7 +84,7 @@ Frame frame(const Model& m) {
     // pending prefix: "C-x-" in Emacs notation, "Ctrl+X" for beginners
     std::string keys = m.keys;
     if (beginner(m) && !keys.empty()) {
-        if (keys.ends_with('-')) keys.pop_back();
+        if (keys.ends_with('-')) keys.pop_back();   // "C-x p-" → "C-x p" → "Ctrl+X, p"
         keys = pretty_keys(keys, key_style(m));
     }
     f.echo = EchoArea{.state = echo_state(m), .keys = std::move(keys), .status = std::move(status)};

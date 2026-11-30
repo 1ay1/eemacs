@@ -4,6 +4,7 @@
 
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/fuzzy.hpp>
+#include <eemacs/core/project.hpp>
 
 namespace {
 
@@ -73,6 +74,12 @@ void test_fuzzy() {
     CHECK(fuzzy("text_area.cpp", "ta")->score > fuzzy("tab_bar.cpp", "ta")->score);
     // a run beats scattered letters
     CHECK(fuzzy("frame.cpp", "fram")->score > fuzzy("fxrxaxm.cpp", "fram")->score);
+
+    // Quick Open over the sample project: "tac" is exactly text_area.cpp
+    const auto r = search_files(sample_project(), "tac");
+    CHECK(r.size() == 1 && r[0].file.name == "text_area.cpp" && r[0].file.dir == "gui/src/text_area");
+    CHECK(search_files(sample_project(), "zzzq").empty());
+    CHECK(search_files(sample_project(), "").size() == files_of(sample_project()).size());
 }
 
 } // namespace

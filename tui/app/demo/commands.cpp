@@ -44,7 +44,7 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
     switch (std::to_underlying(id)) {
     case 0:   // File
         if (easy) {
-            b.add(Command::find_file).add(Command::switch_buffer).sep()
+            b.add(Command::quick_open).add(Command::find_file).add(Command::switch_buffer).sep()
              .add(Command::save_buffer).add(Command::kill_buffer).sep()
              .add(Command::new_tab).add(Command::close_tab).sep()
              .add(Command::quit);
@@ -85,7 +85,8 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
                                                 cur ? menu::Check::radio_on : menu::Check::radio_off});
             b.s.actions.emplace_back(Command::switch_buffer);
         }
-        b.sep().add(Command::switch_buffer, easy ? "Go to File..." : "Switch to Buffer...");
+        b.sep().add(Command::switch_buffer, easy ? "Switch Open File..." : "Switch to Buffer...");
+        if (easy) b.add(Command::quick_open);
         break;
     }
     case 4:   // Tools
@@ -189,6 +190,17 @@ std::vector<Candidate> candidates(const Model& m) {
             if (auto hits = orderless(t.name, mb.input))
                 out.push_back({std::string(t.name), "", std::nullopt, std::move(*hits)});
         break;
+    case Reading::file: {
+        // Quick Open: core's fuzzy finder over the project ("tac" → text_area.cpp),
+        // best first, the folder as the annotation. Same ranking as the GUI.
+        const auto open = [](std::string_view name, const void* ctx) {
+            return buffer_named(*static_cast<const Model*>(ctx), name) != nullptr;
+        };
+        for (auto& h : eemacs::core::search_files(eemacs::core::sample_project(), mb.input, open, &m))
+            out.push_back({h.file.name, h.file.dir.empty() ? std::string(easy ? "project root" : "./") : h.file.dir,
+                           std::nullopt, std::move(h.matches)});
+        break;
+    }
     }
     return out;
 }
