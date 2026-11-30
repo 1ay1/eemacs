@@ -109,10 +109,14 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
     for (const auto& b : c_x_map())
         if (b.key == key) {
             if (b.command) return run(m, *b.command);
-            message(m, "C-x " + key + " (prefix) is not wired in the UI demo", echo::Severity::hint);
+            message(m, beginner(m) ? std::string(b.title) + " isn't available in this preview yet"
+                                   : "C-x " + key + " (prefix) is not wired in the UI demo",
+                    echo::Severity::hint);
             return {};
         }
-    message(m, "C-x " + key + " is undefined", echo::Severity::warning);
+    message(m, beginner(m) ? pretty_keys("C-x " + key, key_style(m)) + " doesn't do anything yet"
+                           : "C-x " + key + " is undefined",
+            echo::Severity::warning);
     return {};
 }
 
@@ -136,7 +140,9 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
     else if (special(k, SpecialKey::PageUp) || meta(k, 'v'))   { p.line -= rows - 2; w->vp.top -= rows - 2; }
     else if (k.mods.ctrl && char_of(k) == U' ')  { w->vp.mark = p; message(m, "Mark set"); }
     else if (char_of(k) && !k.mods.ctrl && !k.mods.alt)
-        { message(m, "Buffer is read-only in the UI demo \u2014 the editing core comes next", echo::Severity::hint); return {}; }
+        { message(m, beginner(m) ? "This preview can't edit files yet \u2014 the editing core comes next"
+                                 : "Buffer is read-only in the UI demo \u2014 the editing core comes next",
+                  echo::Severity::hint); return {}; }
     else return {};
     if (p.col < 0 && p.line > 0) { --p.line; p.col = col_count(w->vp.text->line(p.line)); }
     clamp_view(*w, rows);

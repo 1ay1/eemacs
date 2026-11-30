@@ -11,6 +11,7 @@
 #include <variant>
 #include <vector>
 
+#include <eemacs/core/commands.hpp>
 #include <eemacs/gui/gui.hpp>
 
 namespace demo {
@@ -28,11 +29,8 @@ struct Buffer {
 
 enum class Reading : std::uint8_t { command, buffer, theme };
 
-/// Who the UI is talking to. Beginner: plain names, the platform's
-/// shortcuts, a Welcome page, no Lisp on screen unless asked for. Emacs:
-/// symbols, `C-x` notation, *scratch* — the classic experience. Same
-/// commands underneath; only the naming layer changes.
-enum class Profile : std::uint8_t { beginner, emacs };
+/// Who the UI is talking to (eemacs::core::Profile): Beginner or Emacs.
+using eemacs::core::Profile;
 
 struct MinibufferState {
     Reading     reading = Reading::command;

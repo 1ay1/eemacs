@@ -6,11 +6,12 @@ namespace demo {
 
 namespace {
 
-[[nodiscard]] std::string_view prompt_for(Reading r) noexcept {
+[[nodiscard]] std::string_view prompt_for(const Model& m, Reading r) noexcept {
+    const bool easy = beginner(m);
     switch (r) {
-        case Reading::command: return "M-x ";
-        case Reading::buffer:  return "Switch to buffer: ";
-        case Reading::theme:   return "Load custom theme: ";
+        case Reading::command: return easy ? "Run: " : "M-x ";
+        case Reading::buffer:  return easy ? "Go to file: " : "Switch to buffer: ";
+        case Reading::theme:   return easy ? "Theme: " : "Load custom theme: ";
     }
     return "> ";
 }
@@ -23,11 +24,11 @@ namespace {
     const std::string count = std::to_string(n ? mb.selected + 1 : 0) + "/" + std::to_string(n);
     return echo::Prompt{
         .minibuffer = Minibuffer{
-            .prompt = std::string(prompt_for(mb.reading)),
+            .prompt = std::string(prompt_for(m, mb.reading)),
             .input = mb.input,
             .cursor = mb.cursor,
-            .default_value = mb.reading == Reading::buffer ? std::optional<std::string>("*scratch*")
-                                                           : std::nullopt,
+            .default_value = mb.reading == Reading::buffer && !beginner(m) ? std::optional<std::string>("*scratch*")
+                                                                          : std::nullopt,
             .count = count,
         },
         .completions = Completions{
@@ -51,12 +52,14 @@ int minibuffer_input_offset(const Model& m) {
 
 Frame frame(const Model& m) {
     Frame f;
+    const auto titles = menu_titles(m);
     f.menu_bar = MenuBar{
-        .titles = {kMenuTitles.begin(), kMenuTitles.end()},
+        .titles = {titles.begin(), titles.end()},
         .open = m.open_menu,
         .status = std::string(themes::all()[m.theme].name),
     };
-    f.tab_bar = TabBar{.tabs = m.frame_tabs, .current = m.frame_tab};
+    // Workspaces are a power tool: beginners see the bar once they have a second one.
+    if (!beginner(m) || m.frame_tabs.size() > 1) f.tab_bar = TabBar{.tabs = m.frame_tabs, .current = m.frame_tab};
 
     f.windows.root = m.tree.root;
     int n = 1;
@@ -64,9 +67,21 @@ Frame frame(const Model& m) {
         w.selected = w.id == m.selected;
         w.number = n++;
         w.recording = m.macro && w.selected ? std::optional<std::string>("Def") : std::nullopt;
+        if (beginner(m)) {
+            // the mode line speaks plainly: a language, not a list of packages
+            w.buffer.major_mode = friendly_mode(w.buffer.major_mode);
+            w.buffer.minor_modes.clear();
+            if (w.recording) w.recording = "Rec";
+        }
     });
 
-    f.echo = EchoArea{.state = echo_state(m), .keys = m.keys};
+    // pending prefix: "C-x-" in Emacs notation, "Ctrl+X" for beginners
+    std::string keys = m.keys;
+    if (beginner(m) && !keys.empty()) {
+        if (keys.ends_with('-')) keys.pop_back();
+        keys = pretty_keys(keys, key_style(m));
+    }
+    f.echo = EchoArea{.state = echo_state(m), .keys = std::move(keys)};
 
     if (m.open_menu) {
         auto spec = menu_spec(m, *m.open_menu);
@@ -76,9 +91,11 @@ Frame frame(const Model& m) {
     std::visit(overloaded{
         [](const overlay::None&) {},
         [&](const overlay::WhichKey& wk) {
-            WhichKey w{.prefix = wk.prefix};
+            const KeyStyle ks = key_style(m);
+            WhichKey w{.prefix = pretty_keys(wk.prefix, ks)};
             for (const auto& b : c_x_map())
-                w.bindings.push_back({std::string(b.key), std::string(b.description), b.prefix});
+                w.bindings.push_back({pretty_keys(b.key, ks), std::string(beginner(m) ? b.title : b.description),
+                                      b.prefix});
             f.layers.push_back({std::move(w), anchor::BottomEdge{}});
         },
         [&](const overlay::Magit&) {

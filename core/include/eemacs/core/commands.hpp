@@ -1,0 +1,116 @@
+#pragma once
+// eemacs::core — the command layer every frontend shares.
+//
+// No UI library here: just the commands, their two names, key notation and
+// search. Every command has TWO names. Beginners see a plain title, a
+// one-line summary and their keyboard's shortcut; Emacs users see the Lisp
+// symbol, its docstring and `C-x` notation. Search always matches both, so
+// either crowd finds anything. The TUI (maya) and the GUI (mayag) render the
+// results with their own widgets.
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace eemacs::core {
+
+enum class Command : std::uint8_t {
+    find_file, save_buffer, kill_buffer, switch_buffer, quit,
+    undo, redo, cut, copy, paste, mark_whole_buffer,
+    split_below, split_right, delete_window, delete_other_windows, other_window, balance_windows,
+    load_theme, next_theme, toggle_line_numbers, toggle_hl_line, toggle_scroll_bar,
+    toggle_tab_line, toggle_header_line, toggle_indent_guides, toggle_sideline,
+    magit_status, complete_at_point, eldoc, record_macro, execute_command, new_tab, close_tab,
+    describe_mouse, about, toggle_profile, welcome, settings, open_config, choose_setup,
+};
+
+/// Where a command lives for someone who doesn't know Emacs: the palette
+/// groups by it, in this order.
+enum class Category : std::uint8_t { file, edit, view, window, tabs, code, git, appearance, help };
+[[nodiscard]] std::string_view category_name(Category c) noexcept;
+
+struct CommandInfo {
+    Command          id;
+    std::string_view name;      // Lisp symbol:   "split-window-right"
+    std::string_view keys;      // Emacs binding: "C-x 3"
+    std::string_view doc;       // Emacs docstring
+    std::string_view title;     // "Split Right"
+    std::string_view summary;   // "Show two views side by side"
+    Category         category;
+    std::string_view cua;       // the Mac accelerator after ⌘: "s", "S-p" (shift), "" (none)
+};
+
+[[nodiscard]] std::span<const CommandInfo> commands() noexcept;
+[[nodiscard]] const CommandInfo& info(Command c) noexcept;
+
+// ── who the UI is talking to ─────────────────────────────────────────────
+
+/// Beginner: plain names, the keyboard's own notation, no Lisp on screen.
+/// Emacs: symbols, `C-x` notation, *scratch* — the classic experience.
+/// Same commands underneath; only the naming layer changes.
+enum class Profile : std::uint8_t { beginner, emacs };
+
+/// How keys are written: "C-x C-f" / "⌃X ⌃F" / "Ctrl+X, Ctrl+F".
+enum class KeyStyle : std::uint8_t { emacs, mac, pc };
+
+struct Naming {
+    Profile  profile = Profile::beginner;
+    KeyStyle style = KeyStyle::emacs;
+    /// ⌘ accelerators exist (a GUI on a Mac). A terminal never sees ⌘, so it
+    /// shows the Emacs binding in the keyboard's notation instead.
+    bool     cmd_keys = false;
+
+    [[nodiscard]] constexpr bool beginner() const noexcept { return profile == Profile::beginner; }
+};
+
+/// The naming for a profile: Emacs notation for Emacs users, the
+/// keyboard's own (Mac glyphs or PC words) for beginners.
+[[nodiscard]] Naming naming(Profile p, bool mac_keyboard, bool cmd_keys) noexcept;
+
+/// One Emacs key in a style: "C-x" → "⌃X" / "Ctrl+X".
+[[nodiscard]] std::string pretty_key(std::string_view emacs, KeyStyle s);
+/// A key sequence: "C-x C-f" → "⌃X ⌃F" / "Ctrl+X, Ctrl+F".
+[[nodiscard]] std::string pretty_keys(std::string_view emacs, KeyStyle s);
+/// A command's shortcut as the naming shows it ("" when it has none).
+[[nodiscard]] std::string keys_for(const Naming& n, Command c);
+/// A command's name as the naming shows it.
+[[nodiscard]] std::string_view label_for(const Naming& n, Command c) noexcept;
+/// The command ⌘<key> runs (key: 'a'..'z', '\\', ','), if accelerators exist.
+[[nodiscard]] std::optional<Command> accelerator(const Naming& n, char key, bool shift) noexcept;
+
+/// "ELisp/l" → "Emacs Lisp": a major mode as a beginner would say it.
+[[nodiscard]] std::string friendly_mode(std::string_view major);
+
+/// Orderless: every space-separated token must occur (case-insensitively);
+/// returns the matched code-point indices (ASCII names).
+[[nodiscard]] std::optional<std::vector<int>> orderless(std::string_view text, std::string_view input);
+
+/// A palette row for a command.
+struct CommandMatch {
+    Command                    id;
+    std::string                text;         // title or symbol
+    std::string                annotation;   // summary or docstring
+    std::optional<std::string> keys;
+    std::optional<std::string> group;        // category heading (beginners)
+    std::vector<int>           matches;      // highlighted code points of `text`
+};
+/// Beginners: titles grouped by category, matched on title, symbol AND
+/// summary. Emacs: symbols in table order.
+[[nodiscard]] std::vector<CommandMatch> search_commands(const Naming& n, std::string_view input);
+/// The command a palette row's text names (title or symbol).
+[[nodiscard]] std::optional<Command> command_named(std::string_view text) noexcept;
+
+/// The `C-x` prefix map, with both names.
+struct KeyBinding {
+    std::string_view       key;
+    std::string_view       description;   // Lisp symbol (Emacs mode)
+    std::string_view       title;         // what beginners read
+    bool                   prefix = false;
+    std::optional<Command> command;
+};
+[[nodiscard]] std::span<const KeyBinding> c_x_map() noexcept;
+
+} // namespace eemacs::core

@@ -16,11 +16,13 @@
 #include <maya/host/effects.hpp>
 #include <maya/terminal/input.hpp>
 
+#include <eemacs/core/commands.hpp>
 #include <eemacs/tui/tui.hpp>
 
 namespace demo {
 
 using namespace eemacs::tui;
+using eemacs::core::Profile;
 
 struct Buffer {
     BufferInfo              info;
@@ -87,6 +89,7 @@ struct Model {
     Grab                     grab = grab::None{};
     std::size_t              theme = 0;
     bool                     macro = false;
+    eemacs::core::Profile    profile = eemacs::core::Profile::beginner;
 };
 
 struct Key   { maya::KeyEvent ev; };

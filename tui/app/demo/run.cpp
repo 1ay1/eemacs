@@ -69,7 +69,7 @@ Cmd run(Model& m, Command c) {
             split_window(m.tree.root, w->id, c == Command::split_below ? Axis::column : Axis::row,
                          fresh, SplitId{m.next_split++});
             m.selected = id;
-            say(std::string(info(c).name));
+            say(std::string(label_for(m, c)));
         }
         break;
     case Command::delete_window:
@@ -79,7 +79,8 @@ Cmd run(Model& m, Command c) {
             for_each_window(m.tree.root, [&](const Window& x) { if (!first) first = x.id; });
             if (first) m.selected = *first;
         } else {
-            message(m, "Attempt to delete minibuffer or sole ordinary window", echo::Severity::error);
+            if (beginner(m)) message(m, "This is the only pane \u2014 there's nothing to close", echo::Severity::hint);
+            else message(m, "Attempt to delete minibuffer or sole ordinary window", echo::Severity::error);
         }
         break;
     case Command::delete_other_windows:
@@ -115,17 +116,19 @@ Cmd run(Model& m, Command c) {
         }
         break;
     case Command::copy:
-        if (w && w->vp.mark) { w->vp.mark.reset(); say("Saved region to the kill ring"); }
+        if (w && w->vp.mark) { w->vp.mark.reset(); say(beginner(m) ? "Copied" : "Saved region to the kill ring"); }
         break;
     case Command::cut:
-        say("Buffer is read-only in the UI demo"); break;
+        say(beginner(m) ? "This preview can't change files yet" : "Buffer is read-only in the UI demo"); break;
     case Command::magit_status:   m.overlay = overlay::Magit{}; break;
     case Command::complete_at_point:
         if (w) m.overlay = overlay::Corfu{w->id};
         break;
     case Command::record_macro:
         m.macro = !m.macro;
-        say(m.macro ? "Defining kbd macro..." : "Keyboard macro defined");
+        if (beginner(m)) say(m.macro ? "Recording keystrokes... run Record Keystrokes again to stop"
+                                     : "Recorded. Replay it from the command palette");
+        else say(m.macro ? "Defining kbd macro..." : "Keyboard macro defined");
         break;
     case Command::new_tab:
         m.frame_tabs.push_back("tab " + std::to_string(m.frame_tabs.size() + 1));
@@ -138,13 +141,23 @@ Cmd run(Model& m, Command c) {
         }
         break;
     case Command::describe_mouse:
-        say("mouse-1 point/select \u00b7 double/triple: word/line \u00b7 drag: region/dividers/mode lines "
-            "\u00b7 mouse-3: menu \u00b7 wheel: scroll (S-wheel: hscroll)");
+        say(beginner(m) ? "Click: place cursor \u00b7 double/triple-click: word/line \u00b7 drag: select, resize panes "
+                          "\u00b7 right-click: actions \u00b7 wheel: scroll"
+                        : "mouse-1 point/select \u00b7 double/triple: word/line \u00b7 drag: region/dividers/mode lines "
+                          "\u00b7 mouse-3: menu \u00b7 wheel: scroll (S-wheel: hscroll)");
+        break;
+    case Command::toggle_profile:
+        set_profile(m, beginner(m) ? Profile::emacs : Profile::beginner);
+        message(m, beginner(m) ? "Emacs Mode off \u2014 plain names, Ctrl+X style keys"
+                               : "Emacs Mode on \u2014 Lisp names, C-x notation, *scratch* and init.el are back",
+                echo::Severity::info);
         break;
     case Command::about:
         say("eemacs 0.1 \u2014 a type-driven Emacs UI on maya (C++26)"); break;
     default:
-        say(std::string(info(c).name) + " (UI demo: no editing core yet)"); break;
+        say(std::string(label_for(m, c)) + (beginner(m) ? " isn't available in this preview yet"
+                                                        : " (UI demo: no editing core yet)"));
+        break;
     }
     return {};
 }
@@ -168,8 +181,7 @@ Cmd accept(Model& m) {
     const std::string& pick = cands[static_cast<std::size_t>(sel)].text;
     switch (r) {
     case Reading::command:
-        for (const auto& c : commands())
-            if (c.name == pick) return run(m, c.id);
+        if (const auto c = eemacs::core::command_named(pick)) return run(m, *c);
         break;
     case Reading::buffer:
         if (const Buffer* b = buffer_named(m, pick); b && selected_window(m))
@@ -196,7 +208,7 @@ Cmd activate_menu(Model& m, MenuId id, int i) {
     m.overlay = overlay::None{};
     if (!action) return {};
     // Buffers menu: the item label names the buffer.
-    if (*action == Command::switch_buffer && id == MenuId{3} && it->label != "Switch to Buffer...") {
+    if (*action == Command::switch_buffer && id == MenuId{3} && buffer_named(m, it->label)) {
         if (const Buffer* b = buffer_named(m, it->label); b && selected_window(m))
             show(m, *selected_window(m), *b);
         return {};

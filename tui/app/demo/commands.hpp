@@ -6,29 +6,43 @@
 #include <string_view>
 #include <vector>
 
+#include <eemacs/core/commands.hpp>
+
 #include "demo/model.hpp"
 
 namespace demo {
 
-enum class Command : std::uint8_t {
-    find_file, save_buffer, kill_buffer, switch_buffer, quit,
-    undo, redo, cut, copy, paste, mark_whole_buffer,
-    split_below, split_right, delete_window, delete_other_windows, other_window,
-    load_theme, next_theme, toggle_line_numbers, toggle_hl_line, toggle_scroll_bar,
-    toggle_tab_line, toggle_header_line,
-    magit_status, complete_at_point, record_macro, execute_command, new_tab, close_tab,
-    describe_mouse, about,
-};
+// The command layer lives in eemacs::core (shared with the GUI): two names
+// per command, key notation, search. The terminal has no ⌘, so beginners
+// see the Emacs binding in their keyboard's own notation (Ctrl+X, Ctrl+S).
+using eemacs::core::Category;
+using eemacs::core::Command;
+using eemacs::core::CommandInfo;
+using eemacs::core::KeyBinding;
+using eemacs::core::KeyStyle;
+using eemacs::core::c_x_map;
+using eemacs::core::commands;
+using eemacs::core::friendly_mode;
+using eemacs::core::info;
+using eemacs::core::orderless;
+using eemacs::core::pretty_keys;
 
-struct CommandInfo {
-    Command          id;
-    std::string_view name;
-    std::string_view keys;
-    std::string_view doc;
-};
+[[nodiscard]] inline bool beginner(const Model& m) noexcept { return m.profile == Profile::beginner; }
+[[nodiscard]] inline eemacs::core::Naming naming(const Model& m) noexcept {
+    return eemacs::core::naming(m.profile, false, false);   // a terminal: PC notation, no ⌘
+}
+[[nodiscard]] inline KeyStyle key_style(const Model& m) noexcept { return naming(m).style; }
+[[nodiscard]] inline std::string keys_for(const Model& m, Command c) { return eemacs::core::keys_for(naming(m), c); }
+[[nodiscard]] inline std::string_view label_for(const Model& m, Command c) noexcept {
+    return eemacs::core::label_for(naming(m), c);
+}
+/// Emacs plumbing a beginner never needs to see (*scratch*, init.el).
+[[nodiscard]] bool hidden_for(const Model& m, const Buffer& b) noexcept;
+/// Switch profile: re-name everything, re-filter tab lines, swap Lisp panes.
+void set_profile(Model& m, Profile p);
 
-[[nodiscard]] std::span<const CommandInfo> commands() noexcept;
-[[nodiscard]] const CommandInfo& info(Command c) noexcept;
+inline constexpr std::array<std::string_view, 6> kBeginnerMenuTitles{"File", "Edit", "View", "Go", "Tools", "Help"};
+[[nodiscard]] std::span<const std::string_view> menu_titles(const Model& m) noexcept;
 
 /// A menu as the widget sees it, plus what each entry does.
 struct MenuSpec {
@@ -41,14 +55,6 @@ inline constexpr std::array<std::string_view, 6> kMenuTitles{"File", "Edit", "Op
 [[nodiscard]] MenuSpec menu_spec(const Model& m, MenuId id);
 [[nodiscard]] MenuSpec context_spec(const Model& m);
 
-struct KeyBinding {
-    std::string_view       key;
-    std::string_view       description;
-    bool                   prefix = false;
-    std::optional<Command> command;
-};
-[[nodiscard]] std::span<const KeyBinding> c_x_map() noexcept;
-
 struct MagitSuffix {
     std::string_view       key, description;
     std::optional<int>     argument;   // index into Model::magit_args
@@ -57,10 +63,6 @@ struct MagitGroup { std::string_view heading; std::vector<MagitSuffix> suffixes;
 [[nodiscard]] const std::vector<MagitGroup>& magit_groups();
 
 [[nodiscard]] const std::vector<CompletionItem>& corfu_items();
-
-/// Orderless-style matching: every space-separated token must occur
-/// (case-insensitively); returns the matched code-point indices.
-[[nodiscard]] std::optional<std::vector<int>> orderless(std::string_view text, std::string_view input);
 
 /// The minibuffer's current candidates.
 [[nodiscard]] std::vector<Candidate> candidates(const Model& m);

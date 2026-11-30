@@ -1,0 +1,71 @@
+// eemacs-core-tests — the frontend-independent layer: names, keys, search.
+
+#include <cstdio>
+
+#include <eemacs/core/commands.hpp>
+
+namespace {
+
+int g_failed = 0, g_passed = 0;
+
+#define CHECK(cond)                                                                         \
+    do {                                                                                    \
+        if (cond) ++g_passed;                                                               \
+        else { ++g_failed; std::printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); } \
+    } while (0)
+
+using namespace eemacs::core;
+
+void test_table() {
+    std::printf("table: every command named both ways, unique names\n");
+    for (const auto& c : commands()) {
+        CHECK(!c.name.empty() && !c.title.empty() && !c.summary.empty());
+        CHECK(&info(c.id) == &c);
+        CHECK(command_named(c.name) == c.id);
+        CHECK(command_named(c.title) == c.id);
+    }
+    for (const auto& b : c_x_map())
+        if (b.command) CHECK(info(*b.command).name == b.description);
+}
+
+void test_keys() {
+    std::printf("keys: Emacs notation in Mac / PC styles\n");
+    CHECK(pretty_keys("C-x C-f", KeyStyle::mac) == "\u2303X \u2303F");
+    CHECK(pretty_keys("C-x C-f", KeyStyle::pc) == "Ctrl+X, Ctrl+F");
+    CHECK(pretty_keys("C-x o", KeyStyle::pc) == "Ctrl+X, o");   // bare letters stay lowercase
+    CHECK(pretty_keys("M-x", KeyStyle::pc) == "Alt+X");
+    CHECK(pretty_keys("M-w", KeyStyle::emacs) == "M-w");
+    const Naming mac_gui = naming(Profile::beginner, true, true);
+    const Naming tui = naming(Profile::beginner, false, false);
+    const Naming emacs = naming(Profile::emacs, true, true);
+    CHECK(keys_for(mac_gui, Command::save_buffer) == "\u2318S");
+    CHECK(keys_for(tui, Command::save_buffer) == "Ctrl+X, Ctrl+S");
+    CHECK(keys_for(emacs, Command::save_buffer) == "C-x C-s");
+    CHECK(accelerator(mac_gui, 's', false) == Command::save_buffer);
+    CHECK(accelerator(mac_gui, 'p', true) == Command::execute_command);
+    CHECK(!accelerator(tui, 's', false));
+    CHECK(!accelerator(emacs, 's', false));
+}
+
+void test_search() {
+    std::printf("search: beginners find by title, symbol or summary\n");
+    const Naming easy = naming(Profile::beginner, false, false);
+    auto r = search_commands(easy, "split-window-right");
+    CHECK(r.size() == 1 && r[0].text == "Split Right" && r[0].group == std::string("PANES"));
+    r = search_commands(easy, "side by side");
+    CHECK(!r.empty() && r[0].id == Command::split_right);
+    r = search_commands(naming(Profile::emacs, false, false), "split-window-right");
+    CHECK(r.size() == 1 && r[0].text == "split-window-right" && !r[0].group);
+    CHECK(orderless("split-window-right", "win rig").has_value());
+    CHECK(!orderless("save-buffer", "split").has_value());
+}
+
+} // namespace
+
+int main() {
+    test_table();
+    test_keys();
+    test_search();
+    std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
+    return g_failed == 0 ? 0 : 1;
+}

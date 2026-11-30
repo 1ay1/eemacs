@@ -1,6 +1,6 @@
 // demo — sample buffers and the initial frame layout.
 
-#include "demo/model.hpp"
+#include "demo/commands.hpp"
 
 #include <maya/device/theme_canvas.hpp>
 
@@ -242,24 +242,80 @@ Model initial_model() {
     m.buffers = sample_buffers();
     const auto tabs = tabs_for(m.buffers);
 
+    // Beginner: code | README, two calm panes. set_profile(emacs) turns the
+    // right pane into the classic init.el-over-*scratch* column.
     Window left{.id = WindowId{1}, .tabs = tabs};
     show(m, left, m.buffers[0]);
-    Window top_right{.id = WindowId{2}, .tabs = tabs};
-    show(m, top_right, m.buffers[1]);
-    Window bottom_right{.id = WindowId{3}, .header_line = false};
-    show(m, bottom_right, m.buffers[2]);
-    bottom_right.display.numbers = LineNumbers::off;
-    bottom_right.display.fill_column.reset();
+    Window right{.id = WindowId{2}, .tabs = tabs};
+    show(m, right, *buffer_named(m, "README.md"));
+    right.display.numbers = LineNumbers::off;
+    right.display.fill_column.reset();
 
-    Split right{.id = SplitId{2}, .axis = Axis::column, .weights = {2.f, 1.f}};
-    right.children.push_back({std::move(top_right)});
-    right.children.push_back({std::move(bottom_right)});
     Split root{.id = SplitId{1}, .axis = Axis::row, .weights = {1.15f, 1.f}};
     root.children.push_back({std::move(left)});
     root.children.push_back({std::move(right)});
     m.tree.root = WindowNode{std::move(root)};
     m.selected = WindowId{1};
+    m.frame_tabs = {"main"};
+    set_profile(m, Profile::beginner);
+    m.echo = echo::Message{echo::Severity::hint,
+        "Welcome to eemacs \u2014 everything is clickable. " + keys_for(m, Command::execute_command) +
+        " finds any command, F10 opens the menus, Help \u203a Emacs Mode for the classic setup."};
     return m;
+}
+
+void set_profile(Model& m, Profile p) {
+    const bool changed = m.profile != p;
+    m.profile = p;
+    const auto swap_in = [&](Window& w, std::string_view name) {
+        if (const Buffer* b = buffer_named(m, name)) show(m, w, *b);
+    };
+    // The layout follows the profile: Emacs splits the README pane into
+    // init.el over *scratch*; Beginner closes *scratch* and puts the README back.
+    if (changed && p == Profile::emacs) {
+        std::optional<WindowId> readme;
+        for_each_window(m.tree.root, [&](const Window& w) { if (!readme && w.buffer.name == "README.md") readme = w.id; });
+        if (readme) {
+            Window* w = find_window(m.tree.root, *readme);
+            Window scratch = *w;
+            scratch.id = WindowId{m.next_window++};
+            scratch.tabs.reset();
+            scratch.header_line = false;
+            swap_in(*w, "init.el");
+            w->display = Display{};
+            if (const Buffer* b = buffer_named(m, "*scratch*")) show(m, scratch, *b);
+            scratch.display.numbers = LineNumbers::off;
+            scratch.display.fill_column.reset();
+            const SplitId sid{m.next_split++};
+            split_window(m.tree.root, *readme, Axis::column, scratch, sid);
+            if (Split* s = find_split(m.tree.root, sid)) s->weights = {2.f, 1.f};
+        }
+        if (m.frame_tabs.size() == 1) m.frame_tabs = {"main", "notes", "magit"};
+    } else if (changed) {
+        std::vector<WindowId> gone;
+        for_each_window(m.tree.root, [&](const Window& w) { if (w.buffer.name.starts_with('*')) gone.push_back(w.id); });
+        for (const WindowId id : gone) {
+            if (!std::holds_alternative<Split>(m.tree.root.node)) break;   // never close the last pane
+            delete_window(m.tree.root, id);
+            if (m.selected == id) m.selected = WindowId{1};
+        }
+    }
+    std::vector<TabLine::Tab> tabs;
+    for (const auto& b : m.buffers)
+        if (!hidden_for(m, b)) tabs.push_back({b.info.name, b.info.modified});
+    for_each_window(m.tree.root, [&](Window& w) {
+        if (w.tabs) w.tabs = tabs;
+        if (changed && p == Profile::beginner) {
+            if (const Buffer* b = buffer_named(m, w.buffer.name); b && hidden_for(m, *b)) {
+                swap_in(w, "README.md");
+                w.display.numbers = LineNumbers::off;
+                w.display.fill_column.reset();
+            }
+        }
+        if (w.tabs)
+            for (std::size_t i = 0; i < w.tabs->size(); ++i)
+                if ((*w.tabs)[i].name == w.buffer.name) w.current_tab = static_cast<int>(i);
+    });
 }
 
 } // namespace demo

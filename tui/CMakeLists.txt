@@ -54,7 +54,8 @@ target_compile_options(eemacs_tui PRIVATE -Wall -Wextra -Wpedantic -Wconversion
 file(GLOB_RECURSE EEMACS_TUI_DEMO_SOURCES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/app/demo/*.cpp)
 add_library(eemacs_tui_demo STATIC ${EEMACS_TUI_DEMO_SOURCES})
 target_include_directories(eemacs_tui_demo PUBLIC ${PROJECT_SOURCE_DIR}/app)
-target_link_libraries(eemacs_tui_demo PUBLIC eemacs::tui)
+add_subdirectory(${PROJECT_SOURCE_DIR}/../core ${CMAKE_BINARY_DIR}/core)
+target_link_libraries(eemacs_tui_demo PUBLIC eemacs::tui eemacs::core)
 
 add_executable(eemacs-tui app/main.cpp)
 target_link_libraries(eemacs-tui PRIVATE eemacs_tui_demo)

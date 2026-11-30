@@ -9,90 +9,6 @@ namespace demo {
 
 namespace {
 
-// id, Lisp symbol, Emacs keys, docstring, | title, plain summary, category, platform accelerator
-constexpr auto kCommands = std::to_array<CommandInfo>({
-    {Command::find_file, "find-file", "C-x C-f", "Edit file FILENAME",
-     "Open File\u2026", "Open a file from disk", Category::file, "o"},
-    {Command::save_buffer, "save-buffer", "C-x C-s", "Save current buffer in visited file",
-     "Save", "Save this file", Category::file, "s"},
-    {Command::kill_buffer, "kill-buffer", "C-x k", "Kill the buffer specified by BUFFER-OR-NAME",
-     "Close File", "Close the file you're looking at", Category::file, "w"},
-    {Command::switch_buffer, "switch-to-buffer", "C-x b", "Display buffer in the selected window",
-     "Go to File\u2026", "Jump to any open or recent file", Category::file, "p"},
-    {Command::quit, "save-buffers-kill-terminal", "C-x C-c", "Offer to save each buffer, then kill eemacs",
-     "Quit eemacs", "Close eemacs (you'll be asked about unsaved files)", Category::file, "q"},
-    {Command::undo, "undo", "C-/", "Undo some previous changes",
-     "Undo", "Take back the last change", Category::edit, "z"},
-    {Command::redo, "undo-redo", "C-?", "Undo the last undo",
-     "Redo", "Put back what you undid", Category::edit, "S-z"},
-    {Command::cut, "kill-region", "C-w", "Kill the text between point and mark",
-     "Cut", "Remove the selection and copy it", Category::edit, "x"},
-    {Command::copy, "kill-ring-save", "M-w", "Save the region as if killed",
-     "Copy", "Copy the selection", Category::edit, "c"},
-    {Command::paste, "yank", "C-y", "Reinsert the most recently killed text",
-     "Paste", "Insert what you copied", Category::edit, "v"},
-    {Command::mark_whole_buffer, "mark-whole-buffer", "C-x h", "Put point at beginning and mark at end",
-     "Select All", "Select everything in this file", Category::edit, "a"},
-    {Command::split_below, "split-window-below", "C-x 2", "Split the selected window, one above the other",
-     "Split Down", "Show a second view below this one", Category::window, ""},
-    {Command::split_right, "split-window-right", "C-x 3", "Split the selected window side by side",
-     "Split Right", "Show two views side by side", Category::window, "\\"},
-    {Command::delete_window, "delete-window", "C-x 0", "Delete the selected window",
-     "Close Pane", "Close this view (the file stays open)", Category::window, ""},
-    {Command::delete_other_windows, "delete-other-windows", "C-x 1", "Make the selected window fill its frame",
-     "Close Other Panes", "Keep only this view", Category::window, ""},
-    {Command::other_window, "other-window", "C-x o", "Select another window in cyclic ordering",
-     "Next Pane", "Move to the next view", Category::window, ""},
-    {Command::balance_windows, "balance-windows", "C-x +", "Make windows the same size",
-     "Even Out Panes", "Make every view the same size", Category::window, ""},
-    {Command::load_theme, "load-theme", "", "Load a custom theme",
-     "Choose Theme\u2026", "Change colours: dark, light, high contrast", Category::appearance, ""},
-    {Command::next_theme, "eemacs-next-theme", "C-c t", "Cycle to the next registered theme",
-     "Next Theme", "Try the next colour theme", Category::appearance, ""},
-    {Command::toggle_line_numbers, "display-line-numbers-mode", "", "Cycle line numbers: relative, absolute, off",
-     "Line Numbers", "Relative, absolute, or off", Category::view, ""},
-    {Command::toggle_hl_line, "hl-line-mode", "", "Highlight the current line",
-     "Highlight Current Line", "Shade the line the cursor is on", Category::view, ""},
-    {Command::toggle_scroll_bar, "scroll-bar-mode", "", "Toggle the overview scroll bar",
-     "Scroll Bar", "Show the overview scroll bar", Category::view, ""},
-    {Command::toggle_tab_line, "tab-line-mode", "", "Toggle the per-window tab line",
-     "File Tabs", "Show open files as tabs above each view", Category::view, ""},
-    {Command::toggle_header_line, "breadcrumb-mode", "", "Toggle the breadcrumb header line",
-     "Breadcrumbs", "Show where you are: folder \u203A file \u203A function", Category::view, ""},
-    {Command::toggle_indent_guides, "indent-bars-mode", "", "Toggle indentation guides",
-     "Indent Guides", "Draw lines that show nesting", Category::view, ""},
-    {Command::toggle_sideline, "flymake-sideline-mode", "", "Show diagnostics at the end of their line",
-     "Inline Problems", "Show errors and warnings next to the code", Category::view, ""},
-    {Command::magit_status, "magit-dispatch", "C-x g", "Invoke a Magit command from a list",
-     "Git\u2026", "Commit, push, pull, branch", Category::git, "S-g"},
-    {Command::complete_at_point, "completion-at-point", "M-/", "Complete the symbol at point (corfu)",
-     "Suggest Completions", "Finish the word you're typing", Category::code, ""},
-    {Command::eldoc, "eldoc-box-help-at-point", "C-h .", "Show documentation for the thing at point",
-     "Show Documentation", "Explain the thing under the cursor", Category::code, "i"},
-    {Command::record_macro, "kmacro-start-macro", "C-x (", "Record subsequent keyboard input",
-     "Record Keystrokes", "Record keys now, replay them later", Category::edit, ""},
-    {Command::execute_command, "execute-extended-command", "M-x", "Read a command name, then call it",
-     "Command Palette\u2026", "Search for any command by name", Category::help, "S-p"},
-    {Command::new_tab, "tab-new", "C-x t 2", "Create a new tab",
-     "New Tab", "Open a new workspace tab", Category::tabs, "t"},
-    {Command::close_tab, "tab-close", "C-x t 0", "Close the current tab",
-     "Close Tab", "Close this workspace tab", Category::tabs, "S-w"},
-    {Command::toggle_profile, "eemacs-toggle-emacs-mode", "", "Toggle Lisp names and Emacs key notation",
-     "Emacs Mode", "Show Lisp command names and Emacs key notation", Category::help, ""},
-    {Command::welcome, "eemacs-welcome", "", "Show the welcome page",
-     "Welcome Page", "Shortcuts and tips to get started", Category::help, ""},
-    {Command::settings, "customize", "", "Customize eemacs: themes, display, keys",
-     "Settings\u2026", "Change how eemacs looks and behaves", Category::appearance, ","},
-    {Command::open_config, "eemacs-open-init-file", "C-c i", "Visit your init file",
-     "Edit Settings as Lisp", "Open init.el, where every setting is a line of Lisp", Category::appearance, ""},
-    {Command::choose_setup, "eemacs-choose-setup", "", "Choose between the beginner and Emacs setups",
-     "Choose Your Setup\u2026", "New to Emacs, or know it already? Pick how eemacs talks to you", Category::help, ""},
-    {Command::describe_mouse, "describe-mouse", "", "What the mouse can do here",
-     "Mouse Guide", "Everything you can click, drag and scroll", Category::help, ""},
-    {Command::about, "about-eemacs", "", "Display information about eemacs",
-     "About eemacs", "Version and credits", Category::help, ""},
-});
-
 struct Builder {
     const Model& m;
     MenuSpec s;
@@ -117,118 +33,23 @@ struct Builder {
 
 [[nodiscard]] const Window* sel(const Model& m) { return find_window(m.tree, m.selected); }
 
-/// One Emacs key ("C-x", "M-w", "C-?") in a platform style.
-[[nodiscard]] std::string pretty_key(std::string_view k, KeyStyle s) {
-    if (s == KeyStyle::emacs) return std::string(k);
-    const bool mac = s == KeyStyle::mac;
-    std::string mods, base;
-    bool shift = false;
-    while (k.size() > 2 && k[1] == '-') {
-        switch (k[0]) {
-        case 'C': mods += mac ? "\u2303" : "Ctrl+"; break;
-        case 'M': mods += mac ? "\u2325" : "Alt+";  break;
-        case 's': mods += mac ? "\u2318" : "Win+";  break;
-        case 'S': shift = true; break;
-        default: break;
-        }
-        k.remove_prefix(2);
-    }
-    if (shift) mods = (mac ? "\u21E7" : "Shift+") + mods;
-    if (k == "RET") base = mac ? "\u21A9" : "Enter";
-    else if (k == "SPC") base = "Space";
-    else if (k == "TAB") base = mac ? "\u21E5" : "Tab";
-    else if (k.size() == 1 && k[0] >= 'a' && k[0] <= 'z') base = std::string(1, static_cast<char>(k[0] - 'a' + 'A'));
-    else base = std::string(k);
-    return mods + base;
-}
-
 } // namespace
 
-std::span<const CommandInfo> commands() noexcept { return kCommands; }
-
-const CommandInfo& info(Command c) noexcept {
-    for (const auto& ci : kCommands)
-        if (ci.id == c) return ci;
-    return kCommands.front();
-}
-
-std::string_view category_name(Category c) noexcept {
-    switch (c) {
-    case Category::file:       return "FILE";
-    case Category::edit:       return "EDIT";
-    case Category::view:       return "VIEW";
-    case Category::window:     return "PANES";
-    case Category::tabs:       return "TABS";
-    case Category::code:       return "CODE";
-    case Category::git:        return "GIT";
-    case Category::appearance: return "APPEARANCE";
-    case Category::help:       return "HELP";
-    }
-    return "";
-}
-
-KeyStyle key_style(const Model& m) noexcept {
-    if (!beginner(m)) return KeyStyle::emacs;
-    return m.keymap == mayag::Keymap::mac ? KeyStyle::mac : KeyStyle::pc;
-}
-
-std::string pretty_keys(std::string_view emacs, KeyStyle s) {
-    if (s == KeyStyle::emacs) return std::string(emacs);
-    std::string out;
-    std::size_t i = 0;
-    while (i < emacs.size()) {
-        std::size_t j = emacs.find(' ', i);
-        if (j == std::string_view::npos) j = emacs.size();
-        if (!out.empty()) out += s == KeyStyle::mac ? " " : ", ";
-        out += pretty_key(emacs.substr(i, j - i), s);
-        i = j + 1;
-    }
-    return out;
-}
-
-std::string keys_for(const Model& m, Command c) {
-    const CommandInfo& ci = info(c);
-    const KeyStyle s = key_style(m);
-    // ⌘ shortcuts only on the Mac: Cmd never collides with an Emacs key.
-    // On a PC, Ctrl IS Emacs's prefix, so beginners see the Emacs binding
-    // in PC notation (Ctrl+X, Ctrl+S) — true, rather than a promise that
-    // would break C-x.
-    if (s != KeyStyle::mac || ci.cua.empty()) return pretty_keys(ci.keys, s);
-    std::string_view k = ci.cua;
-    const bool shift = k.starts_with("S-");
-    if (shift) k.remove_prefix(2);
-    return pretty_key(std::string("s-") + (shift ? "S-" : "") + std::string(k), s);
-}
-
-std::string_view label_for(const Model& m, Command c) noexcept {
-    return beginner(m) ? info(c).title : info(c).name;
+eemacs::core::Naming naming(const Model& m) noexcept {
+    // a GUI has ⌘: on a Mac keyboard beginners get ⌘ shortcuts
+    return eemacs::core::naming(m.profile, m.keymap == mayag::Keymap::mac, true);
 }
 
 std::optional<Command> accelerator(const Model& m, const mayag::KeyEvent& k) {
-    if (!beginner(m) || !k.mods.super || k.mods.ctrl || k.mods.alt) return std::nullopt;
-    // Cmd only (see keys_for): every Emacs C-/M- key keeps working.
-    for (const auto& ci : kCommands) {
-        if (ci.cua.empty()) continue;
-        std::string_view key = ci.cua;
-        const bool shift = key.starts_with("S-");
-        if (shift) key.remove_prefix(2);
-        if (shift != k.mods.shift || key.size() != 1) continue;
-        const char ch = key[0];
-        const auto u = std::to_underlying(k.key);
-        const bool letter = ch >= 'a' && ch <= 'z' && k.key >= mayag::Key::a && k.key <= mayag::Key::z &&
-                            u - std::to_underlying(mayag::Key::a) == static_cast<unsigned>(ch - 'a');
-        const bool slash = ch == '\\' && k.key == mayag::Key::backslash;
-        const bool comma = ch == ',' && k.key == mayag::Key::comma;
-        if (letter || slash || comma) return ci.id;
-    }
-    return std::nullopt;
-}
-
-std::string friendly_mode(std::string_view major) {
-    if (major.starts_with("ELisp") || major == "Emacs-Lisp") return "Emacs Lisp";
-    if (major == "Lisp Interaction") return "Scratchpad";
-    if (major == "Fundamental") return "Plain Text";
-    return std::string(major);
+    if (!k.mods.super || k.mods.ctrl || k.mods.alt) return std::nullopt;
+    // Cmd only (see core::keys_for): every Emacs C-/M- key keeps working.
+    char ch = 0;
+    if (k.key >= mayag::Key::a && k.key <= mayag::Key::z)
+        ch = static_cast<char>('a' + (std::to_underlying(k.key) - std::to_underlying(mayag::Key::a)));
+    else if (k.key == mayag::Key::backslash) ch = '\\';
+    else if (k.key == mayag::Key::comma) ch = ',';
+    else return std::nullopt;
+    return eemacs::core::accelerator(naming(m), ch, k.mods.shift);
 }
 
 std::span<const std::string_view> menu_titles(const Model& m) noexcept {
@@ -323,31 +144,6 @@ MenuSpec context_spec(const Model& m) {
     return std::move(b.s);
 }
 
-std::span<const KeyBinding> c_x_map() noexcept {
-    static constexpr auto map = std::to_array<KeyBinding>({
-        {"0", "delete-window", "Close Pane", false, Command::delete_window},
-        {"1", "delete-other-windows", "Close Other Panes", false, Command::delete_other_windows},
-        {"2", "split-window-below", "Split Down", false, Command::split_below},
-        {"3", "split-window-right", "Split Right", false, Command::split_right},
-        {"o", "other-window", "Next Pane", false, Command::other_window},
-        {"+", "balance-windows", "Even Out Panes", false, Command::balance_windows},
-        {"b", "switch-to-buffer", "Go to File", false, Command::switch_buffer},
-        {"k", "kill-buffer", "Close File", false, Command::kill_buffer},
-        {"g", "magit-dispatch", "Git", false, Command::magit_status},
-        {"h", "mark-whole-buffer", "Select All", false, Command::mark_whole_buffer},
-        {"(", "kmacro-start-macro", "Record Keystrokes", false, Command::record_macro},
-        {"C-f", "find-file", "Open File", false, Command::find_file},
-        {"C-s", "save-buffer", "Save", false, Command::save_buffer},
-        {"C-c", "save-buffers-kill-terminal", "Quit", false, Command::quit},
-        {"t", "tab", "Tabs", true, std::nullopt},
-        {"r", "register", "Bookmarks & Clipboards", true, std::nullopt},
-        {"v", "vc", "Version Control", true, std::nullopt},
-        {"p", "project", "Project", true, std::nullopt},
-        {"8", "insert-char", "Insert Symbol", true, std::nullopt},
-    });
-    return map;
-}
-
 const std::vector<MagitGroup>& magit_groups() {
     static const std::vector<MagitGroup> g{
         {"Arguments", {{"-a", "Stage all modified", "--all", 0}, {"-e", "Allow empty", "--allow-empty", 1},
@@ -373,25 +169,6 @@ const std::vector<CompletionItem>& corfu_items() {
         {"fragment", CompletionKind::text, "dabbrev", {0}, std::nullopt},
     };
     return items;
-}
-
-std::optional<std::vector<int>> orderless(std::string_view text, std::string_view input) {
-    std::vector<int> hits;
-    const auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
-    std::size_t i = 0;
-    while (i < input.size()) {
-        while (i < input.size() && input[i] == ' ') ++i;
-        std::size_t j = i;
-        while (j < input.size() && input[j] != ' ') ++j;
-        if (j == i) break;
-        const std::string_view tok = input.substr(i, j - i);
-        auto it = std::ranges::search(text, tok, {}, lower, lower);
-        if (it.empty()) return std::nullopt;
-        const auto at = static_cast<int>(it.begin() - text.begin());   // ASCII names
-        for (int k = 0; k < static_cast<int>(tok.size()); ++k) hits.push_back(at + k);
-        i = j;
-    }
-    return hits;
 }
 
 bool hidden_for(const Model& m, const Buffer& b) noexcept {
@@ -680,28 +457,9 @@ std::vector<Candidate> candidates(const Model& m) {
     const bool easy = beginner(m);
     switch (mb.reading) {
     case Reading::command:
-        if (!easy) {
-            for (const auto& c : commands())
-                if (auto hits = orderless(c.name, mb.input))
-                    out.push_back({std::string(c.name), std::string(c.doc),
-                                   c.keys.empty() ? std::nullopt : std::optional<std::string>(c.keys),
-                                   std::nullopt, std::move(*hits)});
-            break;
-        }
-        // Beginner: plain titles grouped by category. The search still knows
-        // the Lisp name and the summary, so `split-window` or "side by side"
-        // both find "Split Right" (highlighted only where the title matched).
-        for (int cat = 0; cat <= std::to_underlying(Category::help); ++cat)
-            for (const auto& c : commands()) {
-                if (std::to_underlying(c.category) != cat) continue;
-                auto hits = orderless(c.title, mb.input);
-                if (!hits && (orderless(c.name, mb.input) || orderless(c.summary, mb.input))) hits.emplace();
-                if (!hits) continue;
-                const std::string keys = keys_for(m, c.id);
-                out.push_back({std::string(c.title), std::string(c.summary),
-                               keys.empty() ? std::nullopt : std::optional<std::string>(keys),
-                               std::string(category_name(c.category)), std::move(*hits)});
-            }
+        for (auto& r : eemacs::core::search_commands(naming(m), mb.input))
+            out.push_back({std::move(r.text), std::move(r.annotation), std::move(r.keys), std::move(r.group),
+                           std::move(r.matches)});
         break;
     case Reading::buffer:
         for (const auto& b : m.buffers)
