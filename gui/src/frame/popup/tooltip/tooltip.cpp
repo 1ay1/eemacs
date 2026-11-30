@@ -13,7 +13,7 @@ Node Tooltip::view(const Ctx&) const {
         rows.push_back((text_owned(*title) | font(l.code - 1) | monospace | semibold | fg(face::fl_function) |
                         wrap_text).build());
     if (title && !body.empty())
-        rows.push_back((box() | height(1) | width(pct(100)) | bg(face::line_border)).build());
+        rows.push_back((box() | height(1) | bg(face::line_border)).build());
     for (const auto& b : body)
         rows.push_back((text_owned(b) | font(l.ui) | fg(face::fg_dim) | wrap_text | line_height(1.4f)).build());
     return (v_list(std::move(rows), 6) | pad(8, 11) | max_size(max_width, 400) | radius(l.radius) | sheet::popup |

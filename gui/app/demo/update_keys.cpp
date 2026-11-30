@@ -83,18 +83,26 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
     if (key.empty()) return {};   // a bare modifier: keep waiting
     m.keys.clear();
     m.overlay = overlay::None{};
+    const KeyStyle ks = key_style(m);
+    const auto undefined = [&](const std::string& seq) {
+        message(m, beginner(m) ? pretty_keys(seq, ks) + " doesn't do anything yet"
+                               : seq + " is undefined",
+                echo::Severity::warning);
+    };
     if (prefix == "C-c") {
         if (key == "t") return run(m, Command::next_theme);
-        message(m, "C-c " + key + " is undefined", echo::Severity::warning);
+        undefined("C-c " + key);
         return {};
     }
     for (const auto& b : c_x_map())
         if (b.key == key) {
             if (b.command) return run(m, *b.command);
-            message(m, "C-x " + key + " (prefix) is not wired in the UI demo", echo::Severity::hint);
+            message(m, beginner(m) ? std::string(b.title) + " isn't available in this preview yet"
+                                   : "C-x " + key + " (prefix) is not wired in the UI demo",
+                    echo::Severity::hint);
             return {};
         }
-    message(m, "C-x " + key + " is undefined", echo::Severity::warning);
+    undefined("C-x " + key);
     return {};
 }
 
@@ -132,7 +140,21 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
 Cmd update(Model& m, const KeyMsg& key) {
     const auto& k = key.ev;
     if (ctrl(k, Key::q)) return run(m, Command::quit);
+    // Beginner: the platform's ⌘ shortcuts work everywhere (they never clash
+    // with an Emacs key); while a menu or prompt is up they close it first.
+    if (const auto acc = accelerator(m, k)) {
+        dismiss(m);
+        return run(m, *acc);
+    }
     if (m.minibuffer) return minibuffer_key(m, k);
+    if (auto* o = std::get_if<overlay::Onboarding>(&m.overlay)) {
+        if (plain(k, Key::left) || plain(k, Key::up) || plain(k, Key::tab) || plain(k, Key::right) ||
+            plain(k, Key::down))
+            o->selected = 1 - o->selected;
+        else if (plain(k, Key::enter)) choose_setup(m, o->selected);
+        else if (plain(k, Key::escape)) choose_setup(m, beginner(m) ? 0 : 1);   // keep the current setup
+        return {};
+    }
     if (m.open_menu) return menu_key(m, k);
     if (!m.keys.empty()) return prefix_key(m, k);
 

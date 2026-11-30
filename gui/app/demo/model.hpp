@@ -28,6 +28,12 @@ struct Buffer {
 
 enum class Reading : std::uint8_t { command, buffer, theme };
 
+/// Who the UI is talking to. Beginner: plain names, the platform's
+/// shortcuts, a Welcome page, no Lisp on screen unless asked for. Emacs:
+/// symbols, `C-x` notation, *scratch* — the classic experience. Same
+/// commands underneath; only the naming layer changes.
+enum class Profile : std::uint8_t { beginner, emacs };
+
 struct MinibufferState {
     Reading     reading = Reading::command;
     std::string input;
@@ -44,9 +50,10 @@ struct Magit {};
 struct Corfu { WindowId window; int selected = 0; int offset = 0; };
 struct Context { std::optional<mayag::Vec2> at; };   // nullopt: where the pointer is
 struct Eldoc { WindowId window; };
+struct Onboarding { int selected = 0; };   // first run: "I'm new" / "I know Emacs"
 } // namespace overlay
 using Overlay = std::variant<overlay::None, overlay::WhichKey, overlay::Magit, overlay::Corfu,
-                             overlay::Context, overlay::Eldoc>;
+                             overlay::Context, overlay::Eldoc, overlay::Onboarding>;
 
 /// What a press grabbed (drives the drags that follow).
 namespace grab {
@@ -79,6 +86,8 @@ struct Model {
     Grab                     grab = grab::None{};
     std::size_t              theme = 0;
     bool                     macro = false;
+    Profile                  profile = Profile::beginner;
+    mayag::Keymap            keymap = mayag::native_keymap();   // which accelerator glyphs to show
     mayag::Vec2              size{1440, 900};
 
     /// Derived per frame by view() (the measured font metrics), like a

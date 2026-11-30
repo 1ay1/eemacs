@@ -21,6 +21,8 @@ struct MenuBar {
     std::vector<std::string> titles;   // MenuId{i} == titles[i]
     std::optional<MenuId>    open;
     std::string              status;   // right edge (theme / project)
+    std::string              search_keys = "M-x";               // key cap in the pill
+    std::string              search_hint = "Search commands";   // placeholder
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

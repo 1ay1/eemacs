@@ -80,7 +80,7 @@ Node CompletionPopup::view(const Ctx& c) const {
         const auto& it = items[static_cast<std::size_t>(selected)];
         Node doc = (v(text_owned(it.label + " " + it.annotation) | font(l.code - 1) | monospace |
                           fg(face::fl_function) | ellipsis,
-                      box() | height(1) | width(pct(100)) | bg(face::line_border),
+                      box() | height(1) | bg(face::line_border),
                       text_owned(*it.doc) | font(l.ui) | fg(face::fg_dim) | wrap_text | line_height(1.45f))
                     | gap(8) | pad(10, 12) | width(320) | radius(l.radius_lg) | sheet::popup |
                     role(mayag::a11y::Role::dialog) | label("documentation"))

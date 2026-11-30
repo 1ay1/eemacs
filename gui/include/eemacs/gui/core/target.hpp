@@ -32,7 +32,7 @@ enum class ModeSeg : std::uint8_t {
 };
 
 /// Floating layers, by kind: their overlay ids (a click outside → Left).
-enum class Layer : std::uint8_t { menu, context_menu, completion, completion_doc, which_key, transient, tooltip };
+enum class Layer : std::uint8_t { menu, context_menu, completion, completion_doc, which_key, transient, tooltip, palette, dialog };
 
 namespace target {
 // frame chrome
@@ -52,6 +52,9 @@ struct Gutter          { WindowId window; };
 struct ScrollBar       { WindowId window; };
 struct ModeLine        { WindowId window; };                 // drag = resize the stack
 struct ModeLineSeg     { WindowId window; ModeSeg seg; };
+struct PageAction      { WindowId window; std::uint8_t index; };   // a card on a start page
+struct PageRecent      { WindowId window; std::uint8_t index; };   // a recent-file row
+struct PageSetting     { WindowId window; std::uint8_t index; std::uint8_t option; };   // a settings control
 struct Divider         { SplitId split; std::uint8_t index; };
 struct Split           { SplitId split; };                   // measured, never hit
 // echo area
@@ -60,6 +63,8 @@ struct Minibuffer      {};
 struct Candidate       { std::uint16_t index; };
 // popups
 struct Popup           { Layer layer; };                     // the overlay itself
+struct Backdrop        {};                                   // beside a centred panel: click = close
+struct ChooserOption   { std::uint8_t index; };              // a card in a centred chooser
 struct PopupItem       { std::uint16_t index; };
 struct WhichKeyEntry   { std::uint16_t index; };
 struct TransientSuffix { std::uint16_t index; };
@@ -71,7 +76,8 @@ using Target = std::variant<
     target::TextArea, target::Cursor, target::Gutter, target::ScrollBar, target::ModeLine,
     target::ModeLineSeg, target::Divider, target::Split, target::EchoArea, target::Minibuffer,
     target::Candidate, target::Popup, target::PopupItem, target::WhichKeyEntry,
-    target::TransientSuffix>;
+    target::TransientSuffix, target::PageAction, target::PageRecent, target::Backdrop,
+    target::PageSetting, target::ChooserOption>;
 
 namespace target_detail {
 

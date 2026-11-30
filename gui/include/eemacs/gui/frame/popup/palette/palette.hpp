@@ -1,0 +1,34 @@
+#pragma once
+// Frame › Popup › Palette
+//
+// The command palette, floating under the menu bar's search pill over a
+// dimmed frame: a big search field, the grouped candidates (the same
+// Completions the minibuffer shows), and a footer of key hints. The overlay
+// is a window-wide transparent strip so the panel can centre itself
+// without percentages (overlays are measured against the window); clicking
+// the strip beside the panel closes it.
+//
+// Targets: `Minibuffer{}` (the field), `Candidate{i}`, `Backdrop{}` (the
+// dimmed strip around the panel: a click there closes the palette).
+
+#include <string>
+
+#include "../../../core/look.hpp"
+#include "../../../core/widget.hpp"
+#include "../../echo_area/completions/completions.hpp"
+
+namespace eemacs::gui {
+
+struct Palette {
+    Look        look{};
+    std::string input;
+    int         cursor = 0;                    // code points into input
+    std::string placeholder = "Type a command";
+    std::string count;                         // "3 of 41"
+    Completions list{};
+    float       window_w = 0;                  // set by the Frame
+
+    [[nodiscard]] Node view(const Ctx& c) const;
+};
+
+} // namespace eemacs::gui

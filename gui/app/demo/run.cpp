@@ -48,7 +48,9 @@ Cmd run(Model& m, Command c) {
             for_each_window(m.tree, [&](const Window& x) { if (!first) first = x.id; });
             if (first) m.selected = *first;
         } else {
-            say("Attempt to delete the sole ordinary window", echo::Severity::error);
+            say(beginner(m) ? "This is the only pane \u2014 there's nothing to close"
+                            : "Attempt to delete the sole ordinary window",
+                beginner(m) ? echo::Severity::hint : echo::Severity::error);
         }
         break;
     case Command::delete_other_windows:
@@ -95,14 +97,19 @@ Cmd run(Model& m, Command c) {
         }
         break;
     case Command::copy:
-        if (w && w->vp.mark) { w->vp.mark.reset(); say("Saved region to the kill ring", echo::Severity::success); }
+        if (w && w->vp.mark) {
+            w->vp.mark.reset();
+            say(beginner(m) ? "Copied" : "Saved region to the kill ring", echo::Severity::success);
+        }
         break;
     case Command::magit_status:      m.overlay = overlay::Magit{}; break;
     case Command::complete_at_point: if (w) m.overlay = overlay::Corfu{w->id}; break;
     case Command::eldoc:             if (w) m.overlay = overlay::Eldoc{w->id}; break;
     case Command::record_macro:
         m.macro = !m.macro;
-        say(m.macro ? "Defining kbd macro\u2026" : "Keyboard macro defined");
+        if (beginner(m)) say(m.macro ? "Recording keystrokes\u2026 run Record Keystrokes again to stop"
+                                     : "Recorded. Replay it from the command palette");
+        else say(m.macro ? "Defining kbd macro\u2026" : "Keyboard macro defined");
         break;
     case Command::new_tab:
         m.frame_tabs.push_back("tab " + std::to_string(m.frame_tabs.size() + 1));
@@ -115,11 +122,43 @@ Cmd run(Model& m, Command c) {
         }
         break;
     case Command::describe_mouse:
-        say("mouse-1 point \u00B7 double/triple: word/line \u00B7 drag: region, dividers, mode lines \u00B7 "
-            "mouse-3: menu \u00B7 wheel: scroll", echo::Severity::hint);
+        say(beginner(m) ? "Click: place cursor \u00B7 double/triple-click: word/line \u00B7 drag: select, resize panes \u00B7 "
+                          "right-click: actions \u00B7 scroll: scroll"
+                        : "mouse-1 point \u00B7 double/triple: word/line \u00B7 drag: region, dividers, mode lines \u00B7 "
+                          "mouse-3: menu \u00B7 wheel: scroll",
+            echo::Severity::hint);
+        break;
+    case Command::toggle_profile:
+        set_profile(m, beginner(m) ? Profile::emacs : Profile::beginner);
+        say(beginner(m) ? "Emacs Mode off \u2014 plain names and " + std::string(m.keymap == mayag::Keymap::mac ? "\u2318" : "platform") +
+                              " shortcuts"
+                        : "Emacs Mode on \u2014 Lisp names, C-x notation, *scratch* and init.el are back",
+            echo::Severity::success);
+        break;
+    case Command::welcome:
+        if (w) { set_profile(m, m.profile); if (const Buffer* b = buffer_named(m, "Welcome")) show(*w, *b); }
+        break;
+    case Command::settings:
+        if (w) {
+            if (const Buffer* b = buffer_named(m, "Settings")) show(*w, *b);
+            w->display.numbers = LineNumbers::off;
+            w->display.fill_column.reset();
+            w->display.indent_guides = false;
+        }
+        break;
+    case Command::open_config:
+        if (w) if (const Buffer* b = buffer_named(m, "init.el")) { show(*w, *b); w->display = Display{}; }
+        break;
+    case Command::choose_setup:
+        dismiss(m);
+        m.overlay = overlay::Onboarding{beginner(m) ? 0 : 1};
         break;
     case Command::about: say("eemacs 0.1 \u2014 a type-driven Emacs UI on mayag (C++26, GPU)"); break;
-    default: say(std::string(info(c).name) + " (UI demo: no editing core yet)", echo::Severity::hint); break;
+    default:
+        say(std::string(label_for(m, c)) + (beginner(m) ? " isn't available in this preview yet"
+                                                        : " (UI demo: no editing core yet)"),
+            echo::Severity::hint);
+        break;
     }
     return {};
 }
@@ -131,14 +170,14 @@ Cmd accept(Model& m) {
     const Reading r = m.minibuffer->reading;
     m.minibuffer.reset();
     if (sel < 0 || sel >= static_cast<int>(cands.size())) {
-        message(m, "[No match]", echo::Severity::warning);
+        message(m, beginner(m) ? "Nothing matches that" : "[No match]", echo::Severity::warning);
         return {};
     }
     const std::string& pick = cands[static_cast<std::size_t>(sel)].text;
     switch (r) {
     case Reading::command:
         for (const auto& c : commands())
-            if (c.name == pick) return run(m, c.id);
+            if (c.name == pick || c.title == pick) return run(m, c.id);
         break;
     case Reading::buffer:
         if (const Buffer* b = buffer_named(m, pick); b && selected_window(m)) show(*selected_window(m), *b);
@@ -162,7 +201,7 @@ Cmd activate_menu(Model& m, MenuId id, int i) {
     m.menu_sel.reset();
     m.overlay = overlay::None{};
     if (!action) return {};
-    if (*action == Command::switch_buffer && id == MenuId{3} && it->label.find("\u2026") == std::string::npos) {
+    if (*action == Command::switch_buffer && id == MenuId{3} && buffer_named(m, it->label)) {
         if (const Buffer* b = buffer_named(m, it->label); b && selected_window(m)) show(*selected_window(m), *b);
         return {};
     }

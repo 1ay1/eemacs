@@ -29,13 +29,13 @@ Node MenuBar::view(const Ctx& c) const {
     }
 
     Node search = (h(node(icon(c, Icon::search, 13, Rgb_(face::fg_faint))),
-                     text<"Search commands"> | font(l.ui) | fg(face::fg_faint),
+                     text_owned(search_hint) | font(l.ui) | fg(face::fg_faint),
                      spacer(),
-                     h(text<"M-x"> | font(l.ui_small) | monospace | fg(face::fg_dim)) | sheet::kbd)
+                     h(text_owned(search_keys) | font(l.ui_small) | monospace | fg(face::fg_dim)) | sheet::kbd)
                    | gap(8) | pad(0, 10) | width(340) | height(24) | align(mayag::Align::center) | radius(7) |
                    bg(face::bg_window) | border(1, face::line_border) | pointer_cursor |
-                   hovered(border(1, face::fade(face::fg_accent, 0.6f))) | transition() |
-                   on(target::CommandSearch{}) | tooltip("Execute a command", "M-x"))
+                   hovered(border(1, face::fade(face::fg_accent, 0.6f))) |
+                   on(target::CommandSearch{}) | tooltip("Search for any command", search_keys))
                       .build();
 
     return (h(h_list(std::move(left), 1) | align(mayag::Align::center),

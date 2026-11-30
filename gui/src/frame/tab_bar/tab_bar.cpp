@@ -18,7 +18,7 @@ Node TabBar::view(const Ctx& c) const {
         const bool cur = static_cast<int>(k) == current;
         Node close = (h(node(icon(c, Icon::close, 11, Rgb_(face::fg_dim)))) | size(16, 16) | center |
                       sheet::icon_button | opacity(cur ? 0.9f : 0.0f) | group_hovered(opacity(1.0f)) |
-                      transition() | on(target::TabClose{i}) | tooltip("Close tab", "C-x t 0"))
+                      transition() | on(target::TabClose{i}) | tooltip("Close tab", l.plain ? "" : "C-x t 0"))
                          .build();
         auto pill = h(text_owned(std::to_string(k + 1)) | font(l.ui_small) | monospace |
                           fg(cur ? face::fg_accent : face::fg_faint),
@@ -30,7 +30,7 @@ Node TabBar::view(const Ctx& c) const {
                            : (std::move(pill) | hovered(bg(face::bg_hover)) | transition()).build());
     }
     kids.push_back((h(node(icon(c, Icon::plus, 13, Rgb_(face::fg_dim)))) | size(24, 24) | center |
-                    sheet::icon_button | on(target::TabNew{}) | tooltip("New tab", "C-x t 2"))
+                    sheet::icon_button | on(target::TabNew{}) | tooltip("New tab", l.plain ? "" : "C-x t 2"))
                        .build());
     return (h(h_list(std::move(kids), 4) | align(mayag::Align::center), spacer())
             | height(l.tab_h) | width(pct(100)) | pad(0, 8) | align(mayag::Align::center) | bg(face::bg_frame) |

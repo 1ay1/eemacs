@@ -33,6 +33,7 @@ struct Frame {
     WindowTree             windows{};
     EchoArea               echo{};
     std::vector<Float>     floats;
+    bool                   plain = false;   // beginner wording (Look::plain) everywhere
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

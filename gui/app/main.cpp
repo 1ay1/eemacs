@@ -8,7 +8,14 @@
 
 #include "demo/program.hpp"
 
-int main() {
+int main(int argc, char** argv) {
+    // A real launch asks "new to Emacs / know Emacs"; `--emacs` / `--beginner` skip it.
+    demo::g_first_run = true;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        if (a == "--emacs" || a == "--beginner") demo::g_first_run = false;
+        if (a == "--emacs") demo::g_start_emacs = true;
+    }
     mayag::AppConfig cfg;
     cfg.title = "eemacs";
     cfg.size  = {1440, 900};

@@ -193,7 +193,7 @@ void test_chrome_clicks() {
             app.click(encode(t_::WhichKeyEntry{3}));
             int windows = 0;
             eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++windows; });
-            CHECK(windows == 4);
+            CHECK(windows == 3);   // code | start page, split once more
         }
 
         // M-x, type, Enter: orderless filters, the command runs
@@ -224,6 +224,122 @@ void test_chrome_clicks() {
     });
 }
 
+void test_profiles() {
+    std::printf("profiles: beginner names, Lisp search, \u2318 keys, Emacs mode\n");
+    with_app([](auto& app) {
+        // beginner by default: no Lisp on screen
+        CHECK(app.model().profile == Profile::beginner);
+        bool lisp_visible = false;
+        eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& w) {
+            if (w.buffer.name == "init.el" || w.buffer.name == "*scratch*") lisp_visible = true;
+        });
+        CHECK(!lisp_visible);
+        CHECK(demo::buffer_named(app.model(), "Welcome")->text->line_count() > 10);
+
+        // the start page is a rendered page: its first card opens the palette,
+        // which floats (no minibuffer in the echo area) and closes on its backdrop
+        const auto card = app.node_rect(encode(t_::PageAction{eemacs::gui::WindowId{2}, 0}));
+        CHECK(card.has_value());
+        app.click(encode(t_::PageAction{eemacs::gui::WindowId{2}, 0}));
+        CHECK(app.model().minibuffer.has_value());
+        app.tick();
+        CHECK(!app.node_rect(encode(t_::Minibuffer{})) ||
+              app.node_rect(encode(t_::Minibuffer{}))->origin.y < 200);   // at the top, not the echo area
+        app.window().press({20, 700});   // the dimmed area beside the panel
+        app.tick();
+        app.window().release({20, 700});
+        app.tick();
+        CHECK(!app.model().minibuffer.has_value());
+
+        // the palette shows titles, yet the Lisp name and the summary still find them
+        app.send(KeyMsg{key(mayag::Key::x, false, true)});
+        app.send(Typed{"split-window-right"});
+        app.tick();
+        auto c = demo::candidates(app.model());
+        CHECK(c.size() == 1 && c[0].text == "Split Right" && c[0].group == std::string("PANES"));
+        app.send(KeyMsg{key(mayag::Key::escape)});
+        app.send(KeyMsg{key(mayag::Key::x, false, true)});
+        app.send(Typed{"side by side"});
+        app.tick();
+        c = demo::candidates(app.model());
+        CHECK(!c.empty() && c[0].text == "Split Right");
+        app.send(KeyMsg{key(mayag::Key::escape)});
+
+        // Settings: the start page card opens it; a switch flips every code pane;
+        // a segmented choice picks; a theme tile switches the theme
+        app.click(encode(t_::PageAction{eemacs::gui::WindowId{2}, 4}));
+        CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{2})->buffer.name == "Settings");
+        app.tick();
+        CHECK(app.node_rect(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 2, 0})).has_value());
+        const bool hl0 = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line;
+        // (below the fold at 1280x800: deliver the click the host would send)
+        app.send(Click{mayag::Clicked{.node = encode(t_::PageSetting{eemacs::gui::WindowId{2}, 2, 0})}});
+        app.tick();
+        CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line != hl0);
+        app.click(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 1, 1}));   // Line numbers: Absolute
+        CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.numbers ==
+              eemacs::gui::LineNumbers::absolute);
+        app.click(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 0, 2}));   // Theme #3
+        CHECK(app.model().theme == 2);
+        app.click(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 0, 0}));
+        (void)demo::run(const_cast<Model&>(app.model()), Command::welcome);   // back to the start page
+        app.tick();
+
+        // Choose Your Setup: a modal; arrows move, Enter picks, clicks pick
+        (void)demo::run(const_cast<Model&>(app.model()), Command::choose_setup);
+        app.tick();
+        CHECK(std::holds_alternative<overlay::Onboarding>(app.model().overlay));
+        CHECK(app.node_rect(encode(t_::ChooserOption{1})).has_value());
+        app.send(KeyMsg{key(mayag::Key::right)});
+        CHECK(std::get<overlay::Onboarding>(app.model().overlay).selected == 1);
+        app.send(KeyMsg{key(mayag::Key::left)});
+        app.send(KeyMsg{key(mayag::Key::enter)});
+        CHECK(std::holds_alternative<overlay::None>(app.model().overlay));
+        CHECK(app.model().profile == Profile::beginner);
+
+        // key notation: Emacs keys in platform style, ⌘ where the Mac has one
+        CHECK(demo::pretty_keys("C-x C-f", KeyStyle::mac) == "\u2303X \u2303F");
+        CHECK(demo::pretty_keys("C-x C-f", KeyStyle::pc) == "Ctrl+X, Ctrl+F");
+        CHECK(demo::pretty_keys("M-w", KeyStyle::emacs) == "M-w");
+
+        // ⌘\ splits right on a Mac keyboard; Ctrl+\ is left to Emacs
+        Model& mm = const_cast<Model&>(app.model());
+        mm.keymap = mayag::Keymap::mac;
+        CHECK(demo::keys_for(mm, Command::save_buffer) == "\u2318S");
+        int before = 0, after = 0;
+        eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++before; });
+        mayag::KeyEvent cmd_bs;
+        cmd_bs.key = mayag::Key::backslash;
+        cmd_bs.mods = mayag::Mods{.super = true, .keymap = mayag::Keymap::mac};
+        app.send(KeyMsg{cmd_bs});
+        app.tick();
+        eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++after; });
+        CHECK(after == before + 1);
+
+        // Help › Emacs Mode: Lisp names and Emacs notation come back
+        app.click(encode(t_::MenuTitle{eemacs::gui::MenuId{5}}));
+        app.click(encode(t_::MenuItem{eemacs::gui::MenuId{5}, 3}));
+        CHECK(app.model().profile == Profile::emacs);
+        CHECK(demo::keys_for(app.model(), Command::save_buffer) == "C-x C-s");
+        app.send(KeyMsg{key(mayag::Key::x, false, true)});
+        app.send(Typed{"split-window-right"});
+        app.tick();
+        c = demo::candidates(app.model());
+        CHECK(c.size() == 1 && c[0].text == "split-window-right");
+        app.send(KeyMsg{key(mayag::Key::escape)});
+        bool init_visible = false;
+        eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& w) {
+            if (w.buffer.name == "init.el") init_visible = true;
+        });
+        CHECK(init_visible);
+        // ⌘ accelerators are a beginner nicety only
+        mayag::KeyEvent cmd_s;
+        cmd_s.key = mayag::Key::s;
+        cmd_s.mods = mayag::Mods{.super = true, .keymap = mayag::Keymap::mac};
+        CHECK(!demo::accelerator(app.model(), cmd_s));
+    });
+}
+
 void test_narrow() {
     std::printf("narrow frame: chrome degrades without overflow\n");
     with_app([](auto& app) {
@@ -245,6 +361,7 @@ int main() {
     test_frame_renders();
     test_mouse();
     test_chrome_clicks();
+    test_profiles();
     test_narrow();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

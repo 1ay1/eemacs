@@ -16,6 +16,12 @@ Node Menu::view(const Ctx& c) const {
     using mayag::pct;
     using Rgb_ = mayag::Color<mayag::Srgb>;
     const Look& l = look;
+    // Reserve the check column only when some item can show a mark, so a
+    // plain menu (File, Edit) isn't indented by an empty gutter.
+    const bool marks = std::ranges::any_of(entries, [](const menu::Entry& e) {
+        const auto* it = std::get_if<menu::Item>(&e);
+        return it && it->check != menu::Check::none;
+    });
     std::vector<Node> rows;
     for (std::size_t k = 0; k < entries.size(); ++k) {
         const int i = static_cast<int>(k);
@@ -30,14 +36,19 @@ Node Menu::view(const Ctx& c) const {
                               ? (box() | size(14, 14) | radius(7) | border(1.5f, face::fg_faint)).build()
                               : (box() | size(14, 14)).build();
                 std::vector<Node> cells;
-                cells.push_back(std::move(mark));
+                if (marks) cells.push_back((h(node(std::move(mark))) | pad(0, 8, 0, 0)).build());
                 cells.push_back((text_owned(it.label) | font(l.ui) | fg(it.enabled ? face::fg_default : face::fg_faint))
                                     .build());
-                cells.push_back(spacer().build());
+                // Never `width(pct(100))` in a popup: overlays are measured
+                // against the WINDOW, so a percentage spans the whole screen.
+                // Rows stretch to the menu's own width by default.
+                cells.push_back((spacer() | min_size(28, 0)).build());
                 if (!it.keys.empty())
-                    cells.push_back((text_owned(it.keys) | font(l.ui_small) | monospace | fg(face::fg_faint)).build());
+                    cells.push_back((text_owned(it.keys) | font(l.ui_small) | monospace | tracking(0.2f) |
+                                     fg(sel ? face::fg_dim : face::fg_faint))
+                                        .build());
                 if (it.submenu) cells.push_back(icon(c, Icon::chevron_right, 12, Rgb_(face::fg_faint)));
-                auto row = h_list(std::move(cells), 9) | height(l.row_h) | pad(0, 10) | width(pct(100)) |
+                auto row = h_list(std::move(cells), 0) | height(l.row_h - 2) | pad(0, 10, 0, 12) |
                            align(mayag::Align::center) | role(mayag::a11y::Role::menu_item) | label(it.label);
                 if (!it.enabled) return (std::move(row) | opacity(0.55f)).build();
                 const Target t = target::MenuItem{id, static_cast<std::uint8_t>(k)};
@@ -45,15 +56,15 @@ Node Menu::view(const Ctx& c) const {
                            : (std::move(row) | sheet::row | on(t)).build();
             },
             [&](const menu::Separator&) -> Node {
-                return (box() | height(1) | width(pct(100)) | bg(face::line_border) | margin(4, 6)).build();
+                return (h(box() | height(1) | grow() | bg(face::fade(face::fg_default, 0.08f))) | pad(5, 10)).build();
             },
             [&](const menu::Header& hd) -> Node {
-                return (text_owned(hd.label) | font(l.ui_small - 0.5f) | semibold | tracking(0.5f) |
-                        fg(face::fg_faint) | pad(6, 10, 2, 10)).build();
+                return (text_owned(hd.label) | font(l.ui_small - 1.0f) | semibold | tracking(0.8f) |
+                        fg(face::fg_faint) | pad(k == 0 ? 6 : 8, 12, 4, 12)).build();
             },
         }, entries[k]));
     }
-    return (v_list(std::move(rows)) | pad(5) | min_size(240, 0) | radius(l.radius_lg) | sheet::popup |
+    return (v_list(std::move(rows)) | pad(5) | min_size(220, 0) | radius(l.radius_lg) | sheet::popup |
             role(mayag::a11y::Role::menu))
         .build();
 }

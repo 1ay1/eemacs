@@ -13,13 +13,16 @@ Layer layer_of(const Popup& p) noexcept {
         [](const WhichKey&) { return Layer::which_key; },
         [](const Transient&) { return Layer::transient; },
         [](const Tooltip&) { return Layer::tooltip; },
+        [](const Palette&) { return Layer::palette; },
+        [](const Chooser&) { return Layer::dialog; },
     }, p);
 }
 
 Node Frame::view(const Ctx& c) const {
     using namespace mayag::dsl;
     using mayag::pct;
-    const Look l = Look::of(c, *theme);
+    Look l = Look::of(c, *theme);
+    l.plain = plain;
 
     std::vector<Node> rows;
     if (menu_bar) { MenuBar m = *menu_bar; m.look = l; rows.push_back(m.view(c)); }
@@ -78,6 +81,16 @@ Node Frame::view(const Ctx& c) const {
             o.dismiss = mayag::Dismiss::never;
             o.passthrough = true;
         }
+        if (layer == Layer::palette || layer == Layer::dialog) {
+            // a window-sized strip: centred == the whole viewport; it draws its own dimming
+            o.anchor_id = 0;
+            o.placement = mayag::Placement::centered;
+            o.offset = 0;
+            if (layer == Layer::dialog) o.dismiss = mayag::Dismiss::modal;   // a choice must be made
+        }
+        std::visit([&](auto& w) {
+            if constexpr (requires { w.window_w; }) w.window_w = c.size.x;
+        }, p);
         Node content = std::visit([&](const auto& w) { return w.view(c); }, p);
         o.content = (h(node(std::move(content))) | bind(*theme) | fg(face::fg_default)).build();
         c.overlay(std::move(o));

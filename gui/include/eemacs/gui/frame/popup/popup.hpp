@@ -19,15 +19,17 @@
 #include <variant>
 
 #include "../../core/target.hpp"
+#include "chooser/chooser.hpp"
 #include "completion_popup/completion_popup.hpp"
 #include "menu/menu.hpp"
+#include "palette/palette.hpp"
 #include "tooltip/tooltip.hpp"
 #include "transient/transient.hpp"
 #include "which_key/which_key.hpp"
 
 namespace eemacs::gui {
 
-using Popup = std::variant<Menu, CompletionPopup, WhichKey, Transient, Tooltip>;
+using Popup = std::variant<Menu, CompletionPopup, WhichKey, Transient, Tooltip, Palette, Chooser>;
 
 namespace anchor {
 struct Below   { Target target; };

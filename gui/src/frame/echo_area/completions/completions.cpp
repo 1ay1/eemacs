@@ -62,10 +62,11 @@ Node Completions::view(const Ctx& c) const {
         const float ty = (track - th) * static_cast<float>(offset) / static_cast<float>(std::max(1, n - rows));
         bar.push_back((box() | size(4, th) | radius(2) | bg(face::fade(face::fg_default, 0.22f)) | absolute(0, ty)).build());
     }
-    return (h(v_list(std::move(list), 1) | grow() | min_size(0, 0),
-              h_list(std::move(bar)) | size(4, track))
-            | gap(6) | pad(0, 12, 8, 12) | role(mayag::a11y::Role::list) | label("completions"))
-        .build();
+    auto out = h(v_list(std::move(list), 1) | grow() | min_size(0, 0),
+                 h_list(std::move(bar)) | size(4, track))
+               | gap(6) | pad(0, 12, 8, 12) | role(mayag::a11y::Role::list) | label("completions");
+    if (fixed_w > 0) return (std::move(out) | width(fixed_w)).build();
+    return std::move(out).build();
 }
 
 } // namespace eemacs::gui

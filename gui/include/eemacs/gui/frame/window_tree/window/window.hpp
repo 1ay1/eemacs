@@ -13,6 +13,7 @@
 #include "../../../core/widget.hpp"
 #include "header_line/header_line.hpp"
 #include "mode_line/mode_line.hpp"
+#include "page/page.hpp"
 #include "tab_line/tab_line.hpp"
 #include "text_area/text_area.hpp"
 
@@ -29,6 +30,9 @@ struct Window {
     int         current_tab = 0;
     bool        header_line = true;
     std::optional<std::string> recording;
+    /// A rendered page (the start page) shown instead of the text; it
+    /// scrolls with `vp.scroll`, and the header line is skipped.
+    std::optional<Page> page;
 
     [[nodiscard]] Node view(const Ctx& c, const Look& l) const;
 };

@@ -1,6 +1,6 @@
 // demo — sample buffers and the initial frame layout.
 
-#include "demo/model.hpp"
+#include "demo/commands.hpp"
 
 #include <algorithm>
 
@@ -183,6 +183,15 @@ A modern Emacs. This is the GUI frontend, drawn on the GPU by mayag.
                  .vc_branch = "main"},
         .text = Text::make(kReadme, Lang::markdown),
     });
+    // Written by set_profile() from the command table, in the profile's keys.
+    bs.push_back(Buffer{
+        .info = {.name = "Welcome", .readonly = true, .major_mode = "Markdown"},
+        .text = Text::make("", Lang::markdown),
+    });
+    bs.push_back(Buffer{
+        .info = {.name = "Settings", .readonly = true, .major_mode = "Customize"},
+        .text = Text::make("", Lang::plain),
+    });
     return bs;
 }
 
@@ -242,6 +251,72 @@ void open_minibuffer(Model& m, Reading r) {
     m.minibuffer = MinibufferState{.reading = r};
 }
 
+void set_profile(Model& m, Profile p) {
+    const bool changed = m.profile != p;
+    m.profile = p;
+    // Welcome is written in the shortcuts this profile shows.
+    for (auto& b : m.buffers)
+        if (b.info.name == "Welcome") b.text = Text::make(welcome_text(m), Lang::markdown);
+
+    // Tab lines list only what the profile shows; a window showing a now
+    // hidden buffer moves to the closest visible one.
+    const auto visible_tabs = [&] {
+        std::vector<TabLine::Tab> out;
+        for (const auto& b : m.buffers)
+            if (!hidden_for(m, b)) out.push_back({b.info.name, b.info.modified});
+        return out;
+    }();
+    const auto swap_in = [&](Window& w, std::string_view name) {
+        if (const Buffer* b = buffer_named(m, name)) show(w, *b);
+    };
+    // The layout follows the profile. Emacs: the Welcome pane becomes the
+    // classic init.el-over-*scratch* column. Beginner: a *scratch* pane
+    // closes and init.el gives way to the start page again.
+    if (changed && p == Profile::emacs) {
+        std::optional<WindowId> welcome;
+        for_each_window(m.tree, [&](const Window& w) { if (!welcome && w.buffer.name == "Welcome") welcome = w.id; });
+        if (welcome) {
+            Window* w = find_window(m.tree, *welcome);
+            Window scratch = *w;
+            scratch.id = WindowId{m.next_window++};
+            scratch.tabs.reset();
+            scratch.header_line = false;
+            scratch.page.reset();
+            swap_in(*w, "init.el");
+            w->display = Display{};
+            if (const Buffer* b = buffer_named(m, "*scratch*")) show(scratch, *b);
+            scratch.display.numbers = LineNumbers::off;
+            scratch.display.fill_column.reset();
+            scratch.display.indent_guides = false;
+            split_window(m.tree, *welcome, Axis::column, scratch, SplitId{m.next_split++});
+            if (Split* s = find_split(m.tree, SplitId{static_cast<std::uint16_t>(m.next_split - 1)}))
+                s->weights = {2.f, 1.f};
+        }
+    } else if (changed) {
+        std::vector<WindowId> scratch;
+        for_each_window(m.tree, [&](const Window& w) { if (w.buffer.name.starts_with('*')) scratch.push_back(w.id); });
+        for (const WindowId id : scratch) {
+            if (!std::holds_alternative<Split>(m.tree.node)) break;   // never close the last pane
+            delete_window(m.tree, id);
+            if (m.selected == id) m.selected = WindowId{1};
+        }
+    }
+    for_each_window(m.tree, [&](Window& w) {
+        if (w.tabs) w.tabs = visible_tabs;
+        if (w.buffer.name == "Welcome") swap_in(w, "Welcome");   // fresh text in the profile's keys
+        else if (changed && p == Profile::beginner && hidden_for(m, *buffer_named(m, w.buffer.name)))
+            swap_in(w, "Welcome");
+        if (is_page(w.buffer.name)) {
+            w.display.numbers = LineNumbers::off;
+            w.display.fill_column.reset();
+            w.display.indent_guides = false;
+        }
+        if (w.tabs)
+            for (std::size_t i = 0; i < w.tabs->size(); ++i)
+                if ((*w.tabs)[i].name == w.buffer.name) w.current_tab = static_cast<int>(i);
+    });
+}
+
 void dismiss(Model& m) {
     m.open_menu.reset();
     m.menu_sel.reset();
@@ -255,24 +330,29 @@ Model initial_model() {
     m.buffers = sample_buffers();
     const auto tabs = tabs_for(m.buffers);
 
+    // Code on the left, the start page on the right: two calm panes. Emacs
+    // Mode (set_profile) brings the classic init.el-over-*scratch* column.
     Window left{.id = WindowId{1}, .tabs = tabs};
     show(left, m.buffers[0]);
     Window top_right{.id = WindowId{2}, .tabs = tabs};
-    show(top_right, m.buffers[1]);
-    Window bottom_right{.id = WindowId{3}, .header_line = false};
-    show(bottom_right, m.buffers[2]);
-    bottom_right.display.numbers = LineNumbers::off;
-    bottom_right.display.fill_column.reset();
-    bottom_right.display.indent_guides = false;
+    show(top_right, *buffer_named(m, "Welcome"));
+    top_right.display.numbers = LineNumbers::off;
+    top_right.display.fill_column.reset();
+    top_right.display.indent_guides = false;
 
-    Split right{.id = SplitId{2}, .axis = Axis::column, .weights = {2.f, 1.f}};
-    right.children.push_back({std::move(top_right)});
-    right.children.push_back({std::move(bottom_right)});
-    Split root{.id = SplitId{1}, .axis = Axis::row, .weights = {1.2f, 1.f}};
+    Split root{.id = SplitId{1}, .axis = Axis::row, .weights = {1.15f, 1.f}};
     root.children.push_back({std::move(left)});
-    root.children.push_back({std::move(right)});
+    root.children.push_back({std::move(top_right)});
     m.tree = WindowNode{std::move(root)};
     m.selected = WindowId{1};
+    m.frame_tabs = {"main"};
+    const Profile start = m.profile;
+    m.profile = Profile::beginner;
+    set_profile(m, start);   // Emacs at start: rebuilds the classic layout
+    if (start == Profile::beginner) set_profile(m, start);
+    m.echo = echo::Message{echo::Severity::hint,
+        "Welcome to eemacs. " + keys_for(m, Command::execute_command) +
+        " finds any command, right-click for actions, and everything is clickable."};
     return m;
 }
 

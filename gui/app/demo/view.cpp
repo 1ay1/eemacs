@@ -8,26 +8,28 @@ namespace {
 
 template <class... F> struct overloaded : F... { using F::operator()...; };
 
-[[nodiscard]] std::string_view prompt_for(Reading r) noexcept {
+[[nodiscard]] std::string prompt_for(const Model& m, Reading r) {
+    const bool easy = beginner(m);
     switch (r) {
-        case Reading::command: return "M-x";
-        case Reading::buffer:  return "Switch to buffer";
-        case Reading::theme:   return "Load theme";
+        case Reading::command: return easy ? "Run" : "M-x";
+        case Reading::buffer:  return easy ? "Go to file" : "Switch to buffer";
+        case Reading::theme:   return easy ? "Theme" : "Load theme";
     }
     return ">";
 }
 
 [[nodiscard]] EchoState echo_state(const Model& m) {
-    if (!m.minibuffer) return m.echo;
+    if (!m.minibuffer || beginner(m)) return m.echo;   // beginners get the floating palette
     const auto& mb = *m.minibuffer;
     auto cands = candidates(m);
     const int n = static_cast<int>(cands.size());
     return echo::Prompt{
         .minibuffer = Minibuffer{
-            .prompt = std::string(prompt_for(mb.reading)),
+            .prompt = prompt_for(m, mb.reading),
             .input = mb.input,
             .cursor = mb.cursor,
-            .default_value = mb.reading == Reading::buffer ? std::optional<std::string>("*scratch*") : std::nullopt,
+            .default_value = mb.reading == Reading::buffer && !beginner(m) ? std::optional<std::string>("*scratch*")
+                                                                          : std::nullopt,
             .count = std::to_string(n ? mb.selected + 1 : 0) + "/" + std::to_string(n),
         },
         .completions = Completions{.candidates = std::move(cands), .selected = mb.selected, .offset = mb.offset, .rows = 10},
@@ -36,15 +38,37 @@ template <class... F> struct overloaded : F... { using F::operator()...; };
 
 } // namespace
 
+Palette palette_of(const Model& m) {
+    const auto& mb = *m.minibuffer;
+    auto cands = candidates(m);
+    const int n = static_cast<int>(cands.size());
+    std::string_view ph = mb.reading == Reading::buffer ? "Go to a file"
+                        : mb.reading == Reading::theme  ? "Pick a theme"
+                                                        : "Type a command \u2014 save, split, theme, git\u2026";
+    return Palette{
+        .input = mb.input,
+        .cursor = mb.cursor,
+        .placeholder = std::string(ph),
+        .count = n ? std::to_string(n) + (n == 1 ? " result" : " results") : std::string(),
+        .list = Completions{.candidates = std::move(cands), .selected = mb.selected, .offset = mb.offset, .rows = 10},
+    };
+}
+
 Frame frame(const Model& m) {
     Frame f;
     f.theme = &current_theme(m);
+    f.plain = beginner(m);
+    const auto titles = menu_titles(m);
     f.menu_bar = MenuBar{
-        .titles = {kMenuTitles.begin(), kMenuTitles.end()},
+        .titles = {titles.begin(), titles.end()},
         .open = m.open_menu,
         .status = std::string(f.theme->name),
+        .search_keys = keys_for(m, Command::execute_command),
+        .search_hint = beginner(m) ? "Search commands…" : "Search commands",
     };
-    f.tab_bar = TabBar{.tabs = m.frame_tabs, .current = m.frame_tab};
+    // Workspaces are an Emacs power tool: beginners see the bar once they
+    // have a second one.
+    if (!beginner(m) || m.frame_tabs.size() > 1) f.tab_bar = TabBar{.tabs = m.frame_tabs, .current = m.frame_tab};
 
     f.windows.root = m.tree;
     int n = 1;
@@ -52,8 +76,18 @@ Frame frame(const Model& m) {
         w.selected = w.id == m.selected;
         w.number = n++;
         w.recording = m.macro && w.selected ? std::optional<std::string>("Def") : std::nullopt;
+        if (w.buffer.name == "Welcome") w.page = welcome_page(m);
+        else if (w.buffer.name == "Settings") w.page = settings_page(m);
+        if (beginner(m)) {
+            // the mode line speaks plainly: a language, not a list of packages
+            w.buffer.major_mode = friendly_mode(w.buffer.major_mode);
+            w.buffer.minor_modes.clear();
+            if (w.recording) w.recording = "Rec";
+        }
     });
-    f.echo = EchoArea{.state = echo_state(m), .keys = m.keys};
+    f.echo = EchoArea{.state = echo_state(m), .keys = pretty_keys(m.keys, key_style(m))};
+    if (m.minibuffer && beginner(m))
+        f.floats.push_back({palette_of(m), anchor::Docked{}});
 
     if (m.open_menu) {
         auto spec = menu_spec(m, *m.open_menu);
@@ -63,9 +97,11 @@ Frame frame(const Model& m) {
     std::visit(overloaded{
         [](const overlay::None&) {},
         [&](const overlay::WhichKey& wk) {
-            WhichKey w{.prefix = wk.prefix};
+            const KeyStyle ks = key_style(m);
+            WhichKey w{.prefix = pretty_keys(wk.prefix, ks)};
             for (const auto& b : c_x_map())
-                w.bindings.push_back({std::string(b.key), std::string(b.description), b.prefix});
+                w.bindings.push_back({pretty_keys(b.key, ks),
+                                      std::string(beginner(m) ? b.title : b.description), b.prefix});
             f.floats.push_back({std::move(w), anchor::Docked{}});
         },
         [&](const overlay::Magit&) {
@@ -88,6 +124,9 @@ Frame frame(const Model& m) {
         [&](const overlay::Context& c) {
             auto spec = context_spec(m);
             f.floats.push_back({Menu{.id = kContextMenu, .entries = std::move(spec.entries)}, anchor::At{c.at}});
+        },
+        [&](const overlay::Onboarding& o) {
+            f.floats.push_back({setup_chooser(m, o.selected), anchor::Docked{}});
         },
         [&](const overlay::Eldoc& e) {
             f.floats.push_back({Tooltip{.title = "Node TextArea::view(const Ctx& c) const",

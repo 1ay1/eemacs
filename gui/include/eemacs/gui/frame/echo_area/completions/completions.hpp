@@ -31,6 +31,7 @@ struct Completions {
     int                    selected = 0;
     int                    offset = 0;
     int                    rows = 10;        // vertico-count
+    float                  fixed_w = 0;      // >0: lay out at exactly this width (inside a floating panel)
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

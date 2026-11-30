@@ -17,6 +17,10 @@ namespace eemacs::gui {
 struct Look {
     const EmacsTheme* theme = nullptr;
 
+    /// Speak plainly: tooltips and labels say "Click to save", not
+    /// "mouse-1: save-buffer". Set by the Frame for beginners.
+    bool plain = false;
+
     // type
     float ui       = 13.0f;   // chrome labels
     float ui_small = 11.5f;   // annotations, key hints, counts

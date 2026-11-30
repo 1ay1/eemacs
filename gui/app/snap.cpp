@@ -69,10 +69,23 @@ void scene(A& app, std::string_view name) {
         app.send(KeyMsg{key(mayag::Key::n3)});
     } else if (name == "light") {
         app.send(KeyMsg{key(mayag::Key::x, false, true)});
-        app.send(Typed{"load-theme"});
-        app.send(KeyMsg{key(mayag::Key::enter)});
+        app.send(Typed{"theme"});
+        app.send(KeyMsg{key(mayag::Key::enter)});   // "Choose Theme…" (or load-theme in Emacs mode)
         app.send(Typed{"operandi"});
         app.send(KeyMsg{key(mayag::Key::enter)});
+    } else if (name == "onboarding") {
+        app.send(Click{mayag::Clicked{.node = encode(target::MenuTitle{eemacs::gui::MenuId{5}})}});
+        app.send(Click{mayag::Clicked{.node = encode(target::MenuItem{eemacs::gui::MenuId{5}, 4})}});
+    } else if (name == "settings") {
+        // the start page's Settings card opens Settings in that pane; flip a switch
+        app.send(Click{mayag::Clicked{.node = encode(target::PageAction{eemacs::gui::WindowId{2}, 4})}});
+        app.send(Click{mayag::Clicked{.node = encode(target::PageSetting{eemacs::gui::WindowId{2}, 4, 0})}});
+    } else if (name == "emacs") {
+        // Help › Emacs Mode: Lisp names, C-x notation, init.el and *scratch*
+        app.send(Click{mayag::Clicked{.node = encode(target::MenuTitle{eemacs::gui::MenuId{5}})}});
+        app.send(Click{mayag::Clicked{.node = encode(target::MenuItem{eemacs::gui::MenuId{5}, 3})}});
+        app.send(KeyMsg{key(mayag::Key::x, false, true)});
+        app.send(Typed{"win"});
     }
 }
 
@@ -102,7 +115,8 @@ int main(int argc, char** argv) {
 
     const auto fonts = demo::fonts();
     constexpr std::string_view kScenes[] = {"base", "select", "mx", "buffers", "menu", "context", "corfu",
-                                            "eldoc", "whichkey", "magit", "split", "light"};
+                                            "eldoc", "whichkey", "magit", "split", "light", "emacs", "settings",
+                                            "onboarding"};
     int failures = 0;
     for (const auto s : kScenes) {
         if (which != "all" && which != s) continue;
@@ -113,7 +127,7 @@ int main(int argc, char** argv) {
         failures += mayag::run_headless<demo::App>(std::move(cfg), [&](auto& app) {
             for (int i = 0; i < 3; ++i) app.tick();   // fonts, layout, scroll measurements settle
             scene(app, s);
-            for (int i = 0; i < 4; ++i) app.tick();
+            for (int i = 0; i < 60; ++i) app.tick();   // entry springs and theme cross-fades settle
             const auto& fb = app.window().framebuffer();
             const std::string path = out + "/" + std::string(s) + ".png";
             const bool ok = mayag::imageio::write_png(path, fb.to_rgba8(), fb.width(), fb.height());

@@ -51,6 +51,7 @@ struct ModeLine {
     int         total_lines = 1;
     std::optional<std::string> recording;     // "Def" while defining a macro
     float       avail = 1e9f;                 // the window's width: segments drop to fit
+    bool        page = false;                 // showing a rendered page: no position / mode / encoding
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

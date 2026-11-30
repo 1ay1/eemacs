@@ -13,6 +13,8 @@ struct App {
 
     static Cmd init(Model& m) {
         m = initial_model();
+        if (g_first_run) m.overlay = overlay::Onboarding{};
+        if (g_start_emacs) set_profile(m, Profile::emacs);
         return {};
     }
 

@@ -44,19 +44,20 @@ Node HeaderLine::view(const Ctx& c) const {
         chevron();
     }
     for (std::size_t k = skip; k < dirs.size(); ++k) {
-        crumb((text_owned(dirs[k]) | font(l.ui_small) | fg(face::fg_dim)).build(), "mouse-1: dired");
+        crumb((text_owned(dirs[k]) | font(l.ui_small) | fg(face::fg_dim)).build(),
+              l.plain ? "Click to browse this folder" : "mouse-1: dired");
         chevron();
     }
     crumb((h(node(file_icon(c.theme, file, 11).build()),
              text_owned(file) | font(l.ui_small) | semibold | fg(active ? face::fg_default : face::fg_dim))
            | gap(5) | align(mayag::Align::center)).build(),
-          "mouse-1: imenu");
+          l.plain ? "Click to jump to a function in this file" : "mouse-1: imenu");
     if (symbol && leaf_w + sym_w <= budget) {
         chevron();
         crumb((h(node(icon(c, Icon::outline, 11, Rgb_(face::fl_function))),
                  text_owned(*symbol) | font(l.ui_small) | fg(face::fl_function))
                | gap(5) | align(mayag::Align::center)).build(),
-              "Current definition \u2014 mouse-1: imenu");
+              l.plain ? "The function you're in \u2014 click to jump elsewhere" : "Current definition \u2014 mouse-1: imenu");
     }
     return (h_list(std::move(kids), 1) | height(l.header_h) | width(pct(100)) | pad(0, 8) |
             align(mayag::Align::center) | bg(active ? face::bg_window : face::bg_window_dim) |

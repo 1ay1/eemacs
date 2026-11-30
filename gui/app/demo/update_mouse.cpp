@@ -27,6 +27,9 @@ template <class... F> struct overloaded : F... { using F::operator()...; };
         [](const target::ModeLineSeg& x) -> std::optional<WindowId> { return x.window; },
         [](const target::HeaderCrumb& x) -> std::optional<WindowId> { return x.window; },
         [](const target::BufferTab& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::PageAction& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::PageRecent& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::PageSetting& x) -> std::optional<WindowId> { return x.window; },
         [](const auto&) -> std::optional<WindowId> { return std::nullopt; },
     }, t);
 }
@@ -117,6 +120,31 @@ Cmd update(Model& m, const Click& c) {
             return {};
         },
         [&](const target::CommandSearch&) { return run(m, Command::execute_command); },
+        [&](const target::Backdrop&) -> Cmd {
+            if (m.minibuffer) m.minibuffer.reset();   // the chooser is modal: its backdrop does nothing
+            return {};
+        },
+        [&](const target::PageAction& x) -> Cmd {
+            m.selected = x.window;
+            const Window* w = window(m, x.window);
+            const auto cmds = page_commands(m, w ? std::string_view(w->buffer.name) : std::string_view("Welcome"));
+            return x.index < cmds.size() ? run(m, cmds[x.index]) : Cmd{};
+        },
+        [&](const target::PageSetting& x) -> Cmd {
+            m.selected = x.window;
+            apply_setting(m, x.index, x.option);
+            return {};
+        },
+        [&](const target::ChooserOption& x) -> Cmd {
+            if (std::holds_alternative<overlay::Onboarding>(m.overlay)) choose_setup(m, x.index);
+            return {};
+        },
+        [&](const target::PageRecent& x) -> Cmd {
+            m.selected = x.window;
+            const auto files = welcome_recent(m);
+            if (Window* w = window(m, x.window); w && x.index < files.size()) show(*w, *files[x.index]);
+            return {};
+        },
         [&](const target::MenuItem& x) { return activate_menu(m, x.menu, x.item); },
         [&](const target::Tab& x) -> Cmd {
             m.frame_tab = x.index;
@@ -299,6 +327,7 @@ Cmd update(Model& m, const Dismissed& d) {
     if (!p) return {};
     switch (p->layer) {
         case Layer::menu:         m.open_menu.reset(); m.menu_sel.reset(); break;
+        case Layer::palette:      m.minibuffer.reset(); break;
         case Layer::which_key:    m.keys.clear(); [[fallthrough]];
         default:                  m.overlay = overlay::None{}; break;
     }
