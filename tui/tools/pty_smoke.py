@@ -107,6 +107,18 @@ def main():
     flat9 = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text9)
     quit_asked = code9 == 0 and near("Quitwithunsavedchanges?", flat9) and near("Stillhere", flat9)
     print(f"quit asks about unsaved edits: {quit_asked} exit={code9}")
+    # typing: the letters land in the code (each frame draws only the new cells, so page away and back
+    # to have the line drawn whole) and alone make the file unsaved, so C-q asks; → Enter quits
+    code10, text10 = session(["--beginner", "--no-config"],
+                             [b"", b""] + [bytes([c]) for c in b"Wombatsquiggle"] +
+                             [b"\x1b[6~", b"", b"\x1b[5~", b"", b"\x11", b"", b"\x1b[C", b"\r"])
+    flat10 = re.sub(r"\x1b\[[0-9;?]*[A-Za-z~]| ", "", text10)
+    # a bracketed paste lands in one go
+    code11, text11 = session(["--beginner", "--no-config"], [b"", b"", b"\x1b[200~Pastedkumquat\x1b[201~", b"", b"\x11", b"", b"\x1b[C", b"\r"])
+    flat11 = re.sub(r"\x1b\[[0-9;?]*[A-Za-z~]| ", "", text11)
+    typed = (code10 == 0 and near("Wombatsquiggle", flat10) and near("Quitwithunsavedchanges?", flat10)
+             and code11 == 0 and near("Pastedkumquat", flat11))
+    print(f"typing and pasting edit the code: {typed} exit={code10},{code11}")
     print(f"first launch: asked={asked} saved={saved} exit={code1}; "
           f"second launch: remembered={remembered} exit={code2}")
 
@@ -176,7 +188,7 @@ def main():
     copied = code5 == 0 and "\x1b]52;c;" in text5
     print(f"clipboard written: {copied}")
     ok = (code == 0 and "text_area.cpp" in text and paletted and copied and jumped and stepped and filtered and goto_popup and tabbed and hunked and "Rename\u2026" in text and
-          hovered and code4 == 0 and change_card and reverted and quit_asked and tabs_saved and tabs_back and layout_saved and
+          hovered and code4 == 0 and change_card and reverted and quit_asked and typed and tabs_saved and tabs_back and layout_saved and
           asked and saved and remembered and init_wins and code1 == 0 and code2 == 0 and code3 == 0)
     print(f"exit={code} bytes={len(text)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "
           f"mouse-on={'yes' if '?1006h' in text else 'no'} mouse-off={'yes' if '?1006l' in text else 'no'}")

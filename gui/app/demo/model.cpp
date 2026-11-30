@@ -146,20 +146,13 @@ A modern Emacs. This is the GUI frontend, drawn on the GPU by mayag.
     };
     cpp.decorations = matches_of(*cpp.text, "first");
     if (cpp.decorations.size() > 2) cpp.decorations[2].kind = Highlight::match;
-    // each problem underlines the word it names (found in the text, not hard-coded columns)
-    for (const auto& p : eemacs::core::sample_problems(eemacs::core::Frontend::gui)) {
-        const auto at = eemacs::core::find_word(cpp.text->line(p.line), p.word);
-        const Range r = at ? Range{{p.line, at->beg}, {p.line, at->end}} : Range{{p.line, 0}, {p.line, 0}};
-        cpp.diagnostics.push_back({r,
-                                   p.severity == eemacs::core::ProblemSeverity::error     ? Severity::error
-                                   : p.severity == eemacs::core::ProblemSeverity::warning ? Severity::warning
-                                                                                          : Severity::note,
-                                   std::string(p.message)});
-    }
     cpp.fringe = {
         {17, FringeMark::modified}, {18, FringeMark::modified}, {23, FringeMark::added},
         {24, FringeMark::added}, {26, FringeMark::removed}, {12, FringeMark::breakpoint},
     };
+    // each problem underlines the word it names (found in the text, not hard-coded
+    // columns); problems and change marks follow edits from here
+    start_tracking(cpp);
     cpp.point = {25, 31};
     bs.push_back(std::move(cpp));
 
@@ -178,6 +171,7 @@ A modern Emacs. This is the GUI frontend, drawn on the GPU by mayag.
     };
     init.diagnostics = {{{{19, 7}, {19, 21}}, Severity::note, "my/open-config is not documented as a command"}};
     init.point = {10, 22};
+    start_tracking(init);
     bs.push_back(std::move(init));
 
     bs.push_back(Buffer{

@@ -22,9 +22,10 @@ struct Resized   { mayag::Vec2 size; };
 struct Moved     { mayag::Vec2 at; };            // the pointer moved (window coords)
 struct HoverFire { std::uint32_t seq; };         // a hover delay ran out
 struct Quit      {};
+struct Pasted    { std::string text; };       // the clipboard's answer to Paste
 
-using Msg = std::variant<KeyMsg, Typed, Click, Press, Drag, Wheel, Enter, Dismissed, Resized, Moved, HoverFire, Quit>;
-using Cmd = mayag::Cmd<Msg, mayag::write_clipboard>;
+using Msg = std::variant<KeyMsg, Typed, Click, Press, Drag, Wheel, Enter, Dismissed, Resized, Moved, HoverFire, Quit, Pasted>;
+using Cmd = mayag::Cmd<Msg, mayag::write_clipboard, mayag::read_clipboard>;
 
 [[nodiscard]] Cmd update(Model& m, const KeyMsg& k);
 [[nodiscard]] Cmd update(Model& m, const Typed& t);
@@ -36,11 +37,19 @@ using Cmd = mayag::Cmd<Msg, mayag::write_clipboard>;
 [[nodiscard]] Cmd update(Model& m, const Dismissed& d);
 [[nodiscard]] Cmd update(Model& m, const Moved& mv);
 [[nodiscard]] Cmd update(Model& m, const HoverFire& h);
+[[nodiscard]] Cmd update(Model& m, const Pasted& p);
 /// The card for a hover target: its problem if one sits under it, else its
 /// documentation; nothing for words the demo knows nothing about.
 [[nodiscard]] std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h);
 /// Drop the card and any pending delay (a key, a click, a scroll).
 inline void clear_hover(Model& m) { m.hover.reset(); m.hover_pending.reset(); }
+
+// Typing (edit.cpp): into the selected window's buffer, replacing a selection.
+[[nodiscard]] Cmd type_text(Model& m, std::string_view text);
+[[nodiscard]] Cmd newline(Model& m);   // keeps the line's indentation
+[[nodiscard]] Cmd indent(Model& m);    // Tab: spaces to the next stop
+[[nodiscard]] Cmd delete_char(Model& m, bool forward);
+[[nodiscard]] Cmd cut_region(Model& m);   // also to the system clipboard
 
 /// Every surface (menu, M-x, which-key, context menu, keys) funnels here.
 [[nodiscard]] Cmd run(Model& m, Command c);

@@ -508,9 +508,11 @@ std::string welcome_text(const Model& m) {
 
 std::vector<eemacs::core::SampleProblem> problems_now(const Model& m) {
     const Buffer* b = buffer_named(m, "text_area.cpp");
-    const auto all = eemacs::core::sample_problems(eemacs::core::Frontend::gui);
-    if (!b) return {all.begin(), all.end()};
-    return eemacs::core::live_problems(all, [&](int i) { return b->text->line(i); });
+    if (!b) {
+        const auto all = eemacs::core::sample_problems(eemacs::core::Frontend::gui);
+        return {all.begin(), all.end()};
+    }
+    return live_problems_of(*b);
 }
 
 std::vector<Candidate> candidates(const Model& m) {

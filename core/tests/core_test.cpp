@@ -19,6 +19,7 @@
 #include <eemacs/core/layout.hpp>
 #include <eemacs/core/undo.hpp>
 #include <eemacs/core/quit.hpp>
+#include <eemacs/core/edit.hpp>
 
 namespace {
 
@@ -210,6 +211,51 @@ void test_table() {
         CHECK(quit_question(one, false).title == "Modified buffers exist; exit anyway?");
         CHECK(files_phrase(three) == "3 files" && files_phrase(std::vector<std::string>{"a", "b"}) == "a and b");
         CHECK(save_message("x.cpp", false).starts_with("Wrote x.cpp") && nothing_to_save(false) == "(No changes need to be saved)");
+    }
+    {   // editing: insert, Enter, Backspace across a line, Delete, a selection; code points, not bytes
+        const std::vector<std::string> t = {"ab", "c\u2014d", "e"};
+        auto e = replace_range(t, {1, 2}, {1, 2}, "X");
+        CHECK(e.lines[1] == "c\u2014Xd" && e.point == (TextPos{1, 3}) && e.first == 1 && e.shift() == 0 && e.changed);
+        e = replace_range(t, {0, 1}, {0, 1}, "\n  ");
+        CHECK(e.lines.size() == 4 && e.lines[0] == "a" && e.lines[1] == "  b" && e.point == (TextPos{1, 2}) && e.shift() == 1);
+        CHECK(moved_line(e, 2) == 3 && moved_line(e, 0) == 0 && touched_line(e, 1) && !touched_line(e, 2));
+        e = delete_backward(t, {1, 0});
+        CHECK(e.lines.size() == 2 && e.lines[0] == "abc\u2014d" && e.point == (TextPos{0, 2}) && e.shift() == -1);
+        CHECK(!moved_line(e, 1) && follow_line(e, 1) == 0 && moved_line(e, 2) == 1 && follow_line(e, -1) == -1);
+        CHECK(!delete_backward(t, {0, 0}).changed && !delete_forward(t, {2, 1}).changed);
+        CHECK(delete_forward(t, {1, 1}).lines[1] == "cd" && delete_forward(t, {0, 2}).lines[0] == "abc\u2014d");
+        e = replace_range(t, {2, 1}, {0, 1}, "Z");   // either order
+        CHECK(e.lines.size() == 1 && e.lines[0] == "aZ" && e.removed == 2);
+        // change tracking: first edit remembers the line; Enter adds lines; editing back clears it
+        const std::vector<std::string> src = {"one", "two", "three"};
+        const std::vector<ChangedLine> marks = {{2, ChangeKind::added}};
+        auto st = line_states(marks, {});
+        e = replace_range(src, {0, 3}, {0, 3}, "!");
+        track_edit(st, e, src);
+        CHECK(st.size() == 2 && st[0].kind == ChangeKind::modified && st[0].was[0] == "one" && st[1].line == 2);
+        const auto e2 = delete_backward(e.lines, {0, 4});
+        track_edit(st, e2, e.lines);
+        CHECK(st.size() == 1 && st[0].line == 2);   // back to "one"
+        e = replace_range(src, {1, 3}, {1, 3}, "\n");   // Enter at the end of "two"
+        st = line_states(marks, {});
+        track_edit(st, e, src);
+        CHECK(st.size() == 2 && st[0].line == 2 && st[0].kind == ChangeKind::added && st[1].line == 3);
+        e = replace_range(src, {1, 0}, {1, 0}, "\n");   // Enter at its start: the new line is above
+        st = {};
+        track_edit(st, e, src);
+        CHECK(st.size() == 1 && st[0].line == 1 && st[0].kind == ChangeKind::added);
+        CHECK(moved_line(e, 1) == 2 && follow_line(e, 2) == 3);   // "two" went down, and what's pinned to it
+        CHECK(history_of(line_states(marks, {})).empty());
+        // undo merging: a run of typing is one step until something else is recorded or it's saved
+        UndoHistory<int> u3;
+        u3.record(0, 1, "typing");
+        CHECK(u3.merge_last(2) && u3.depth() == 1 && u3.done().back().after == 2);
+        u3.mark_saved();
+        CHECK(!u3.merge_last(3));
+        const std::optional<EditRun> run = EditRun{"a", EditKind::typing, {0, 2}, 1, 1};
+        CHECK(continues(run, "a", EditKind::typing, {0, 2}, 1) && !continues(run, "a", EditKind::deleting, {0, 2}, 1));
+        CHECK(!continues(run, "a", EditKind::typing, {0, 3}, 1) && !continues(run, "a", EditKind::typing, {0, 2}, 2));
+        CHECK(read_only_message("README.md", false) == "Buffer is read-only: README.md");
     }
 }
 

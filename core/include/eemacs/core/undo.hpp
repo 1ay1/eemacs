@@ -25,6 +25,14 @@ class UndoHistory {
         done_.push_back({std::move(before), std::move(after), std::move(label)});
         undone_.clear();
     }
+    /// Fold a new "after" into the last step (a run of keystrokes undoes as
+    /// one). Refused when there's nothing to merge into, something was undone
+    /// since, or the last step is already saved; then record a new step.
+    [[nodiscard]] bool merge_last(State after) {
+        if (done_.empty() || !undone_.empty() || done_.size() <= saved_) return false;
+        done_.back().after = std::move(after);
+        return true;
+    }
     [[nodiscard]] bool can_undo() const noexcept { return !done_.empty(); }
     [[nodiscard]] bool can_redo() const noexcept { return !undone_.empty(); }
     [[nodiscard]] std::size_t depth() const noexcept { return done_.size(); }

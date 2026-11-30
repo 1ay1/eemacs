@@ -148,10 +148,18 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
     else if (special(k, SpecialKey::PageDown) || ctrl(k, 'v')) { p.line += rows - 2; w->vp.top += rows - 2; }
     else if (special(k, SpecialKey::PageUp) || meta(k, 'v'))   { p.line -= rows - 2; w->vp.top -= rows - 2; }
     else if (k.mods.ctrl && char_of(k) == U' ')  { w->vp.mark = p; message(m, "Mark set"); }
-    else if (char_of(k) && !k.mods.ctrl && !k.mods.alt)
-        { message(m, beginner(m) ? "This preview can't edit files yet \u2014 the editing core comes next"
-                                 : "Buffer is read-only in the UI demo \u2014 the editing core comes next",
-                  echo::Severity::hint); return {}; }
+    // typing: each key is an edit (point, view and undo are handled there)
+    else if (special(k, SpecialKey::Enter) && !k.mods.alt) return newline(m);
+    else if (special(k, SpecialKey::Tab) && !k.mods.ctrl && !k.mods.alt) return indent(m);
+    else if (special(k, SpecialKey::Backspace)) return delete_char(m, false);
+    else if (special(k, SpecialKey::Delete) || ctrl(k, 'd')) return delete_char(m, true);
+    else if (ctrl(k, 'w')) return run(m, Command::cut);
+    else if (ctrl(k, 'y')) return run(m, Command::paste);
+    else if (const auto ch = char_of(k); ch && !k.mods.ctrl && !k.mods.alt && *ch >= 0x20 && *ch != 0x7F) {
+        std::string s;
+        encode_utf8(s, *ch);
+        return type_text(m, s);
+    }
     else return {};
     if (p.col < 0 && p.line > 0) { --p.line; p.col = col_count(w->vp.text->line(p.line)); }
     clamp_view(*w, rows);
@@ -160,6 +168,27 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
 }
 
 } // namespace
+
+Cmd update(Model& m, const Paste& p) {
+    clear_hover(m);
+    std::string text = p.text;
+    std::erase(text, '\r');
+    if (text.empty()) return {};
+    if (m.minibuffer) {   // one line, at the cursor
+        auto& mb = *m.minibuffer;
+        std::ranges::replace(text, '\n', ' ');
+        mb.input.insert(byte_of_col(mb.input, mb.cursor), text);
+        mb.cursor += col_count(text);
+        mb.selected = 0;
+        mb.offset = 0;
+        return {};
+    }
+    if (m.open_menu || !std::holds_alternative<overlay::None>(m.overlay) || !m.keys.empty()) return {};
+    m.edit_run.reset();   // a paste is its own undo step
+    Cmd c = type_text(m, text);
+    m.edit_run.reset();
+    return c;
+}
 
 Cmd update(Model& m, Key key) {
     const auto& k = key.ev;

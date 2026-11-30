@@ -147,6 +147,7 @@ Cmd undo_or_redo(Model& m, bool redo) {
     const bool easy = beginner(m);
     auto step = redo ? m.undo.redo() : m.undo.undo();
     if (!step) { message(m, eemacs::core::nothing_to_undo(redo, easy), echo::Severity::hint); return {}; }
+    m.edit_run.reset();   // typing after an undo starts a new step
     const Buffer& state = redo ? step->after : step->before;
     for (auto& b : m.buffers)
         if (b.info.name == state.info.name) {
@@ -170,8 +171,7 @@ void revert_change_at(Model& m, WindowId id, int line) {
     for (auto& x : m.buffers)
         if (x.info.name == w->buffer.name) b = &x;
     if (!h || !b) { message(m, eemacs::core::revert_refusal(std::nullopt, easy), echo::Severity::hint); return; }
-    const auto history = b->info.name == "text_area.cpp" ? eemacs::core::sample_history(false)
-                                                         : std::span<const eemacs::core::LineHistory>{};
+    const auto history = eemacs::core::history_of(b->changes);
     const auto plan = eemacs::core::revert_plan(*h, history);
     if (!plan) { message(m, eemacs::core::revert_refusal(h->kind, easy), echo::Severity::hint); return; }
     Buffer before = *b;   // for undo
@@ -182,16 +182,11 @@ void revert_change_at(Model& m, WindowId id, int line) {
     for (std::size_t i = 0; i < lines.size(); ++i) src += lines[i] + (i + 1 < lines.size() ? "\n" : "");
     b->text = Text::make(src, b->text->lang);
     const auto on_hunk = [&](int li) { return li >= h->first && li <= h->last; };
-    std::erase_if(b->fringe, [&](const FringeAt& f) { return on_hunk(f.line); });
+    std::erase_if(b->changes, [&](const eemacs::core::LineState& s) { return on_hunk(s.line); });
     std::erase_if(b->decorations, [&](const Decoration& d) { return on_hunk(d.range.beg.line) || on_hunk(d.range.end.line); });
-    std::erase_if(b->diagnostics, [&](const Diagnostic& d) { return on_hunk(d.range.beg.line); });
-    std::erase_if(b->scroll_marks, [&](const ScrollMark& s) { return on_hunk(s.line); });
     b->info.modified = true;
-    {   // the status bar's counts: a problem on a reverted line is gone
-        const auto live = problems_now(m);
-        const auto c = eemacs::core::count_problems(live);
-        b->info.diagnostics = {.errors = c.errors, .warnings = c.warnings, .notes = c.notes};
-    }
+    refresh_marks(*b);   // a problem on a reverted line is gone, with its counts
+    m.edit_run.reset();
     const int n = static_cast<int>(plan->size());
     show_edit(m, *b);
     m.undo.record(std::move(before), *b, eemacs::core::revert_label(n));
@@ -214,8 +209,8 @@ namespace {
     if (!w) return {};
     for (const auto& h : hunks_in(*w))
         if (line >= h.first && line <= h.last) {
-            const auto history = w->buffer.name == "text_area.cpp" ? eemacs::core::sample_history(false)
-                                                                  : std::span<const eemacs::core::LineHistory>{};
+            const Buffer* b = buffer_named(m, w->buffer.name);
+            const auto history = b ? eemacs::core::history_of(b->changes) : std::vector<eemacs::core::LineHistory>{};
             return eemacs::core::change_menu(h.kind, eemacs::core::revert_plan(h, history).has_value(), beginner(m));
         }
     return {};
@@ -415,8 +410,10 @@ Cmd run(Model& m, Command c) {
             return maya::WriteClipboard{std::move(text)};   // OSC 52: the system clipboard, even over ssh
         }
         break;
-    case Command::cut:
-        say(beginner(m) ? "This preview can't change files yet" : "Buffer is read-only in the UI demo"); break;
+    case Command::cut:             return cut_region(m);
+    case Command::paste:   // the reply arrives as a paste (update(Paste)); C-y in Emacs Mode
+        if (w && !is_page(w->buffer.name)) return maya::QueryClipboard{};
+        break;
     case Command::magit_status:   m.overlay = overlay::Magit{}; break;
     case Command::complete_at_point:
         if (w) m.overlay = overlay::Corfu{w->id};
@@ -474,7 +471,7 @@ Cmd run(Model& m, Command c) {
         say("eemacs 0.1 \u2014 a type-driven Emacs UI on maya (C++26)"); break;
     default:
         say(std::string(label_for(m, c)) + (beginner(m) ? " isn't available in this preview yet"
-                                                        : " (UI demo: no editing core yet)"));
+                                                        : " (not in the UI demo yet)"));
         break;
     }
     return {};

@@ -1,0 +1,210 @@
+// demo — typing in a buffer: characters, Enter, Tab, Backspace, Delete and
+// cutting a selection edit the selected pane's buffer. Whatever is pinned to
+// a line follows the edit: change marks (with what each line was, for the
+// hover card and revert), problems, breakpoints and search highlights. Each
+// run of keystrokes is one undo step.
+
+#include "demo/reduce.hpp"
+
+#include <eemacs/core/clipboard.hpp>
+
+namespace demo {
+
+namespace {
+
+constexpr std::string_view kSample = "text_area.cpp";   // the buffer with sample problems and history
+
+[[nodiscard]] FringeMark mark_of(eemacs::core::ChangeKind k) noexcept {
+    using K = eemacs::core::ChangeKind;
+    return k == K::added ? FringeMark::added : k == K::removed ? FringeMark::removed : FringeMark::modified;
+}
+
+[[nodiscard]] Buffer* buffer_of(Model& m, std::string_view name) {
+    for (auto& b : m.buffers)
+        if (b.info.name == name) return &b;
+    return nullptr;
+}
+
+[[nodiscard]] eemacs::core::TextPos tp(Pos p) noexcept { return {p.line, p.col}; }
+[[nodiscard]] Pos pos(eemacs::core::TextPos p) noexcept { return {p.line, p.col}; }
+
+[[nodiscard]] bool editable(Model& m, const Window& w) {
+    if (is_page(w.buffer.name)) return false;
+    const Buffer* b = buffer_of(m, w.buffer.name);
+    if (!b || b->info.readonly) {
+        message(m, eemacs::core::read_only_message(w.buffer.name, beginner(m)), echo::Severity::warning);
+        return false;
+    }
+    return true;
+}
+
+/// Apply `e` to the selected window's buffer, record it for undo (joining
+/// the run it continues), and show it everywhere.
+void apply(Model& m, Window& w, const eemacs::core::TextEdit& e, eemacs::core::EditKind kind, Pos start) {
+    Buffer* b = buffer_of(m, w.buffer.name);
+    if (!b) return;
+    if (!e.changed) { w.vp.mark.reset(); return; }
+    Buffer before = *b;
+    const auto& old = b->text->lines;
+    eemacs::core::track_edit(b->changes, e, old);
+    for (int& li : b->problem_lines) li = eemacs::core::follow_line(e, li);
+    for (auto& f : b->fringe)
+        if (f.mark == FringeMark::breakpoint) f.line = eemacs::core::follow_line(e, f.line);
+    // search highlights: an edited line loses its matches, the rest move
+    std::erase_if(b->decorations, [&](const Decoration& d) {
+        return !eemacs::core::moved_line(e, d.range.beg.line) || d.range.beg.line == e.first;
+    });
+    for (auto& d : b->decorations) {
+        d.range.beg.line = *eemacs::core::moved_line(e, d.range.beg.line);
+        d.range.end.line = *eemacs::core::moved_line(e, d.range.end.line);
+    }
+    std::string src;
+    for (std::size_t i = 0; i < e.lines.size(); ++i) src += e.lines[i] + (i + 1 < e.lines.size() ? "\n" : "");
+    b->text = Text::make(src, b->text->lang);
+    b->info.modified = true;
+    refresh_marks(*b);
+
+    // other windows on this buffer keep their place in the text
+    std::vector<WindowId> others;
+    for_each_window(std::as_const(m.tree.root), [&](const Window& x) {
+        if (x.id != w.id && x.buffer.name == b->info.name) others.push_back(x.id);
+    });
+    for (const WindowId id : others)
+        if (Window* x = window(m, id)) {
+            x->vp.point.line = eemacs::core::follow_line(e, x->vp.point.line);
+            if (x->vp.mark) x->vp.mark->line = eemacs::core::follow_line(e, x->vp.mark->line);
+        }
+    w.vp.point = pos(e.point);
+    w.vp.mark.reset();
+    b->point = w.vp.point;
+    show_edit(m, *b);
+    clamp_view(w, rows_of(w.id));
+
+    const bool joins = eemacs::core::continues(m.edit_run, b->info.name, kind, tp(start), m.undo.depth());
+    if (!joins || !m.undo.merge_last(*b)) {
+        m.undo.record(std::move(before), *b, std::string(eemacs::core::edit_label(kind)));
+        m.edit_run = eemacs::core::EditRun{b->info.name, kind, {}, 0, 0};
+    }
+    m.edit_run->end = e.point;
+    m.edit_run->depth = m.undo.depth();
+    ++m.edit_run->count;
+    clear_hover(m);
+    if (std::holds_alternative<overlay::Corfu>(m.overlay)) m.overlay = overlay::None{};
+}
+
+/// The selection, if there is one (mark set and not at point).
+[[nodiscard]] std::optional<std::pair<Pos, Pos>> selection(const Window& w) {
+    if (!w.vp.mark || *w.vp.mark == w.vp.point) return std::nullopt;
+    return std::minmax(*w.vp.mark, w.vp.point);
+}
+
+} // namespace
+
+std::vector<eemacs::core::SampleProblem> live_problems_of(const Buffer& b) {
+    if (b.info.name != kSample) return {};
+    const auto all = eemacs::core::sample_problems(eemacs::core::Frontend::tui);
+    std::vector<eemacs::core::SampleProblem> at;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        auto p = all[i];
+        if (i < b.problem_lines.size()) p.line = b.problem_lines[i];
+        if (p.line >= 0) at.push_back(p);
+    }
+    return eemacs::core::live_problems(at, [&](int i) { return b.text->line(i); });
+}
+
+void start_tracking(Buffer& b) {
+    std::vector<eemacs::core::ChangedLine> marks;
+    for (const auto& f : b.fringe) {
+        if (f.mark == FringeMark::added) marks.push_back({f.line, eemacs::core::ChangeKind::added});
+        else if (f.mark == FringeMark::modified) marks.push_back({f.line, eemacs::core::ChangeKind::modified});
+        else if (f.mark == FringeMark::removed) marks.push_back({f.line, eemacs::core::ChangeKind::removed});
+    }
+    const bool sample = b.info.name == kSample;
+    b.changes = eemacs::core::line_states(marks, sample ? eemacs::core::sample_history(false)
+                                                        : std::span<const eemacs::core::LineHistory>{});
+    b.problem_lines.clear();
+    if (sample)
+        for (const auto& p : eemacs::core::sample_problems(eemacs::core::Frontend::tui)) b.problem_lines.push_back(p.line);
+    refresh_marks(b);
+}
+
+void refresh_marks(Buffer& b) {
+    std::erase_if(b.fringe, [](const FringeAt& f) { return f.mark != FringeMark::breakpoint; });
+    for (const auto& c : b.changes) b.fringe.push_back({c.line, mark_of(c.kind)});
+    b.diagnostics.clear();
+    b.scroll_marks.clear();
+    for (const auto& d : b.decorations) b.scroll_marks.push_back({d.range.beg.line, Face::scroll_bar_mark});
+    if (b.info.name != kSample) return;
+    const auto live = live_problems_of(b);
+    for (const auto& p : live) {
+        const auto at = eemacs::core::find_word(b.text->line(p.line), p.word);
+        if (!at) continue;
+        const bool err = p.severity == eemacs::core::ProblemSeverity::error;
+        const Severity s = err ? Severity::error
+                         : p.severity == eemacs::core::ProblemSeverity::warning ? Severity::warning : Severity::note;
+        b.diagnostics.push_back({{{p.line, at->beg}, {p.line, at->end}}, s, std::string(p.message)});
+        b.fringe.push_back({p.line, err ? FringeMark::error : FringeMark::warning});
+        b.scroll_marks.push_back({p.line, err ? Face::fringe_error : Face::fringe_warning});
+    }
+    const auto n = eemacs::core::count_problems(live);
+    b.info.diagnostics = {.errors = n.errors, .warnings = n.warnings, .notes = n.notes};
+}
+
+Cmd type_text(Model& m, std::string_view text) {
+    Window* w = selected_window(m);
+    if (!w || !editable(m, *w)) return {};
+    const auto& lines = w->vp.text->lines;
+    if (const auto sel = selection(*w))   // typing over a selection replaces it
+        { apply(m, *w, eemacs::core::replace_range(lines, tp(sel->first), tp(sel->second), text), eemacs::core::EditKind::typing, sel->first); return {}; }
+    const Pos p = w->vp.point;
+    apply(m, *w, eemacs::core::replace_range(lines, tp(p), tp(p), text), eemacs::core::EditKind::typing, p);
+    return {};
+}
+
+Cmd newline(Model& m) {
+    const Window* w = selected_window(m);
+    if (!w) return {};
+    // keep the line's indentation, as electric-indent does
+    const auto line = w->vp.text->line(w->vp.point.line);
+    const auto indent = line.substr(0, std::min(line.find_first_not_of(" \t"), byte_of_col(line, w->vp.point.col)));
+    return type_text(m, "\n" + std::string(indent == line ? std::string_view{} : indent));
+}
+
+Cmd indent(Model& m) {
+    const Window* w = selected_window(m);
+    if (!w) return {};
+    const int col = w->vp.point.col;
+    return type_text(m, std::string(static_cast<std::size_t>(4 - col % 4), ' '));
+}
+
+Cmd delete_char(Model& m, bool forward) {
+    Window* w = selected_window(m);
+    if (!w || !editable(m, *w)) return {};
+    const auto& lines = w->vp.text->lines;
+    if (const auto sel = selection(*w))
+        { apply(m, *w, eemacs::core::replace_range(lines, tp(sel->first), tp(sel->second), ""), eemacs::core::EditKind::deleting, sel->first); return {}; }
+    const Pos p = w->vp.point;
+    const auto e = forward ? eemacs::core::delete_forward(lines, tp(p)) : eemacs::core::delete_backward(lines, tp(p));
+    // a run of Backspaces continues from where the last one left point
+    apply(m, *w, e, eemacs::core::EditKind::deleting, p);
+    return {};
+}
+
+Cmd cut_region(Model& m) {
+    Window* w = selected_window(m);
+    if (!w) return {};
+    const auto sel = selection(*w);
+    if (!sel) { message(m, beginner(m) ? "Select some text to cut first" : "The mark is not set now, so there is no region"); return {}; }
+    if (!editable(m, *w)) return {};
+    const Text& t = *w->vp.text;
+    std::string text = eemacs::core::region_text([&](int i) { return t.line(i); }, sel->first.line, sel->first.col,
+                                                 sel->second.line, sel->second.col);
+    apply(m, *w, eemacs::core::replace_range(t.lines, tp(sel->first), tp(sel->second), ""), eemacs::core::EditKind::deleting, sel->first);
+    m.edit_run.reset();   // a cut is its own undo step
+    std::string said = eemacs::core::copy_message(text, beginner(m));
+    if (said.starts_with("Copied")) said.replace(0, 6, "Cut");
+    message(m, std::move(said));
+    return maya::WriteClipboard{std::move(text)};
+}
+
+} // namespace demo

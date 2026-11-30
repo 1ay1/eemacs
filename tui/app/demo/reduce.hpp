@@ -67,4 +67,11 @@ void show_edit(Model& m, const Buffer& b);
 /// Drop the card and any pending delay (a key, a click, a scroll).
 inline void clear_hover(Model& m) { m.hover.reset(); m.hover_pending.reset(); }
 
+// Typing (edit.cpp): into the selected window's buffer, replacing a selection.
+[[nodiscard]] Cmd type_text(Model& m, std::string_view text);
+[[nodiscard]] Cmd newline(Model& m);   // keeps the line's indentation
+[[nodiscard]] Cmd indent(Model& m);    // Tab: spaces to the next stop
+[[nodiscard]] Cmd delete_char(Model& m, bool forward);
+[[nodiscard]] Cmd cut_region(Model& m);   // also to the system clipboard
+
 } // namespace demo

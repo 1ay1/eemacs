@@ -46,12 +46,18 @@ struct App {
         return c;
     }
     static Cmd update(Model& m, demo::HoverFire h) { return demo::update(m, h); }
+    static Cmd update(Model& m, demo::Paste p) {
+        Cmd c = demo::update(m, p);
+        demo::persist_settings(m, g_config);
+        return c;
+    }
     static Cmd update(Model&, demo::Quit)      { return Cmd::quit(0); }
 
     static maya::Element view(const Model& m) { return demo::frame(m); }
 
     static std::optional<Msg> on(const Model&, const maya::KeyEvent& k)   { return demo::Key{k}; }
     static std::optional<Msg> on(const Model&, const maya::MouseEvent& e) { return demo::Mouse{e}; }
+    static std::optional<Msg> on(const Model&, const maya::PasteEvent& e) { return demo::Paste{e.content}; }
 };
 
 static_assert(maya::Program<App>);

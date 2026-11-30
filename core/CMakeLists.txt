@@ -9,7 +9,7 @@ if(NOT TARGET eemacs_core)
                                    ${CMAKE_CURRENT_LIST_DIR}/src/hover.cpp ${CMAKE_CURRENT_LIST_DIR}/src/problems.cpp
                                    ${CMAKE_CURRENT_LIST_DIR}/src/palette.cpp ${CMAKE_CURRENT_LIST_DIR}/src/clipboard.cpp
                                    ${CMAKE_CURRENT_LIST_DIR}/src/tabs.cpp ${CMAKE_CURRENT_LIST_DIR}/src/changes.cpp
-                                   ${CMAKE_CURRENT_LIST_DIR}/src/layout.cpp ${CMAKE_CURRENT_LIST_DIR}/src/undo.cpp
+                                   ${CMAKE_CURRENT_LIST_DIR}/src/layout.cpp ${CMAKE_CURRENT_LIST_DIR}/src/undo.cpp ${CMAKE_CURRENT_LIST_DIR}/src/edit.cpp
                                    ${CMAKE_CURRENT_LIST_DIR}/src/quit.cpp)
     add_library(eemacs::core ALIAS eemacs_core)
     target_include_directories(eemacs_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/include)

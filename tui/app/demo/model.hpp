@@ -19,6 +19,8 @@
 
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/config.hpp>
+#include <eemacs/core/edit.hpp>
+#include <eemacs/core/problems.hpp>
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/tabs.hpp>
 #include <eemacs/core/undo.hpp>
@@ -37,6 +39,11 @@ struct Buffer {
     std::vector<Diagnostic> diagnostics;
     std::vector<ScrollMark> scroll_marks;
     Pos                     point{};
+    /// Lines changed since the last commit and what they were (the gutter's
+    /// change marks are drawn from this, so they follow edits).
+    std::vector<eemacs::core::LineState> changes;
+    /// The sample problems' lines (parallel to sample_problems; -1 = gone).
+    std::vector<int>        problem_lines;
 };
 
 /// What the minibuffer is reading.
@@ -96,6 +103,7 @@ struct Model {
 
     /// Edits (reverted hunks), for C-/ and C-?: the whole buffer before and after.
     eemacs::core::UndoHistory<Buffer> undo;
+    std::optional<eemacs::core::EditRun> edit_run;   // the keystrokes the last undo step holds
     eemacs::core::Tabs       tabs;   // workspace tabs (tab-bar-mode): names + current
     /// Each tab's window layout, keyed by Tabs::ids; the current tab's lives in `tree`.
     struct TabLayout { WindowTree tree; WindowId selected{1}; };
@@ -134,16 +142,18 @@ struct Model {
 };
 
 struct Key       { maya::KeyEvent ev; };
+struct Paste     { std::string text; };   // a terminal paste, or the clipboard's reply to Paste
 struct Mouse     { maya::MouseEvent ev; };
 struct HoverFire { std::uint32_t seq; };   // a hover delay ran out
 struct Quit      {};
-using Msg = std::variant<Key, Mouse, HoverFire, Quit>;
+using Msg = std::variant<Key, Mouse, HoverFire, Quit, Paste>;
 using Cmd = maya::terminal_cmd<Msg>;
 
 [[nodiscard]] Model initial_model();
 [[nodiscard]] Cmd   update(Model& m, Key k);
 [[nodiscard]] Cmd   update(Model& m, Mouse mo);
 [[nodiscard]] Cmd   update(Model& m, HoverFire h);
+[[nodiscard]] Cmd   update(Model& m, const Paste& p);
 /// The card for a hover target (eldoc), or nothing for words the preview doesn't know.
 [[nodiscard]] std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h);
 [[nodiscard]] Frame frame(const Model& m);
@@ -153,6 +163,13 @@ using Cmd = maya::terminal_cmd<Msg>;
 [[nodiscard]] Window*       selected_window(Model& m);
 void show(Model& m, Window& w, const Buffer& b);
 void message(Model& m, std::string text, echo::Severity s = echo::Severity::info);
+/// Change marks and problems that follow edits (edit.cpp): start from the
+/// sample's gutter marks, and redraw the gutter, underlines and scroll-bar
+/// ticks from what's tracked.
+void start_tracking(Buffer& b);
+void refresh_marks(Buffer& b);
+/// The sample problems still in `b`, on the lines they've moved to.
+[[nodiscard]] std::vector<eemacs::core::SampleProblem> live_problems_of(const Buffer& b);
 void open_minibuffer(Model& m, Reading r);
 void apply_theme(Model& m, std::size_t index);
 /// Columns left of the minibuffer input (count + prompt), for click → cursor.

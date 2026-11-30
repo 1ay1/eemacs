@@ -14,6 +14,8 @@
 
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/config.hpp>
+#include <eemacs/core/edit.hpp>
+#include <eemacs/core/problems.hpp>
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/tabs.hpp>
 #include <eemacs/core/undo.hpp>
@@ -30,6 +32,11 @@ struct Buffer {
     std::vector<Decoration>     decorations;
     std::vector<Diagnostic>     diagnostics;
     Pos                         point{};
+    /// Lines changed since the last commit and what they were (the gutter's
+    /// change marks are drawn from this, so they follow edits).
+    std::vector<eemacs::core::LineState> changes;
+    /// The sample problems' lines (parallel to sample_problems; -1 = gone).
+    std::vector<int>            problem_lines;
 };
 
 enum class Reading : std::uint8_t { command, buffer, theme, file, problem };   // order = eemacs::core::PaletteFor
@@ -88,6 +95,7 @@ struct Model {
 
     /// Edits (reverted hunks), for C-/ and C-?: the whole buffer before and after.
     eemacs::core::UndoHistory<Buffer> undo;
+    std::optional<eemacs::core::EditRun> edit_run;   // the keystrokes the last undo step holds
     eemacs::core::Tabs       tabs;   // workspace tabs (tab-bar-mode): names + current
     /// Each tab's window layout, keyed by Tabs::ids; the current tab's lives in `tree`.
     struct TabLayout { WindowNode tree; WindowId selected{1}; };
@@ -144,6 +152,12 @@ struct Model {
 [[nodiscard]] Window*       window(Model& m, WindowId id);
 void show(Window& w, const Buffer& b);
 void message(Model& m, std::string text, echo::Severity s = echo::Severity::info);
+/// Change marks and problems that follow edits (edit.cpp): start from the
+/// sample's gutter marks, and redraw the gutter and underlines from what's tracked.
+void start_tracking(Buffer& b);
+void refresh_marks(Buffer& b);
+/// The sample problems still in `b`, on the lines they've moved to.
+[[nodiscard]] std::vector<eemacs::core::SampleProblem> live_problems_of(const Buffer& b);
 void open_minibuffer(Model& m, Reading r);
 void apply_theme(Model& m, std::size_t index);
 void dismiss(Model& m);

@@ -98,6 +98,14 @@ void scene(A& app, std::string_view name) {
             app.send(Moved{{ta->origin.x - 6, ta->origin.y + (17.5f) * l.line_h - off}});
             app.send(HoverFire{app.model().hover_seq});
         }
+    } else if (name == "typing") {
+        // a new line typed above the problems: they, the change marks and the scroll ticks move down
+        auto& mm = const_cast<demo::Model&>(app.model());
+        mm.selected = eemacs::gui::WindowId{1};
+        if (auto* w = eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})) w->vp.point = {16, 0};
+        app.send(KeyMsg{key(mayag::Key::enter)});
+        app.send(KeyMsg{key(mayag::Key::up)});
+        app.send(Typed{"    // typed in the preview"});
     } else if (name == "filter") {
         // C-x p / then "tac": the panel narrows to text_area.cpp with its folders
         (void)demo::run(const_cast<demo::Model&>(app.model()), eemacs::core::Command::filter_tree);
@@ -155,7 +163,7 @@ int main(int argc, char** argv) {
     constexpr std::string_view kScenes[] = {"base", "select", "mx", "buffers", "menu", "context", "corfu",
                                             "eldoc", "whichkey", "magit", "split", "light", "emacs", "settings",
                                             "onboarding", "quickopen", "treemenu", "filter", "hover", "hover-error", "hover-change",
-                                            "settings-init"};
+                                            "settings-init", "typing"};
     int failures = 0;
     for (const auto s : kScenes) {
         if (which != "all" && which != s) continue;

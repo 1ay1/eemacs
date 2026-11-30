@@ -79,9 +79,9 @@ std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h) {
         const auto kind = change_on(*w, h.line);
         if (!kind) return std::nullopt;
         std::vector<std::string_view> was;
-        if (w->buffer.name == "text_area.cpp")
-            for (const auto& lh : eemacs::core::sample_history(false))
-                if (lh.line == h.line) was = lh.was;
+        if (const Buffer* b = buffer_named(m, w->buffer.name))
+            for (const auto& c : b->changes)
+                if (c.line == h.line) was.assign(c.was.begin(), c.was.end());
         auto card = eemacs::core::change_card(*kind, was, easy);
         return Tooltip{.title = std::move(card.title),
                        .body = std::move(card.body),

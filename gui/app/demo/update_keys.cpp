@@ -216,6 +216,13 @@ Cmd update(Model& m, const KeyMsg& key) {
     if (meta(k, Key::w)) return run(m, Command::copy);
     if (k.key == Key::slash && k.mods.ctrl && !k.mods.alt) return run(m, k.mods.shift ? Command::redo : Command::undo);   // C-/ and C-?   // kill-ring-save: also the system clipboard
     if (meta(k, Key::slash)) return run(m, Command::complete_at_point);
+    // editing keys (typed text arrives as a TextEvent: update(Typed))
+    if (plain(k, Key::enter)) return newline(m);
+    if (plain(k, Key::tab) && !k.mods.shift) return indent(m);
+    if (plain(k, Key::backspace)) return delete_char(m, false);
+    if (plain(k, Key::del) || ctrl(k, Key::d)) return delete_char(m, true);
+    if (ctrl(k, Key::w)) return run(m, Command::cut);
+    if (ctrl(k, Key::y)) return run(m, Command::paste);
     return buffer_key(m, k);
 }
 
@@ -231,8 +238,7 @@ Cmd update(Model& m, const Typed& t) {
         return {};
     }
     if (!m.keys.empty() || m.open_menu || std::holds_alternative<overlay::Magit>(m.overlay)) return {};
-    message(m, "Buffer is read-only in the UI demo \u2014 the editing core comes next", echo::Severity::hint);
-    return {};
+    return type_text(m, t.text);
 }
 
 } // namespace demo

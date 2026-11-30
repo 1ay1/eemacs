@@ -43,6 +43,7 @@ struct App {
     // the window's close button (and ⌘Q from the Dock / logout): the same as C-q, so unsaved
     // edits ask first; with nothing unsaved it quits
     static Cmd update(Model& m, const Quit&)        { return demo::run(m, eemacs::core::Command::quit); }
+    static Cmd update(Model& m, const Pasted& p)    { return persisted(m, p); }
 
     /// The whole frame is one widget tree. The measured metrics are kept on
     /// the model (mutable, derived) so update() can map clicks to positions.

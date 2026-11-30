@@ -5,6 +5,7 @@
 // is rendered headlessly to check hit regions land where the pixels are.
 
 #include <cstdio>
+#include <algorithm>
 #include <string>
 
 #include <maya/core/hit.hpp>
@@ -467,6 +468,91 @@ void test_chooser() {
     }
 }
 
+void test_typing() {
+    std::printf("demo: typing edits the buffer; marks and problems follow; a run undoes as one\n");
+    demo::Model m = demo::initial_model();
+    m.overlay = demo::overlay::None{};
+    eemacs::tui::Window* w = eemacs::tui::find_window(m.tree.root, WindowId{1});
+    CHECK(w && w->buffer.name == "text_area.cpp");
+    if (!w) return;
+    m.selected = w->id;
+    const auto key = [&](maya::Key k, bool ctrl = false) { return demo::update(m, demo::Key{{.key = k, .mods = {.ctrl = ctrl}}}); };
+    const auto ch = [](char32_t c) { return maya::Key{maya::CharKey{c}}; };
+    const auto sk = [](maya::SpecialKey s) { return maya::Key{s}; };
+    const auto* b = demo::buffer_named(m, "text_area.cpp");
+    const std::string line0 = std::string(b->text->line(0));
+    const int lines = b->text->line_count();
+    const auto before = demo::problems_now(m);
+    CHECK(!before.empty());
+
+    w->vp.point = {0, 0};
+    (void)key(ch(U'a'));
+    (void)key(ch(U'\u00e9'));   // a code point, not a byte
+    b = demo::buffer_named(m, "text_area.cpp");
+    CHECK(b->text->line(0) == "a\u00e9" + line0 && w->vp.point.col == 2 && m.undo.depth() == 1 && m.undo.unsaved());
+    CHECK(std::ranges::any_of(w->vp.fringe, [](const FringeAt& f) { return f.line == 0 && f.mark == FringeMark::modified; }));
+    // Enter at the start of line 1: every problem below moves down with its line
+    w->vp.point = {1, 0};
+    (void)key(sk(maya::SpecialKey::Enter));
+    b = demo::buffer_named(m, "text_area.cpp");
+    const auto after = demo::problems_now(m);
+    CHECK(b->text->line_count() == lines + 1 && m.undo.depth() == 2 && after.size() == before.size());
+    bool moved = after.size() == before.size();
+    for (std::size_t i = 0; moved && i < after.size(); ++i) moved = after[i].line == before[i].line + 1;
+    CHECK(moved);
+    CHECK(w->vp.diagnostics.size() == after.size() && w->vp.diagnostics[0].range.beg.line == after[0].line);
+    // undo puts both back, one step each
+    (void)demo::run(m, demo::Command::undo);
+    (void)demo::run(m, demo::Command::undo);
+    b = demo::buffer_named(m, "text_area.cpp");
+    CHECK(b->text->line(0) == line0 && b->text->line_count() == lines && demo::problems_now(m).size() == before.size());
+    CHECK(!std::ranges::any_of(w->vp.fringe, [](const FringeAt& f) { return f.line == 0 && f.mark == FringeMark::modified; }));
+    // Enter keeps the indentation; Backspace joins lines back
+    int ind = -1;
+    for (int i = 0; i < b->text->line_count() && ind < 0; ++i)
+        if (b->text->line(i).starts_with("    ") && b->text->line(i).size() > 8) ind = i;
+    CHECK(ind >= 0);
+    if (ind < 0) return;
+    const int end = col_count(b->text->line(ind));
+    w->vp.point = {ind, end};
+    (void)key(sk(maya::SpecialKey::Enter));
+    b = demo::buffer_named(m, "text_area.cpp");
+    CHECK(b->text->line(ind + 1).starts_with("    ") && w->vp.point.line == ind + 1 && w->vp.point.col >= 4);
+    // the new line is added; the line it was opened from isn't changed
+    CHECK(std::ranges::any_of(w->vp.fringe, [&](const FringeAt& f) { return f.line == ind + 1 && f.mark == FringeMark::added; }));
+    const int depth = static_cast<int>(m.undo.depth());
+    while (w->vp.point.line != ind) (void)key(sk(maya::SpecialKey::Backspace));
+    b = demo::buffer_named(m, "text_area.cpp");
+    CHECK(b->text->line_count() == lines && w->vp.point.col == end && static_cast<int>(m.undo.depth()) == depth + 1);
+    // a selection: typing replaces it; C-w cuts it to the clipboard
+    w->vp.mark = Pos{0, 0};
+    w->vp.point = {0, 2};
+    (void)key(ch(U'X'));
+    b = demo::buffer_named(m, "text_area.cpp");
+    CHECK(b->text->line(0) == "X" + line0.substr(2) && !w->vp.mark);
+    w->vp.mark = Pos{0, 0};
+    w->vp.point = {0, 1};
+    const auto cut = key(ch(U'w'), true);
+    CHECK(demo::buffer_named(m, "text_area.cpp")->text->line(0) == line0.substr(2));
+    (void)cut;
+    // a paste is one step, and a read-only buffer says so
+    const auto d0 = m.undo.depth();
+    (void)demo::update(m, demo::Paste{"one\ntwo"});
+    b = demo::buffer_named(m, "text_area.cpp");
+    CHECK(b->text->line(0) == "one" && b->text->line(1).starts_with("two") && m.undo.depth() == d0 + 1);
+    demo::Buffer* readme = nullptr;
+    for (auto& x : m.buffers)
+        if (x.info.name == "README.md") readme = &x;
+    CHECK(readme != nullptr);
+    if (!readme) return;
+    demo::show(m, *w, *readme);
+    const std::string top = std::string(readme->text->line(0));
+    (void)key(ch(U'z'));
+    CHECK(readme->text->line(0) == top);
+    const auto* msg = std::get_if<echo::Message>(&m.echo);
+    CHECK(msg && msg->text.find("read-only") != std::string::npos);
+}
+
 } // namespace
 
 int main() {
@@ -488,6 +574,7 @@ int main() {
     test_start_page();
     test_settings_page();
     test_chooser();
+    test_typing();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

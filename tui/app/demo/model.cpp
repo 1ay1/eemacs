@@ -162,19 +162,9 @@ A modern Emacs, TUI first.
         {21, FringeMark::modified}, {22, FringeMark::modified}, {23, FringeMark::added},
         {24, FringeMark::added}, {15, FringeMark::breakpoint}, {41, FringeMark::removed},
     };
-    // problems: the word underlined, a dot in the gutter, a tick on the scroll bar
-    for (const auto& p : eemacs::core::sample_problems(eemacs::core::Frontend::tui)) {
-        const auto at = eemacs::core::find_word(cpp.text->line(p.line), p.word);
-        if (!at) continue;
-        const bool err = p.severity == eemacs::core::ProblemSeverity::error;
-        const Severity s = err ? Severity::error
-                         : p.severity == eemacs::core::ProblemSeverity::warning ? Severity::warning : Severity::note;
-        cpp.diagnostics.push_back({{{p.line, at->beg}, {p.line, at->end}}, s, std::string(p.message)});
-        cpp.fringe.push_back({p.line, err ? FringeMark::error : FringeMark::warning});
-        cpp.scroll_marks.push_back({p.line, err ? Face::fringe_error : Face::fringe_warning});
-    }
-    const auto n = eemacs::core::count_problems(eemacs::core::sample_problems(eemacs::core::Frontend::tui));
-    cpp.info.diagnostics = {.errors = n.errors, .warnings = n.warnings, .notes = n.notes};
+    // problems (the word underlined, a dot in the gutter, a tick on the scroll bar)
+    // and change marks follow edits from here
+    start_tracking(cpp);
     cpp.point = {27, 18};
     bs.push_back(std::move(cpp));
 
@@ -192,6 +182,7 @@ A modern Emacs, TUI first.
         .fringe = {{8, FringeMark::added}, {9, FringeMark::added}, {29, FringeMark::modified}},
     };
     init.point = {10, 22};
+    start_tracking(init);
     bs.push_back(std::move(init));
 
     bs.push_back(Buffer{

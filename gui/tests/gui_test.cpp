@@ -984,6 +984,56 @@ void test_prefix_popups() {
     });
 }
 
+void test_typing() {
+    std::printf("typing: text, Enter, Backspace edit the buffer; problems move with their lines; undo; paste\n");
+    with_app([](auto& app) {
+        auto& mm = const_cast<Model&>(app.model());
+        mm.selected = eemacs::gui::WindowId{1};
+        auto* w = eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1});
+        CHECK(w && w->buffer.name == "text_area.cpp");
+        if (!w) return;
+        const auto* b = demo::buffer_named(app.model(), "text_area.cpp");
+        const std::string line0(b->text->line(0));
+        const int lines = b->text->line_count();
+        const auto before = demo::problems_now(app.model());
+        w->vp.point = {0, 0};
+        app.send(Typed{"h"});
+        app.send(Typed{"i"});
+        b = demo::buffer_named(app.model(), "text_area.cpp");
+        CHECK(b->text->line(0) == "hi" + line0 && w->vp.point.col == 2 && app.model().undo.depth() == 1);
+        app.send(KeyMsg{key(mayag::Key::enter)});   // splits line 0 after "hi": everything below moves down
+        b = demo::buffer_named(app.model(), "text_area.cpp");
+        const auto after = demo::problems_now(app.model());
+        CHECK(b->text->line_count() == lines + 1 && after.size() == before.size());
+        bool moved = after.size() == before.size();
+        for (std::size_t i = 0; moved && i < after.size(); ++i) moved = after[i].line == before[i].line + 1;
+        CHECK(moved && w->vp.diagnostics.size() == after.size());
+        app.tick();
+        CHECK(mayag::layout::audit(app.tree()).empty());
+        app.send(KeyMsg{key(mayag::Key::backspace)});   // joins it back
+        b = demo::buffer_named(app.model(), "text_area.cpp");
+        CHECK(b->text->line_count() == lines && b->text->line(0) == "hi" + line0);
+        app.send(KeyMsg{key(mayag::Key::slash, true)});   // C-/ three times: back to the start
+        app.send(KeyMsg{key(mayag::Key::slash, true)});
+        app.send(KeyMsg{key(mayag::Key::slash, true)});
+        b = demo::buffer_named(app.model(), "text_area.cpp");
+        CHECK(b->text->line(0) == line0 && demo::problems_now(app.model()).size() == before.size());
+        // a paste is one step; the unsaved dot follows
+        w->vp.point = {0, 0};
+        app.send(demo::Pasted{"x\ny"});
+        b = demo::buffer_named(app.model(), "text_area.cpp");
+        CHECK(b->text->line(0) == "x" && b->text->line(1) == "y" + line0 && b->info.modified);
+        CHECK(!demo::unsaved_files(app.model()).empty());
+        // the change card says what the line was; the pasted line after it is added
+        CHECK(std::ranges::any_of(b->changes, [&](const eemacs::core::LineState& s) {
+            return s.line == 0 && s.kind == eemacs::core::ChangeKind::modified && s.was.size() == 1 && s.was[0] == line0;
+        }));
+        CHECK(std::ranges::any_of(b->changes, [](const eemacs::core::LineState& s) {
+            return s.line == 1 && s.kind == eemacs::core::ChangeKind::added;
+        }));
+    });
+}
+
 } // namespace
 
 int main() {
@@ -1003,6 +1053,7 @@ int main() {
     test_prefix_popups();
     test_change_card();
     test_quit_prompt();
+    test_typing();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }
