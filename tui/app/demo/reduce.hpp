@@ -32,6 +32,10 @@ void clamp_view(Window& w, int rows);
 void go_to_problem(Model& m, std::string_view input, int index);
 /// M-g n / M-g p (F8 / Shift+F8): the next or previous problem from point, wrapping.
 void step_through_problems(Model& m, bool forward);
+/// C-x v ] / [ (diff-hl): the next / previous changed lines from point, wrapping.
+void step_through_changes(Model& m, bool forward);
+/// C-x v =: what changed in the selected file, in the echo area.
+void summarise_changes(Model& m);
 
 /// Activate entry `i` of the open menu (or the context menu).
 [[nodiscard]] Cmd activate_menu(Model& m, MenuId id, int i);

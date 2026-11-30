@@ -15,6 +15,7 @@
 #include <eemacs/core/clipboard.hpp>
 #include <eemacs/core/tree_menu.hpp>
 #include <eemacs/core/tabs.hpp>
+#include <eemacs/core/changes.hpp>
 
 namespace {
 
@@ -39,7 +40,7 @@ void test_table() {
     for (const auto& b : c_x_map())
         if (b.command) CHECK(info(*b.command).name == b.description);
     // every prefix map: a command's binding is its own key sequence in the command table
-    for (const std::string_view p : {"C-x", "C-x p", "C-x t", "M-g", "C-c"}) {
+    for (const std::string_view p : {"C-x", "C-x p", "C-x t", "C-x v", "M-g", "C-c"}) {
         CHECK(!prefix_map(p).empty());
         for (const auto& b : prefix_map(p))
             if (b.command) {
@@ -82,6 +83,20 @@ void test_table() {
         u.select(2);
         const int keep = u.current_id();
         CHECK(u.close_at(0) && u.current_id() == keep);     // even when it's to the left
+    }
+    {
+        // version-control hunks from gutter marks (diff-hl)
+        using K = ChangeKind;
+        const std::vector<ChangedLine> marks = {{24, K::added}, {21, K::modified}, {22, K::modified}, {23, K::added},
+                                                {41, K::removed}, {22, K::modified}, {42, K::removed}};
+        const auto h = change_hunks(marks);
+        CHECK(h.size() == 4);                                // removed lines stay separate hunks
+        CHECK(h[0].first == 21 && h[0].last == 22 && h[0].kind == K::modified);
+        CHECK(h[1].first == 23 && h[1].lines() == 2 && h[1].kind == K::added);
+        CHECK(change_summary(h, true) == "4 changes: 2 lines added, 2 changed, 2 deletions");
+        CHECK(change_summary({}, true) == "No changes since the last commit");
+        CHECK(hunk_message(h, 1, false, true) == "Change 2 of 4 \u00B7 2 lines added");
+        CHECK(hunk_message(h, 0, true, true).starts_with("Back to the first"));
     }
 }
 

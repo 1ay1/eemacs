@@ -20,6 +20,9 @@ using mayag::Key;
     else if (k.key == Key::n9 && k.mods.shift) base = "(";
     else if (k.key == Key::n1 && k.mods.shift) base = "!";
     else if (k.key == Key::slash && !k.mods.shift) base = "/";
+    else if (k.key == Key::equal && !k.mods.shift) base = "=";
+    else if (k.key == Key::bracket_left && !k.mods.shift) base = "[";
+    else if (k.key == Key::bracket_right && !k.mods.shift) base = "]";
     else if (k.key >= Key::a && k.key <= Key::z)   // Shift+O is "O" (C-x t O); C- keys stay lowercase
         base = std::string(1, static_cast<char>((k.mods.shift && !k.mods.ctrl ? 'A' : 'a') + (u - std::to_underlying(Key::a))));
     else if (k.key >= Key::n0 && k.key <= Key::n9)

@@ -5,6 +5,7 @@
 #include <maya/core/hit.hpp>
 
 #include <eemacs/core/clipboard.hpp>
+#include <eemacs/core/changes.hpp>
 #include <eemacs/core/problems.hpp>
 #include <eemacs/core/tabs.hpp>
 
@@ -86,6 +87,42 @@ void land_on(Model& m, Window& w, const eemacs::core::SampleProblem& p, std::str
 
 } // namespace
 
+namespace {
+
+/// The selected code window's version-control hunks, from its gutter marks.
+[[nodiscard]] std::vector<eemacs::core::Hunk> hunks_in(const Window& w) {
+    std::vector<eemacs::core::ChangedLine> marks;
+    for (const auto& f : w.vp.fringe) {
+        if (f.mark == FringeMark::added) marks.push_back({f.line, eemacs::core::ChangeKind::added});
+        else if (f.mark == FringeMark::modified) marks.push_back({f.line, eemacs::core::ChangeKind::modified});
+        else if (f.mark == FringeMark::removed) marks.push_back({f.line, eemacs::core::ChangeKind::removed});
+    }
+    return eemacs::core::change_hunks(marks);
+}
+
+} // namespace
+
+void step_through_changes(Model& m, bool forward) {
+    Window* w = problem_window(m);
+    if (!w) return;
+    const auto hunks = hunks_in(*w);
+    std::vector<eemacs::core::ProblemAt> at;
+    for (const auto& h : hunks) at.push_back({h.first, 0});
+    const auto step = eemacs::core::step_problem(at, w->vp.point.line, w->vp.point.col, forward);
+    if (!step) { message(m, eemacs::core::change_summary(hunks, beginner(m))); return; }
+    m.selected = w->id;
+    w->vp.point = {hunks[step->index].first, 0};
+    w->vp.mark.reset();
+    const int rows = rows_of(w->id);
+    w->vp.top = std::max(0, w->vp.point.line - rows / 3);
+    clamp_view(*w, rows);
+    message(m, eemacs::core::hunk_message(hunks, step->index, step->wrapped, beginner(m)));
+}
+
+void summarise_changes(Model& m) {
+    if (const Window* w = problem_window(m)) message(m, eemacs::core::change_summary(hunks_in(*w), beginner(m)));
+}
+
 void go_to_problem(Model& m, std::string_view input, int index) {
     const auto hits = eemacs::core::search_problems(eemacs::core::sample_problems(eemacs::core::Frontend::tui), input);
     if (index < 0 || index >= static_cast<int>(hits.size())) return;
@@ -152,6 +189,10 @@ Cmd run(Model& m, Command c) {
     case Command::show_problems:   open_minibuffer(m, Reading::problem); break;
     case Command::next_problem:    step_through_problems(m, true); break;
     case Command::filter_tree:     start_tree_filter(m); break;
+    case Command::vc_next_action:  m.overlay = overlay::Magit{}; break;   // commit: magit's transient
+    case Command::vc_diff:         summarise_changes(m); break;
+    case Command::next_change:     step_through_changes(m, true); break;
+    case Command::prev_change:     step_through_changes(m, false); break;
     case Command::prev_problem:    step_through_problems(m, false); break;
     case Command::load_theme:      open_minibuffer(m, Reading::theme); break;
     case Command::next_theme:      apply_theme(m, m.theme + 1); break;

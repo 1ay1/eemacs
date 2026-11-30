@@ -3,6 +3,7 @@
 #include "demo/reduce.hpp"
 
 #include <eemacs/core/clipboard.hpp>
+#include <eemacs/core/changes.hpp>
 #include <eemacs/core/problems.hpp>
 #include <eemacs/core/tabs.hpp>
 
@@ -39,6 +40,35 @@ void land_on_problem(Model& m, const eemacs::core::SampleProblem& p, std::string
     message(m, std::string(note) + std::string(eemacs::core::problem_label(p.severity, beginner(m))) + ": " +
                    std::string(p.message),
             p.severity == eemacs::core::ProblemSeverity::error ? echo::Severity::error : echo::Severity::warning);
+}
+
+/// The window's version-control hunks, from its gutter marks.
+[[nodiscard]] std::vector<eemacs::core::Hunk> hunks_in(const Window& w) {
+    std::vector<eemacs::core::ChangedLine> marks;
+    for (const auto& f : w.vp.fringe) {
+        if (f.mark == FringeMark::added) marks.push_back({f.line, eemacs::core::ChangeKind::added});
+        else if (f.mark == FringeMark::modified) marks.push_back({f.line, eemacs::core::ChangeKind::modified});
+        else if (f.mark == FringeMark::removed) marks.push_back({f.line, eemacs::core::ChangeKind::removed});
+    }
+    return eemacs::core::change_hunks(marks);
+}
+
+/// C-x v ] / [ (diff-hl): the next / previous changed lines from point, wrapping.
+void step_through_changes(Model& m, bool forward) {
+    Window* w = problem_window(m);
+    if (!w) return;
+    const auto hunks = hunks_in(*w);
+    std::vector<eemacs::core::ProblemAt> at;
+    for (const auto& h : hunks) at.push_back({h.first, 0});
+    const auto step = eemacs::core::step_problem(at, w->vp.point.line, w->vp.point.col, forward);
+    if (!step) { message(m, eemacs::core::change_summary(hunks, beginner(m)), echo::Severity::hint); return; }
+    m.selected = w->id;
+    w->vp.point = {hunks[step->index].first, 0};
+    w->vp.mark.reset();
+    auto& s = *w->vp.scroll;   // the line in the upper third, with context above
+    const float vh = s.viewport.y > 0 ? s.viewport.y : 600.0f;
+    s.scroll_to({0, std::max(0.0f, static_cast<float>(w->vp.point.line) * m.look.line_h - vh / 3)});
+    message(m, eemacs::core::hunk_message(hunks, step->index, step->wrapped, beginner(m)));
 }
 
 /// M-g n / M-g p (F8 / Shift+F8): the next or previous problem from point, wrapping.
@@ -122,6 +152,12 @@ Cmd run(Model& m, Command c) {
     case Command::next_problem:    step_through_problems(m, true); break;
     case Command::prev_problem:    step_through_problems(m, false); break;
     case Command::filter_tree:     start_tree_filter(m); break;
+    case Command::vc_next_action:  m.overlay = overlay::Magit{}; break;   // commit: magit's transient
+    case Command::vc_diff:
+        if (const Window* pw = problem_window(m)) say(eemacs::core::change_summary(hunks_in(*pw), beginner(m)));
+        break;
+    case Command::next_change:     step_through_changes(m, true); break;
+    case Command::prev_change:     step_through_changes(m, false); break;
     case Command::switch_buffer:
     case Command::find_file:       open_minibuffer(m, Reading::buffer); break;
     case Command::load_theme:      open_minibuffer(m, Reading::theme); break;

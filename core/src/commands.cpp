@@ -71,6 +71,14 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Inline Problems", "Show errors and warnings next to the code", Category::view, ""},
     {Command::magit_status, "magit-dispatch", "C-x g", "Invoke a Magit command from a list",
      "Git\u2026", "Commit, push, pull, branch", Category::git, "S-g"},
+    {Command::vc_next_action, "vc-next-action", "C-x v v", "Do the next logical version control operation",
+     "Commit\u2026", "Commit the changes in this file", Category::git, ""},
+    {Command::vc_diff, "vc-diff", "C-x v =", "Display diffs between file revisions",
+     "Show Changes", "What changed in this file since the last commit", Category::git, ""},
+    {Command::next_change, "diff-hl-next-hunk", "C-x v ]", "Go to the beginning of the next hunk",
+     "Next Change", "Jump to the next changed lines", Category::git, ""},
+    {Command::prev_change, "diff-hl-previous-hunk", "C-x v [", "Go to the beginning of the previous hunk",
+     "Previous Change", "Jump to the previous changed lines", Category::git, ""},
     {Command::complete_at_point, "completion-at-point", "M-/", "Complete the symbol at point (corfu)",
      "Suggest Completions", "Finish the word you're typing", Category::code, ""},
     {Command::eldoc, "eldoc-box-help-at-point", "C-h .", "Show documentation for the thing at point",
@@ -317,7 +325,14 @@ std::span<const KeyBinding> prefix_map(std::string_view prefix) noexcept {
         {"o", "tab-next", "Next Tab", false, Command::next_tab},
         {"O", "tab-previous", "Previous Tab", false, Command::prev_tab},
     });
+    static constexpr auto vc = std::to_array<KeyBinding>({
+        {"v", "vc-next-action", "Commit", false, Command::vc_next_action},
+        {"=", "vc-diff", "Show Changes", false, Command::vc_diff},
+        {"]", "diff-hl-next-hunk", "Next Change", false, Command::next_change},
+        {"[", "diff-hl-previous-hunk", "Previous Change", false, Command::prev_change},
+    });
     if (prefix == "C-x") return c_x_map();
+    if (prefix == "C-x v") return vc;
     if (prefix == "C-x t") return tabs;
     if (prefix == "C-x p") return project;
     if (prefix == "M-g") return go;

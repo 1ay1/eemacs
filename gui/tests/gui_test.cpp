@@ -755,6 +755,37 @@ void test_prefix_popups() {
         panes = 0;
         eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++panes; });
         CHECK(panes == panes_main && app.model().tab_layouts.empty());
+        // C-x v: "Version Control" opens its own popup; ] steps through the changed lines
+        Model& mm = const_cast<Model&>(app.model());
+        eemacs::gui::Window* code = nullptr;
+        eemacs::gui::for_each_window(mm.tree, [&](const eemacs::gui::Window& cw) {
+            if (!code && cw.buffer.name == "text_area.cpp") code = eemacs::gui::find_window(mm.tree, cw.id);
+        });
+        CHECK(code != nullptr);
+        if (code) {
+            mm.selected = code->id;
+            code->vp.point = {0, 0};
+            const auto cx_v = [&](mayag::Key k) {
+                app.send(KeyMsg{key(mayag::Key::x, true)});
+                app.send(KeyMsg{key(mayag::Key::v)});
+                app.send(KeyMsg{key(k)});
+            };
+            app.send(KeyMsg{key(mayag::Key::x, true)});
+            app.send(KeyMsg{key(mayag::Key::v)});
+            wk = std::get_if<overlay::WhichKey>(&app.model().overlay);
+            CHECK(wk && wk->prefix == "C-x v");
+            app.send(KeyMsg{key(mayag::Key::escape)});
+            std::vector<int> lines;
+            for (int i = 0; i < 4; ++i) {
+                cx_v(mayag::Key::bracket_right);
+                const auto* sw = eemacs::gui::find_window(app.model().tree, app.model().selected);
+                lines.push_back(sw ? sw->vp.point.line : -1);
+            }
+            CHECK(lines == std::vector<int>({17, 23, 26, 17}));   // modified, added, removed, then wraps
+            cx_v(mayag::Key::equal);
+            const auto* sum = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
+            CHECK(sum && sum->text.starts_with("3 changes"));
+        }
     });
 }
 
