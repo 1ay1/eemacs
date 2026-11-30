@@ -5,6 +5,7 @@
 
 #include <eemacs/tui/core/glyphs.hpp>
 
+#include <eemacs/core/clipboard.hpp>
 #include <eemacs/core/tree_menu.hpp>
 
 namespace demo {
@@ -107,8 +108,10 @@ Cmd activate_tree_menu(Model& m, int row, int item) {
     const auto i = static_cast<std::size_t>(visible_tree(m)[static_cast<std::size_t>(row)]);
     const auto tree = eemacs::core::sample_project();
     // copying a path and the file-system actions only say something
-    if (auto e = eemacs::core::tree_echo(*action, eemacs::core::path_of(tree, i), beginner(m), false)) {
+    const std::string path = eemacs::core::path_of(tree, i);
+    if (auto e = eemacs::core::tree_echo(*action, path, beginner(m), false)) {
         message(m, std::move(e->text), e->success ? echo::Severity::info : echo::Severity::hint);
+        if (auto clip = eemacs::core::tree_clipboard(*action, path)) return maya::WriteClipboard{std::move(*clip)};
         return {};
     }
     switch (*action) {

@@ -4,6 +4,8 @@
 
 #include <maya/core/hit.hpp>
 
+#include <eemacs/core/clipboard.hpp>
+
 namespace demo {
 
 void dismiss(Model& m) {
@@ -117,7 +119,15 @@ Cmd run(Model& m, Command c) {
         }
         break;
     case Command::copy:
-        if (w && w->vp.mark) { w->vp.mark.reset(); say(beginner(m) ? "Copied" : "Saved region to the kill ring"); }
+        if (w && w->vp.mark) {
+            const Text& t = *w->vp.text;
+            std::string text = eemacs::core::region_text([&](int i) { return t.line(i); }, w->vp.mark->line,
+                                                         w->vp.mark->col, w->vp.point.line, w->vp.point.col);
+            w->vp.mark.reset();
+            if (text.empty()) break;
+            say(eemacs::core::copy_message(text, beginner(m)));
+            return maya::WriteClipboard{std::move(text)};   // OSC 52: the system clipboard, even over ssh
+        }
         break;
     case Command::cut:
         say(beginner(m) ? "This preview can't change files yet" : "Buffer is read-only in the UI demo"); break;

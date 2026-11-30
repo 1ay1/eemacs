@@ -19,7 +19,7 @@ struct HoverFire { std::uint32_t seq; };         // a hover delay ran out
 struct Quit      {};
 
 using Msg = std::variant<KeyMsg, Typed, Click, Press, Drag, Wheel, Enter, Dismissed, Resized, Moved, HoverFire, Quit>;
-using Cmd = mayag::Cmd<Msg>;
+using Cmd = mayag::Cmd<Msg, mayag::write_clipboard>;
 
 [[nodiscard]] Cmd update(Model& m, const KeyMsg& k);
 [[nodiscard]] Cmd update(Model& m, const Typed& t);

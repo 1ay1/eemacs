@@ -378,10 +378,25 @@ void test_profiles() {
             int readme = -1;
             for (std::size_t r = 0; r < rows.size(); ++r)
                 if (demo::project_tree()[static_cast<std::size_t>(rows[r])].name == "README.md") readme = static_cast<int>(r);
-            const_cast<Model&>(app.model()).overlay = overlay::TreeMenu{readme};
-            (void)demo::activate_tree_menu(const_cast<Model&>(app.model()), readme, 4);   // Copy Path
+            // a real right-click and a real click, so the Cmd runs: the path is on the clipboard
+            app.send(Press{mayag::Pressed{.node = encode(t_::SidebarRow{static_cast<std::uint16_t>(readme)}),
+                                          .local = {40, 10}, .button = mayag::MouseButton::right}});
+            app.tick();
+            app.click(encode(t_::MenuItem{eemacs::gui::kTreeMenu, 4}));   // Copy Path
             const auto* msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
             CHECK(msg && msg->text.ends_with("/README.md"));
+            CHECK(app.window().get_clipboard() == "~/projects/eemacs/README.md");
+        }
+        {
+            // Copy puts the region's text on the clipboard
+            Model& mm = const_cast<Model&>(app.model());
+            mm.selected = eemacs::gui::WindowId{1};
+            eemacs::gui::Window* w = eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1});
+            const std::string first(w->vp.text->line(0).substr(0, 6));
+            w->vp.mark = eemacs::gui::Pos{0, 0};
+            w->vp.point = eemacs::gui::Pos{0, 6};
+            app.send(KeyMsg{key(mayag::Key::w, false, true)});   // M-w
+            CHECK(app.window().get_clipboard() == first);
         }
         for (std::size_t k = 0; k < demo::project_tree().size(); ++k)   // restore the default folders
             const_cast<Model&>(app.model()).tree_open[k] = demo::project_tree()[k].open;

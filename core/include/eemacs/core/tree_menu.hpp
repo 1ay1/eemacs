@@ -15,6 +15,9 @@
 
 namespace eemacs::core {
 
+/// Where the sample project lives, for absolute paths ("Copy Path").
+inline constexpr std::string_view kProjectRoot = "~/projects/eemacs";
+
 enum class TreeAction : std::uint8_t {
     open, open_side, toggle, collapse_all, new_file, new_folder, copy_path, copy_relative, reveal, rename, remove,
 };

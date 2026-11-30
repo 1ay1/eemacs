@@ -2,6 +2,7 @@
 
 #include "demo/reduce.hpp"
 
+#include <eemacs/core/clipboard.hpp>
 #include <eemacs/core/tree_menu.hpp>
 
 
@@ -96,9 +97,10 @@ Cmd activate_tree_menu(Model& m, int row, int item) {
     const auto i = static_cast<std::size_t>(visible_tree(m)[static_cast<std::size_t>(row)]);
     const TreeNode& n = project_tree()[i];
     // copying a path and the file-system actions only say something
-    if (auto e = eemacs::core::tree_echo(*action, eemacs::core::path_of(project_tree(), i), beginner(m),
-                                         m.keymap == mayag::Keymap::mac)) {
+    const std::string path = eemacs::core::path_of(project_tree(), i);
+    if (auto e = eemacs::core::tree_echo(*action, path, beginner(m), m.keymap == mayag::Keymap::mac)) {
         message(m, std::move(e->text), e->success ? echo::Severity::success : echo::Severity::hint);
+        if (auto clip = eemacs::core::tree_clipboard(*action, path)) return mayag::WriteClipboard{std::move(*clip)};
         return {};
     }
     switch (*action) {

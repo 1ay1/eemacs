@@ -48,7 +48,7 @@ std::optional<TreeEcho> tree_echo(TreeAction a, std::string_view path, bool begi
     case TreeAction::toggle:
     case TreeAction::collapse_all: return std::nullopt;
     case TreeAction::copy_path:
-        return TreeEcho{(beginner ? "Copied " : "Copied to kill ring: ") + std::string("~/projects/eemacs/") + p, true};
+        return TreeEcho{(beginner ? "Copied " : "Copied to kill ring: ") + std::string(kProjectRoot) + "/" + p, true};
     case TreeAction::copy_relative: return TreeEcho{"Copied " + p, true};
     case TreeAction::reveal: return preview(mac ? "Reveal in Finder" : "Reveal", "reveal-in-folder");
     case TreeAction::new_file: return preview("New File", "find-file");

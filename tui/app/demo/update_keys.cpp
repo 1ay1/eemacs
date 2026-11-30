@@ -237,6 +237,7 @@ Cmd update(Model& m, Key key) {
     if (special(k, SpecialKey::F10)) { m.open_menu = MenuId{0}; m.menu_sel.reset(); return {}; }
     if (ctrl(k, 'x')) { m.keys = "C-x-"; m.overlay = overlay::WhichKey{"C-x"}; return {}; }
     if (meta(k, 'x')) return run(m, Command::execute_command);
+    if (meta(k, 'w')) return run(m, Command::copy);   // kill-ring-save: also the system clipboard (OSC 52)
     if (meta(k, '/')) return run(m, Command::complete_at_point);
     if (ctrl(k, 'c')) { m.keys = "C-c-"; return {}; }
     return buffer_key(m, k);

@@ -107,7 +107,13 @@ def main():
         print("FAIL: eemacs did not exit on C-q"); return 1
     flat = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]| ", "", text)   # spaces may be cursor moves
     paletted = "Searchfilesbyname" in flat   # C-x p f opens the floating palette for beginners
-    ok = (code == 0 and "text_area.cpp" in text and paletted and "Rename\u2026" in text and
+    # select some code and M-w: the text goes to the system clipboard as OSC 52
+    # (--no-config for the same reason as the hover check: the code must be where the pointer is)
+    code5, text5 = session(["--beginner", "--no-config"],
+                           [b"", mouse(0, 40, 5), mouse(32, 50, 5), mouse(0, 50, 5, True), b"\x1bw", b"\x11"])
+    copied = code5 == 0 and "\x1b]52;c;" in text5
+    print(f"clipboard written: {copied}")
+    ok = (code == 0 and "text_area.cpp" in text and paletted and copied and "Rename\u2026" in text and
           hovered and code4 == 0 and
           asked and saved and remembered and init_wins and code1 == 0 and code2 == 0 and code3 == 0)
     print(f"exit={code} bytes={len(text)} osc22={'yes' if chr(27)+']22;' in text else 'no'} "

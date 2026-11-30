@@ -12,6 +12,7 @@
 #include <eemacs/core/hover.hpp>
 #include <eemacs/core/problems.hpp>
 #include <eemacs/core/palette.hpp>
+#include <eemacs/core/clipboard.hpp>
 #include <eemacs/core/tree_menu.hpp>
 
 namespace {
@@ -243,6 +244,21 @@ int main() {
         CHECK(result_count(0).empty() && result_count(1) == "1 result" && result_count(12) == "12 results");
         CHECK(palette_keys(PaletteFor::file).find("Enter open") != std::string::npos);
         CHECK(palette_keys(PaletteFor::command).find("Enter run") != std::string::npos);
+    }
+    {
+        std::printf("clipboard: region text, paths, messages\n");
+        const std::vector<std::string> lines = {"int main() {", "  return 0;", "}", "// \u2014 done"};
+        const auto line = [&](int i) { return std::string_view(lines[static_cast<std::size_t>(i)]); };
+        CHECK(region_text(line, 0, 4, 0, 8) == "main");
+        CHECK(region_text(line, 1, 2, 0, 11) == "{\n  ");   // either order
+        CHECK(region_text(line, 0, 0, 2, 1) == "int main() {\n  return 0;\n}");
+        CHECK(region_text(line, 3, 3, 3, 4) == "\u2014");   // code points, not bytes
+        CHECK(region_text(line, 1, 3, 1, 3).empty());
+        CHECK(tree_clipboard(TreeAction::copy_path, "gui/a.cpp") == "~/projects/eemacs/gui/a.cpp");
+        CHECK(tree_clipboard(TreeAction::copy_relative, "gui/a.cpp") == "gui/a.cpp");
+        CHECK(!tree_clipboard(TreeAction::rename, "gui/a.cpp"));
+        CHECK(copy_message("main", true) == "Copied 4 characters" && copy_message("a\nb", true) == "Copied 2 lines");
+        CHECK(copy_message("x", false) == "Saved text to the kill ring" && copy_message("", true).empty());
     }
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
