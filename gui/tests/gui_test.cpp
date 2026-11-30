@@ -99,19 +99,20 @@ void test_frame_renders() {
         const auto ta = app.node_rect(encode(t_::TextArea{w1}));
         const auto cur = app.node_rect(encode(t_::Cursor{w1}));
         const auto ml = app.node_rect(encode(t_::ModeLine{w1}));
+        const auto pos = app.node_rect(encode(t_::ModeLineSeg{w1, eemacs::gui::ModeSeg::position}));
         const auto div = app.node_rect(encode(t_::Divider{eemacs::gui::SplitId{1}, 0}));
         const auto menu = app.node_rect(encode(t_::MenuTitle{eemacs::gui::MenuId{0}}));
         const auto echo = app.node_rect(encode(t_::EchoArea{}));
-        CHECK(ta && cur && ml && div && menu && echo);
+        // beginners: no mode line per pane; the selected pane's status sits in the bottom row
+        CHECK(ta && cur && !ml && pos && div && menu && echo);
         if (ta && div) CHECK(div->origin.x >= ta->origin.x + ta->size.x);
-        if (ta && ml) CHECK(ml->origin.y >= ta->origin.y + ta->size.y - 1);
+        if (pos && echo) CHECK(pos->origin.y >= echo->origin.y && pos->origin.x > echo->origin.x + echo->size.x / 2);
         if (echo) CHECK(std::abs(echo->origin.y + echo->size.y - 800) < 1.5f);
 
         const auto& th = eemacs::gui::themes::eemacs_mocha;
         if (cur) CHECK(near(app.window().pixel({cur->origin.x + 1, cur->origin.y + 2}), th.cursor));
         if (ta)  CHECK(near(app.window().pixel({ta->origin.x + ta->size.x - 30, ta->origin.y + ta->size.y - 4}), th.bg_window));
-        if (echo) CHECK(near(app.window().pixel({echo->origin.x + 600, echo->origin.y + 10}), th.bg_bar));
-        if (ml) CHECK(near(app.window().pixel({ml->origin.x + ml->size.x / 2, ml->origin.y + ml->size.y / 2}), th.bg_bar_active, 0.08f));
+        if (echo) CHECK(near(app.window().pixel({echo->origin.x + 400, echo->origin.y + 10}), th.bg_bar));
     });
 }
 
@@ -204,9 +205,12 @@ void test_chrome_clicks() {
         app.send(KeyMsg{key(mayag::Key::enter)});
         app.tick(); app.tick();
         CHECK(app.model().theme == 1);
+        // the theme reached the pixels: the pane's background, sampled where no text
+        // is drawn (the right margin of a short line, past the scroll bar's gutter)
         const auto ta = app.node_rect(encode(t_::TextArea{app.model().selected}));
-        if (ta) CHECK(near(app.window().pixel({ta->origin.x + ta->size.x - 30, ta->origin.y + ta->size.y - 4}),
-                           eemacs::gui::themes::modus_vivendi.bg_window));
+        const auto& vivendi = eemacs::gui::themes::modus_vivendi;
+        if (ta) CHECK(near(app.window().pixel({ta->origin.x + ta->size.x - 30, ta->origin.y + 6}), vivendi.bg_window) ||
+                      near(app.window().pixel({ta->origin.x + ta->size.x - 30, ta->origin.y + 6}), vivendi.hl_line));
 
         // corfu anchors at the cursor
         app.send(KeyMsg{key(mayag::Key::slash, false, true)});
@@ -381,6 +385,14 @@ void test_profiles() {
             if (w.buffer.name == "init.el") init_visible = true;
         });
         CHECK(init_visible);
+        // Emacs Mode: a mode line per pane again, the active one lit; no frame status
+        app.tick(); app.tick();
+        {
+            const auto ml = app.node_rect(encode(t_::ModeLine{app.model().selected}));
+            CHECK(ml.has_value());
+            if (ml) CHECK(near(app.window().pixel({ml->origin.x + ml->size.x - 3, ml->origin.y + ml->size.y / 2}),
+                               demo::current_theme(app.model()).bg_bar_active, 0.08f));
+        }
         // ⌘ accelerators are a beginner nicety only
         mayag::KeyEvent cmd_s;
         cmd_s.key = mayag::Key::s;

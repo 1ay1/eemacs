@@ -29,6 +29,7 @@ struct Window {
     std::optional<std::vector<TabLine::Tab>> tabs;   // tab-line-mode
     int         current_tab = 0;
     bool        header_line = true;
+    bool        mode_line = true;   // off: the frame's status bar speaks for this pane
     std::optional<std::string> recording;
     /// A rendered page (the start page) shown instead of the text; it
     /// scrolls with `vp.scroll`, and the header line is skipped.

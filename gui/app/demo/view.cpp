@@ -78,6 +78,7 @@ Frame frame(const Model& m) {
 
     f.windows.root = m.tree;
     int n = 1;
+    std::optional<FrameStatus> status;
     for_each_window(f.windows.root, [&](Window& w) {
         w.selected = w.id == m.selected;
         w.number = n++;
@@ -89,9 +90,13 @@ Frame frame(const Model& m) {
             w.buffer.major_mode = friendly_mode(w.buffer.major_mode);
             w.buffer.minor_modes.clear();
             if (w.recording) w.recording = "Rec";
+            // one status bar for the frame (Zed / VS Code) instead of one per pane
+            w.mode_line = false;
+            if (w.selected)
+                status = FrameStatus{.window = w.id, .buffer = w.buffer, .point = w.vp.point, .page = w.page.has_value()};
         }
     });
-    f.echo = EchoArea{.state = echo_state(m), .keys = pretty_keys(m.keys, key_style(m))};
+    f.echo = EchoArea{.state = echo_state(m), .keys = pretty_keys(m.keys, key_style(m)), .status = std::move(status)};
     if (m.minibuffer && beginner(m))
         f.floats.push_back({palette_of(m), anchor::Docked{}});
 

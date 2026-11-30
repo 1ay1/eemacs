@@ -31,6 +31,7 @@ Node Window::view(const Ctx& c, const Look& l) const {
     } else {
         rows.push_back(TextArea{.window = id, .look = l, .selected = selected, .vp = vp, .display = display}.view(c));
     }
+    if (mode_line)
     rows.push_back(ModeLine{
         .window = id, .look = l, .number = number, .active = selected, .buffer = buffer,
         .point = vp.point, .total_lines = vp.text->line_count(), .recording = recording, .avail = avail,

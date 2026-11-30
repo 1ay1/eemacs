@@ -16,6 +16,7 @@
 
 #include "../../core/look.hpp"
 #include "../../core/widget.hpp"
+#include "../window_tree/window/mode_line/mode_line.hpp"
 #include "completions/completions.hpp"
 #include "minibuffer/minibuffer.hpp"
 
@@ -36,10 +37,22 @@ struct Prompt {
 
 using EchoState = std::variant<echo::Idle, echo::Message, echo::Prompt>;
 
+/// The selected pane's status, shown at the right of the echo row: one
+/// status bar for the whole frame (Zed / VS Code) instead of a mode line per
+/// pane. Segments are `ModeLineSeg{window, seg}` targets, so a click does
+/// what the same segment of a mode line does.
+struct FrameStatus {
+    WindowId   window{};
+    BufferInfo buffer{};
+    Pos        point{};
+    bool       page = false;   // a rendered page: no position / language
+};
+
 struct EchoArea {
     Look        look{};
     EchoState   state = echo::Idle{};
     std::string keys;   // pending prefix, e.g. "C-x"
+    std::optional<FrameStatus> status;
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };
