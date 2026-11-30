@@ -3,6 +3,7 @@
 #include "demo/reduce.hpp"
 
 #include <eemacs/core/clipboard.hpp>
+#include <eemacs/core/problems.hpp>
 
 namespace demo {
 
@@ -30,6 +31,7 @@ Cmd run(Model& m, Command c) {
     case Command::quit:            return Cmd::quit();
     case Command::execute_command: open_minibuffer(m, Reading::command); break;
     case Command::quick_open:      open_minibuffer(m, Reading::file); break;
+    case Command::show_problems:   open_minibuffer(m, Reading::problem); break;
     case Command::switch_buffer:
     case Command::find_file:       open_minibuffer(m, Reading::buffer); break;
     case Command::load_theme:      open_minibuffer(m, Reading::theme); break;
@@ -179,6 +181,7 @@ Cmd accept(Model& m) {
     const auto cands = candidates(m);
     const int sel = m.minibuffer->selected;
     const Reading r = m.minibuffer->reading;
+    const std::string input = m.minibuffer->input;
     m.minibuffer.reset();
     if (sel < 0 || sel >= static_cast<int>(cands.size())) {
         message(m, beginner(m) ? "Nothing matches that" : "[No match]", echo::Severity::warning);
@@ -207,6 +210,30 @@ Cmd accept(Model& m) {
         for (std::size_t i = 0; i < themes::all().size(); ++i)
             if (themes::all()[i]->name == pick) apply_theme(m, i);
         break;
+    case Reading::problem: {
+        // show the problem's line in a code window, point on its word
+        const auto hits = eemacs::core::search_problems(eemacs::core::sample_problems(eemacs::core::Frontend::gui), input);
+        const auto& p = *hits[static_cast<std::size_t>(sel)].problem;
+        const Buffer* b = buffer_named(m, "text_area.cpp");
+        Window* w = selected_window(m);
+        if (!w || is_page(w->buffer.name)) {
+            std::optional<WindowId> code;
+            for_each_window(m.tree, [&](const Window& x) { if (!code && !is_page(x.buffer.name)) code = x.id; });
+            if (code) w = find_window(m.tree, *code);
+        }
+        if (!w || !b) break;
+        if (w->buffer.name != b->info.name) { show(*w, *b); w->display = Display{}; }
+        m.selected = w->id;
+        const auto at = eemacs::core::find_word(w->vp.text->line(p.line), p.word);
+        w->vp.point = {p.line, at ? at->beg : 0};
+        w->vp.mark.reset();
+        auto& s = *w->vp.scroll;   // the line in the upper third, with context above
+        const float vh = s.viewport.y > 0 ? s.viewport.y : 600.0f;
+        s.scroll_to({0, std::max(0.0f, static_cast<float>(p.line) * m.look.line_h - vh / 3)});
+        message(m, std::string(eemacs::core::problem_label(p.severity, beginner(m))) + ": " + std::string(p.message),
+                p.severity == eemacs::core::ProblemSeverity::error ? echo::Severity::error : echo::Severity::warning);
+        break;
+    }
     }
     return {};
 }

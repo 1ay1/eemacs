@@ -12,6 +12,8 @@ PaletteText palette_text(PaletteFor f) noexcept {
     case PaletteFor::file:
         return {"Search files by name \u2014 try \u201Ctac\u201D",
                 "Type letters from the name, in order: \u201Ctac\u201D finds text_area.cpp", "open"};
+    case PaletteFor::problem:
+        return {"Filter problems \u2014 try \u201Cunused\u201D", "Errors first, then warnings", "go to"};
     }
     return {};
 }

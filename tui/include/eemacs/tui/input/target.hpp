@@ -38,7 +38,7 @@ inline constexpr MenuId kTreeMenu{0xFE};      // right-click on a project-panel 
 
 /// Mode-line segments that react to the mouse.
 enum class ModeSeg : std::uint8_t {
-    badge, modified, buffer, position, vc, major_mode, minor_modes, encoding, eol,
+    badge, modified, buffer, position, vc, major_mode, minor_modes, encoding, eol, diagnostics,
 };
 
 namespace target {

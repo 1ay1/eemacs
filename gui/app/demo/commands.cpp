@@ -4,6 +4,7 @@
 
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/fuzzy.hpp>
+#include <eemacs/core/problems.hpp>
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/settings_store.hpp>
 #include <eemacs/core/setup.hpp>
@@ -123,11 +124,11 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
     case 4:
         if (easy) {
             b.add(Command::execute_command).sep()
-             .add(Command::magit_status).add(Command::complete_at_point).add(Command::eldoc)
+             .add(Command::magit_status).add(Command::complete_at_point).add(Command::eldoc).add(Command::show_problems)
              .add(Command::record_macro, on(m.macro));
         } else {
             b.add(Command::magit_status, "Version Control").add(Command::complete_at_point, "Complete at Point")
-             .add(Command::eldoc, "Documentation at Point")
+             .add(Command::eldoc, "Documentation at Point").add(Command::show_problems, "List Errors (Flymake)")
              .add(Command::record_macro, "Record Keyboard Macro", on(m.macro)).sep()
              .add(Command::execute_command, "Execute Command\u2026");
         }
@@ -505,6 +506,17 @@ std::vector<Candidate> candidates(const Model& m) {
             if (auto hits = orderless(t->name, mb.input))
                 out.push_back({std::string(t->name), t->chrome.mode == mayag::Mode::dark ? "dark" : "light",
                                std::nullopt, std::nullopt, std::move(*hits)});
+        break;
+    case Reading::problem:
+        // the Problems list: core's search, worst first, grouped for beginners
+        for (auto& h : eemacs::core::search_problems(eemacs::core::sample_problems(eemacs::core::Frontend::gui), mb.input)) {
+            const auto& p = *h.problem;
+            std::string where = eemacs::core::problem_location("text_area.cpp", p.line);
+            if (!easy) where += "  " + std::string(eemacs::core::problem_label(p.severity, false));
+            out.push_back(Candidate{std::string(p.message), std::move(where), std::nullopt,
+                                    easy ? std::optional<std::string>(eemacs::core::problem_group(p.severity)) : std::nullopt,
+                                    std::move(h.matches)});
+        }
         break;
     }
     return out;

@@ -206,7 +206,7 @@ Cmd update(Model& m, const Click& c) {
                 case ModeSeg::position:    return run(m, Command::toggle_line_numbers);
                 case ModeSeg::vc:          return run(m, Command::magit_status);
                 case ModeSeg::major_mode:  message(m, "describe-mode (UI demo)", echo::Severity::hint); return {};
-                case ModeSeg::diagnostics: message(m, "flymake-show-buffer-diagnostics (UI demo)", echo::Severity::hint); return {};
+                case ModeSeg::diagnostics: return run(m, Command::show_problems);
                 default: return {};
             }
         },

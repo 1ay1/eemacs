@@ -75,6 +75,8 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Suggest Completions", "Finish the word you're typing", Category::code, ""},
     {Command::eldoc, "eldoc-box-help-at-point", "C-h .", "Show documentation for the thing at point",
      "Show Documentation", "Explain the thing under the cursor", Category::code, "i"},
+    {Command::show_problems, "flymake-show-buffer-diagnostics", "C-c !", "Show a list of Flymake diagnostics for the current buffer",
+     "Problems\u2026", "See every error and warning, and jump to one", Category::code, "S-m"},
     {Command::record_macro, "kmacro-start-macro", "C-x (", "Record subsequent keyboard input",
      "Record Keystrokes", "Record keys now, replay them later", Category::edit, ""},
     {Command::execute_command, "execute-extended-command", "M-x", "Read a command name, then call it",

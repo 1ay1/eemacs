@@ -38,6 +38,11 @@ void scene(Model& m, std::string_view name) {
         m.menu_sel = 2;
     } else if (name == "context") {
         m.overlay = overlay::Context{{30, 14}};
+    } else if (name == "problems") {
+        (void)run(m, Command::show_problems);
+    } else if (name == "problems-emacs") {
+        set_profile(m, Profile::emacs);
+        (void)run(m, Command::show_problems);
     } else if (name == "treemenu") {
         m.overlay = overlay::TreeMenu{{14, 11}, 8, 2};   // gutter.cpp, "Open to the Side" selected
     } else if (name == "corfu") {
@@ -130,7 +135,7 @@ int main(int argc, char** argv) {
 
     constexpr std::string_view kAll[] = {"base", "select", "mx", "buffers", "menu", "context", "treemenu",
                                           "corfu", "whichkey", "magit", "help", "split", "emacs",
-                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem"};
+                                          "emacs-mx", "quickopen", "welcome-click", "settings", "settings-emacs", "onboarding", "hover", "hover-problem", "problems", "problems-emacs"};
     for (const auto s : kAll) {
         if (name != "all" && name != s) continue;
         Model m = initial_model();

@@ -1,7 +1,10 @@
 #include <eemacs/core/problems.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cctype>
+
+#include <eemacs/core/commands.hpp>
 
 namespace eemacs::core {
 
@@ -70,6 +73,30 @@ std::string_view problem_label(ProblemSeverity s, bool beginner) noexcept {
     case S::error: return beginner ? "Error" : "error";
     case S::warning: return beginner ? "Warning" : "warning";
     case S::note: return beginner ? "Note" : "note";
+    }
+    return {};
+}
+
+std::vector<ProblemHit> search_problems(std::span<const SampleProblem> ps, std::string_view input) {
+    std::vector<ProblemHit> out;
+    for (const auto& p : ps)
+        if (auto m = orderless(p.message, input)) out.push_back({&p, std::move(*m)});
+    std::ranges::stable_sort(out, [](const ProblemHit& a, const ProblemHit& b) {
+        if (a.problem->severity != b.problem->severity) return a.problem->severity < b.problem->severity;
+        return a.problem->line < b.problem->line;
+    });
+    return out;
+}
+
+std::string problem_location(std::string_view file, int line) {
+    return std::string(file) + ":" + std::to_string(line + 1);
+}
+
+std::string_view problem_group(ProblemSeverity s) noexcept {
+    switch (s) {
+    case S::error: return "ERRORS";
+    case S::warning: return "WARNINGS";
+    case S::note: return "NOTES";
     }
     return {};
 }

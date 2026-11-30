@@ -17,6 +17,7 @@ template <class... F> struct overloaded : F... { using F::operator()...; };
         case Reading::buffer:  return easy ? "Go to file" : "Switch to buffer";
         case Reading::theme:   return easy ? "Theme" : "Load theme";
         case Reading::file:    return easy ? "Open" : "Find file in project";
+        case Reading::problem: return easy ? "Problems" : "Flymake diagnostics";
     }
     return ">";
 }

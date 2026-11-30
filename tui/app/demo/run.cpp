@@ -5,6 +5,7 @@
 #include <maya/core/hit.hpp>
 
 #include <eemacs/core/clipboard.hpp>
+#include <eemacs/core/problems.hpp>
 
 namespace demo {
 
@@ -25,6 +26,32 @@ void select_window(Model& m, WindowId id) {
 int rows_of(WindowId id) {
     if (const auto r = maya::hit_rect(encode(target::TextArea{id}))) return r->h;
     return 20;
+}
+
+void go_to_problem(Model& m, std::string_view input, int index) {
+    const auto hits = eemacs::core::search_problems(eemacs::core::sample_problems(eemacs::core::Frontend::tui), input);
+    if (index < 0 || index >= static_cast<int>(hits.size())) return;
+    const auto& p = *hits[static_cast<std::size_t>(index)].problem;
+    const Buffer* b = buffer_named(m, "text_area.cpp");
+    if (!b) return;
+    // the selected window if it shows code, else the first one that does
+    Window* w = selected_window(m);
+    if (!w || is_page(w->buffer.name)) {
+        std::optional<WindowId> code;
+        for_each_window(m.tree.root, [&](const Window& x) { if (!code && !is_page(x.buffer.name)) code = x.id; });
+        w = code ? window(m, *code) : w;
+    }
+    if (!w) return;
+    if (w->buffer.name != b->info.name) show(m, *w, *b);
+    m.selected = w->id;
+    const auto at = eemacs::core::find_word(w->vp.text->line(p.line), p.word);
+    w->vp.point = {p.line, at ? at->beg : 0};
+    w->vp.mark.reset();
+    const int rows = rows_of(w->id);
+    w->vp.top = std::max(0, p.line - rows / 3);   // the line in the upper third, with context above
+    clamp_view(*w, rows);
+    message(m, std::string(eemacs::core::problem_label(p.severity, beginner(m))) + ": " + std::string(p.message),
+            p.severity == eemacs::core::ProblemSeverity::error ? echo::Severity::error : echo::Severity::warning);
 }
 
 void clamp_view(Window& w, int rows) {
@@ -61,6 +88,7 @@ Cmd run(Model& m, Command c) {
     case Command::execute_command: open_minibuffer(m, Reading::command); break;
     case Command::switch_buffer:   open_minibuffer(m, Reading::buffer); break;
     case Command::quick_open:      open_minibuffer(m, Reading::file); break;
+    case Command::show_problems:   open_minibuffer(m, Reading::problem); break;
     case Command::load_theme:      open_minibuffer(m, Reading::theme); break;
     case Command::next_theme:      apply_theme(m, m.theme + 1); break;
     case Command::find_file:       open_minibuffer(m, Reading::buffer); break;
@@ -200,6 +228,7 @@ Cmd accept(Model& m) {
     const auto cands = candidates(m);
     const int sel = m.minibuffer->selected;
     const Reading r = m.minibuffer->reading;
+    const std::string input = m.minibuffer->input;
     m.minibuffer.reset();
     if (sel < 0 || sel >= static_cast<int>(cands.size())) {
         message(m, "[No match]", echo::Severity::warning);
@@ -222,6 +251,9 @@ Cmd accept(Model& m) {
     case Reading::theme:
         for (std::size_t i = 0; i < themes::all().size(); ++i)
             if (themes::all()[i].name == pick) apply_theme(m, i);
+        break;
+    case Reading::problem:
+        go_to_problem(m, input, sel);
         break;
     }
     return {};

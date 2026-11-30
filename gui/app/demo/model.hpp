@@ -30,7 +30,7 @@ struct Buffer {
     Pos                         point{};
 };
 
-enum class Reading : std::uint8_t { command, buffer, theme, file };   // order = eemacs::core::PaletteFor
+enum class Reading : std::uint8_t { command, buffer, theme, file, problem };   // order = eemacs::core::PaletteFor
 
 /// Who the UI is talking to (eemacs::core::Profile): Beginner or Emacs.
 using eemacs::core::Profile;

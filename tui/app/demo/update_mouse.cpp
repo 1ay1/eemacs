@@ -183,6 +183,7 @@ void on_press(Model& m, const gesture::Press& p, Cmds&) {
         }
         case ModeSeg::encoding:    title = "Coding system " + w.buffer.encoding; return "mouse-1: set-buffer-file-coding-system";
         case ModeSeg::eol:         title = "End of line"; return "mouse-1: cycle LF / CRLF / CR";
+        case ModeSeg::diagnostics: title = "Problems"; return "mouse-1: flymake-show-buffer-diagnostics";
     }
     return {};
 }
@@ -259,6 +260,7 @@ void on_click(Model& m, const gesture::Click& c, Cmds& cmds) {
                 case ModeSeg::badge:      message(m, "Selected window " + std::to_string(w->number)); break;
                 case ModeSeg::buffer:     cmds.push_back(run(m, Command::switch_buffer)); break;
                 case ModeSeg::position:   cmds.push_back(run(m, Command::toggle_line_numbers)); break;
+                case ModeSeg::diagnostics: cmds.push_back(run(m, Command::show_problems)); break;
                 case ModeSeg::vc:         cmds.push_back(run(m, Command::magit_status)); break;
                 case ModeSeg::modified:   message(m, w->buffer.readonly ? "Buffer is read-only" : "Wrote " + w->buffer.name); break;
                 default: {

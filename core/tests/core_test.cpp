@@ -236,6 +236,15 @@ int main() {
         }
         CHECK(problem_label(ProblemSeverity::warning, true) == "Warning");
         CHECK(problem_label(ProblemSeverity::error, false) == "error");
+        // the Problems list: errors first, then by line; orderless filtering
+        const auto all = search_problems(sample_problems(Frontend::tui), "");
+        CHECK(all.size() == 3 && all[0].problem->severity == ProblemSeverity::error);
+        CHECK(all[1].problem->line < all[2].problem->line);
+        const auto unused = search_problems(sample_problems(Frontend::tui), "unused tab");
+        CHECK(unused.size() == 1 && unused[0].problem->word == "kTabWidth" && !unused[0].matches.empty());
+        CHECK(search_problems(sample_problems(Frontend::gui), "zzz").empty());
+        CHECK(problem_location("a.cpp", 31) == "a.cpp:32" && problem_group(ProblemSeverity::warning) == "WARNINGS");
+        CHECK(command_named("flymake-show-buffer-diagnostics") == Command::show_problems);
     }
     {
         std::printf("palette: wording per reading, counts, key hints\n");

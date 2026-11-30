@@ -37,7 +37,7 @@ struct Buffer {
 };
 
 /// What the minibuffer is reading.
-enum class Reading : std::uint8_t { command, buffer, theme, file };
+enum class Reading : std::uint8_t { command, buffer, theme, file, problem };   // order = eemacs::core::PaletteFor
 
 struct MinibufferState {
     Reading     reading = Reading::command;

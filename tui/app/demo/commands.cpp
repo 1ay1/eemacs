@@ -6,6 +6,8 @@
 #include <array>
 #include <cctype>
 
+#include <eemacs/core/problems.hpp>
+
 namespace demo {
 
 namespace {
@@ -93,9 +95,11 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
     case 4:   // Tools
         if (easy) {
             b.add(Command::execute_command).sep()
-             .add(Command::magit_status).add(Command::complete_at_point).add(Command::record_macro, on(m.macro));
+             .add(Command::magit_status).add(Command::complete_at_point).add(Command::show_problems)
+             .add(Command::record_macro, on(m.macro));
         } else {
             b.add(Command::magit_status, "Version Control").add(Command::complete_at_point, "Complete at Point")
+             .add(Command::show_problems, "List Errors (Flymake)")
              .add(Command::record_macro, "Record Keyboard Macro", on(m.macro)).sep()
              .add(Command::execute_command, "Execute Command...");
         }
@@ -190,6 +194,18 @@ std::vector<Candidate> candidates(const Model& m) {
         for (const auto& t : themes::all())
             if (auto hits = orderless(t.name, mb.input))
                 out.push_back({std::string(t.name), "", std::nullopt, std::move(*hits)});
+        break;
+    case Reading::problem:
+        // the Problems list: core's search over the buffer's problems, worst first;
+        // beginners see them grouped, Emacs Mode reads flymake's columns
+        for (auto& h : eemacs::core::search_problems(eemacs::core::sample_problems(eemacs::core::Frontend::tui), mb.input)) {
+            const auto& p = *h.problem;
+            std::string where = eemacs::core::problem_location("text_area.cpp", p.line);
+            if (!easy) where += "  " + std::string(eemacs::core::problem_label(p.severity, false));
+            out.push_back({std::string(p.message), std::move(where),
+                           easy ? std::optional<std::string>(eemacs::core::problem_group(p.severity)) : std::nullopt,
+                           std::move(h.matches)});
+        }
         break;
     case Reading::file: {
         // Quick Open: core's fuzzy finder over the project ("tac" → text_area.cpp),

@@ -15,6 +15,7 @@ namespace {
         case Reading::buffer:  return easy ? "Go to file: " : "Switch to buffer: ";
         case Reading::theme:   return easy ? "Theme: " : "Load custom theme: ";
         case Reading::file:    return easy ? "Open file: " : "Find file in project: ";
+        case Reading::problem: return easy ? "Problems: " : "Flymake diagnostics: ";
     }
     return "> ";
 }

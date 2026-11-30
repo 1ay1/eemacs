@@ -18,6 +18,7 @@ using mayag::Key;
     const auto u = std::to_underlying(k.key);
     if (k.key == Key::equal && k.mods.shift) base = "+";
     else if (k.key == Key::n9 && k.mods.shift) base = "(";
+    else if (k.key == Key::n1 && k.mods.shift) base = "!";
     else if (k.key >= Key::a && k.key <= Key::z) base = std::string(1, static_cast<char>('a' + (u - std::to_underlying(Key::a))));
     else if (k.key >= Key::n0 && k.key <= Key::n9)
         base = std::string(1, static_cast<char>('0' + (u - std::to_underlying(Key::n0))));
@@ -91,6 +92,7 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
     };
     if (prefix == "C-c") {
         if (key == "t") return run(m, Command::next_theme);
+        if (key == "!") return run(m, Command::show_problems);
         undefined("C-c " + key);
         return {};
     }

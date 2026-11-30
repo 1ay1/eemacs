@@ -587,6 +587,39 @@ void test_wide_page_stable() {
     }, {2600, 900});
 }
 
+void test_problems_list() {
+    std::printf("problems: the status bar's count opens the list; Enter jumps to the line\n");
+    with_app([](auto& app) {
+        // the status bar's problem count is a button (whichever window it reports on)
+        std::optional<std::uint64_t> seg;
+        for (std::uint16_t id = 1; id <= 4 && !seg; ++id) {
+            const auto t = encode(t_::ModeLineSeg{eemacs::gui::WindowId{id}, eemacs::gui::ModeSeg::diagnostics});
+            if (app.node_rect(t)) seg = t;
+        }
+        CHECK(seg.has_value());
+        if (seg) app.click(*seg);
+        CHECK(app.model().minibuffer && app.model().minibuffer->reading == demo::Reading::problem);
+        const auto cands = demo::candidates(app.model());
+        CHECK(cands.size() == 3 && cands[0].group == std::string("ERRORS"));
+        CHECK(cands[0].annotation == "text_area.cpp:21");
+        // the second one: a warning; Enter shows its line with point on its word
+        const_cast<Model&>(app.model()).minibuffer->selected = 1;
+        app.send(KeyMsg{key(mayag::Key::enter)});
+        app.tick();
+        CHECK(!app.model().minibuffer);
+        const auto* w = eemacs::gui::find_window(app.model().tree, app.model().selected);
+        CHECK(w && w->buffer.name == "text_area.cpp" && w->vp.point.line == 18);
+        const auto* msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
+        CHECK(msg && msg->text.starts_with("Warning: "));
+        // C-c ! opens it from the keyboard too
+        app.send(KeyMsg{key(mayag::Key::c, true)});
+        mayag::KeyEvent bang = key(mayag::Key::n1);
+        bang.mods.shift = true;
+        app.send(KeyMsg{bang});
+        CHECK(app.model().minibuffer && app.model().minibuffer->reading == demo::Reading::problem);
+    });
+}
+
 } // namespace
 
 int main() {
@@ -601,6 +634,7 @@ int main() {
     test_persist();
     test_narrow();
     test_wide_page_stable();
+    test_problems_list();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

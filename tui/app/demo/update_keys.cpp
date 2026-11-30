@@ -189,6 +189,7 @@ Cmd update(Model& m, Key key) {
         if (m.keys == "C-c-") {
             m.keys.clear();
             if (char_of(k) == U't') return run(m, Command::next_theme);
+            if (char_of(k) == U'!') return run(m, Command::show_problems);
             message(m, "C-c " + std::string(1, static_cast<char>(char_of(k).value_or('?'))) + " is undefined",
                     echo::Severity::warning);
             return {};

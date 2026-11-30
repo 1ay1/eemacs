@@ -23,6 +23,9 @@ void clamp_view(Window& w, int rows);
 /// Accept the minibuffer's selected candidate.
 [[nodiscard]] Cmd accept(Model& m);
 
+/// Problems list entry `index` (for `input`) picked: show its line, point on its word.
+void go_to_problem(Model& m, std::string_view input, int index);
+
 /// Activate entry `i` of the open menu (or the context menu).
 [[nodiscard]] Cmd activate_menu(Model& m, MenuId id, int i);
 

@@ -9,7 +9,9 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include <eemacs/core/hover.hpp>
 #include <eemacs/core/settings.hpp>
@@ -40,5 +42,20 @@ struct ProblemCounts {
 /// "Error" / "Warning" / "Note" for beginners, flymake's "error" / "warning"
 /// / "note" in Emacs Mode.
 [[nodiscard]] std::string_view problem_label(ProblemSeverity s, bool beginner) noexcept;
+
+/// The Problems list (flymake-show-buffer-diagnostics / consult-flymake):
+/// the problems whose message matches `input` (orderless), worst first, then
+/// by line, with the matched code points of the message.
+struct ProblemHit {
+    const SampleProblem* problem = nullptr;
+    std::vector<int>     matches;
+};
+[[nodiscard]] std::vector<ProblemHit> search_problems(std::span<const SampleProblem> ps, std::string_view input);
+
+/// "text_area.cpp:32" (1-based line), the list's location column.
+[[nodiscard]] std::string problem_location(std::string_view file, int line);
+
+/// The group a beginner's list files a problem under: "ERRORS", "WARNINGS", "NOTES".
+[[nodiscard]] std::string_view problem_group(ProblemSeverity s) noexcept;
 
 } // namespace eemacs::core

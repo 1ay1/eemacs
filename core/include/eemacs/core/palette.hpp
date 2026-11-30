@@ -8,7 +8,7 @@
 
 namespace eemacs::core {
 
-enum class PaletteFor : unsigned char { command, buffer, theme, file };
+enum class PaletteFor : unsigned char { command, buffer, theme, file, problem };
 
 struct PaletteText {
     std::string_view placeholder;   // the empty field: "Type a command — save, split, theme, git…"
