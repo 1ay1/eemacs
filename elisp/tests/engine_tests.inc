@@ -1,0 +1,235 @@
+// eemacs-elisp-tests, part 2 — the engine (M1 in VISION.md): keys in,
+// snapshots out, buffers mirrored by change events. Included into
+// elisp_test.cpp's anonymous namespace (it shares CHECK and write_init).
+
+std::string slurp(const std::filesystem::path& p) {
+    std::ifstream in(p);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+/// The selected window's buffer in a snapshot.
+const eemacs::elisp::BufferView* shown(const eemacs::elisp::Snapshot& s) {
+    const auto* w = s.selected_window();
+    return w ? s.buffer(w->buffer) : nullptr;
+}
+
+/// A printed Lisp string's contents back (eval_to_string prints with escapes).
+std::string unprint(const std::string& s) {
+    if (s.size() < 2 || s.front() != '"') return s;
+    std::string out;
+    for (std::size_t i = 1; i + 1 < s.size(); ++i) {
+        if (s[i] == '\\' && i + 2 < s.size()) {
+            ++i;
+            out += s[i] == 'n' ? '\n' : s[i];
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
+
+[[nodiscard]] std::int64_t code_points(const std::string& s) {
+    std::int64_t n = 0;
+    for (const char c : s) n += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+    return n;
+}
+
+void test_line_index() {
+    std::printf("line index: positions and lines agree with a plain scan after random edits\n");
+    using eemacs::elisp::Mirror;
+    std::mt19937 rng(7);
+    std::string cur;
+    for (int i = 0; i < 3000; ++i) cur += "line " + std::to_string(i) + (i % 7 ? "" : " \u00e9\u4e2d") + "\n";
+    Mirror mi(cur, eemacs::core::Lang::plain);
+    const auto byte = [&](std::int64_t cp) {
+        std::size_t i = 0;
+        for (std::int64_t k = 0; k < cp && i < cur.size(); ++k) {
+            ++i;
+            while (i < cur.size() && (static_cast<unsigned char>(cur[i]) & 0xC0) == 0x80) ++i;
+        }
+        return i;
+    };
+    bool ok = true;
+    for (int step = 0; step < 400 && ok; ++step) {
+        const std::int64_t len = code_points(cur);
+        const std::int64_t a = std::uniform_int_distribution<std::int64_t>(0, len)(rng);
+        const std::int64_t b = std::min(len, a + std::uniform_int_distribution<std::int64_t>(0, 40)(rng));
+        static const char* ins[] = {"", "x", "\n", "ab\ncd\n", "\u00e9", "\n\n\n"};
+        const std::string in = ins[std::uniform_int_distribution<int>(0, 5)(rng)];
+        const std::size_t ba = byte(a), bb = byte(b);
+        cur = cur.substr(0, ba) + in + cur.substr(bb);
+        mi.change(a + 1, b + 1, in);
+        ok = mi.doc.text() == cur && mi.index.chars() == code_points(cur) && mi.index.lines() == mi.doc.line_count();
+        for (int k = 0; k < 5 && ok; ++k) {   // a few positions: locate agrees with counting
+            const std::int64_t p = std::uniform_int_distribution<std::int64_t>(0, code_points(cur))(rng);
+            const std::size_t bp = byte(p);
+            const int line = static_cast<int>(std::count(cur.begin(), cur.begin() + static_cast<std::ptrdiff_t>(bp), '\n'));
+            const auto nl = bp == 0 ? std::string::npos : cur.rfind('\n', bp - 1);
+            const std::size_t ls = nl == std::string::npos ? 0 : nl + 1;
+            const auto at = mi.pos(p + 1);
+            ok = at.line == line && at.col == code_points(cur.substr(ls, bp - ls));
+        }
+        if (!ok) std::printf("  step %d diverged\n", step);
+    }
+    CHECK(ok);
+}
+
+void test_engine() {
+    using eemacs::elisp::engine;
+    auto& e = engine();
+    if (!e.ok()) return;
+    const auto dir = std::filesystem::temp_directory_path() / "eemacs-engine-test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto file = dir / "hello.c";
+    std::ofstream(file) << "int main() {\n  return 0;\n}\n";
+    const auto clean = [&] { (void)e.eval("(with-current-buffer \"hello.c\" (set-buffer-modified-p nil))"); };
+
+    {
+        std::printf("engine: C-x C-f opens a real file through the minibuffer; typing edits it; C-x C-s saves\n");
+        auto seq = e.keys("C-x C-f");
+        CHECK(e.wait_for(seq));
+        auto s = e.snapshot();
+        CHECK(s->minibuffer && s->minibuffer->prompt.starts_with("Find file"));
+        (void)e.keys("C-a C-k");   // the default directory, gone
+        (void)e.type(file.string());
+        seq = e.keys("RET");
+        CHECK(e.wait_for(seq));
+        s = e.snapshot();
+        const auto* b = shown(*s);
+        CHECK(!s->minibuffer && b && b->name == "hello.c" && b->file == file.string() && !b->modified);
+        CHECK(b && b->doc.line_count() == 4 && b->doc.line(0) == "int main() {" && b->doc.lang() == eemacs::core::Lang::c);
+        CHECK(s->selected_window() && s->selected_window()->point == (eemacs::core::TextPos{0, 0}));
+
+        (void)e.keys("C-n C-e");
+        seq = e.type(" // ok");
+        CHECK(e.wait_for(seq));
+        s = e.snapshot();
+        b = shown(*s);
+        CHECK(b && b->modified && b->doc.line(1) == "  return 0; // ok");
+        CHECK(s->selected_window() && s->selected_window()->point == (eemacs::core::TextPos{1, 17}));
+
+        seq = e.keys("C-x C-s");
+        CHECK(e.wait_for(seq));
+        s = e.snapshot();
+        b = shown(*s);
+        CHECK(b && !b->modified);
+        CHECK(slurp(file) == "int main() {\n  return 0; // ok\n}\n");
+        CHECK(s->echo.find("Wrote") != std::string::npos);
+
+        seq = e.keys("C-/");   // undo is Emacs's own: in c-mode `/' is c-electric-slash,
+        CHECK(e.wait_for(seq));  // so the self-inserts after it are their own undo group
+        b = shown(*e.snapshot());
+        CHECK(b && b->doc.line(1) == "  return 0; //" && b->modified);
+        seq = e.keys("C-/ C-/");
+        CHECK(e.wait_for(seq));
+        b = shown(*e.snapshot());
+        CHECK(b && b->doc.line(1) == "  return 0;");
+    }
+    {
+        std::printf("engine: windows are Lisp's: C-x 3 splits, C-x o moves, C-x 1 joins\n");
+        auto seq = e.keys("C-x 3");
+        CHECK(e.wait_for(seq));
+        auto s = e.snapshot();
+        CHECK(s->layout.kind == eemacs::elisp::Layout::Kind::side_by_side && s->layout.kids.size() == 2);
+        CHECK(s->windows.size() == 2 && s->windows[0].buffer == s->windows[1].buffer);
+        const int first = s->selected;
+        seq = e.keys("C-x o");
+        CHECK(e.wait_for(seq));
+        CHECK(e.snapshot()->selected != first);
+        seq = e.keys("C-x 1");
+        CHECK(e.wait_for(seq));
+        s = e.snapshot();
+        CHECK(s->windows.size() == 1 && s->layout.kind == eemacs::elisp::Layout::Kind::window);
+    }
+    {
+        std::printf("engine: the mirror equals buffer-string after random edits, by keys and by Lisp\n");
+        std::mt19937 rng(42);
+        static const char* moves[] = {"C-f", "C-b", "C-n", "C-p", "C-a", "C-e", "M-f", "M-b", "M-<", "M->"};
+        static const char* edits[] = {"DEL", "C-d", "C-k", "RET", "C-o", "C-t", "M-u", "M-d", "C-y", "C-/", "M-DEL"};
+        static const char* lisp[] = {
+            "(upcase-region 1 (min 30 (point-max)))",
+            "(save-excursion (goto-char (point-min)) (insert \"\u00e9\u4e2d\\n\"))",
+            "(put-text-property 1 (point-max) 'face 'bold)",
+            "(delete-region (min 3 (point-max)) (min 9 (point-max)))",
+            "(ignore-errors (transpose-lines 1))",
+            "(save-excursion (goto-char (point-max)) (insert \"tail\"))"};
+        bool same = true;
+        for (int round = 0; round < 30 && same; ++round) {
+            std::uint64_t seq = 0;
+            for (int k = 0; k < 8; ++k) {
+                const int r = std::uniform_int_distribution<int>(0, 2)(rng);
+                if (r == 0) seq = e.keys(moves[std::uniform_int_distribution<int>(0, 9)(rng)]);
+                else if (r == 1) seq = e.keys(edits[std::uniform_int_distribution<int>(0, 10)(rng)]);
+                else seq = e.type("ab");
+            }
+            CHECK(e.wait_for(seq));
+            if (round % 3 == 0) (void)e.eval(std::string("(with-current-buffer \"hello.c\" ") + lisp[std::uniform_int_distribution<int>(0, 5)(rng)] + ")");
+            const std::string text = unprint(e.eval("(with-current-buffer \"hello.c\" (buffer-substring-no-properties 1 (point-max)))"));
+            const std::string point = e.eval("(with-current-buffer \"hello.c\" (list (1- (line-number-at-pos)) (current-column)))");
+            CHECK(e.wait_idle());
+            const auto s = e.snapshot();
+            const auto* b = shown(*s);
+            const auto* w = s->selected_window();
+            same = b && b->doc.text() == text && w &&
+                   point == "(" + std::to_string(w->point.line) + " " + std::to_string(w->point.col) + ")";
+            if (!same) std::printf("  round %d: mirror diverged\n", round);
+        }
+        CHECK(same);
+        clean();
+    }
+    {
+        std::printf("engine: init.el's bindings are the editor's bindings\n");
+        const auto idir = write_init("eemacs-engine-init",
+            "(global-set-key (kbd \"C-c u\") (lambda () (interactive) (insert \"from-init\")))\n");
+        const auto r = e.run_init(idir / "init.el");
+        CHECK(r.evaluated && !r.error);
+        const auto seq = e.keys("M-< C-c u");
+        CHECK(e.wait_for(seq));
+        const auto* b = shown(*e.snapshot());
+        CHECK(b && b->doc.line(0).starts_with("from-init"));
+        std::filesystem::remove_all(idir);
+        clean();
+    }
+    {
+        std::printf("engine: an error in a command is reported, and the loop goes on\n");
+        (void)e.keys("M-x");
+        (void)e.type("no-such-command-xyz");
+        auto seq = e.keys("RET C-g C-g M-<");
+        CHECK(e.wait_for(seq));
+        const auto s = e.snapshot();
+        CHECK(s->alive && !s->minibuffer && s->selected_window() && s->selected_window()->point.line == 0);
+    }
+    {
+        std::printf("engine: a keystroke on a 100k-line buffer, end to end (queue, command, mirror, snapshot)\n");
+        const auto big = dir / "big.txt";
+        {
+            std::ofstream out(big);
+            for (int i = 0; i < 100000; ++i) out << "int x" << i << " = 42; // some code here\n";
+        }
+        (void)e.keys("C-x C-f C-a C-k");
+        (void)e.type(big.string());
+        auto seq = e.keys("RET M-> C-p C-p");
+        CHECK(e.wait_for(seq, 30));
+        const auto* b0 = shown(*e.snapshot());
+        CHECK(b0 && b0->doc.line_count() == 100001);
+        constexpr int n = 200;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < n; ++i) CHECK(e.wait_for(e.type("a")));
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / n;
+        std::printf("  %.0f us per keystroke, round trip\n", us);
+        CHECK(us < 8000);   // inside a 120 Hz frame
+        const auto s = e.snapshot();
+        const auto* b = shown(*s);
+        CHECK(b && b->doc.line(99998).starts_with(std::string(n, 'a') + "int x99998"));
+        (void)e.eval("(set-buffer-modified-p nil)");
+    }
+    {
+        std::printf("engine: kill-emacs ends the engine, not the process\n");
+        (void)e.eval("(kill-emacs)");
+        CHECK(!e.snapshot()->alive);
+    }
+    std::filesystem::remove_all(dir);
+}

@@ -1,0 +1,624 @@
+// eemacs::elisp — the engine: the Lisp thread, its host, and snapshots.
+//
+// Threads: the UI calls send/keys/eval/snapshot from any thread; everything
+// that touches Lisp runs on the engine's Lisp thread. They meet in a queue
+// (events and jobs) guarded by a mutex, a pipe whose read end is readable
+// while the queue is non-empty (elispp polls it while timers run, so a key
+// is never held for a poll tick), and the published snapshot.
+
+#include <eemacs/elisp/engine.hpp>
+
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <fcntl.h>
+#include <mutex>
+#include <thread>
+#include <unistd.h>
+#include <unordered_map>
+#include <variant>
+
+#include <elispp/elispp.hpp>
+
+// elispp internals: the bridge is part of the engine's world
+#include "core/value.hpp"
+#include "editor/buffer.hpp"
+#include "gc/heap.hpp"
+#include "runtime/runtime.hpp"
+
+#include "mirror.hpp"
+
+namespace eemacs::elisp {
+
+namespace {
+
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wc23-extensions"
+#endif
+constexpr char k_init_driver[] = {
+#embed "../lisp/eemacs-init.el"
+    , 0};
+constexpr char k_frontend_driver[] = {
+#embed "../lisp/eemacs-frontend.el"
+    , 0};
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+
+// Emacs's modifier bits on character events (lisp.h CHAR_*).
+constexpr std::int64_t k_alt = 0x0400000, k_super = 0x0800000, k_hyper = 0x1000000, k_shift = 0x2000000,
+                       k_ctrl = 0x4000000, k_meta = 0x8000000;
+
+[[nodiscard]] std::vector<char32_t> decode_utf8(std::string_view s) {
+    std::vector<char32_t> out;
+    for (std::size_t i = 0; i < s.size();) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        const int n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        char32_t cp = n == 1 ? c : n == 2 ? (c & 0x1F) : n == 3 ? (c & 0x0F) : (c & 0x07);
+        for (int k = 1; k < n && i + static_cast<std::size_t>(k) < s.size(); ++k)
+            cp = (cp << 6) | (static_cast<unsigned char>(s[i + static_cast<std::size_t>(k)]) & 0x3F);
+        out.push_back(cp);
+        i += static_cast<std::size_t>(n);
+    }
+    return out;
+}
+
+[[nodiscard]] std::string lisp_string(std::string_view v) {
+    std::string s = "\"";
+    for (const char c : v) {
+        if (c == '"' || c == '\\') s += '\\';
+        s += c;
+    }
+    return s + "\"";
+}
+
+[[nodiscard]] std::string str(el::Value v) {
+    return el::stringp(v) ? std::string(el::xstring(v)->sv()) : std::string();
+}
+[[nodiscard]] std::int64_t num(el::Value v, std::int64_t fallback = 0) {
+    return el::fixnump(v) ? el::xfixnum(v) : fallback;
+}
+[[nodiscard]] el::Value nth(el::Value l, int n) {
+    for (; n > 0 && el::consp(l); --n) l = el::XCDR(l);
+    return el::consp(l) ? el::XCAR(l) : Qnil;
+}
+
+/// The driver's records back into an InitResult (see eemacs-run-init).
+void parse_init_records(std::string_view out, core::InitResult& r) {
+    while (!out.empty()) {
+        const auto nl = out.find('\n');
+        const std::string_view line = out.substr(0, nl);
+        out = nl == std::string_view::npos ? std::string_view{} : out.substr(nl + 1);
+        const bool failure = !line.empty() && line.front() == '\x1e';
+        const std::string_view rec = failure ? line.substr(1) : line;
+        const auto a = rec.find('\x1f');
+        if (a == std::string_view::npos) continue;
+        if (failure) {
+            r.error = core::InitError{std::stoi(std::string(rec.substr(0, a))), std::string(rec.substr(a + 1))};
+            continue;
+        }
+        const auto b = rec.find('\x1f', a + 1);
+        if (b == std::string_view::npos) continue;
+        r.sets.insert_or_assign(std::string(rec.substr(0, a)),
+                                core::InitSetting{std::string(rec.substr(b + 1)),
+                                                  std::stoi(std::string(rec.substr(a + 1, b - a - 1)))});
+    }
+}
+
+/// kill-emacs unwinds the Lisp thread with this (nothing catches it).
+struct KillEmacs {};
+
+} // namespace
+
+// ── Key ─────────────────────────────────────────────────────────────────
+
+std::optional<Key> Key::parse(std::string_view s) {
+    Key k;
+    while (s.size() > 2 && s[1] == '-') {
+        switch (s[0]) {
+            case 'C': k.ctrl = true; break;
+            case 'M': k.meta = true; break;
+            case 'S': k.shift = true; break;
+            case 's': k.super = true; break;
+            case 'H': k.hyper = true; break;
+            case 'A': k.alt = true; break;
+            default: return std::nullopt;
+        }
+        s.remove_prefix(2);
+    }
+    if (s.size() > 2 && s.front() == '<' && s.back() == '>') {
+        k.name = std::string(s.substr(1, s.size() - 2));
+        return k;
+    }
+    static constexpr std::pair<std::string_view, char32_t> named[] = {
+        {"RET", '\r'}, {"SPC", ' '}, {"TAB", '\t'}, {"ESC", 27}, {"DEL", 127}, {"LFD", '\n'}, {"NUL", 0}};
+    for (const auto& [n, c] : named)
+        if (s == n) { k.ch = c; return k; }
+    const auto cps = decode_utf8(s);
+    if (cps.size() != 1) return std::nullopt;
+    k.ch = cps.front();
+    return k;
+}
+
+// ── Snapshot ────────────────────────────────────────────────────────────
+
+const WindowView* Snapshot::window(int id) const noexcept {
+    for (const auto& w : windows)
+        if (w.id == id) return &w;
+    return nullptr;
+}
+const BufferView* Snapshot::buffer(std::uint64_t id) const noexcept {
+    for (const auto& b : buffers)
+        if (b.id == id) return &b;
+    return nullptr;
+}
+
+// ── Impl ────────────────────────────────────────────────────────────────
+
+struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
+    using Job = std::function<void()>;
+    struct Item {
+        std::variant<Key, Job> what;
+        std::uint64_t          seq = 0;
+    };
+
+    EngineOptions opt;
+    std::thread   thread;
+    elispp::Runtime* rt = nullptr;   // the Lisp thread's, while it runs
+
+    // ── shared state (guarded by m) ──
+    mutable std::mutex              m;
+    std::condition_variable         cv;       // queue / snapshot / startup changes
+    std::deque<Item>                queue;
+    std::uint64_t                   next_seq = 0;      // last seq handed out
+    std::uint64_t                   idle_seq = 0;      // events consumed, as of the last idle publish
+    bool                            idle = false;      // Lisp waits for input with nothing queued
+    std::shared_ptr<const Snapshot> snap = std::make_shared<Snapshot>();
+    enum class State : std::uint8_t { starting, running, failed, dead } state = State::starting;
+    std::function<void()>           on_publish;
+    int                             pipe_r = -1, pipe_w = -1;
+
+    // ── Lisp-thread state ──
+    std::unordered_map<el::BufferObj*, Mirror> mirrors;
+    std::uint64_t                              popped = 0;     // seq of the last event read
+    bool                                       dirty = true;
+    std::string                                echo;
+    std::vector<std::string>*                  init_messages = nullptr;
+
+    explicit Impl(EngineOptions o) : opt(std::move(o)), on_publish(opt.on_publish) {
+        int fds[2];
+        if (::pipe(fds) == 0) {
+            pipe_r = fds[0];
+            pipe_w = fds[1];
+            ::fcntl(pipe_r, F_SETFL, ::fcntl(pipe_r, F_GETFL) | O_NONBLOCK);
+            ::fcntl(pipe_r, F_SETFD, FD_CLOEXEC);
+            ::fcntl(pipe_w, F_SETFD, FD_CLOEXEC);
+        }
+    }
+    ~Impl() override {
+        if (pipe_r >= 0) ::close(pipe_r);
+        if (pipe_w >= 0) ::close(pipe_w);
+    }
+
+    // ── the queue ──
+    std::uint64_t push(std::variant<Key, Job> what) {
+        std::uint64_t seq;
+        {
+            std::lock_guard lk(m);
+            seq = ++next_seq;
+            queue.push_back({std::move(what), seq});
+            idle = false;
+        }
+        if (pipe_w >= 0) {
+            const char b = 1;
+            [[maybe_unused]] const auto n = ::write(pipe_w, &b, 1);
+        }
+        cv.notify_all();
+        return seq;
+    }
+
+    /// Run `f` on the Lisp thread and wait for it (or for the engine to die).
+    template <class F> auto on_lisp(F&& f) -> decltype(f()) {
+        using R = decltype(f());
+        auto done = std::make_shared<bool>(false);
+        std::optional<std::conditional_t<std::is_void_v<R>, bool, R>> result;
+        push(Job([&, done] {
+            struct Finish {
+                Impl* self;
+                std::shared_ptr<bool> done;
+                ~Finish() {
+                    // unwinding (kill-emacs): the engine's death wakes the
+                    // waiter, after the snapshot says so
+                    if (std::uncaught_exceptions() > 0) return;
+                    { std::lock_guard lk(self->m); *done = true; }
+                    self->cv.notify_all();
+                }
+            } finish{this, done};
+            if constexpr (std::is_void_v<R>) { f(); result = true; }
+            else result = f();
+        }));
+        std::unique_lock lk(m);
+        cv.wait(lk, [&] { return *done || state == State::dead || state == State::failed; });
+        if constexpr (!std::is_void_v<R>) return result ? std::move(*result) : R{};
+    }
+
+    [[nodiscard]] bool dead() const {
+        std::lock_guard lk(m);
+        return state == State::dead || state == State::failed;
+    }
+
+    // ── Host ──
+    void message(std::string_view text) override {
+        echo.assign(text);
+        if (init_messages && !text.empty()) init_messages->emplace_back(text);
+        dirty = true;
+    }
+    void clear_message() override {
+        if (!echo.empty()) dirty = true;
+        echo.clear();
+    }
+    bool print(std::string_view text) override {
+        echo.append(text);   // standard-output t is the echo area, interactively
+        dirty = true;
+        return true;
+    }
+    void redisplay(bool) override { publish(false); }
+    bool input_pending() override {
+        std::lock_guard lk(m);
+        return !queue.empty();
+    }
+    int input_fd() override { return pipe_r; }
+    void kill_emacs(int) override { throw KillEmacs{}; }
+
+    std::optional<el::Value> read_event(double timeout_s) override {
+        using clock = std::chrono::steady_clock;
+        const auto deadline = clock::now() + std::chrono::duration<double>(timeout_s < 0 ? 1e9 : timeout_s);
+        for (;;) {
+            Item item;
+            {
+                std::unique_lock lk(m);
+                if (queue.empty()) {
+                    lk.unlock();
+                    publish(true);   // Emacs redisplays before it waits for input
+                    lk.lock();
+                    if (queue.empty()) {
+                        idle_seq = popped;
+                        idle = true;
+                        cv.notify_all();
+                    }
+                    if (!cv.wait_until(lk, deadline, [&] { return !queue.empty(); })) return std::nullopt;
+                }
+                item = std::move(queue.front());
+                queue.pop_front();
+                idle = false;
+            }
+            if (pipe_r >= 0) {
+                char b;
+                [[maybe_unused]] const auto n = ::read(pipe_r, &b, 1);
+            }
+            dirty = true;
+            if (auto* job = std::get_if<Job>(&item.what)) {
+                (*job)();
+                popped = item.seq;
+                continue;   // a job isn't input: keep waiting
+            }
+            popped = item.seq;
+            return to_lisp(std::get<Key>(item.what));
+        }
+    }
+
+    [[nodiscard]] static el::Value to_lisp(const Key& k) {
+        if (!k.name.empty()) {
+            std::string sym;
+            if (k.alt) sym += "A-";
+            if (k.ctrl) sym += "C-";
+            if (k.hyper) sym += "H-";
+            if (k.meta) sym += "M-";
+            if (k.shift) sym += "S-";
+            if (k.super) sym += "s-";
+            return el::intern(sym + k.name);
+        }
+        std::int64_t c = k.ch;
+        std::int64_t bits = 0;
+        if (k.ctrl) {
+            if (c >= 'a' && c <= 'z') c -= 'a' - 1;
+            else if (c >= '@' && c <= '_') { if (c >= 'A' && c <= 'Z') bits |= k_shift; c -= '@'; }
+            else if (c == ' ') c = 0;
+            else if (c == '?') c = 127;
+            else bits |= k_ctrl;
+        } else if (k.shift && c >= 'a' && c <= 'z') {
+            c -= 'a' - 'A';
+        }
+        if (k.meta) bits |= k_meta;
+        if (k.super) bits |= k_super;
+        if (k.hyper) bits |= k_hyper;
+        if (k.alt) bits |= k_alt;
+        return el::make_fixnum(c | bits);
+    }
+
+    // ── BufferObserver ──
+    void on_change(const elispp::BufferChange& c) override {
+        const auto it = mirrors.find(c.buffer);
+        if (it == mirrors.end()) return;
+        std::string inserted;
+        const auto& text = c.buffer->text;
+        const auto from = static_cast<std::size_t>(c.start - 1);
+        const auto n = static_cast<std::size_t>(c.new_end - c.start);
+        if (from + n <= text.size()) append_utf8(inserted, text.data() + from, n);
+        it->second.change(c.start, c.old_end, inserted);
+        dirty = true;
+    }
+    void on_buffer_killed(el::BufferObj* b) override {
+        mirrors.erase(b);
+        dirty = true;
+    }
+
+    Mirror& mirror_of(el::Value buffer) {
+        auto* b = el::native_of<el::BufferObj>(buffer);
+        if (const auto it = mirrors.find(b); it != mirrors.end()) return it->second;
+        std::string utf8;
+        append_utf8(utf8, b->text.data(), b->text.size());
+        const std::string file = str(el::funcall_lisp(el::intern("buffer-file-name"), {buffer}));
+        const std::string name = str(el::funcall_lisp(el::intern("buffer-name"), {buffer}));
+        auto [it, _] = mirrors.try_emplace(b, utf8, core::lang_for(file.empty() ? name : file));
+        rt->watch_buffer(buffer);
+        return it->second;
+    }
+
+    // ── snapshots ──
+    static Layout layout_of(el::Value l) {
+        Layout out;
+        const std::string_view kind = el::symbolp(nth(l, 0)) ? el::symbol_name(nth(l, 0)) : "window";
+        if (kind == "window") {
+            out.window = static_cast<int>(num(nth(l, 1)));
+            return out;
+        }
+        out.kind = kind == "stacked" ? Layout::Kind::stacked : Layout::Kind::side_by_side;
+        for (el::Value k = el::consp(l) ? el::XCDR(l) : Qnil; el::consp(k); k = el::XCDR(k))
+            out.kids.push_back(layout_of(el::XCAR(k)));
+        return out;
+    }
+
+    void publish(bool at_idle) {
+        if (!dirty) return;
+        dirty = false;
+        auto s = std::make_shared<Snapshot>();
+        s->seq = popped;
+        s->echo = echo;
+        try {
+            el::Value st = el::funcall_lisp(el::intern("eemacs--frame-state"), {});
+            el::GcRoot keep(st);
+            s->selected = static_cast<int>(num(nth(st, 0)));
+            s->layout = layout_of(nth(st, 1));
+            for (el::Value b = nth(st, 3); el::consp(b); b = el::XCDR(b)) {
+                const el::Value r = el::XCAR(b);
+                const el::Value buf = nth(r, 0);
+                Mirror& mi = mirror_of(buf);
+                s->buffers.push_back({.id = el::native_of<el::BufferObj>(buf)->serial,
+                                      .name = str(nth(r, 1)),
+                                      .file = str(nth(r, 2)),
+                                      .modified = !el::nilp(nth(r, 3)),
+                                      .read_only = !el::nilp(nth(r, 4)),
+                                      .mode = str(nth(r, 5)),
+                                      .doc = mi.doc});
+            }
+            for (el::Value w = nth(st, 2); el::consp(w); w = el::XCDR(w)) {
+                const el::Value r = el::XCAR(w);
+                const el::Value buf = nth(r, 1);
+                const Mirror& mi = mirror_of(buf);
+                WindowView v{.id = static_cast<int>(num(nth(r, 0))),
+                             .buffer = el::native_of<el::BufferObj>(buf)->serial,
+                             .point = mi.pos(num(nth(r, 2), 1)),
+                             .start_line = mi.pos(num(nth(r, 3), 1)).line};
+                if (el::fixnump(nth(r, 4))) v.mark = mi.pos(num(nth(r, 4)));
+                s->windows.push_back(std::move(v));
+            }
+            if (const el::Value mb = nth(st, 4); el::consp(mb))
+                s->minibuffer = MinibufferView{str(nth(mb, 0)), str(nth(mb, 1)), static_cast<int>(num(nth(mb, 2)))};
+        } catch (const el::LispSignal&) {
+            // a broken frame state must not take the editor down: keep the last picture
+            return;
+        }
+        std::function<void()> wake;
+        {
+            std::lock_guard lk(m);
+            snap = std::move(s);
+            wake = on_publish;
+        }
+        cv.notify_all();
+        if (wake) wake();
+        (void)at_idle;
+    }
+
+    // ── init.el ──
+    core::InitResult run_init(const std::filesystem::path& file) {
+        core::InitResult r;
+        std::vector<std::string> msgs;
+        init_messages = &msgs;
+        std::string syms = "(quote (";
+        for (const auto& x : core::init_symbols()) syms += x + " ";
+        syms += "))";
+        bool ok = false;
+        try {
+            const el::Value v = rt->eval("(eemacs-run-init " + lisp_string(file.string()) + " " + syms + ")");
+            parse_init_records(str(v), r);
+            ok = true;
+        } catch (const el::LispSignal&) {
+            // a fault in the driver, not init.el (the driver catches those)
+        }
+        init_messages = nullptr;
+        r.messages = std::move(msgs);
+        r.evaluated = ok;
+        return r;
+    }
+
+    // ── the Lisp thread ──
+    int body() {
+        try {
+            rt->bootstrap();
+            if (rt->eval_to_string("(and (fboundp 'advice-add) (fboundp 'add-variable-watcher))") != "t") {
+                std::lock_guard lk(m);
+                state = State::failed;
+                cv.notify_all();
+                return 1;
+            }
+            rt->eval("(setq noninteractive nil)");
+            rt->eval(k_init_driver);
+            rt->eval(k_frontend_driver);
+            rt->add_buffer_observer(this);
+            {
+                std::lock_guard lk(m);
+                state = State::running;
+            }
+            cv.notify_all();
+            rt->eval("(eemacs--command-loop)");
+        } catch (const KillEmacs&) {
+        } catch (...) {
+        }
+        rt->remove_buffer_observer(this);
+        {
+            std::lock_guard lk(m);
+            const bool failed = state == State::starting;
+            state = failed ? State::failed : State::dead;
+            auto s = std::make_shared<Snapshot>(*snap);
+            s->alive = false;
+            snap = std::move(s);
+        }
+        cv.notify_all();
+        return 0;
+    }
+
+    void start() {
+        thread = std::thread([this] {
+            elispp::Options o;
+            o.noninteractive = false;
+            elispp::Runtime runtime(o, this);
+            rt = &runtime;
+            runtime.run([this] { return body(); });
+            rt = nullptr;
+        });
+    }
+
+    bool wait_started() {
+        std::unique_lock lk(m);
+        cv.wait(lk, [&] { return state != State::starting; });
+        return state == State::running;
+    }
+};
+
+// ── Engine ──────────────────────────────────────────────────────────────
+
+Engine::Engine(EngineOptions opt) : impl_(std::make_unique<Impl>(std::move(opt))) { impl_->start(); }
+
+Engine::~Engine() {
+    if (!impl_->dead()) impl_->push(Impl::Job([] { el::funcall_lisp(el::intern("kill-emacs"), {}); }));
+    // a command stuck in a loop must not hang the exit: give it a moment
+    {
+        std::unique_lock lk(impl_->m);
+        impl_->cv.wait_for(lk, std::chrono::seconds(3), [&] {
+            return impl_->state == Impl::State::dead || impl_->state == Impl::State::failed;
+        });
+    }
+    if (impl_->dead()) impl_->thread.join();
+    else impl_->thread.detach();
+}
+
+bool Engine::ok() { return impl_->wait_started(); }
+
+core::InitResult Engine::run_init(const std::filesystem::path& file) {
+    if (!ok()) return {};
+    return impl_->on_lisp([&] { return impl_->run_init(file); });
+}
+
+std::uint64_t Engine::send(const Key& k) { return impl_->push(k); }
+
+std::uint64_t Engine::type(std::string_view utf8) {
+    std::uint64_t seq = 0;
+    for (const char32_t c : decode_utf8(utf8)) seq = send(Key{.ch = c == '\n' ? U'\r' : c});
+    return seq;
+}
+
+std::uint64_t Engine::keys(std::string_view kbd) {
+    std::uint64_t seq = 0;
+    while (!kbd.empty()) {
+        const auto sp = kbd.find(' ');
+        const std::string_view tok = kbd.substr(0, sp);
+        kbd = sp == std::string_view::npos ? std::string_view{} : kbd.substr(sp + 1);
+        if (tok.empty()) continue;
+        if (auto k = Key::parse(tok)) seq = send(*k);
+        else seq = type(tok);   // "/tmp/a.c": its characters, as kbd reads them
+    }
+    return seq;
+}
+
+std::shared_ptr<const Snapshot> Engine::snapshot() const {
+    std::lock_guard lk(impl_->m);
+    return impl_->snap;
+}
+
+bool Engine::wait_for(std::uint64_t seq, double timeout_s) {
+    std::unique_lock lk(impl_->m);
+    return impl_->cv.wait_for(lk, std::chrono::duration<double>(timeout_s), [&] {
+        return impl_->state == Impl::State::dead || impl_->state == Impl::State::failed ||
+               (impl_->idle && impl_->idle_seq >= seq);
+    }) && impl_->state == Impl::State::running;
+}
+
+bool Engine::wait_idle(double timeout_s) {
+    std::uint64_t seq;
+    {
+        std::lock_guard lk(impl_->m);
+        seq = impl_->next_seq;
+    }
+    return wait_for(seq, timeout_s);
+}
+
+std::string Engine::eval(std::string_view source, bool* ok_out) {
+    if (!ok()) {
+        if (ok_out) *ok_out = false;
+        return "eemacs: Emacs Lisp isn't available";
+    }
+    const std::string src(source);
+    bool good = false;
+    std::string out = impl_->on_lisp([&] { return impl_->rt->eval_to_string(src, &good); });
+    if (ok_out) *ok_out = good;
+    return out;
+}
+
+void Engine::resize(int columns, int lines) {
+    impl_->push(Impl::Job([columns, lines] {
+        try {
+            el::funcall_lisp(el::intern("set-frame-size"),
+                             {el::funcall_lisp(el::intern("selected-frame"), {}), el::make_fixnum(columns),
+                              el::make_fixnum(lines)});
+        } catch (const el::LispSignal&) {
+        }
+    }));
+}
+
+void Engine::set_on_publish(std::function<void()> f) {
+    std::lock_guard lk(impl_->m);
+    impl_->on_publish = std::move(f);
+}
+
+// ── the process's engine ────────────────────────────────────────────────
+
+namespace {
+std::atomic<Engine*> g_engine{nullptr};
+std::mutex           g_engine_m;
+} // namespace
+
+Engine& engine(const EngineOptions& opt) {
+    if (Engine* e = g_engine.load()) return *e;
+    std::lock_guard lk(g_engine_m);
+    if (Engine* e = g_engine.load()) return *e;
+    // never destroyed: the Lisp thread waits for input until the process ends
+    auto* e = new Engine(opt);
+    g_engine.store(e);
+    return *e;
+}
+
+bool engine_started() noexcept { return g_engine.load() != nullptr; }
+
+} // namespace eemacs::elisp

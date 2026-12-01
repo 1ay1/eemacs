@@ -1,14 +1,22 @@
-// eemacs-elisp-tests — init.el, run in elispp for real.
+// eemacs-elisp-tests — elispp as the backend: init.el, and the engine
+// (keys in, snapshots out, buffers mirrored by change events).
 //
 // Skipped (passes, saying so) when no Emacs Lisp tree is installed: elispp
 // needs Emacs's own lisp/ (subr.el, use-package, nadvice).
 
 #include <eemacs/core/config.hpp>
 #include <eemacs/elisp/elisp.hpp>
+#include <eemacs/elisp/engine.hpp>
 
+#include "mirror.hpp"
+
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <random>
+#include <sstream>
 
 namespace {
 
@@ -28,6 +36,8 @@ std::filesystem::path write_init(const char* name, const char* text) {
     std::ofstream(dir / "init.el") << text;
     return dir;
 }
+
+#include "engine_tests.inc"
 
 } // namespace
 
@@ -52,7 +62,8 @@ int main() {
         if (!r.evaluated) {
             std::printf("  skipped: no Emacs Lisp tree for elispp\n");
             std::filesystem::remove_all(dir);
-            return 0;
+            test_line_index();
+            return failures ? 1 : 0;
         }
         const auto at = [&](Setting s) { return init_override(r.sets, s, Frontend::gui); };
         auto v = at(Setting::line_numbers);
@@ -99,6 +110,8 @@ int main() {
         CHECK(r.error && r.error->line == 3 && r.sets.contains("show-trailing-whitespace"));
         std::filesystem::remove_all(dir);
     }
+    test_line_index();
+    test_engine();
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }
