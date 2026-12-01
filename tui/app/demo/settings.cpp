@@ -271,8 +271,12 @@ bool load_settings(Model& m, const std::string& dir) {
     restore_tabs(m, g_base);   // after the profile: Emacs Mode's switch would reset them
     // init.el loads after custom.el: what it sets wins, and is locked
     const EchoState keep = m.echo;
-    m.locks = eemacs::core::apply_init(access(m), eemacs::core::load_init(dir));
+    const auto init = eemacs::core::read_init(dir);
+    m.locks = eemacs::core::apply_init(access(m), init.sets);
     m.echo = keep;
+    // like Emacs: the first error ends init.el, and the echo area says where
+    if (init.error) message(m, eemacs::core::init_error_message(*init.error, beginner(m)), echo::Severity::error);
+    else if (!init.messages.empty()) message(m, init.messages.back());
     return restored;
 }
 

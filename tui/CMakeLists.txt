@@ -21,6 +21,7 @@ eemacs_warnings(eemacs_tui_app)
 
 add_executable(eemacs-tui app/main.cpp)
 target_link_libraries(eemacs-tui PRIVATE eemacs_tui_app)
+eemacs_link_elisp(eemacs-tui)
 add_executable(eemacs-tui-snap app/snap.cpp)
 target_link_libraries(eemacs-tui-snap PRIVATE eemacs_tui_app)
 

@@ -534,6 +534,41 @@ int main() {
         CHECK(!init_override(s, Setting::breadcrumbs, Frontend::gui));
     }
     {
+        std::printf("init.el: run by an engine when one is set, else scanned; errors say where\n");
+        const auto dir = std::filesystem::temp_directory_path() / "eemacs-core-test-init";
+        std::filesystem::remove_all(dir);
+        CHECK(read_init(dir).sets.empty() && !read_init(dir).error);   // no file: nothing
+        std::filesystem::create_directories(dir);
+        { std::ofstream(dir / "init.el") << "(setq fill-column 100)\n"; }
+        auto r = read_init(dir);
+        CHECK(!r.evaluated && r.sets.contains("fill-column"));
+
+        // a runner that "ran" it: its answer is used as is
+        set_init_runner(+[](const std::filesystem::path&) -> std::optional<InitResult> {
+            return InitResult{.sets = {{"global-hl-line-mode", {"nil", 3}}},
+                              .error = InitError{5, "Symbol\u2019s value as variable is void: foo"},
+                              .evaluated = true};
+        });
+        r = read_init(dir);
+        CHECK(r.evaluated && !r.sets.contains("fill-column") && r.sets.contains("global-hl-line-mode"));
+        CHECK(r.error && r.error->line == 5);
+        CHECK(init_error_message(*r.error, false).starts_with("init.el, line 5: Symbol"));
+        CHECK(init_error_message(*r.error, true).starts_with("Your init.el stopped at line 5"));
+
+        // a runner that can't (no Emacs Lisp installed): the scan stands in
+        set_init_runner(+[](const std::filesystem::path&) -> std::optional<InitResult> { return std::nullopt; });
+        r = read_init(dir);
+        CHECK(!r.evaluated && r.sets.contains("fill-column"));
+        set_init_runner(nullptr);
+        std::filesystem::remove_all(dir);
+
+        // what the engine watches: every setting's variable and alias, both themes
+        const auto syms = init_symbols();
+        const auto has = [&](std::string_view s) { return std::ranges::find(syms, s) != syms.end(); };
+        CHECK(has("display-line-numbers-type") && has("eemacs-gui-theme") && has("eemacs-tui-theme") &&
+              has("tab-line-mode") && !has("load-theme"));
+    }
+    {
         std::printf("tree menu: folder vs file, keys only in Emacs Mode\n");
         using K = TreeMenuRow::Kind;
         const auto has = [](const std::vector<TreeMenuRow>& rows, std::string_view label) {

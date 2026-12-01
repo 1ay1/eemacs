@@ -12,6 +12,15 @@ function(eemacs_warnings target)
     endif()
 endfunction()
 
+# An app runs init.el in elispp when EEMACS_ELISP is on: it links the bridge
+# and the engine's objects, and gets EEMACS_HAVE_ELISP=1 to call install().
+function(eemacs_link_elisp target)
+    if(TARGET eemacs_elisp)
+        target_link_libraries(${target} PRIVATE eemacs_elisp elispp::lisp)
+        target_compile_definitions(${target} PRIVATE EEMACS_HAVE_ELISP=1)
+    endif()
+endfunction()
+
 # A unit-test executable from one source, registered with CTest.
 function(eemacs_test name source)
     cmake_parse_arguments(T "" "TIMEOUT" "LIBS" ${ARGN})

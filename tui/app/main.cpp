@@ -13,6 +13,10 @@
 
 #include "demo/commands.hpp"
 
+#if EEMACS_HAVE_ELISP
+#include <eemacs/elisp/elisp.hpp>
+#endif
+
 namespace {
 
 bool g_first_run = true;       // ask "new to Emacs / know Emacs" when nothing is saved
@@ -65,6 +69,9 @@ static_assert(maya::Program<App>);
 } // namespace
 
 int main(int argc, char** argv) {
+#if EEMACS_HAVE_ELISP
+    eemacs::elisp::install();   // init.el is run, not just scanned
+#endif
     // a saved setup answers the first-run question; --emacs / --beginner pick
     // one for this launch; --no-config reads and writes nothing
     g_config = eemacs::core::config_dir().string();

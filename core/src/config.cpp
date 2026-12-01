@@ -2,6 +2,7 @@
 
 #include <eemacs/core/config.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <fstream>
@@ -166,11 +167,6 @@ InitScan scan_init(std::string_view text) {
     return out;
 }
 
-InitScan load_init(const std::filesystem::path& dir) {
-    if (dir.empty()) return {};
-    return scan_init(read_file(dir / "init.el"));
-}
-
 std::optional<InitSetting> init_override(const InitScan& scan, Setting s, Frontend f) {
     const auto look = [&](std::string_view sym) -> std::optional<InitSetting> {
         if (sym.empty()) return std::nullopt;
@@ -181,6 +177,45 @@ std::optional<InitSetting> init_override(const InitScan& scan, Setting s, Fronte
     for (const auto a : info(s).aliases)
         if (auto v = look(a)) return v;
     return std::nullopt;
+}
+
+std::vector<std::string> init_symbols() {
+    std::vector<std::string> out;
+    const auto add = [&](std::string_view s) {
+        if (s.empty() || s == "load-theme") return;
+        if (std::ranges::find(out, s) == out.end()) out.emplace_back(s);
+    };
+    for (const auto& i : settings()) {
+        if (i.id == Setting::theme) {
+            add(setting_symbol(i.id, Frontend::gui));
+            add(setting_symbol(i.id, Frontend::tui));
+        }
+        add(i.symbol);
+        for (const auto a : i.aliases) add(a);
+    }
+    return out;
+}
+
+namespace {
+constinit InitRunner g_runner = nullptr;
+}
+
+void set_init_runner(InitRunner r) noexcept { g_runner = r; }
+
+InitResult read_init(const std::filesystem::path& dir) {
+    if (dir.empty()) return {};
+    const auto file = dir / "init.el";
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec)) return {};
+    if (g_runner)
+        if (auto r = g_runner(file)) return std::move(*r);
+    return {.sets = scan_init(read_file(file))};
+}
+
+std::string init_error_message(const InitError& e, bool beginner) {
+    const std::string at = e.line > 0 ? std::to_string(e.line) : std::string("?");
+    if (beginner) return "Your init.el stopped at line " + at + ": " + e.message;
+    return "init.el, line " + at + ": " + e.message;
 }
 
 } // namespace eemacs::core

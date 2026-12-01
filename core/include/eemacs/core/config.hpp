@@ -6,16 +6,20 @@
 //   ~/.config/eemacs/init.el     the user's own Lisp; never written by us
 //
 // Load order: built-in defaults, then custom.el, then init.el — so code the
-// user wrote always wins. A real Emacs (and eemacs's Lisp core, once it
-// runs) loads custom.el unchanged. Until then, init.el is scanned, not
-// run: the Settings page learns which settings init.el sets (and on which
-// line) and shows them as "Set in init.el" instead of fighting it.
+// user wrote always wins. init.el is RUN when a Lisp engine is linked in (the
+// app registers one with set_init_runner: elispp, see elisp/): every
+// setting it ends up setting is reported with the line of the top-level form
+// that set it, however indirectly. Without an engine (tests, a build with
+// EEMACS_ELISP off) init.el is scanned, not run, for the same answer on the
+// plain forms. Either way the Settings page shows what init.el sets as "Set
+// in init.el" instead of fighting it.
 
 #include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "settings.hpp"
 
@@ -58,11 +62,40 @@ struct InitSetting {
 using InitScan = std::map<std::string, InitSetting, std::less<>>;
 
 [[nodiscard]] InitScan scan_init(std::string_view text);
-/// dir/init.el, scanned; a missing file sets nothing.
-[[nodiscard]] InitScan load_init(const std::filesystem::path& dir);
 
 /// The value init.el gives a setting, if any — by its variable, its aliases
 /// (`(tab-line-mode t)`), or for the theme `(load-theme 'nord t)`.
 [[nodiscard]] std::optional<InitSetting> init_override(const InitScan& scan, Setting s, Frontend f);
+
+/// The symbols init.el is watched for: every setting's variable (both
+/// frontends' theme variables) and aliases, except `load-theme`, which is a
+/// function and is caught by name.
+[[nodiscard]] std::vector<std::string> init_symbols();
+
+/// Where init.el stopped: like Emacs, the first error ends the file and the
+/// forms before it keep their effect.
+struct InitError {
+    int         line = 0;
+    std::string message;
+};
+
+struct InitResult {
+    InitScan                 sets;
+    std::optional<InitError> error;
+    std::vector<std::string> messages;    // what it said in the echo area, oldest first
+    bool                     evaluated = false;   // run by an engine (false: scanned)
+};
+
+/// Runs dir/init.el; nullopt if it can't (no engine, no Emacs Lisp found),
+/// and the file is scanned instead.
+using InitRunner = std::optional<InitResult> (*)(const std::filesystem::path& file);
+void set_init_runner(InitRunner r) noexcept;
+
+/// dir/init.el, run if a runner is set, else scanned. A missing file sets nothing.
+[[nodiscard]] InitResult read_init(const std::filesystem::path& dir);
+
+/// "init.el, line 17: Symbol's value as variable is void: foo" — or for a
+/// beginner "Your init.el stopped at line 17: …".
+[[nodiscard]] std::string init_error_message(const InitError& e, bool beginner);
 
 } // namespace eemacs::core

@@ -5,6 +5,7 @@ widget tree; a shared core says what everything is called.
 
 ```
 core/   eemacs::core — commands (two names each), key notation, search. No UI deps.
+elisp/  eemacs::elisp — runs init.el in elispp (the apps link it; tests don't)
 tui/    the terminal frontend, on maya        → tui/README.md
 gui/    the GPU frontend, on mayag            → gui/README.md
 ```
@@ -39,20 +40,29 @@ they come back next launch.
 Every setting is a real Emacs variable (`display-line-numbers-type`,
 `global-hl-line-mode`, `eemacs-profile`, …). If init.el sets one, the Settings
 page shows it as "Set in init.el, line N" and locks it, instead of saving a
-value init.el would override. Until the Lisp core runs, init.el is scanned for
-those settings, not evaluated. `EEMACS_CONFIG_DIR` points eemacs at another
-folder; `--no-config` reads and writes nothing.
+value init.el would override.
 
-## Build (macOS)
+init.el is **run** at startup, in [elispp](third_party/elispp) on Emacs's own
+Lisp (it needs an installed Emacs's `lisp/` tree), so a setting made inside a
+`defun`, a `use-package` block or a file init.el loads is found too, credited
+to the line of the top-level form that made it. As in Emacs, the first error
+stops the file (the forms before it keep their effect) and the echo area says
+where. Startup can't stall: a question (`y-or-n-p`, `read-string`) is an
+error, `package-install` is skipped, and `load-theme` picks an eemacs theme
+rather than loading Emacs's. Without an Emacs install, or with
+`-DEEMACS_ELISP=OFF`, init.el is scanned for the plain forms instead.
+`EEMACS_CONFIG_DIR` points eemacs at another folder; `--no-config` reads and
+writes nothing.
 
-AppleClang can't do C++26. Init submodules first.
+## Build
+
+One CMake project; one compiler (upstream clang, for mayag's shared PCH).
+Init submodules first.
 
 ```sh
 git submodule update --init --recursive
-cmake -S tui -B tui/build -G Ninja -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/gcc/bin/g++-16 && ninja -C tui/build
-cmake -S gui -B gui/build -G Ninja -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++ && ninja -C gui/build
-tui/build/bin/eemacs-core-tests && tui/build/bin/eemacs-tui-tests && gui/build/bin/eemacs-gui-tests
+cmake -S . -B build -G Ninja && ninja -C build && ctest --test-dir build
 ```
 
-The TUI needs g++ (Homebrew libc++ lacks `<inplace_vector>`); the GUI needs
-upstream clang (mayag's shared PCH).
+On macOS AppleClang can't do C++26: pass
+`-DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++`.

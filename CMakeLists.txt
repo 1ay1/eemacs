@@ -7,6 +7,7 @@ cmake_minimum_required(VERSION 3.28)
 #   third_party/mayag    the GPU view layer
 #   third_party/elispp   the Emacs Lisp engine
 #   core/                eemacs::core — what everything is (commands, settings, edits); no UI
+#   elisp/               eemacs::elisp — runs init.el in elispp (linked by the apps only)
 #   tui/                 eemacs::tui widgets and the terminal frontend    → bin/eemacs-tui
 #   gui/                 eemacs::gui widgets and the window frontend      → bin/eemacs-gui
 #
@@ -87,6 +88,9 @@ endif()
 
 # ── eemacs ─────────────────────────────────────────────────────────────────
 add_subdirectory(core)
+if(EEMACS_ELISP)
+    add_subdirectory(elisp)
+endif()
 if(EEMACS_TUI)
     add_subdirectory(tui)
 endif()

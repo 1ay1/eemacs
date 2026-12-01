@@ -8,7 +8,14 @@
 
 #include "demo/program.hpp"
 
+#if EEMACS_HAVE_ELISP
+#include <eemacs/elisp/elisp.hpp>
+#endif
+
 int main(int argc, char** argv) {
+#if EEMACS_HAVE_ELISP
+    eemacs::elisp::install();   // init.el is run, not just scanned
+#endif
     // A first launch asks "new to Emacs / know Emacs"; the answer and every
     // setting are kept in ~/.config/eemacs/custom.el (Customize's format),
     // and ~/.config/eemacs/init.el — your own Lisp — loads after it and wins.
