@@ -49,14 +49,8 @@ void apply(Model& m, Window& w, const eemacs::core::TextEdit& e, eemacs::core::E
     for (int& li : b->problem_lines) li = eemacs::core::follow_line(e, li);
     for (auto& f : b->fringe)
         if (f.mark == FringeMark::breakpoint) f.line = eemacs::core::follow_line(e, f.line);
-    // search highlights: an edited line loses its matches, the rest move
-    std::erase_if(b->decorations, [&](const Decoration& d) {
-        return !eemacs::core::moved_line(e, d.range.beg.line) || d.range.beg.line == e.first;
-    });
-    for (auto& d : b->decorations) {
-        d.range.beg.line = *eemacs::core::moved_line(e, d.range.beg.line);
-        d.range.end.line = *eemacs::core::moved_line(e, d.range.end.line);
-    }
+    // search highlights: an edited line loses its matches, the rest move (recorded, not rewritten)
+    b->decorations = b->decorations.edited(e.first, e.removed, e.shift());
     // the document takes the edit: the touched lines relexed, through the
     // bottom of the pane (what's below catches up when idle)
     const int screen_end = w.vp.top + rows_of(w.id) + 1;
@@ -132,8 +126,7 @@ void refresh_marks(Buffer& b) {
     std::erase_if(b.fringe, [](const FringeAt& f) { return f.mark != FringeMark::breakpoint; });
     for (const auto& c : b.changes) b.fringe.push_back({c.line, mark_of(c.kind)});
     b.diagnostics.clear();
-    b.scroll_marks.clear();
-    for (const auto& d : b.decorations) b.scroll_marks.push_back({d.range.beg.line, Face::scroll_bar_mark});
+    b.scroll_marks.clear();   // problems only: search matches reach the ruler through the overlay index
     if (b.info.name != kSample) return;
     const auto live = live_problems_of(b);
     for (const auto& p : live) {

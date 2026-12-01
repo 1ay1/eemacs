@@ -22,11 +22,14 @@ using Token = mayag::var::Token;
     return face::fg_info;
 }
 
-[[nodiscard]] Token highlight_token(Highlight h) noexcept {
-    switch (h) {
-        case Highlight::lazy:  return face::lazy_highlight;
-        case Highlight::match: return face::match;
-        case Highlight::paren: return face::paren_match;
+[[nodiscard]] Token highlight_token(OverlayKind k) noexcept {
+    switch (k) {
+        case OverlayKind::search:        return face::lazy_highlight;
+        case OverlayKind::current_match: return face::match;
+        case OverlayKind::paren:         return face::paren_match;
+        case OverlayKind::error:         return face::fade(face::fg_error, 0.25f);
+        case OverlayKind::warning:       return face::fade(face::fg_warning, 0.25f);
+        case OverlayKind::note:          return face::fade(face::fg_info, 0.25f);
     }
     return face::lazy_highlight;
 }
@@ -88,6 +91,8 @@ Node TextArea::view(const Ctx& c) const {
     // Scroll past the end, so the last line can sit at the top (scroll-margin feel).
     const float content_h = static_cast<float>(n) * lh + std::max(0.0f, vp_h - 3 * lh);
 
+    // (mayag's painter lands scroll content on whole device pixels, so rows
+    // keep their recorded instances while a trackpad scrolls by fractions)
     const auto row_y = [&](int line) { return static_cast<float>(line) * lh - st.offset.y; };
     const auto col_x = [&](int col) { return kTextX + static_cast<float>(col) * cw; };
     const Pos point = vp.point;
@@ -118,15 +123,21 @@ Node TextArea::view(const Ctx& c) const {
         }
     }
 
-    // search / paren highlights
-    for (const auto& d : vp.decorations)
-        for (int li = std::max(first, d.range.ordered().beg.line); li < last && li <= d.range.ordered().end.line; ++li) {
-            const ColSpan sp = span_on(d.range, li);
-            if (sp.empty()) continue;
-            const int b = std::min(sp.last, col_count(t.line(li)));
-            layers.push_back((box() | size(static_cast<float>(b - sp.first) * cw + 2, lh - 2) | radius(corner(3)) |
-                              bg(highlight_token(d.kind)) | absolute(col_x(sp.first) - 1, row_y(li) + 1)).build());
+    // search / paren highlights: each visible line asks the index for its own
+    {
+        std::vector<eemacs::core::OverlayOnLine> on;
+        for (int li = first; li < last; ++li) {
+            vp.decorations.on(li, on);
+            if (on.empty()) continue;
+            const int cols = col_count(t.line(li));
+            for (const auto& o : on) {
+                const int b = std::min(o.end, cols);
+                if (b <= o.beg) continue;
+                layers.push_back((box() | size(static_cast<float>(b - o.beg) * cw + 2, lh - 2) | radius(corner(3)) |
+                                  bg(highlight_token(o.kind)) | absolute(col_x(o.beg) - 1, row_y(li) + 1)).build());
+            }
         }
+    }
 
     // region: one rounded rect per line, extending one cell past EOL when the
     // newline is selected (so a multi-line region reads as a block)
@@ -156,11 +167,19 @@ Node TextArea::view(const Ctx& c) const {
                               absolute(col_x(a), row_y(li) + 2)).build());
         }
 
-    // text
+    // text: each row is memoized on its content stamp, so a frame rebuilds
+    // only rows whose line changed; a hit comes back laid out, and the
+    // painter replays its recorded instances (no glyph placement)
     for (int li = first; li < last; ++li) {
         if (t.line(li).empty()) continue;
-        layers.push_back((h(node(line_runs(t, li, l, face::fg_default))) | height(lh) | align(mayag::Align::center) |
-                          absolute(kTextX, row_y(li))).build());
+        const auto stamp = t.stamp(li);
+        const std::uint64_t key = mayag::MemoKey{}
+                                      .add(t.doc.id()).add(stamp.id).add(stamp.version)
+                                      .add(l.code).add(l.line_h).add(std::uint64_t{0x7e57'1234});
+        Node row = mayag::memo(key, [&] {
+            return (h(node(line_runs(t, li, l, face::fg_default))) | height(lh) | align(mayag::Align::center)).build();
+        });
+        layers.push_back((h(node(std::move(row))) | absolute(kTextX, row_y(li))).build());
     }
 
     // diagnostics: dashed underline + sideline message at the end of the line

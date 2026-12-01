@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace eemacs::core {
@@ -73,5 +74,29 @@ class Overlays {
     struct Data;
     std::shared_ptr<const Data> data_;
 };
+
+/// Every whole occurrence of `word` in lines [0, count) of `line(i)`, as
+/// search overlays (columns in code points); the `current`-th (0-based, if
+/// any) is the current match. isearch's lazy highlight, in one pass.
+template <class LineFn>
+[[nodiscard]] Overlays search_matches(int count, LineFn&& line, std::string_view word, int current = -1) {
+    std::vector<Overlay> out;
+    if (word.empty()) return Overlays{};
+    const auto cols = [](std::string_view s) {
+        int n = 0;
+        for (const char ch : s) n += (static_cast<unsigned char>(ch) & 0xC0) != 0x80;
+        return n;
+    };
+    const int w = cols(word);
+    for (int li = 0; li < count; ++li) {
+        const std::string_view s = line(li);
+        for (std::size_t at = s.find(word); at != std::string_view::npos; at = s.find(word, at + 1)) {
+            const int c = cols(s.substr(0, at));
+            const auto kind = static_cast<int>(out.size()) == current ? OverlayKind::current_match : OverlayKind::search;
+            out.push_back({li, c, li, c + w, kind});
+        }
+    }
+    return Overlays{std::move(out)};
+}
 
 }  // namespace eemacs::core

@@ -59,13 +59,8 @@ int main(int argc, char** argv) {
     const std::string src = big_source(lines);
     const auto t_load = best_ms(1, [&] { b->text = Text::make(src, Lang::cpp); });
     // a search for "value": every match highlighted (isearch's lazy highlight)
-    b->decorations.clear();
-    for (int li = 0; li < b->text->line_count(); ++li)
-        for (std::size_t at = b->text->line(li).find("value"); at != std::string_view::npos;
-             at = b->text->line(li).find("value", at + 1))
-            b->decorations.push_back({{{li, static_cast<int>(at)}, {li, static_cast<int>(at) + 5}}, Face::lazy_highlight});
+    b->decorations = eemacs::core::search_matches(b->text->line_count(), [&](int i) { return b->text->line(i); }, "value");
     b->scroll_marks.clear();
-    for (const auto& d : b->decorations) b->scroll_marks.push_back({d.range.beg.line});
     Window* w = find_window(m.tree.root, WindowId{1});
     m.selected = w->id;
     demo::show(m, *w, *b);

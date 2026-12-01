@@ -9,6 +9,7 @@
 #include <eemacs/core/document.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 
 #include <mayag/editor/syntax.hpp>
@@ -196,6 +197,8 @@ template <class G, class C>
 }
 
 Document::Document() {
+    static std::atomic<std::uint64_t> next_doc{1};
+    uid_ = next_doc.fetch_add(1, std::memory_order_relaxed);
     auto line = std::make_shared<Line>();
     line->stamp = {next_id_++, 1};
     auto chunk = std::make_shared<Chunk>();

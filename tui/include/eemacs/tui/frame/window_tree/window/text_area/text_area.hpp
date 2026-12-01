@@ -19,6 +19,8 @@
 #include <optional>
 #include <vector>
 
+#include <eemacs/core/overlay.hpp>
+
 #include "../../../../core/text.hpp"
 #include "../../../../core/widget.hpp"
 #include "../../../../input/interaction.hpp"
@@ -28,11 +30,13 @@
 
 namespace eemacs::tui {
 
-/// A face over a buffer range (an Emacs overlay, minus the semantics).
-struct Decoration {
-    Range range;
-    Face  face = Face::lazy_highlight;
-};
+/// Search matches, the current match, the matching paren: core's overlay
+/// index, shared by the buffer, its windows and its undo steps (copying it
+/// is one pointer); a row asks it for that one line.
+using Overlays = eemacs::core::Overlays;
+using OverlayKind = eemacs::core::OverlayKind;
+/// The face an overlay draws in.
+[[nodiscard]] Face overlay_face(OverlayKind k) noexcept;
 
 /// flymake / eglot diagnostic: its word underlined in the severity's colour,
 /// and (Display::sideline) its message at the end of the line when there's
@@ -53,7 +57,7 @@ struct Viewport {
     int                         hscroll = 0;  // first visible code point
     Pos                         point{};
     std::optional<Pos>          mark{};       // set ⇒ region active
-    std::vector<Decoration>     decorations;
+    Overlays                    decorations;
     std::vector<Diagnostic>     diagnostics;
     std::vector<FringeAt>       fringe;
     std::vector<ScrollMark>     scroll_marks;

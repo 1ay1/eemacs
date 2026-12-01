@@ -15,6 +15,8 @@
 
 #include <mayag/mayag.hpp>
 
+#include <eemacs/core/overlay.hpp>
+
 #include "../../../../core/geometry.hpp"
 #include "../../../../core/text.hpp"
 
@@ -40,12 +42,11 @@ struct Diagnostic {
     std::string message;
 };
 
-/// A face over a buffer range (isearch hits, the current match, ...).
-enum class Highlight : std::uint8_t { lazy, match, paren };
-struct Decoration {
-    Range     range;
-    Highlight kind = Highlight::lazy;
-};
+/// Search matches, the current match, the matching paren: core's overlay
+/// index, shared by the buffer, its windows and its undo steps (copying it
+/// is one pointer); a row asks it for that one line.
+using Overlays = eemacs::core::Overlays;
+using OverlayKind = eemacs::core::OverlayKind;
 
 /// What part of which text, and where point and mark are.
 struct Viewport {
@@ -53,7 +54,7 @@ struct Viewport {
     ScrollCell                  scroll = std::make_shared<mayag::ScrollState>();
     Pos                         point{};
     std::optional<Pos>          mark{};       // set ⇒ region active
-    std::vector<Decoration>     decorations;
+    Overlays                    decorations;
     std::vector<Diagnostic>     diagnostics;
     std::vector<FringeAt>       fringe;
 };

@@ -116,18 +116,6 @@ A modern Emacs. This is the GUI frontend, drawn on the GPU by mayag.
     C-q       quit
 )md";
 
-[[nodiscard]] std::vector<Decoration> matches_of(const Text& t, std::string_view word) {
-    std::vector<Decoration> out;
-    for (int li = 0; li < t.line_count(); ++li) {
-        const auto s = t.line(li);
-        for (std::size_t at = s.find(word); at != std::string_view::npos; at = s.find(word, at + 1)) {
-            const int c = col_count(s.substr(0, at));
-            out.push_back({{{li, c}, {li, c + col_count(word)}}, Highlight::lazy});
-        }
-    }
-    return out;
-}
-
 [[nodiscard]] std::vector<Buffer> sample_buffers() {
     std::vector<Buffer> bs;
 
@@ -144,8 +132,7 @@ A modern Emacs. This is the GUI frontend, drawn on the GPU by mayag.
         },
         .text = Text::make(kCpp, Lang::cpp),
     };
-    cpp.decorations = matches_of(*cpp.text, "first");
-    if (cpp.decorations.size() > 2) cpp.decorations[2].kind = Highlight::match;
+    cpp.decorations = eemacs::core::search_matches(cpp.text->line_count(), [&](int i) { return cpp.text->line(i); }, "first", 2);
     cpp.fringe = {
         {17, FringeMark::modified}, {18, FringeMark::modified}, {23, FringeMark::added},
         {24, FringeMark::added}, {26, FringeMark::removed}, {12, FringeMark::breakpoint},

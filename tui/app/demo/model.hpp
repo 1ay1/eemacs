@@ -35,7 +35,7 @@ struct Buffer {
     BufferInfo              info;
     std::shared_ptr<const Text> text;
     std::vector<FringeAt>   fringe;
-    std::vector<Decoration> decorations;
+    Overlays                decorations;   // search matches: shared, line-indexed (copying is a pointer)
     std::vector<Diagnostic> diagnostics;
     std::vector<ScrollMark> scroll_marks;
     Pos                     point{};

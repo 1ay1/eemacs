@@ -44,11 +44,12 @@ Node ScrollBar::view(const Ctx&) const {
             return static_cast<std::size_t>(std::clamp(static_cast<long long>(line) * rows / total_lines, 0LL,
                                                        static_cast<long long>(rows - 1)));
         };
-        if (decorations)
-            for (const auto& d : *decorations) {
-                Lane& l = lanes[row_of(d.range.beg.line)];
-                (d.kind == Highlight::match ? l.match : l.search) = 1;
-            }
+        if (decorations) {
+            std::vector<eemacs::core::Overlays::Bucket> buckets;
+            decorations->density(total_lines, rows, buckets);
+            for (std::size_t r = 0; r < buckets.size(); ++r)
+                if (buckets[r].search) lanes[r].search = 1;
+        }
         if (diagnostics)
             for (const auto& d : *diagnostics) {
                 Lane& l = lanes[row_of(d.range.beg.line)];

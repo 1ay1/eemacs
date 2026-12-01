@@ -167,7 +167,7 @@ void revert_change_at(Model& m, WindowId id, int line) {
     b->text = Text::of(std::move(doc));
     const auto on_hunk = [&](int li) { return li >= h->first && li <= h->last; };
     std::erase_if(b->changes, [&](const eemacs::core::LineState& s) { return on_hunk(s.line); });
-    std::erase_if(b->decorations, [&](const Decoration& d) { return on_hunk(d.range.beg.line) || on_hunk(d.range.end.line); });
+    for (int li = h->first; li <= h->last; ++li) b->decorations = b->decorations.edited(li, 0, 0);   // rewritten lines lose their matches
     b->info.modified = true;
     refresh_marks(*b);   // a problem on a reverted line is gone, with its counts
     m.edit_run.reset();

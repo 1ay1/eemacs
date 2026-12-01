@@ -36,6 +36,18 @@ namespace {
 
 } // namespace
 
+Face overlay_face(OverlayKind k) noexcept {
+    switch (k) {
+    case OverlayKind::search:        return Face::lazy_highlight;
+    case OverlayKind::current_match: return Face::match;
+    case OverlayKind::paren:         return Face::show_paren_match;
+    case OverlayKind::error:         return Face::flymake_error;
+    case OverlayKind::warning:       return Face::flymake_warning;
+    case OverlayKind::note:          return Face::flymake_note;
+    }
+    return Face::lazy_highlight;
+}
+
 Face severity_face(Severity s) noexcept {
     switch (s) {
     case Severity::error: return Face::flymake_error;
@@ -79,6 +91,7 @@ Element TextArea::render(int w, int nrows) const {
         .top = vp.top,
         .rows = nrows,
         .marks = vp.scroll_marks,
+        .overlays = vp.decorations,
         .ix = ix,
     };
     return h(g, std::move(text), sb).build();
@@ -100,8 +113,12 @@ Element TextArea::line(int li, int width) const {
     const ColSpan region_span = selected && vp.mark ? span_on(Range{*vp.mark, vp.point}, li) : ColSpan{};
 
     std::vector<std::pair<ColSpan, Face>> decos;
-    for (const auto& d : vp.decorations)
-        if (const auto sp = span_on(d.range, li); sp.last > sp.first) decos.emplace_back(sp, d.face);
+    {   // this line's overlays only: O(log n + k) in the index, whatever its size
+        thread_local std::vector<eemacs::core::OverlayOnLine> on;
+        vp.decorations.on(li, on);
+        for (const auto& o : on)
+            decos.emplace_back(ColSpan{o.beg, o.end >= kEol ? kEol : o.end}, overlay_face(o.kind));
+    }
 
     // problems: the word underlined; the worst one on the line goes at its end
     const Diagnostic* worst = nullptr;

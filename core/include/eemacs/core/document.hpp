@@ -73,6 +73,10 @@ class Document {
     [[nodiscard]] static Document from(std::string_view text, Lang lang);
 
     [[nodiscard]] int line_count() const noexcept { return count_; }
+    /// Which document this is (every version of it shares the id; another
+    /// buffer's never does). With a line's stamp it names that line's
+    /// content uniquely: what a renderer caches a row under.
+    [[nodiscard]] std::uint64_t id() const noexcept { return uid_; }
     [[nodiscard]] std::string_view line(int i) const noexcept;
     [[nodiscard]] LineStamp stamp(int i) const noexcept;
     [[nodiscard]] Lang lang() const noexcept { return lang_; }
@@ -126,6 +130,7 @@ class Document {
     int                                          count_ = 0;
     Lang                                         lang_ = Lang::plain;
     std::uint32_t                                next_id_ = 1;
+    std::uint64_t                                uid_ = 0;
     std::optional<int>                           stale_from_;
 
     /// Replace old lines [first, next) with `lines` (structural splice).

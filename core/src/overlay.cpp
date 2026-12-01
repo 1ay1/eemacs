@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <mutex>
 #include <optional>
 
 namespace eemacs::core {
@@ -11,12 +12,29 @@ namespace eemacs::core {
 struct Entries {
     std::vector<Overlay> overlays;   // sorted by beg_line
     std::vector<int>     max_end;    // prefix maximum of end_line: lets on() stop early
+    // Run-length summary for the ruler: distinct start lines, with how many
+    // searches start there and the worst problem. Built once per Entries
+    // (n/k long), so density() is a pass over distinct lines, not entries.
+    struct LineSum { int line; std::uint16_t search; std::uint8_t problems, worst; };
+    std::vector<LineSum> sums;
 
     explicit Entries(std::vector<Overlay> v) : overlays(std::move(v)) {
-        std::ranges::stable_sort(overlays, {}, &Overlay::beg_line);
+        // compaction hands over entries already in order (lines only shift): don't re-sort them
+        if (!std::ranges::is_sorted(overlays, {}, &Overlay::beg_line))
+            std::ranges::stable_sort(overlays, {}, &Overlay::beg_line);
         max_end.resize(overlays.size());
         int m = INT_MIN;
         for (std::size_t i = 0; i < overlays.size(); ++i) max_end[i] = m = std::max(m, overlays[i].end_line);
+        const auto rank = [](OverlayKind k) -> std::uint8_t {
+            return k == OverlayKind::error ? 3 : k == OverlayKind::warning ? 2 : k == OverlayKind::note ? 1 : 0;
+        };
+        for (const Overlay& o : overlays) {
+            if (sums.empty() || sums.back().line != o.beg_line) sums.push_back({o.beg_line, 0, 0, 0});
+            auto& s = sums.back();
+            const std::uint8_t r = rank(o.kind);
+            if (r == 0) { if (s.search < UINT16_MAX) ++s.search; }
+            else { if (s.problems < UINT8_MAX) ++s.problems; s.worst = std::max(s.worst, r); }
+        }
     }
 };
 
@@ -29,7 +47,16 @@ struct Overlays::Data {
     std::shared_ptr<const Entries> entries;
     std::vector<Edit>              log;   // short: compacted at kCompactAt
 
+    // The ruler's buckets, computed once per (version, lines, buckets): a
+    // frame asks every time, but they only change when this version does.
+    mutable std::mutex                    memo_mutex;
+    mutable int                           memo_lines = -1, memo_buckets = -1;
+    mutable std::vector<Overlays::Bucket> memo;
+
     static constexpr std::size_t kCompactAt = 32;
+
+    Data() = default;
+    Data(const Data& o) : entries(o.entries), log(o.log) {}
 
     [[nodiscard]] std::optional<int> forward(int line) const noexcept {
         for (const Edit& e : log) {
@@ -103,23 +130,31 @@ void Overlays::on(int line, std::vector<OverlayOnLine>& out) const {
 void Overlays::density(int lines, int buckets, std::vector<Bucket>& out) const {
     out.assign(static_cast<std::size_t>(std::max(0, buckets)), Bucket{});
     if (!data_ || buckets <= 0 || lines <= 0) return;
+    const Data& d = *data_;
+    {
+        const std::scoped_lock lock(d.memo_mutex);
+        if (d.memo_lines == lines && d.memo_buckets == buckets) { out = d.memo; return; }
+    }
+    constexpr OverlayKind kWorst[] = {OverlayKind::search, OverlayKind::note, OverlayKind::warning, OverlayKind::error};
     const auto rank = [](OverlayKind k) {
         return k == OverlayKind::error ? 3 : k == OverlayKind::warning ? 2 : k == OverlayKind::note ? 1 : 0;
     };
-    const Data& d = *data_;
-    for (const Overlay& o : d.entries->overlays) {
-        const auto line = d.log.empty() ? std::optional<int>(o.beg_line) : d.forward(o.beg_line);
+    for (const auto& s : d.entries->sums) {   // per distinct line (a line edited away drops all of its marks)
+        const auto line = d.log.empty() ? std::optional<int>(s.line) : d.forward(s.line);
         if (!line) continue;
         const auto b = static_cast<std::size_t>(
             std::clamp(static_cast<long long>(*line) * buckets / lines, 0LL, static_cast<long long>(buckets - 1)));
         Bucket& k = out[b];
-        if (rank(o.kind) == 0) {
-            if (k.search < UINT16_MAX) ++k.search;
-        } else {
-            if (k.problems < UINT16_MAX) ++k.problems;
-            if (rank(o.kind) > rank(k.worst)) k.worst = o.kind;
+        k.search = static_cast<std::uint16_t>(std::min<int>(UINT16_MAX, k.search + s.search));
+        if (s.problems) {
+            k.problems = static_cast<std::uint16_t>(std::min<int>(UINT16_MAX, k.problems + s.problems));
+            if (s.worst > rank(k.worst)) k.worst = kWorst[s.worst];
         }
     }
+    const std::scoped_lock lock(d.memo_mutex);
+    d.memo = out;
+    d.memo_lines = lines;
+    d.memo_buckets = buckets;
 }
 
 Overlays Overlays::edited(int first, int removed, int shift) const {

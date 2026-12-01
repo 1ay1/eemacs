@@ -38,7 +38,7 @@ constexpr std::string_view kSample = "text_area.cpp";   // the buffer with sampl
     return true;
 }
 
-/// Ranges pinned to lines (highlights, a buffer's own diagnostics): those on
+/// Ranges pinned to lines (a buffer's own diagnostics): those on
 /// the edited line go, the rest move with their lines.
 template <class T> void follow(std::vector<T>& xs, const eemacs::core::TextEdit& e) {
     std::erase_if(xs, [&](const T& x) { return !eemacs::core::moved_line(e, x.range.beg.line) || x.range.beg.line == e.first ||
@@ -60,7 +60,7 @@ void apply(Model& m, Window& w, const eemacs::core::TextEdit& e, eemacs::core::E
     for (int& li : b->problem_lines) li = eemacs::core::follow_line(e, li);
     for (auto& f : b->fringe)
         if (f.mark == FringeMark::breakpoint) f.line = eemacs::core::follow_line(e, f.line);
-    follow(b->decorations, e);
+    b->decorations = b->decorations.edited(e.first, e.removed, e.shift());   // recorded, not rewritten
     if (b->info.name != kSample) follow(b->diagnostics, e);   // the sample's are rebuilt from its problems
     // the document takes the edit: the touched lines relexed, through the
     // bottom of the pane (what's below catches up when idle)

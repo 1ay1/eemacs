@@ -13,6 +13,8 @@
 #include "../../../../../face/face.hpp"
 #include "../../../../../input/interaction.hpp"
 
+#include <eemacs/core/overlay.hpp>
+
 namespace eemacs::tui {
 
 struct ScrollMark {
@@ -25,7 +27,8 @@ struct ScrollBar : widget {
     int                     total = 0;   // lines in the buffer
     int                     top = 0;     // first visible line
     int                     rows = 0;    // visible lines == bar height
-    std::vector<ScrollMark> marks;
+    std::vector<ScrollMark> marks;       // problems (few)
+    eemacs::core::Overlays  overlays;    // search matches (any number: bucketed per row)
     Interaction             ix{};
 
     [[nodiscard]] Element view() const;

@@ -65,11 +65,7 @@ int main(int argc, char** argv) {
             if (x.info.name == "text_area.cpp") b = &x;
         const std::string src = big_source(lines);
         const double t_load = best_ms(1, [&] { b->text = Text::make(src, Lang::cpp); });
-        b->decorations.clear();
-        for (int li = 0; li < b->text->line_count(); ++li)
-            for (std::size_t at = b->text->line(li).find("value"); at != std::string_view::npos;
-                 at = b->text->line(li).find("value", at + 1))
-                b->decorations.push_back({{{li, static_cast<int>(at)}, {li, static_cast<int>(at) + 5}}, Highlight::lazy});
+        b->decorations = eemacs::core::search_matches(b->text->line_count(), [&](int i) { return b->text->line(i); }, "value");
         Window* w = find_window(m.tree, WindowId{1});
         m.selected = w->id;
         demo::show(*w, *b);
@@ -80,20 +76,59 @@ int main(int argc, char** argv) {
             for (int i = 0; i < 4000; ++i) app.send(demo::Typed{"x"});
             return 0;
         }
+        if (argc > 2 && std::strcmp(argv[2], "scroll") == 0) {
+            const auto ta = eemacs::gui::encode(eemacs::gui::target::TextArea{w->id});
+            for (int i = 0; i < 4000; ++i)
+                app.send(demo::Wheel{mayag::Scrolled{.node = ta, .local = {400, 300}, .delta = {0, (i / 400) % 2 ? 3.7f : -3.7f}}});
+            return 0;
+        }
+        if (argc > 2 && std::strcmp(argv[2], "drag") == 0) {
+            const auto div = eemacs::gui::encode(eemacs::gui::target::Divider{eemacs::gui::SplitId{1}, 0});
+            app.send(demo::Press{mayag::Pressed{.node = div, .local = {2, 300}}});
+            for (int i = 0; i < 4000; ++i) {
+                const float x = 3.0f * static_cast<float>((i % 200) < 100 ? i % 100 : 100 - i % 100);
+                app.send(demo::Drag{mayag::Dragged{.node = div, .local = {2, 300}, .travel = {mayag::Vec2{x, 0}}}});
+            }
+            return 0;
+        }
 
         const double t_frame = best_ms(5, [&] { demo::show(*w, *b); app.tick(); });
-        const double t_key = best_ms(5, [&] { app.send(demo::Typed{"x"}); });
+        // the update alone (the editor's work for a key); the runtime's draw is "key + frame"
+        const double t_key = best_ms(5, [&] { (void)demo::update(m, demo::Typed{"x"}); });
         const double t_key_frame = best_ms(5, [&] { app.send(demo::Typed{"y"}); app.tick(); });
         const double t_scroll = best_ms(5, [&] {
             app.send(demo::KeyMsg{[] { mayag::KeyEvent e; e.key = mayag::Key::page_down; return e; }()});
             app.tick();
         });
+        // a trackpad: fractional pixel deltas, one per frame (what scrolling actually is)
+        const auto ta = eemacs::gui::encode(eemacs::gui::target::TextArea{w->id});
+        double t_smooth = 0;
+        for (int i = 0; i < 60; ++i) {
+            const auto t0 = Clock::now();
+            app.send(demo::Wheel{mayag::Scrolled{.node = ta, .local = {400, 300}, .delta = {0, -3.7f}}});
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+            if (i >= 10) t_smooth = std::max(t_smooth, ms);
+        }
+        // dragging the divider between the two panes, a few pixels per frame
+        double t_drag = 0;
+        {
+            const auto div = eemacs::gui::encode(eemacs::gui::target::Divider{eemacs::gui::SplitId{1}, 0});
+            app.send(demo::Press{mayag::Pressed{.node = div, .local = {2, 300}}});
+            for (int i = 0; i < 40; ++i) {
+                const auto t0 = Clock::now();
+                app.send(demo::Drag{mayag::Dragged{.node = div, .local = {2, 300}, .travel = {mayag::Vec2{3.0f * static_cast<float>(i + 1), 0}}}});
+                const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+                if (i >= 5) t_drag = std::max(t_drag, ms);
+            }
+        }
         std::printf("window (software paint), %d lines, %zu highlights, 1440x900\n", lines, b->decorations.size());
         std::printf("  load file       %8.2f ms\n", t_load);
         std::printf("  frame           %8.2f ms\n", t_frame);
         std::printf("  keystroke       %8.2f ms\n", t_key);
         std::printf("  key + frame     %8.2f ms   (budget at 120 Hz: 8.33 ms)\n", t_key_frame);
         std::printf("  page + frame    %8.2f ms\n", t_scroll);
+        std::printf("  trackpad scroll %8.2f ms   (worst frame)\n", t_smooth);
+        std::printf("  divider drag    %8.2f ms   (worst frame)\n", t_drag);
         return 0;
     });
 }

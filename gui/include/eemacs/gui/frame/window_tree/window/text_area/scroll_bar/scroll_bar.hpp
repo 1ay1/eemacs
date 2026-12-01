@@ -21,7 +21,7 @@ struct ScrollBar {
     const mayag::ScrollState*      scroll = nullptr;
     int                            total_lines = 0;
     const std::vector<Diagnostic>* diagnostics = nullptr;
-    const std::vector<Decoration>* decorations = nullptr;
+    const Overlays*                decorations = nullptr;
     float                          height_px = 0;   // fallback before layout measured
 
     static constexpr float kWidth = 12.0f;

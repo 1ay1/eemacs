@@ -32,14 +32,20 @@ Element ScrollBar::view() const {
     const bool scrollable = total > rows;
     const bool hot = ix.hot(target::ScrollBar{window});
 
-    // Marks are bucketed onto rows; the strongest-looking face wins.
+    // Marks are bucketed onto rows; the strongest-looking face wins. Search
+    // matches come from the overlay index in one pass (never one per match).
     std::vector<std::optional<Face>> mark_at(static_cast<std::size_t>(std::max(rows, 0)));
-    if (total > 0)
+    if (total > 0 && rows > 0) {
+        std::vector<eemacs::core::Overlays::Bucket> buckets;
+        overlays.density(total, rows, buckets);
+        for (std::size_t r = 0; r < buckets.size(); ++r)
+            if (buckets[r].search > 0) mark_at[r] = Face::scroll_bar_mark;
         for (const auto& m : marks) {
             const int r = std::clamp(m.line * rows / std::max(total, 1), 0, rows - 1);
             auto& slot = mark_at[static_cast<std::size_t>(r)];
-            if (!slot || m.face == Face::fringe_error) slot = m.face;
+            if (!slot || *slot == Face::scroll_bar_mark || m.face == Face::fringe_error) slot = m.face;
         }
+    }
 
     std::vector<Element> cells;
     cells.reserve(static_cast<std::size_t>(rows));
