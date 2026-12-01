@@ -37,6 +37,12 @@ inline eemacs::core::EngineLink* g_engine = nullptr;
 /// eemacs-zed-mode (Zed's keys, on Cmd for a Mac keyboard), Emacs is Emacs.
 [[nodiscard]] std::string profile_form(const Model& m);
 
+/// Lisp to run once at engine start, before init.el: the frame is a 24-bit
+/// colour display, and eemacs's house themes are deftheme files on
+/// `custom-theme-load-path' (written to the cache), so `(load-theme 'nord)'
+/// in init.el works like any theme.
+[[nodiscard]] std::string faces_setup_lisp();
+
 /// Does the window, not Lisp, own the keyboard right now? While a surface
 /// the frame draws and runs is up — the first-run chooser, the quit
 /// prompt, an open menu, a context menu, the project panel's filter — its

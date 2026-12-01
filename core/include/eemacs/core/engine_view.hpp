@@ -109,6 +109,26 @@ struct MinibufferView {
     bool                       completing = false;
 };
 
+/// A face's realized colours (0xRRGGBB), as Lisp's face table has them.
+struct FaceColor {
+    std::string   face;                 // "default", "font-lock-keyword-face" ...
+    std::uint32_t fg = 0, bg = 0;
+    bool          has_fg = false, has_bg = false;   // false: unspecified
+};
+
+/// The faces a frontend draws with. `tick` changes with every new set.
+struct FaceSet {
+    std::uint64_t          tick = 0;
+    std::string            theme;           // the first of custom-enabled-themes; "" if none
+    bool                   stock = false;   // no theme and an untouched default face
+    std::vector<FaceColor> faces;
+    [[nodiscard]] const FaceColor* find(std::string_view name) const noexcept {
+        for (const auto& f : faces)
+            if (f.face == name) return &f;
+        return nullptr;
+    }
+};
+
 struct Snapshot {
     /// A file buffer, for the tab bar: in the order the files were opened.
     struct Tab {
@@ -149,6 +169,9 @@ struct Snapshot {
         std::optional<std::string> replace;
     };
     std::optional<Find>           find;
+    /// Lisp's faces, realized: shared across snapshots and replaced only
+    /// when a face changes (load-theme, set-face-attribute ...).
+    std::shared_ptr<const FaceSet> faces;
     bool                          alive = true;    // false once kill-emacs ran
 
     [[nodiscard]] const WindowView* window(int id) const noexcept {

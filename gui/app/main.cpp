@@ -41,6 +41,8 @@ bool start_backend(const std::vector<std::string>& args) {
     if (!engine.ok()) return false;
     // ⌘S, ⌘P, ⌘Z… as Lisp bindings (s- keys), like GNU Emacs on a Mac
     (void)engine.eval(eemacs::core::cmd_keys_lisp());
+    // a colour display with eemacs's themes as deftheme files, before init.el
+    (void)engine.eval(eemacs::app::faces_setup_lisp());
     // the project: a folder given on the command line, else the repository
     // the first file is in, else where we were started
     std::filesystem::path where = std::filesystem::current_path();

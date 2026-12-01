@@ -192,7 +192,10 @@ A modern Emacs. This is the GUI frontend, drawn on the GPU by mayag.
 
 } // namespace
 
-const EmacsTheme& current_theme(const Model& m) { return *themes::all()[m.theme % themes::all().size()]; }
+const EmacsTheme& current_theme(const Model& m) {
+    if (m.lisp_theme) return *m.lisp_theme;   // Lisp's faces: a package theme, set-face-attribute ...
+    return *themes::all()[m.theme % themes::all().size()];
+}
 
 const Buffer* buffer_named(const Model& m, std::string_view name) {
     for (const auto& b : m.buffers)
@@ -225,7 +228,30 @@ void message(Model& m, std::string text, echo::Severity s) { m.echo = echo::Mess
 
 void apply_theme(Model& m, std::size_t index) {
     m.theme = index % themes::all().size();
-    message(m, "Loaded theme \u2018" + std::string(current_theme(m).name) + "\u2019", echo::Severity::success);
+    const auto name = std::string(themes::all()[m.theme]->name);
+    if (g_engine) {
+        // The theme is Lisp's: load it there (a deftheme), and draw what
+        // Lisp's faces become. While settings load, a theme init.el already
+        // loaded wins over the saved one.
+        if (m.loading_settings)
+            if (const auto s = g_engine->snapshot(); s && s->faces && !s->faces->theme.empty()) return;
+        g_engine->post("(eemacs-load-theme '" + name + ")");
+        if (m.loading_settings) return;
+    }
+    message(m, "Loaded theme \u2018" + name + "\u2019", echo::Severity::success);
+}
+
+void apply_faces(Model& m, std::shared_ptr<const eemacs::core::FaceSet> faces) {
+    if (!faces || faces == m.faces) return;
+    m.faces = std::move(faces);
+    if (const auto* house = themes::house_for(*m.faces)) {
+        for (std::size_t i = 0; i < themes::all().size(); ++i)
+            if (themes::all()[i] == house) m.theme = i;   // the picker and Settings show it
+        m.lisp_theme.reset();
+        return;
+    }
+    if (m.faces->stock) m.lisp_theme.reset();
+    else m.lisp_theme = themes::from_faces(*m.faces, *themes::all()[m.theme % themes::all().size()]);
 }
 
 void open_minibuffer(Model& m, Reading r) {

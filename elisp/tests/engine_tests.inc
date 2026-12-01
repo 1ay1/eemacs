@@ -626,6 +626,33 @@ void test_engine() {
         (void)e.eval("(set-buffer-modified-p nil)");
     }
     {
+        std::printf("engine: faces are Lisp's: load-theme and set-face-attribute reach the snapshot\n");
+        (void)e.eval("(eemacs--colour-display)");
+        (void)e.eval("(eemacs-load-theme 'modus-operandi)");
+        CHECK(e.wait_idle(10));
+        auto s = e.snapshot();
+        CHECK(s->faces && s->faces->theme == "modus-operandi" && !s->faces->stock);
+        const auto* d = s->faces ? s->faces->find("default") : nullptr;
+        CHECK(d && d->has_bg && d->bg == 0xffffff && d->has_fg && d->fg == 0x000000);
+        const auto* kw = s->faces ? s->faces->find("font-lock-keyword-face") : nullptr;
+        CHECK(kw && kw->has_fg && kw->fg == 0x531ab6);
+        const auto tick = s->faces ? s->faces->tick : 0;
+        // a keystroke that changes no face shares the same face set
+        CHECK(e.wait_for(e.keys("C-g")));
+        CHECK(e.snapshot()->faces == s->faces);
+        (void)e.eval("(set-face-attribute 'default nil :background \"#123456\")");
+        CHECK(e.wait_idle(10));
+        s = e.snapshot();
+        d = s->faces ? s->faces->find("default") : nullptr;
+        CHECK(d && d->bg == 0x123456 && s->faces->tick == tick + 1);
+        // the face table is read once per change, not per keystroke: budget
+        const double fs = std::strtod(e.eval("(car (benchmark-run 100 (eemacs--face-state)))").c_str(), nullptr) / 100;
+        std::printf("  %.0f us per face-state read (only after a face changes)\n", fs * 1e6);
+        CHECK(fs < 2e-3);
+        (void)e.eval("(progn (mapc #'disable-theme custom-enabled-themes) (set-face-attribute 'default nil :background 'unspecified))");
+        CHECK(e.wait_idle(10));
+    }
+    {
         std::printf("engine: kill-emacs ends the engine, not the process\n");
         (void)e.eval("(kill-emacs)");
         CHECK(!e.snapshot()->alive);

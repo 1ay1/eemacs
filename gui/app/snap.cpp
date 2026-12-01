@@ -211,9 +211,10 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc") {
+        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
+        (void)e.eval(eemacs::app::faces_setup_lisp());
         // live-git / live-search: a small committed repo, then edits on top of it
         std::filesystem::path project_root = eemacs::core::Project::root_of(std::filesystem::current_path());
         if (which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc") {
@@ -312,6 +313,56 @@ int main(int argc, char** argv) {
                 for (const auto& r : sb2.rows) src_m |= r.name == "src" && r.git == 'M';
                 std::printf("  after save: src %s\n", src_m ? "M" : "clean");
                 if (!src_m) ++bad;
+            }
+            if (which == "live-theme") {
+                // Faces are Lisp's: a theme init.el loads, set-face-attribute, and
+                // the picker all restyle the frame through Lisp's face table.
+                auto& mm = const_cast<eemacs::app::Model&>(app.model());
+                const auto settle = [&] {
+                    e.wait_idle();
+                    app.send(eemacs::app::EngineFrame{});
+                    for (int i = 0; i < 60; ++i) app.tick();
+                };
+                // the text area's background, sampled mid-window
+                const auto window_px = [&] {
+                    const auto& fb = app.window().framebuffer();
+                    const auto px = fb.to_rgba8();
+                    const std::size_t x = static_cast<std::size_t>(fb.width()) * 3 / 4, y = static_cast<std::size_t>(fb.height()) * 3 / 4;
+                    const std::size_t i = (y * static_cast<std::size_t>(fb.width()) + x) * 4;
+                    return static_cast<std::uint32_t>(px[i]) << 16 | static_cast<std::uint32_t>(px[i + 1]) << 8 | px[i + 2];
+                };
+                const auto step = [&](const char* what, std::uint32_t want_bg, std::string_view want_theme) {
+                    settle();
+                    const auto got = window_px();
+                    const auto& th = eemacs::app::current_theme(app.model());
+                    const bool ok = got == want_bg && th.name == want_theme;
+                    std::printf("  %s %-34s theme=%-16s window #%06x (want #%06x)\n", ok ? "ok  " : "FAIL", what,
+                                std::string(th.name).c_str(), got, want_bg);
+                    if (!ok) ++bad;
+                    const auto& fb = app.window().framebuffer();
+                    std::string slug(what);
+                    for (auto& c : slug) if (!std::isalnum(static_cast<unsigned char>(c))) c = '-';
+                    (void)mayag::imageio::write_png(out + "/theme-" + slug + ".png", fb.to_rgba8(), fb.width(), fb.height());
+                };
+                (void)e.eval("(progn (delete-other-windows) (find-file \"" + std::filesystem::absolute(std::filesystem::path(out) / "hello.c").string() + "\"))");
+                (void)e.eval("(eemacs-load-theme 'modus-operandi)");   // Emacs's own theme file
+                step("load-theme modus-operandi", 0xffffff, "modus-operandi");
+                (void)e.eval("(set-face-attribute 'default nil :background \"#20242c\" :foreground \"#e0e0e0\")");
+                step("set-face-attribute default", 0x20242c, "modus-operandi");
+                // a house theme from the picker: Lisp loads its deftheme
+                for (std::size_t i = 0; i < eemacs::gui::themes::all().size(); ++i)
+                    if (eemacs::gui::themes::all()[i]->name == "nord") eemacs::app::apply_theme(mm, i);
+                const auto nord_bg = [] {
+                    const auto c = eemacs::gui::themes::nord.bg_window;
+                    auto ch = [](float v) { return static_cast<std::uint32_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+                    return ch(c.c0) << 16 | ch(c.c1) << 8 | ch(c.c2);
+                }();
+                step("picker: nord (a deftheme)", nord_bg, "nord");
+                const auto lisp_sees = e.eval("(list (car custom-enabled-themes) (face-attribute 'default :background))");
+                std::printf("  Lisp sees %s\n", lisp_sees.c_str());
+                if (lisp_sees.find("nord") == std::string::npos) ++bad;
+                (void)e.eval("(eemacs-load-theme 'modus-vivendi)");
+                step("load-theme modus-vivendi", 0x000000, "modus-vivendi");
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

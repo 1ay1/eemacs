@@ -350,5 +350,58 @@ get *scratch*, as Emacs gives them)."
         (catch 'top-level (recursive-edit))
       (quit nil))))
 
+;;; Faces.  The GUI is a 24-bit colour display, so `defface' specs and
+;;; themes resolve as they would in a graphical Emacs.  The frontends draw
+;;; with the realized colours `eemacs--face-state' reports; the engine asks
+;;; only after a face changed (load-theme, set-face-attribute ...).
+
+(defun eemacs--colour-display ()
+  "Make the engine's frame a 24-bit colour display with a background mode."
+  (defalias 'tty-display-color-p (lambda (&optional _) t))
+  (defalias 'tty-display-color-cells (lambda (&optional _) 16777216))
+  (frame-set-background-mode (selected-frame)))
+
+(defconst eemacs--reported-faces
+  '(default region hl-line cursor mode-line mode-line-inactive header-line fringe
+    line-number line-number-current-line isearch lazy-highlight show-paren-match
+    highlight minibuffer-prompt link error warning success shadow vertical-border
+    trailing-whitespace fill-column-indicator
+    font-lock-keyword-face font-lock-type-face font-lock-function-name-face
+    font-lock-string-face font-lock-number-face font-lock-comment-face
+    font-lock-constant-face font-lock-builtin-face font-lock-preprocessor-face
+    font-lock-variable-name-face font-lock-property-name-face
+    font-lock-operator-face font-lock-punctuation-face font-lock-doc-face)
+  "Faces whose colours the frontends draw with.")
+
+(defun eemacs--rgb (colour)
+  "COLOUR (a name or #hex) as an integer 0xRRGGBB, or nil if unspecified."
+  (and (stringp colour)
+       (let ((v (ignore-errors (color-values colour))))
+         (and v (logior (ash (ash (nth 0 v) -8) 16) (ash (ash (nth 1 v) -8) 8) (ash (nth 2 v) -8))))))
+
+(defun eemacs--face-state ()
+  "(THEME STOCK ((FACE FG BG) ...)): the enabled theme, whether faces are
+Emacs's untouched defaults, and each reported face's realized colours."
+  (let ((faces nil))
+    (dolist (f eemacs--reported-faces)
+      (when (facep f)
+        (let ((fg (eemacs--rgb (face-attribute f :foreground nil t)))
+              (bg (eemacs--rgb (face-attribute f :background nil t))))
+          (when (eq (face-attribute f :inverse-video nil t) t)
+            (setq fg (prog1 (or bg (eemacs--rgb (face-attribute 'default :background nil t)))
+                       (setq bg (or fg (eemacs--rgb (face-attribute 'default :foreground nil t)))))))
+          (push (list f fg bg) faces))))
+    (list (car custom-enabled-themes)
+          (and (null custom-enabled-themes)
+               (not (stringp (face-attribute 'default :background nil t))))
+          (nreverse faces))))
+
+(defun eemacs-load-theme (theme)
+  "Make THEME the only enabled theme, as the theme picker does."
+  (interactive (list (intern (completing-read "Load custom theme: "
+                                              (mapcar #'symbol-name (custom-available-themes))))))
+  (mapc #'disable-theme custom-enabled-themes)
+  (load-theme theme t))
+
 (provide 'eemacs-frontend)
 ;;; eemacs-frontend.el ends here

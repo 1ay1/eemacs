@@ -600,6 +600,8 @@ void restore_tabs(Model& m, const eemacs::core::Config& c) {
 
 bool load_settings(Model& m) {
     if (g_config_path.empty()) return false;
+    m.loading_settings = true;
+    struct Done { Model& m; ~Done() { m.loading_settings = false; } } done{m};
     const std::filesystem::path dir = g_config_path;
     g_config_base = eemacs::core::load_custom(dir);
     const bool restored = restore_settings(m, g_config_base);

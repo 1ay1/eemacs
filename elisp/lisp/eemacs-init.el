@@ -35,12 +35,16 @@ gives its variable the default; that's not init.el choosing anything."
   (when (and (eq operation 'set) (not (eemacs--definition-p)))
     (push (list symbol (eemacs--lisp-of newval) eemacs--line) eemacs--sets)))
 
-(defun eemacs--load-theme (theme &rest _)
-  "Stand-in for `load-theme': eemacs draws its own themes.
-Records THEME; Emacs's theme files are not loaded."
+(defun eemacs--load-theme (orig theme &optional _no-confirm no-enable)
+  "Around `load-theme' while init.el runs: record THEME, and load it
+without asking (no one can answer yet).  A theme with no file on
+`custom-theme-load-path' is one only a frontend draws (the terminal's
+themes): it is recorded and enabled by name for the frontend to apply."
   (push (list 'load-theme (eemacs--lisp-of theme) eemacs--line) eemacs--sets)
-  (setq custom-enabled-themes (cons theme (delq theme custom-enabled-themes)))
-  t)
+  (if (locate-file (concat (symbol-name theme) "-theme.el") (custom-theme--load-path) '("" "c"))
+      (funcall orig theme t no-enable)
+    (setq custom-enabled-themes (cons theme (delq theme custom-enabled-themes)))
+    t))
 
 (defun eemacs--no-question (&rest _)
   (error "init.el asked a question while starting up, and eemacs cannot answer one yet"))
@@ -61,7 +65,7 @@ Records THEME; Emacs's theme files are not loaded."
     (if on (advice-add f :override #'eemacs--no-question) (advice-remove f #'eemacs--no-question)))
   (dolist (f eemacs--network)
     (if on (advice-add f :override #'eemacs--no-network) (advice-remove f #'eemacs--no-network)))
-  (if on (advice-add 'load-theme :override #'eemacs--load-theme)
+  (if on (advice-add 'load-theme :around #'eemacs--load-theme)
     (advice-remove 'load-theme #'eemacs--load-theme)))
 
 (defun eemacs--eval-file (file)

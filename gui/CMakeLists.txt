@@ -51,6 +51,10 @@ if(TARGET eemacs_elisp)
     # git in the window: change bars against HEAD (unsaved edits), the panel's status
     add_test(NAME eemacs-gui-git COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/git-snap 1440 900 live-git)
     set_tests_properties(eemacs-gui-git PROPERTIES TIMEOUT 90)
+    # faces are Lisp's: load-theme (Emacs's and eemacs's deftheme files) and
+    # set-face-attribute restyle the window, checked at the pixels
+    add_test(NAME eemacs-gui-theme COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/theme-snap 1440 900 live-theme)
+    set_tests_properties(eemacs-gui-theme PROPERTIES TIMEOUT 90)
 endif()
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)

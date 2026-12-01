@@ -19,8 +19,10 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 
+#include <eemacs/core/engine_view.hpp>
 #include <mayag/mayag.hpp>
 
 namespace eemacs::gui {
@@ -131,6 +133,24 @@ extern const EmacsTheme rose_pine_dawn;
 
 [[nodiscard]] std::span<const EmacsTheme* const> all() noexcept;
 [[nodiscard]] const EmacsTheme* find(std::string_view name) noexcept;
+
+/// `t` as a GNU Emacs theme file (NAME-theme.el): a deftheme setting the
+/// faces packages and the frontends read. Loads in GNU Emacs too.
+[[nodiscard]] std::string theme_lisp(const EmacsTheme& t);
+/// Write every house theme's file into `dir` (only files whose text
+/// changed). Returns false if the directory can't be written.
+bool write_theme_files(const std::string& dir);
+
+/// The house theme Lisp's faces are: named by the enabled theme, with
+/// `default' still as that theme sets it (else null: derive from faces).
+[[nodiscard]] const EmacsTheme* house_for(const eemacs::core::FaceSet& faces) noexcept;
+
+/// The frame's faces from Lisp's realized faces: a house theme by name is
+/// exactly its native palette; anything else (modus, a package theme,
+/// set-face-attribute) is derived from the faces, text-area faces taken
+/// as Lisp has them. `fallback` when Lisp's faces are Emacs's untouched
+/// defaults.
+[[nodiscard]] EmacsTheme from_faces(const eemacs::core::FaceSet& faces, const EmacsTheme& fallback);
 } // namespace themes
 
 /// WCAG contrast of the faces that carry reading text, checked in tests.

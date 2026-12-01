@@ -3,6 +3,8 @@
 #include "editor/backend.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
 #include <map>
 
 #include <eemacs/core/palette.hpp>
@@ -199,6 +201,25 @@ std::string profile_form(const Model& m) {
            (m.keymap == mayag::Keymap::mac ? "mac" : "pc") + ")";
 }
 
+std::string faces_setup_lisp() {
+    std::filesystem::path dir;
+    if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x) dir = std::filesystem::path(x) / "eemacs" / "themes";
+    else if (const char* h = std::getenv("HOME"); h && *h) dir = std::filesystem::path(h) / ".cache" / "eemacs" / "themes";
+    else dir = std::filesystem::temp_directory_path() / "eemacs-themes";
+    std::string lisp = "(progn (eemacs--colour-display)";
+    if (themes::write_theme_files(dir.string())) {
+        std::string d = "\"";
+        for (const char c : dir.string()) {
+            if (c == '"' || c == '\\') d += '\\';
+            d += c;
+        }
+        d += "\"";
+        // appended: a theme Emacs ships (modus-vivendi ...) loads Emacs's file
+        lisp += " (add-to-list 'custom-theme-load-path " + d + " t)";
+    }
+    return lisp + ")";
+}
+
 bool frame_owns_keys(const Model& m, const mayag::KeyEvent* k) noexcept {
     if (k && k->key == mayag::Key::f10 && !k->mods.ctrl && !k->mods.alt) return true;   // the menu bar
     if (m.open_menu) return true;
@@ -229,6 +250,7 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     if (!snap) return;
     m.snapshot = snap;
     const auto& s = *snap;
+    apply_faces(m, s.faces);   // Lisp's faces are the frame's colours
     // Lisp knows the profile (Escape in the minibuffer depends on it)
     if (g_engine && m.engine_profile != static_cast<int>(m.profile)) {
         m.engine_profile = static_cast<int>(m.profile);

@@ -73,6 +73,69 @@ void test_themes() {
     }
 }
 
+void test_lisp_faces() {
+    std::printf("themes: the frame's faces come from Lisp's, and stay legible\n");
+    using eemacs::core::FaceColor;
+    using eemacs::core::FaceSet;
+    namespace th = eemacs::gui::themes;
+    const auto& fallback = th::eemacs_mocha;
+    // stock Emacs faces: the house look
+    CHECK(th::from_faces(FaceSet{.stock = true}, fallback).name == fallback.name);
+    // a house theme, loaded as a deftheme: exactly its native palette
+    {
+        const auto lisp = th::theme_lisp(th::nord);
+        CHECK(lisp.find("(deftheme nord") != std::string::npos && lisp.find("(provide-theme 'nord)") != std::string::npos);
+        CHECK(lisp.find("'(default ((t (:foreground \"#") != std::string::npos);
+        auto hex = [](eemacs::gui::Rgb c) {
+            auto ch = [](float v) { return static_cast<std::uint32_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+            return ch(c.c0) << 16 | ch(c.c1) << 8 | ch(c.c2);
+        };
+        FaceSet fs{.theme = "nord", .faces = {FaceColor{"default", hex(th::nord.fg_default), hex(th::nord.bg_window), true, true}}};
+        CHECK(th::house_for(fs) == &th::nord);
+        // ... until init.el changes its default face: then derived from the faces
+        fs.faces[0].bg = 0x101010;
+        CHECK(th::house_for(fs) == nullptr);
+        CHECK(th::from_faces(fs, fallback).bg_window.c0 < 0.07f);
+    }
+    // a package theme (or set-face-attribute) with clashing leftovers: a dark
+    // default over a light theme's mode line, region and keyword colours
+    FaceSet mixed{.theme = "modus-operandi",
+                  .faces = {FaceColor{"default", 0xe0e0e0, 0x20242c, true, true},
+                            FaceColor{"mode-line", 0x000000, 0xc8c8c8, true, true},
+                            FaceColor{"mode-line-inactive", 0x585858, 0xe6e6e6, true, true},
+                            FaceColor{"region", 0, 0xbdbdbd, false, true},
+                            FaceColor{"font-lock-keyword-face", 0x531ab6, 0, true, false},
+                            FaceColor{"font-lock-comment-face", 0x595959, 0, true, false}}};
+    const auto t = th::from_faces(mixed, fallback);
+    CHECK(t.name == "modus-operandi");
+    CHECK(t.chrome.mode == mayag::Mode::dark);
+    // Lisp's colours are drawn faithfully (a theme's own choices, even below
+    // the house themes' AA), but nothing is left unreadable.
+    auto floor_ok = [](const eemacs::gui::EmacsTheme& x) {
+        using R = eemacs::gui::Rgb eemacs::gui::EmacsTheme::*;
+        bool ok = true;
+        for (R f : {&eemacs::gui::EmacsTheme::fg_default, &eemacs::gui::EmacsTheme::fl_keyword, &eemacs::gui::EmacsTheme::fl_string,
+                    &eemacs::gui::EmacsTheme::fl_function, &eemacs::gui::EmacsTheme::fg_accent, &eemacs::gui::EmacsTheme::fg_error})
+            ok &= mayag::contrast_ratio(x.*f, x.bg_window) >= 3.0f;
+        ok &= mayag::contrast_ratio(x.fl_comment, x.bg_window) >= 2.0f;
+        for (R b : {&eemacs::gui::EmacsTheme::region, &eemacs::gui::EmacsTheme::bg_bar, &eemacs::gui::EmacsTheme::bg_bar_active})
+            ok &= mayag::contrast_ratio(x.fg_default, x.*b) >= 3.0f;
+        ok &= mayag::contrast_ratio(x.fg_on_accent, x.fg_accent) >= 4.5f;
+        return ok;
+    };
+    CHECK(floor_ok(t));
+    CHECK(mayag::contrast_ratio(t.fg_default, t.bg_bar_active) >= 3.0f);   // the light mode line was not taken
+    // a coherent package theme is taken as Lisp has it
+    FaceSet coherent{.theme = "some-theme",
+                     .faces = {FaceColor{"default", 0xdcdccc, 0x3f3f3f, true, true},
+                               FaceColor{"region", 0, 0x2b2b2b, false, true},
+                               FaceColor{"font-lock-string-face", 0xcc9393, 0, true, false}}};
+    const auto z = th::from_faces(coherent, fallback);
+    auto close = [](eemacs::gui::Rgb a, std::uint32_t h) { return std::abs(a.c0 - static_cast<float>(h >> 16) / 255.0f) < 0.01f; };
+    CHECK(close(z.bg_window, 0x3f3f3f) && close(z.region, 0x2b2b2b) && close(z.fl_string, 0xcc9393));
+    CHECK(floor_ok(z));
+}
+
 void test_tree_algebra() {
     std::printf("window tree: split / seam / nudge / delete\n");
     using namespace eemacs::gui;
@@ -1195,15 +1258,16 @@ void test_engine_frame() {
         app.send(Click{mayag::Clicked{.node = encode(t_::Candidate{1}), .count = 2}});
         CHECK(!fake.posted.empty() && fake.posted.back() == "(eemacs-complete-accept 1)");
 
-        // the menu bar's search box and editing commands run in Lisp; a theme stays here
+        // the menu bar's search box and editing commands run in Lisp; so does a
+        // theme (a deftheme Lisp loads; the frame draws Lisp's faces)
         app.send(Click{mayag::Clicked{.node = encode(t_::CommandSearch{})}});
         CHECK(!fake.posted.empty() && fake.posted.back().find("(call-interactively 'execute-extended-command)") != std::string::npos);
         const auto before = fake.posted.size();
         const auto theme = app.model().theme;
         (void)eemacs::app::run(mm, eemacs::core::Command::next_theme);
-        CHECK(fake.posted.size() == before && app.model().theme != theme);
+        CHECK(fake.posted.size() == before + 1 && fake.posted.back().starts_with("(eemacs-load-theme '") && app.model().theme != theme);
         (void)eemacs::app::run(mm, eemacs::core::Command::split_right);
-        CHECK(fake.posted.size() == before + 1 && fake.posted.back().find("split-window-right") != std::string::npos);
+        CHECK(fake.posted.size() == before + 2 && fake.posted.back().find("split-window-right") != std::string::npos);
 
         // point jumping far down: the window follows it
         std::string big;
@@ -1352,6 +1416,7 @@ void test_every_setting() {
 int main() {
     test_target_codec();
     test_themes();
+    test_lisp_faces();
     test_tree_algebra();
     test_frame_renders();
     test_work_budget();

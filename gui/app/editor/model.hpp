@@ -94,6 +94,11 @@ struct Model {
     /// The engine's latest picture (backend.hpp); null only on the bench.
     std::shared_ptr<const eemacs::core::Snapshot> snapshot;
     int                      engine_profile = -1;   // the profile Lisp was last told
+    /// The faces Lisp last reported, and the frame theme made from them
+    /// (unset: Lisp's faces are Emacs's stock ones; `theme` draws).
+    std::shared_ptr<const eemacs::core::FaceSet> faces;
+    std::optional<EmacsTheme> lisp_theme;
+    bool                     loading_settings = false;   // custom.el / init.el being applied
     std::uint64_t            clipboard_seq = 0;   // the last kill copied to the OS clipboard
     std::optional<std::string> branch;          // the project's git branch (read at start)
     /// Settings that are about every window, kept here (windows come and go
@@ -199,6 +204,8 @@ void refresh_marks(Buffer& b);
 [[nodiscard]] std::vector<eemacs::core::SampleProblem> live_problems_of(const Buffer& b);
 void open_minibuffer(Model& m, Reading r);
 void apply_theme(Model& m, std::size_t index);
+/// Lisp reported new faces: draw with them (load-theme, set-face-attribute).
+void apply_faces(Model& m, std::shared_ptr<const eemacs::core::FaceSet> faces);
 void dismiss(Model& m);
 /// Scroll so point is visible (after keyboard motion).
 void reveal(Window& w, const Look& l);

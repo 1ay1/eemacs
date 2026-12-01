@@ -243,6 +243,32 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         return true;
     }
     void redisplay(bool) override { publish(false); }
+    /// load-theme, set-face-attribute, a background-mode flip: hundreds of
+    /// calls in one command, so only note it; publish re-reads the faces.
+    void face_changed(el::Value, el::Value) override { faces_dirty = true; dirty = true; }
+
+    bool                                 faces_dirty = true;
+    std::uint64_t                        face_tick = 0;
+    std::shared_ptr<const core::FaceSet> faces = std::make_shared<core::FaceSet>();
+
+    /// (THEME STOCK ((FACE FG BG) ...)) from eemacs--face-state.
+    std::shared_ptr<const core::FaceSet> read_faces() {
+        const el::Value st = el::funcall_lisp(el::intern("eemacs--face-state"), {});
+        el::GcRoot keep(st);
+        auto fs = std::make_shared<core::FaceSet>();
+        fs->tick = ++face_tick;
+        if (const el::Value th = nth(st, 0); el::symbolp(th) && !el::nilp(th)) fs->theme = str(el::xsymbol(th)->name);
+        fs->stock = !el::nilp(nth(st, 1));
+        for (el::Value l = nth(st, 2); el::consp(l); l = el::XCDR(l)) {
+            const el::Value r = el::XCAR(l);
+            if (!el::consp(r)) continue;
+            core::FaceColor c{.face = str(el::xsymbol(nth(r, 0))->name)};
+            if (const el::Value fg = nth(r, 1); el::fixnump(fg)) c.fg = static_cast<std::uint32_t>(el::xfixnum(fg)), c.has_fg = true;
+            if (const el::Value bg = nth(r, 2); el::fixnump(bg)) c.bg = static_cast<std::uint32_t>(el::xfixnum(bg)), c.has_bg = true;
+            fs->faces.push_back(std::move(c));
+        }
+        return fs;
+    }
     bool input_pending() override {
         std::lock_guard lk(m);
         return !queue.empty();
@@ -471,6 +497,11 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                                                .total = static_cast<int>(num(nth(f, 2))), .failing = !el::nilp(nth(f, 3)),
                                                .replace = el::stringp(nth(f, 4)) ? std::optional<std::string>(str(nth(f, 4)))
                                                                                  : std::nullopt};
+            if (faces_dirty) {
+                faces_dirty = false;
+                faces = read_faces();
+            }
+            s->faces = faces;
         } catch (const el::LispSignal&) {
             // a broken frame state must not take the editor down: keep the last picture
             return;
