@@ -406,6 +406,10 @@ void test_engine() {
             s = e.snapshot();
             b = shown(*s);
             CHECK(!s->popup && b && b->doc.line(3) == "  p.ycoord");
+            // F12 on a use goes to its definition (xref through eglot)
+            CHECK(e.wait_for(e.keys("C-a M-f M-f M-b <f12>"), 20));   // on 'ycoord'
+            s = e.snapshot();
+            CHECK(s->selected_window() && s->selected_window()->point.line == 0);
             (void)e.eval("(progn (set-buffer-modified-p nil) (kill-buffer))");
         }
     }

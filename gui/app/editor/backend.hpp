@@ -58,7 +58,7 @@ void send_frame_size(const Model& m);
 /// header line's crumbs, file tabs, minibuffer candidates. The wheel scrolls
 /// the view here and sets Lisp's window-start. Returns false for chrome the
 /// frame owns (dividers, menus, the project panel, workspace tabs, pages).
-bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseButton button);
+bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseButton button, mayag::Mods mods = {});
 bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, mayag::MouseButton button);
 bool engine_drag(Model& m, mayag::Vec2 local);
 bool engine_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta);

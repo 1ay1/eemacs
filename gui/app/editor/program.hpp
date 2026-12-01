@@ -127,7 +127,7 @@ struct App {
         return persisted(m, c);
     }
     static Cmd update(Model& m, const Press& p) {
-        if (engine_press(m, p.g.node, p.g.local, p.g.button)) return {};
+        if (engine_press(m, p.g.node, p.g.local, p.g.button, p.g.mods)) return {};
         return persisted(m, p);
     }
     static Cmd update(Model& m, const Drag& d) {

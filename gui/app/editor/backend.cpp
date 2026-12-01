@@ -405,7 +405,7 @@ namespace {
 
 } // namespace
 
-bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseButton button) {
+bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseButton button, mayag::Mods mods) {
     if (!on_engine(m) || !g_engine) return false;
     const auto t = decode(node);
     if (!t) return false;
@@ -415,6 +415,11 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
         const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local);
         switch (button) {
             case mayag::MouseButton::left:
+                // ⌘-click (a Mac) or Ctrl-click: go to the definition, as every editor does
+                if (m.keymap == mayag::Keymap::mac ? mods.super : mods.ctrl) {
+                    g_engine->post(click_form(ta->window, pos, "eemacs-definition-at"));
+                    return true;
+                }
                 m.grab = grab::Select{ta->window, pos};
                 g_engine->post(click_form(ta->window, pos, "eemacs-click"));
                 return true;

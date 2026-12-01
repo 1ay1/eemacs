@@ -139,12 +139,17 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
     case 4:
         if (easy) {
             b.add(Command::execute_command).sep()
+             .add(Command::go_to_definition).add(Command::find_references).add(Command::rename_symbol)
+             .add(Command::code_actions).add(Command::format_buffer).sep()
              .add(Command::magit_status).add(Command::complete_at_point).add(Command::eldoc).add(Command::show_problems)
              .add(Command::next_problem).add(Command::prev_problem).sep()
              .add(Command::vc_diff).add(Command::next_change).add(Command::prev_change).sep()
              .add(Command::record_macro, on(m.macro));
         } else {
-            b.add(Command::magit_status, "Version Control").add(Command::complete_at_point, "Complete at Point")
+            b.add(Command::go_to_definition, "Find Definition (xref)").add(Command::find_references, "Find References (xref)")
+             .add(Command::rename_symbol, "Rename (eglot)").add(Command::code_actions, "Code Actions (eglot)")
+             .add(Command::format_buffer, "Format Buffer (eglot)").sep()
+             .add(Command::magit_status, "Version Control").add(Command::complete_at_point, "Complete at Point")
              .add(Command::eldoc, "Documentation at Point").add(Command::show_problems, "List Errors (Flymake)")
              .add(Command::next_problem, "Next Error").add(Command::prev_problem, "Previous Error")
              .add(Command::vc_diff, "Show Changes (vc-diff)").add(Command::next_change, "Next Hunk").add(Command::prev_change, "Previous Hunk")

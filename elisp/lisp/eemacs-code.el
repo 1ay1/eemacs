@@ -217,6 +217,21 @@
 
 (global-set-key (kbd "M-/") #'completion-at-point)
 
+;;; Navigation keys every editor has (Emacs's own stay: M-. M-? M-,)
+
+(global-set-key (kbd "<f12>") #'xref-find-definitions)
+(global-set-key (kbd "S-<f12>") #'xref-find-references)
+;; F2 is Emacs's two-column prefix: rename takes it only for a beginner
+(global-set-key (kbd "<f2>")
+                `(menu-item "" eglot-rename
+                            :filter ,(lambda (cmd) (if (bound-and-true-p eemacs-beginner) cmd
+                                                     (lookup-key global-map (kbd "C-x 6"))))))
+
+(defun eemacs-definition-at (id line col)
+  "\\[xref-find-definitions] for the identifier clicked in window ID (\u2318/Ctrl-click)."
+  (eemacs-click id line col)
+  (call-interactively #'xref-find-definitions))
+
 (defun eemacs-popup--state ()
   "For the frontends: nil, or (POINT-WHERE-IT-STARTS INDEX OFFSET TOTAL ROWS)
 with ROWS the shown candidates as (TEXT KIND DETAIL)."
