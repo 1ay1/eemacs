@@ -93,6 +93,16 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
+        // the window's edge dragged: a new size every frame
+        const auto resize_step = [&](int i) {
+            const float d = 4.0f * static_cast<float>((i % 100) < 50 ? i % 50 : 50 - i % 50);
+            app.window().resize({1440 - d, 900 - d * 0.5f});
+            app.tick();
+        };
+        if (argc > 2 && std::strcmp(argv[2], "resize") == 0) {
+            for (int i = 0; i < 4000; ++i) resize_step(i);
+            return 0;
+        }
 
         const double t_frame = best_ms(5, [&] { demo::show(*w, *b); app.tick(); });
         // the update alone (the editor's work for a key); the runtime's draw is "key + frame"
@@ -123,6 +133,13 @@ int main(int argc, char** argv) {
                 if (i >= 5) t_drag = std::max(t_drag, ms);
             }
         }
+        double t_resize = 0;
+        for (int i = 0; i < 40; ++i) {
+            const auto t0 = Clock::now();
+            resize_step(i + 1);
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+            if (i >= 5) t_resize = std::max(t_resize, ms);
+        }
         std::printf("window (software paint), %d lines, %zu highlights, 1440x900\n", lines, b->decorations.size());
         std::printf("  load file       %8.2f ms\n", t_load);
         std::printf("  frame           %8.2f ms\n", t_frame);
@@ -131,6 +148,7 @@ int main(int argc, char** argv) {
         std::printf("  page + frame    %8.2f ms\n", t_scroll);
         std::printf("  trackpad scroll %8.2f ms   (worst frame)\n", t_smooth);
         std::printf("  divider drag    %8.2f ms   (worst frame)\n", t_drag);
+        std::printf("  window resize   %8.2f ms   (worst frame)\n", t_resize);
         return 0;
     });
 }
