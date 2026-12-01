@@ -120,8 +120,8 @@ test.
 | # | Milestone | Done when |
 |---|-----------|-----------|
 | M0 | init.el runs in elispp; settings it sets are locked on the Settings page | ✅ `eemacs-elisp-tests` |
-| M1 | **The engine**: a persistent Lisp thread; keys in, snapshots out; buffers mirrored by deltas; real files open, edit and save through Emacs commands | headless test: `C-x C-f file RET`, type, `C-x C-s` → file on disk; the mirror equals `buffer-string` after random edits; `kill-emacs` ends the engine, not the process |
-| M2 | **Frontends on the engine**: text areas show Lisp buffers; windows are Lisp windows; the mode line and minibuffer draw Lisp state; sample buffers are gone | `eemacs-gui file.c` edits the real file with every Emacs key; the GUI and TUI test suites drive the engine |
+| M1 | **The engine**: a persistent Lisp thread; keys in, snapshots out; buffers mirrored by deltas; real files open, edit and save through Emacs commands | ✅ headless test: `C-x C-f file RET`, type, `C-x C-s` → file on disk; the mirror equals `buffer-string` after random edits; `kill-emacs` ends the engine, not the process |
+| M2 | **Frontends on the engine**: text areas show Lisp buffers; windows are Lisp windows; the mode line and minibuffer draw Lisp state; sample buffers are gone | GUI ✅ (`eemacs-gui FILE`; `--demo` keeps the bench); TUI next. Then: completions for the minibuffer, menus and palette as Lisp commands |
 | M3 | **Projects**: open a folder; tree from disk; quick open; project search; tabs | open a 100k-file repo, quick-open a file in under 50 ms |
 | M4 | **Code intelligence**: tree-sitter fontification; LSP (eglot-compatible) diagnostics, hover, xref, completion | C++/Python/Rust/TS work with zero configuration if the server is installed |
 | M5 | **Packages**: package.el installs from ELPA/MELPA; magit, org, vertico, consult, corfu, which-key run and render | a stock Doom/Spacemacs-free `init.el` with those packages loads and works |
