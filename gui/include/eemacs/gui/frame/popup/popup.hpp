@@ -21,6 +21,7 @@
 #include "../../core/target.hpp"
 #include "chooser/chooser.hpp"
 #include "completion_popup/completion_popup.hpp"
+#include "find_bar/find_bar.hpp"
 #include "menu/menu.hpp"
 #include "palette/palette.hpp"
 #include "tooltip/tooltip.hpp"
@@ -29,16 +30,17 @@
 
 namespace eemacs::gui {
 
-using Popup = std::variant<Menu, CompletionPopup, WhichKey, Transient, Tooltip, Palette, Chooser>;
+using Popup = std::variant<Menu, CompletionPopup, WhichKey, Transient, Tooltip, Palette, Chooser, FindBar>;
 
 namespace anchor {
 struct Below   { Target target; };
 struct At      { std::optional<mayag::Vec2> point; };   // nullopt: at the pointer
 struct AtPoint { WindowId window; };
 struct Docked  {};
+struct OverWindow { WindowId window; };   // over the top-right corner of a window's text
 } // namespace anchor
 
-using Anchor = std::variant<anchor::Below, anchor::At, anchor::AtPoint, anchor::Docked>;
+using Anchor = std::variant<anchor::Below, anchor::At, anchor::AtPoint, anchor::Docked, anchor::OverWindow>;
 
 struct Float {
     Popup  popup;

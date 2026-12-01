@@ -140,6 +140,15 @@ struct Snapshot {
     };
     std::vector<Named>            all_buffers;
     std::optional<PopupView>      popup;           // in the selected window, at point
+    /// Find in the file (isearch) or replacing (query-replace), in the
+    /// selected window: what a find bar shows.
+    struct Find {
+        std::string                query;
+        int                        current = 0, total = 0;
+        bool                       failing = false;
+        std::optional<std::string> replace;
+    };
+    std::optional<Find>           find;
     bool                          alive = true;    // false once kill-emacs ran
 
     [[nodiscard]] const WindowView* window(int id) const noexcept {

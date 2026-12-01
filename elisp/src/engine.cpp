@@ -457,6 +457,11 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     pv.rows.push_back({str(nth(el::XCAR(r), 0)), str(nth(el::XCAR(r), 1)), str(nth(el::XCAR(r), 2))});
                 s->popup = std::move(pv);
             }
+            if (const el::Value f = nth(st, 11); el::consp(f))
+                s->find = core::Snapshot::Find{.query = str(nth(f, 0)), .current = static_cast<int>(num(nth(f, 1))),
+                                               .total = static_cast<int>(num(nth(f, 2))), .failing = !el::nilp(nth(f, 3)),
+                                               .replace = el::stringp(nth(f, 4)) ? std::optional<std::string>(str(nth(f, 4)))
+                                                                                 : std::nullopt};
         } catch (const el::LispSignal&) {
             // a broken frame state must not take the editor down: keep the last picture
             return;

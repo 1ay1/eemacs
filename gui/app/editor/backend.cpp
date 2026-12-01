@@ -327,6 +327,8 @@ namespace {
 
 EchoState engine_echo(const Model& m) {
     const auto& s = *m.snapshot;
+    // the find bar says it all for a beginner (no "I-search:" in the echo area)
+    if (s.find && beginner(m) && !s.minibuffer) return echo::Idle{};
     if (s.minibuffer) {
         const auto& mb = *s.minibuffer;
         echo::Prompt p{.minibuffer = Minibuffer{.prompt = mb.prompt, .input = mb.input, .cursor = mb.cursor}};
@@ -376,6 +378,14 @@ std::optional<CompletionPopup> engine_popup(const Model& m) {
         out.items.push_back({.label = r.text, .kind = kind, .annotation = r.detail});
     }
     return out;
+}
+
+std::optional<FindBar> engine_find_bar(const Model& m) {
+    if (!m.snapshot || !m.snapshot->find || !beginner(m)) return std::nullopt;
+    const auto& f = *m.snapshot->find;
+    FindBar b{.query = f.query, .cursor = col_count(f.query), .current = f.current, .total = f.total,
+              .failing = f.failing, .replace = f.replace};
+    return b;
 }
 
 void send_frame_size(const Model& m) {

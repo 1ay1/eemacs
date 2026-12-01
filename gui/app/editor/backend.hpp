@@ -53,6 +53,8 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> s);
 [[nodiscard]] std::optional<Palette> engine_palette(const Model& m);
 /// The completion popup at point (Lisp's eemacs-popup-mode), if open.
 [[nodiscard]] std::optional<CompletionPopup> engine_popup(const Model& m);
+/// A beginner sees isearch / query-replace as a find bar over the window.
+[[nodiscard]] std::optional<FindBar> engine_find_bar(const Model& m);
 
 /// The frame's size in character cells, for the engine (what C-v scrolls by).
 void send_frame_size(const Model& m);

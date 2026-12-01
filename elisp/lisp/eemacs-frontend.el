@@ -80,7 +80,8 @@ CLIPBOARD: (SEQ . TEXT), the latest kill for the OS clipboard.
 RECENT: recent files, newest first (for the start page).
 WORKSPACES: (NAME CURRENT) per tab-bar tab.
 ALL-BUFFERS: (NAME MODIFIED FILE) per user buffer, most recent first.
-POPUP: `eemacs-popup--state' in the selected window."
+POPUP: `eemacs-popup--state' in the selected window.
+FIND: `eemacs--find-state' in the selected window."
   (when (> (hash-table-count eemacs--window-ids) 64) (eemacs--forget-dead-windows))
   (let* ((mini (active-minibuffer-window))
          (sel (if (window-minibuffer-p (selected-window))
@@ -133,7 +134,26 @@ POPUP: `eemacs-popup--state' in the selected window."
             (nreverse out))
           ;; the completion popup, in the selected window's buffer
           (and (fboundp 'eemacs-popup--state)
-               (with-current-buffer (window-buffer sel) (eemacs-popup--state))))))
+               (with-current-buffer (window-buffer sel) (eemacs-popup--state)))
+          (eemacs--find-state sel))))
+
+(defun eemacs--find-state (w)
+  "For a find bar: nil, or (QUERY CURRENT TOTAL FAILING REPLACE).
+While isearch runs in W's buffer; REPLACE is the replacement while
+query-replace asks at each match (`eemacs--replacing')."
+  (with-current-buffer (window-buffer w)
+    (cond
+     ((bound-and-true-p isearch-mode)
+      (list isearch-string (or isearch-lazy-count-current 0) (or isearch-lazy-count-total 0)
+            (and (not isearch-success) t) nil))
+     (eemacs--replacing
+      (list (car eemacs--replacing) 0 0 nil (cdr eemacs--replacing))))))
+
+(defvar eemacs--replacing nil "(FROM . TO) while query-replace asks at each match.")
+(defun eemacs--note-replace (orig from to &rest args)
+  (let ((eemacs--replacing (cons from to)))
+    (apply orig from to args)))
+(advice-add 'perform-replace :around #'eemacs--note-replace)
 
 (defun eemacs--window (id)
   "The live window the frontends call ID, or nil."

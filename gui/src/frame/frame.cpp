@@ -15,6 +15,7 @@ Layer layer_of(const Popup& p) noexcept {
         [](const Tooltip&) { return Layer::tooltip; },
         [](const Palette&) { return Layer::palette; },
         [](const Chooser&) { return Layer::dialog; },
+        [](const FindBar&) { return Layer::completion_doc; },
     }, p);
 }
 
@@ -76,6 +77,13 @@ Node Frame::view(const Ctx& c) const {
                 o.anchor_id = encode(target::Cursor{a.window});
                 o.placement = mayag::Placement::below_start;
                 o.offset = 3;
+            },
+            [&](const anchor::OverWindow& a) {
+                o.anchor_id = encode(target::TextArea{a.window});
+                o.placement = mayag::Placement::over_end;
+                o.offset = 10;
+                o.dismiss = mayag::Dismiss::never;   // clicks pass through; Escape (Lisp's) closes it
+                o.passthrough = true;
             },
             [&](const anchor::Docked&) {
                 o.anchor_id = encode(target::EchoArea{});

@@ -566,7 +566,8 @@ modes' electric keys carry `delete-selection', as self-insert does."
 (defconst eemacs--zed-settings
   '((make-backup-files . nil) (create-lockfiles . nil) (use-short-answers . t)
     (scroll-conservatively . 101) (shift-select-mode . t)
-    (save-interprogram-paste-before-kill . t) (isearch-wrap-pause . no))
+    (save-interprogram-paste-before-kill . t) (isearch-wrap-pause . no) (isearch-lazy-count . t)
+    (lazy-highlight-initial-delay . 0))
   "Variables the way other editors behave (no foo~ or .#foo files, y/n answers,
 no recentering jumps while scrolling).")
 
