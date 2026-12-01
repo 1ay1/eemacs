@@ -30,12 +30,13 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
-#include <inplace_vector>
 #include <optional>
 #include <string_view>
 #include <variant>
 
 #include <maya/terminal/input.hpp>
+
+#include <eemacs/core/vocabulary.hpp>
 
 #include "target.hpp"
 
@@ -111,10 +112,10 @@ using Gesture = std::variant<gesture::Press, gesture::Click, gesture::Drag,
 
 /// At most two gestures come out of one report (e.g. a release that ends
 /// a drag also re-resolves hover).
-using Gestures = std::inplace_vector<Gesture, 2>;
+using Gestures = eemacs::core::inplace_vector<Gesture, 2>;
 
 /// Resolve an absolute cell to the topmost target painted there.
-using Resolver = std::function_ref<std::optional<Hit>(Cell) const>;
+using Resolver = eemacs::core::function_ref<std::optional<Hit>(Cell) const>;
 
 /// The resolver that reads maya's per-frame hit registry (the last frame
 /// painted). This is what a running program uses.

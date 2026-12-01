@@ -1,8 +1,16 @@
 [submodule "tui/third_party/maya"]
-	path = tui/third_party/maya
+	path = third_party/maya
 	url = https://github.com/agentty-org/maya.git
 	branch = master
 [submodule "gui/third_party/mayag"]
-	path = gui/third_party/mayag
+	path = third_party/mayag
 	url = https://github.com/1ay1/mayag.git
 	branch = main
+[submodule "third_party/elispp"]
+	path = third_party/elispp
+	url = https://github.com/1ay1/elispp.git
+	branch = main
+[submodule "third_party/jaal"]
+	path = third_party/jaal
+	url = https://github.com/agentty-org/jaal.git
+	branch = master

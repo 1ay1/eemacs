@@ -149,9 +149,9 @@ template <std::size_t... I>
 [[nodiscard]] constexpr std::optional<Target> decode_at(std::size_t tag, std::uint64_t bits,
                                                         std::index_sequence<I...>) noexcept {
     std::optional<Target> out;
-    ((tag == I ? (out.emplace(std::in_place_index<I>,
-                              unpack<std::variant_alternative_t<I, Target>>(bits)), true)
-               : false) || ...);
+    (void)((tag == I ? (out.emplace(std::in_place_index<I>,
+                                    unpack<std::variant_alternative_t<I, Target>>(bits)), true)
+                     : false) || ...);
     return out;
 }
 
