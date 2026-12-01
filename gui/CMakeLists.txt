@@ -44,3 +44,8 @@ endforeach()
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)
 eemacs_gui_pch(eemacs-gui-tests)
+
+# not a test: run by hand to see what typing and drawing cost on a big file
+add_executable(eemacs-gui-bench tests/bench.cpp)
+target_link_libraries(eemacs-gui-bench PRIVATE eemacs_gui_app)
+eemacs_gui_pch(eemacs-gui-bench)

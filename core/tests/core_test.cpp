@@ -1,5 +1,6 @@
 // eemacs-core-tests — the frontend-independent layer: names, keys, search.
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +21,7 @@
 #include <eemacs/core/undo.hpp>
 #include <eemacs/core/quit.hpp>
 #include <eemacs/core/edit.hpp>
+#include <eemacs/core/document.hpp>
 
 namespace {
 
@@ -256,6 +258,58 @@ void test_table() {
         CHECK(continues(run, "a", EditKind::typing, {0, 2}, 1) && !continues(run, "a", EditKind::deleting, {0, 2}, 1));
         CHECK(!continues(run, "a", EditKind::typing, {0, 3}, 1) && !continues(run, "a", EditKind::typing, {0, 2}, 2));
         CHECK(read_only_message("README.md", false) == "Buffer is read-only: README.md");
+    }
+    {   // the document: persistent lines, stable ids, incremental syntax that equals a full relex
+        std::string src;
+        for (int i = 0; i < 300; ++i) src += "int f" + std::to_string(i) + "() { return " + std::to_string(i) + "; } // c\n";
+        src += "/* open\nstill comment\n*/ int after = 1;";
+        const Document d0 = Document::from(src, Lang::cpp);
+        CHECK(d0.line_count() == 303 && d0.line(5).starts_with("int f5()") && d0.text() == src);
+        CHECK(!d0.syntax(0).empty() && d0.syntax(0).front().syntax == Syntax::type);
+        CHECK(d0.syntax(301).size() == 1 && d0.syntax(301).front().syntax == Syntax::comment);   // inside /* */
+        // type a character mid-file: one line relexed, its id kept, its version bumped, others untouched
+        const auto lines0 = d0.lines();
+        int relexed = -1;
+        const Document d1 = d0.apply(replace_range(lines0, {150, 0}, {150, 0}, "x"), &relexed);
+        CHECK(relexed == 1 && d1.line(150).starts_with("xint") && d0.line(150).starts_with("int"));   // d0 intact
+        CHECK(d1.stamp(150).id == d0.stamp(150).id && d1.stamp(150).version == d0.stamp(150).version + 1);
+        CHECK(d1.stamp(149) == d0.stamp(149) && d1.stamp(151) == d0.stamp(151));
+        // open a block comment: everything below changes colour (relexed until the end)
+        const Document d2 = d1.apply(replace_range(d1.lines(), {10, 0}, {10, 0}, "/*"), &relexed);
+        CHECK(relexed > 280 && d2.syntax(200).size() == 1 && d2.syntax(200).front().syntax == Syntax::comment);
+        CHECK(d2.stamp(200).id == d1.stamp(200).id && d2.stamp(200).version == d1.stamp(200).version + 1);
+        // the incremental result equals lexing the edited text from scratch, line for line
+        const Document fresh = Document::from(d2.text(), Lang::cpp);
+        bool same = fresh.line_count() == d2.line_count();
+        for (int i = 0; same && i < fresh.line_count(); ++i)
+            same = std::ranges::equal(fresh.syntax(i), d2.syntax(i)) && fresh.line(i) == d2.line(i);
+        CHECK(same);
+        // bounded to the screen: the edit relexes only through line 40, the rest is marked stale
+        // and finished in idle slices, ending identical to a full relex
+        Document d2b = d1.apply(replace_range(d1.lines(), {10, 0}, {10, 0}, "/*"), &relexed, 40);
+        CHECK(relexed == 31 && d2b.stale_from() == 41);
+        CHECK(d2b.syntax(30).size() == 1 && d2b.syntax(30).front().syntax == Syntax::comment);
+        int guard = 0;
+        while (d2b.stale_from() && ++guard < 100) d2b = d2b.lex_more(50);
+        CHECK(!d2b.stale_from() && guard == 6);
+        bool same_b = true;
+        for (int i = 0; same_b && i < fresh.line_count(); ++i) same_b = std::ranges::equal(fresh.syntax(i), d2b.syntax(i));
+        CHECK(same_b);
+        // Enter and Backspace across chunk boundaries keep the text and line ids straight
+        Document d3 = d0;
+        for (int k = 0; k < 70; ++k) d3 = d3.apply(replace_range(d3.lines(), {60, 2}, {60, 2}, "\n"));
+        CHECK(d3.line_count() == 373 && d3.line(60) == "in" && d3.stamp(60).id == d0.stamp(60).id);
+        CHECK(d3.line(130).starts_with("t f60") && d3.line(131) == d0.line(61) && d3.stamp(131).id == d0.stamp(61).id);
+        for (int k = 0; k < 70; ++k) d3 = d3.apply(delete_backward(d3.lines(), {61, 0}));
+        CHECK(d3.text() == src);
+        const Document fresh3 = Document::from(d3.text(), Lang::cpp);
+        bool same3 = true;
+        for (int i = 0; same3 && i < fresh3.line_count(); ++i) same3 = std::ranges::equal(fresh3.syntax(i), d3.syntax(i));
+        CHECK(same3);
+        // elisp: strings across lines, special forms, quoted symbols
+        const Document el = Document::from("(defun my/go (x)\n  \"Doc\nstring\"\n  'sym)", Lang::elisp);
+        CHECK(el.syntax(0).size() >= 2 && el.syntax(2).front().syntax == Syntax::string);
+        CHECK(lang_for("CMakeLists.txt") == Lang::cmake && lang_for("x.hpp") == Lang::cpp && lang_for("init.el") == Lang::elisp);
     }
 }
 

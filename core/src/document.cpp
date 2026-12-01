@@ -1,0 +1,460 @@
+// eemacs::core — the document (see document.hpp for the design).
+//
+// Representation: lines live in fixed-size chunks (64 lines), each chunk
+// immutable and shared between versions. An edit rebuilds only the chunks
+// whose lines changed (or, when the line count changes, re-chunks from the
+// edit on by moving shared_ptrs to unchanged Line objects: their text and
+// spans are never copied). Line N is a binary search over chunk starts.
+
+#include <eemacs/core/document.hpp>
+
+#include <algorithm>
+#include <cctype>
+
+#include <mayag/editor/syntax.hpp>
+
+namespace eemacs::core {
+
+namespace {
+
+namespace ed = mayag::editor;
+
+struct LexState {   // the carried lexer state (what flows from one line into the next)
+    ed::LineState lex{};
+    std::uint8_t  lisp_string = 0;   // elisp: inside a multi-line string
+    friend constexpr bool operator==(LexState, LexState) = default;
+};
+
+[[nodiscard]] const ed::Language* language_of(Lang l) {
+    switch (l) {
+    case Lang::cpp:        return &ed::language_named("C++");
+    case Lang::c:          return &ed::language_named("C++");
+    case Lang::python:     return &ed::language_named("Python");
+    case Lang::rust:       return &ed::language_named("Rust");
+    case Lang::shell:      return &ed::language_named("Shell");
+    case Lang::json:       return &ed::language_named("JSON");
+    case Lang::cmake:      return &ed::language_named("CMake");
+    case Lang::markdown:   return &ed::language_named("Markdown");
+    case Lang::go:         return &ed::language_named("Go");
+    case Lang::typescript: return &ed::language_named("TypeScript");
+    case Lang::toml:       return &ed::language_named("TOML");
+    case Lang::yaml:       return &ed::language_named("YAML");
+    case Lang::plain: case Lang::elisp: return nullptr;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] constexpr Syntax syntax_of(ed::Tok t) noexcept {
+    switch (t) {
+    case ed::Tok::keyword:  return Syntax::keyword;
+    case ed::Tok::type:     return Syntax::type;
+    case ed::Tok::function: return Syntax::function;
+    case ed::Tok::number:   return Syntax::number;
+    case ed::Tok::string:   return Syntax::string;
+    case ed::Tok::comment:  return Syntax::comment;
+    case ed::Tok::op:       return Syntax::op;
+    case ed::Tok::punct:    return Syntax::punct;
+    case ed::Tok::constant: return Syntax::constant;
+    case ed::Tok::macro:    return Syntax::preproc;
+    case ed::Tok::property: return Syntax::property;
+    case ed::Tok::special:  return Syntax::builtin;
+    case ed::Tok::heading:  return Syntax::heading;
+    case ed::Tok::text: case ed::Tok::count: return Syntax::text;
+    }
+    return Syntax::text;
+}
+
+/// Emacs Lisp: comments, strings (across lines), keywords, special forms,
+/// defun names, quoted symbols.
+LexState lex_lisp(std::string_view s, LexState in, std::vector<SyntaxSpan>& out) {
+    static constexpr std::string_view kSpecial[] = {
+        "defun", "defmacro", "defvar", "defcustom", "defconst", "defgroup", "defface", "lambda", "let", "let*",
+        "if", "when", "unless", "cond", "progn", "setq", "setopt", "while", "dolist", "dotimes", "and", "or",
+        "not", "require", "provide", "use-package", "with-eval-after-load", "add-hook", "interactive",
+        "save-excursion", "condition-case", "unwind-protect", "pcase", "cl-defun", "define-key", "keymap-set"};
+    const auto is_sym = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) != 0 || std::string_view("-+*/_<>=!?:&%.").find(c) != std::string_view::npos ||
+               static_cast<unsigned char>(c) >= 0x80;
+    };
+    const auto emit = [&](std::size_t a, std::size_t b, Syntax k) {
+        if (b > a) out.push_back({static_cast<std::uint32_t>(a), static_cast<std::uint32_t>(b), k});
+    };
+    std::size_t i = 0;
+    const std::size_t n = s.size();
+    if (in.lisp_string) {   // a string still open from above
+        std::size_t j = 0;
+        while (j < n && s[j] != '"') j += s[j] == '\\' ? 2 : 1;
+        emit(0, std::min(j + 1, n), Syntax::string);
+        if (j >= n) return in;
+        i = j + 1;
+        in.lisp_string = 0;
+    }
+    bool after_def = false;
+    while (i < n) {
+        const char c = s[i];
+        if (c == ';') { emit(i, n, Syntax::comment); break; }
+        if (c == '"') {
+            std::size_t j = i + 1;
+            while (j < n && s[j] != '"') j += s[j] == '\\' ? 2 : 1;
+            emit(i, std::min(j + 1, n), Syntax::string);
+            if (j >= n) { in.lisp_string = 1; return in; }
+            i = j + 1;
+            continue;
+        }
+        if (c == '\'' || c == '#') {   // 'symbol, #'function
+            std::size_t j = i + 1;
+            if (j < n && s[j] == '\'') ++j;
+            const std::size_t k0 = j;
+            while (j < n && is_sym(s[j])) ++j;
+            if (j > k0) { emit(i, j, Syntax::constant); i = j; continue; }
+            ++i;
+            continue;
+        }
+        if (c == ':' && i + 1 < n && is_sym(s[i + 1])) {   // :keyword
+            std::size_t j = i + 1;
+            while (j < n && is_sym(s[j])) ++j;
+            emit(i, j, Syntax::builtin);
+            i = j;
+            continue;
+        }
+        if (is_sym(c)) {
+            std::size_t j = i;
+            while (j < n && is_sym(s[j])) ++j;
+            const std::string_view w = s.substr(i, j - i);
+            if (after_def) { emit(i, j, Syntax::function); after_def = false; }
+            else if (i > 0 && s[i - 1] == '(' && std::ranges::find(kSpecial, w) != std::end(kSpecial)) {
+                emit(i, j, Syntax::keyword);
+                after_def = w.starts_with("def") || w == "cl-defun" || w == "use-package";
+            } else if (w == "t" || w == "nil") emit(i, j, Syntax::constant);
+            else if (std::isdigit(static_cast<unsigned char>(w.front())) != 0) emit(i, j, Syntax::number);
+            i = j;
+            continue;
+        }
+        if (c == '(' || c == ')') emit(i, i + 1, Syntax::punct);
+        ++i;
+    }
+    return in;
+}
+
+/// Lex one line from `in`; append its spans (plain text left out, adjacent
+/// runs of the same kind merged) and return the state the next line starts in.
+LexState lex(Lang lang, std::string_view s, LexState in, std::vector<SyntaxSpan>& out, std::vector<ed::Span>& scratch) {
+    if (lang == Lang::elisp) return lex_lisp(s, in, out);
+    const ed::Language* L = language_of(lang);
+    if (!L) return in;
+    scratch.clear();
+    in.lex = ed::highlight_line(*L, s, in.lex, scratch);
+    for (const auto& sp : scratch) {
+        const Syntax k = syntax_of(sp.kind);
+        if (k == Syntax::text || sp.end <= sp.start) continue;
+        if (!out.empty() && out.back().syntax == k && out.back().end == sp.start) out.back().end = sp.end;
+        else out.push_back({sp.start, sp.end, k});
+    }
+    return in;
+}
+
+}  // namespace
+
+// ── representation ───────────────────────────────────────────────────────
+
+struct Document::Carry : LexState {
+    Carry() = default;
+    Carry(LexState s) : LexState(s) {}
+};
+
+struct Document::Line {
+    std::string             text;
+    std::vector<SyntaxSpan> spans;
+    LexState                in{}, out{};   // lexer state flowing in and out of this line
+    LineStamp               stamp{};
+};
+
+struct Document::Chunk {
+    std::vector<std::shared_ptr<const Line>> lines;
+};
+
+struct Document::Group {
+    std::vector<ChunkPtr> chunks;
+    std::vector<int>      starts;   // first line of each chunk, relative to the group
+    int                   lines = 0;
+};
+
+namespace {
+const std::string_view kEmpty{};
+
+template <class T> using Shared = std::shared_ptr<const T>;
+
+/// A group made from chunks (its chunk starts and line count computed).
+template <class G, class C>
+[[nodiscard]] std::shared_ptr<G> make_group(std::vector<C> chunks) {
+    auto g = std::make_shared<G>();
+    g->starts.reserve(chunks.size());
+    for (const auto& c : chunks) { g->starts.push_back(g->lines); g->lines += static_cast<int>(c->lines.size()); }
+    g->chunks = std::move(chunks);
+    return g;
+}
+}
+
+Document::Document() {
+    auto line = std::make_shared<Line>();
+    line->stamp = {next_id_++, 1};
+    auto chunk = std::make_shared<Chunk>();
+    chunk->lines.push_back(std::move(line));
+    set_groups({make_group<Group>(std::vector<ChunkPtr>{std::move(chunk)})});
+}
+
+void Document::set_groups(std::vector<GroupPtr> groups) {
+    std::vector<int> starts;
+    starts.reserve(groups.size());
+    int at = 0;
+    for (const auto& g : groups) { starts.push_back(at); at += g->lines; }
+    count_ = at;
+    groups_ = std::make_shared<const std::vector<GroupPtr>>(std::move(groups));
+    group_starts_ = std::make_shared<const std::vector<int>>(std::move(starts));
+}
+
+Document::Where Document::find(int i) const noexcept {
+    const auto& gs = *group_starts_;
+    Where w;
+    w.group = static_cast<std::size_t>(std::ranges::upper_bound(gs, i) - gs.begin()) - 1;
+    w.group_start = gs[w.group];
+    const Group& g = *(*groups_)[w.group];
+    w.chunk = static_cast<std::size_t>(std::ranges::upper_bound(g.starts, i - w.group_start) - g.starts.begin()) - 1;
+    w.chunk_start = w.group_start + g.starts[w.chunk];
+    w.index = static_cast<std::size_t>(i - w.chunk_start);
+    return w;
+}
+
+const Document::Line& Document::at(int i) const noexcept {
+    const Where w = find(i);
+    return *(*groups_)[w.group]->chunks[w.chunk]->lines[w.index];
+}
+
+std::string_view Document::line(int i) const noexcept {
+    if (i < 0 || i >= count_) return kEmpty;
+    return at(i).text;
+}
+
+LineStamp Document::stamp(int i) const noexcept {
+    if (i < 0 || i >= count_) return {};
+    return at(i).stamp;
+}
+
+std::span<const SyntaxSpan> Document::syntax(int i) const noexcept {
+    if (i < 0 || i >= count_) return {};
+    return at(i).spans;
+}
+
+std::string Document::text() const {
+    std::string out;
+    for (int i = 0; i < count_; ++i) {
+        if (i) out += '\n';
+        out += line(i);
+    }
+    return out;
+}
+
+std::vector<std::string> Document::lines() const {
+    std::vector<std::string> out;
+    out.reserve(static_cast<std::size_t>(count_));
+    for (const auto& g : *groups_)
+        for (const auto& c : g->chunks)
+            for (const auto& l : c->lines) out.push_back(l->text);
+    return out;
+}
+
+bool Document::same(const Document& o) const noexcept { return groups_ == o.groups_; }
+
+Document Document::from(std::string_view text, Lang lang) {
+    Document d;
+    d.lang_ = lang;
+    std::vector<ChunkPtr> chunks;
+    auto chunk = std::make_shared<Chunk>();
+    chunk->lines.reserve(kChunk);
+    std::vector<ed::Span> scratch;
+    Carry carry{};
+    for (std::size_t at = 0;;) {
+        const std::size_t nl = text.find('\n', at);
+        auto line = std::make_shared<Line>();
+        line->text = text.substr(at, nl == std::string_view::npos ? std::string_view::npos : nl - at);
+        line->in = carry;
+        carry = lex(lang, line->text, carry, line->spans, scratch);
+        line->out = carry;
+        line->stamp = {d.next_id_++, 1};
+        chunk->lines.push_back(std::move(line));
+        if (static_cast<int>(chunk->lines.size()) == kChunk) {
+            chunks.push_back(std::move(chunk));
+            chunk = std::make_shared<Chunk>();
+            chunk->lines.reserve(kChunk);
+        }
+        if (nl == std::string_view::npos) break;
+        at = nl + 1;
+    }
+    if (!chunk->lines.empty()) chunks.push_back(std::move(chunk));
+    std::vector<GroupPtr> groups;
+    for (std::size_t i = 0; i < chunks.size(); i += kGroup) {
+        const std::size_t end = std::min(chunks.size(), i + kGroup);
+        groups.push_back(make_group<Group>(std::vector<ChunkPtr>(chunks.begin() + static_cast<std::ptrdiff_t>(i),
+                                                                 chunks.begin() + static_cast<std::ptrdiff_t>(end))));
+    }
+    d.set_groups(std::move(groups));
+    return d;
+}
+
+
+Document Document::apply(const TextEdit& e, int* relexed, int lex_through) const {
+    if (relexed) *relexed = 0;
+    if (!e.changed) return *this;
+    const int first = std::clamp(e.first, 0, count_ - 1);
+    const int removed_to = std::min(first + e.removed, count_ - 1);   // last old line replaced
+    std::uint32_t next_id = next_id_;
+
+    // the new lines: e.lines[first .. first + added], lexed
+    std::vector<std::shared_ptr<const Line>> lines;
+    lines.reserve(static_cast<std::size_t>(e.added) + 1);
+    const Line& old_first = at(first);
+    std::vector<ed::Span> scratch;
+    Carry carry = old_first.in;
+    for (int k = 0; k <= e.added; ++k) {
+        auto line = std::make_shared<Line>();
+        line->text = e.lines[static_cast<std::size_t>(first + k)];
+        // the line that is the old first line, edited, keeps its id (Enter
+        // at column 0 pushes it down: then it's the last new line)
+        const bool keeps = k == (e.first_to - first);
+        line->stamp = keeps ? LineStamp{old_first.stamp.id, old_first.stamp.version + 1} : LineStamp{next_id++, 1};
+        line->in = carry;
+        carry = lex(lang_, line->text, carry, line->spans, scratch);
+        line->out = carry;
+        lines.push_back(std::move(line));
+    }
+    // the lines below, while their colours change (up to the screen's edge)
+    int next = removed_to + 1;
+    const int shift = e.added - (removed_to - first);   // old line index + shift = new index
+    const int limit_old = lex_through == (1 << 30) ? count_ : std::max(removed_to + 1, lex_through - shift + 1);
+    auto tail = relex_tail(removed_to + 1, limit_old, carry, next);
+    const int touched = static_cast<int>(lines.size() + tail.size());
+    for (auto& l : tail) lines.push_back(std::move(l));
+    if (relexed) *relexed = touched;
+
+    Document d = splice(first, next, std::move(lines));
+    d.next_id_ = next_id;
+    // left stale: the first line whose incoming state we didn't get to check
+    const bool stopped = next < count_ && at(next).in != carry;
+    std::optional<int> stale = stale_from_;
+    if (stale) stale = *stale > removed_to ? *stale + shift : std::min(*stale, first);
+    if (stopped) stale = std::min(stale.value_or(1 << 30), next + shift);
+    d.stale_from_ = stale;
+    return d;
+}
+
+std::vector<std::shared_ptr<const Document::Line>> Document::relex_tail(int from, int limit, Carry& carry, int& next) const {
+    std::vector<ed::Span> scratch;
+    std::vector<std::shared_ptr<const Line>> out;
+    next = from;
+    while (next < count_ && next < limit) {
+        const Line& old = at(next);
+        if (old.in == carry) break;   // settled: everything below is still right
+        auto line = std::make_shared<Line>(old);
+        line->spans.clear();
+        line->in = carry;
+        carry = lex(lang_, line->text, carry, line->spans, scratch);
+        line->out = carry;
+        line->stamp.version += 1;   // same text, new colours
+        out.push_back(std::move(line));
+        ++next;
+    }
+    return out;
+}
+
+Document Document::lex_more(int budget) const {
+    if (!stale_from_ || *stale_from_ >= count_) {
+        Document d = *this;
+        d.stale_from_.reset();
+        return d;
+    }
+    const int from = *stale_from_;
+    Carry carry = from > 0 ? at(from - 1).out : Carry{};
+    int next = from;
+    auto tail = relex_tail(from, from + budget, carry, next);
+    Document d = tail.empty() ? *this : splice(from, next, std::move(tail));
+    const bool settled = next >= count_ || at(next).in == carry;
+    d.stale_from_ = settled ? std::nullopt : std::optional<int>(next);
+    return d;
+}
+
+Document Document::splice(int first, int next, std::vector<std::shared_ptr<const Line>> lines) const {
+    // Old lines [first, next) become `lines`. Only the chunks that hold them
+    // are rebuilt, only the groups holding those chunks are copied, and the
+    // root (n/4096 entries) is copied. Everything else is shared.
+    Document d = *this;
+    const Where w0 = find(first);
+    const Where w1 = next < count_ ? find(next) : Where{groups_->size(), 0, 0, count_, count_};
+    const auto& groups = *groups_;
+    std::vector<std::shared_ptr<const Line>> middle;
+    {
+        const Chunk& c0 = *groups[w0.group]->chunks[w0.chunk];
+        middle.insert(middle.end(), c0.lines.begin(), c0.lines.begin() + static_cast<std::ptrdiff_t>(w0.index));
+    }
+    for (auto& l : lines) middle.push_back(std::move(l));
+    if (w1.group < groups.size()) {
+        const Chunk& c1 = *groups[w1.group]->chunks[w1.chunk];
+        middle.insert(middle.end(), c1.lines.begin() + static_cast<std::ptrdiff_t>(w1.index), c1.lines.end());
+    }
+    std::vector<ChunkPtr> rechunked;
+    for (std::size_t i = 0; i < middle.size(); i += kChunk) {
+        auto ch = std::make_shared<Chunk>();
+        const std::size_t end = std::min(middle.size(), i + kChunk);
+        ch->lines.assign(std::make_move_iterator(middle.begin() + static_cast<std::ptrdiff_t>(i)),
+                         std::make_move_iterator(middle.begin() + static_cast<std::ptrdiff_t>(end)));
+        rechunked.push_back(std::move(ch));
+    }
+    std::vector<ChunkPtr> chunks;
+    {
+        const Group& g0 = *groups[w0.group];
+        chunks.insert(chunks.end(), g0.chunks.begin(), g0.chunks.begin() + static_cast<std::ptrdiff_t>(w0.chunk));
+    }
+    for (auto& c : rechunked) chunks.push_back(std::move(c));
+    if (w1.group < groups.size()) {
+        const Group& g1 = *groups[w1.group];
+        chunks.insert(chunks.end(), g1.chunks.begin() + static_cast<std::ptrdiff_t>(w1.chunk) + 1, g1.chunks.end());
+    }
+    std::vector<GroupPtr> root;
+    root.reserve(groups.size() + 1);
+    root.insert(root.end(), groups.begin(), groups.begin() + static_cast<std::ptrdiff_t>(w0.group));
+    for (std::size_t i = 0; i < chunks.size(); i += kGroup) {
+        const std::size_t end = std::min(chunks.size(), i + kGroup);
+        root.push_back(make_group<Group>(std::vector<ChunkPtr>(chunks.begin() + static_cast<std::ptrdiff_t>(i),
+                                                               chunks.begin() + static_cast<std::ptrdiff_t>(end))));
+    }
+    if (w1.group < groups.size()) root.insert(root.end(), groups.begin() + static_cast<std::ptrdiff_t>(w1.group) + 1, groups.end());
+    if (root.empty()) {   // everything replaced by nothing: still one empty line
+        auto line = std::make_shared<Line>();
+        line->stamp = {d.next_id_++, 1};
+        auto ch = std::make_shared<Chunk>();
+        ch->lines.push_back(std::move(line));
+        root.push_back(make_group<Group>(std::vector<ChunkPtr>{std::move(ch)}));
+    }
+    d.set_groups(std::move(root));
+    return d;
+}
+
+Lang lang_for(std::string_view name) noexcept {
+    const auto dot = name.rfind('.');
+    const std::string_view ext = dot == std::string_view::npos ? std::string_view{} : name.substr(dot + 1);
+    if (name.ends_with("CMakeLists.txt") || ext == "cmake") return Lang::cmake;
+    if (ext == "cpp" || ext == "hpp" || ext == "cc" || ext == "hh" || ext == "cxx" || ext == "h") return Lang::cpp;
+    if (ext == "c") return Lang::c;
+    if (ext == "el" || name == "*scratch*") return Lang::elisp;
+    if (ext == "py") return Lang::python;
+    if (ext == "rs") return Lang::rust;
+    if (ext == "sh" || ext == "bash" || ext == "zsh") return Lang::shell;
+    if (ext == "json") return Lang::json;
+    if (ext == "md") return Lang::markdown;
+    if (ext == "go") return Lang::go;
+    if (ext == "ts" || ext == "tsx" || ext == "js") return Lang::typescript;
+    if (ext == "toml") return Lang::toml;
+    if (ext == "yaml" || ext == "yml") return Lang::yaml;
+    return Lang::plain;
+}
+
+}  // namespace eemacs::core

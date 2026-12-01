@@ -1,0 +1,144 @@
+#pragma once
+// eemacs::core — the document: a buffer's text as both frontends and the
+// renderer see it. Designed against what makes GNU Emacs redisplay slow:
+//
+//  * GNU Emacs keeps a gap buffer and finds line N by counting newlines
+//    (count_lines, the long-line freeze). Here the text is a sequence of
+//    lines, line N is O(1), and an edit copies only the lines it touches:
+//    the line table is a persistent chunked vector, so a new version shares
+//    every untouched chunk with the old one. Undo, the frontends and a
+//    background lexer each hold an immutable snapshot for free.
+//
+//  * GNU Emacs re-fontifies regions with regexps (font-lock / jit-lock) and
+//    can flash stale colours. Here syntax is an incremental per-line lexer
+//    whose carried state is cached per line: an edit relexes from its first
+//    line until the state that flows out of a line is what it was before,
+//    which is almost always that one line.
+//
+//  * GNU Emacs redisplay diffs glyph matrices to find what changed. Here
+//    every line carries a stable id and a version stamp, and every edit says
+//    exactly which lines it replaced: a renderer caches rows by (id, version)
+//    and rebuilds only those whose stamp moved.
+//
+// Columns are code points; byte offsets are UTF-8.
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <eemacs/core/edit.hpp>
+
+namespace eemacs::core {
+
+/// The languages the document lexes. `elisp` has its own fontifier; the rest
+/// map onto the shared lexer's language tables.
+enum class Lang : std::uint8_t { plain, cpp, c, elisp, python, rust, shell, json, cmake, markdown, go, typescript, toml, yaml };
+
+/// What a run of a line is (font-lock's faces, frontend-neutral). Each
+/// frontend maps it to its own face once.
+enum class Syntax : std::uint8_t {
+    text, keyword, type, function, number, string, comment, constant,
+    op, punct, preproc, property, builtin, heading,
+};
+
+/// One highlighted run: bytes [beg, end) of a line.
+struct SyntaxSpan {
+    std::uint32_t beg = 0, end = 0;
+    Syntax        syntax = Syntax::text;
+    friend constexpr bool operator==(SyntaxSpan, SyntaxSpan) = default;
+};
+
+/// A line's identity across edits: the id stays with the line's text while
+/// lines around it are inserted or removed; the version changes when the
+/// line's own text (or its syntax) changes. A renderer keys its row cache on
+/// both.
+struct LineStamp {
+    std::uint32_t id = 0;
+    std::uint32_t version = 0;
+    friend constexpr bool operator==(LineStamp, LineStamp) = default;
+};
+
+/// A document version. Copying it is O(1) (shared chunks); editing it
+/// returns a new version and leaves this one intact.
+class Document {
+  public:
+    Document();
+    /// Split `text` into lines and lex it (lexing the whole file once, at
+    /// load, in one tight pass: no per-line allocation).
+    [[nodiscard]] static Document from(std::string_view text, Lang lang);
+
+    [[nodiscard]] int line_count() const noexcept { return count_; }
+    [[nodiscard]] std::string_view line(int i) const noexcept;
+    [[nodiscard]] LineStamp stamp(int i) const noexcept;
+    [[nodiscard]] Lang lang() const noexcept { return lang_; }
+    /// The syntax runs of line `i` (sorted, non-overlapping; plain text is
+    /// not listed). Valid until the document is edited.
+    [[nodiscard]] std::span<const SyntaxSpan> syntax(int i) const noexcept;
+
+    /// Every line, joined with '\n' (saving, the clipboard, tests).
+    [[nodiscard]] std::string text() const;
+    /// The lines as strings: the shape core/edit's TextEdit works on.
+    [[nodiscard]] std::vector<std::string> lines() const;
+
+    /// Apply `e` (from replace_range / delete_*): lines [e.first, e.first +
+    /// e.removed] are replaced by e.lines[e.first .. e.first + e.added]; the
+    /// rest of e.lines is ignored, never copied. Relexes from e.first until
+    /// the carried state settles, but no further than line `lex_through`
+    /// (the last line on screen): what lies beyond is left stale, marked, and
+    /// finished by lex_more() in idle time. jit-lock's idea, without its
+    /// flash: everything visible is always right. Returns the new version;
+    /// `relexed`, if given, is how many lines the lexer touched.
+    [[nodiscard]] Document apply(const TextEdit& e, int* relexed = nullptr, int lex_through = 1 << 30) const;
+
+    /// Lines from here down may carry stale syntax (an edit's relex stopped
+    /// at the screen's edge); nullopt when everything is current.
+    [[nodiscard]] std::optional<int> stale_from() const noexcept { return stale_from_; }
+    /// Relex up to `budget` stale lines (idle work). Returns the new version
+    /// (versions of relexed lines bumped, so a renderer redraws them).
+    [[nodiscard]] Document lex_more(int budget) const;
+
+    /// Same text, versions and ids? (Versions share structure, so this is
+    /// usually a pointer compare.)
+    [[nodiscard]] bool same(const Document& o) const noexcept;
+
+  private:
+    struct Line;
+    struct Chunk;
+    struct Group;
+    static constexpr int kChunk = 64;   // lines per chunk
+    static constexpr int kGroup = 64;   // chunks per group: an edit copies one chunk, one group, the root
+    using ChunkPtr = std::shared_ptr<const Chunk>;
+    using GroupPtr = std::shared_ptr<const Group>;
+
+    /// Where line i lives: its group, chunk within the group, index within the chunk.
+    struct Where { std::size_t group = 0, chunk = 0, index = 0; int group_start = 0, chunk_start = 0; };
+    [[nodiscard]] Where find(int i) const noexcept;
+    [[nodiscard]] const Line& at(int i) const noexcept;
+    void set_groups(std::vector<GroupPtr> groups);
+
+    // root: groups and the first line of each (both small: ~n/4096 entries)
+    std::shared_ptr<const std::vector<GroupPtr>> groups_;
+    std::shared_ptr<const std::vector<int>>      group_starts_;
+    int                                          count_ = 0;
+    Lang                                         lang_ = Lang::plain;
+    std::uint32_t                                next_id_ = 1;
+    std::optional<int>                           stale_from_;
+
+    /// Replace old lines [first, next) with `lines` (structural splice).
+    [[nodiscard]] Document splice(int first, int next, std::vector<std::shared_ptr<const Line>> lines) const;
+    /// Relex old lines from `from` while their carried state differs from
+    /// `carry`, at most through `limit`; returns the relexed copies, advances
+    /// `carry`, and sets `next` to the first line not relexed.
+    struct Carry;
+    [[nodiscard]] std::vector<std::shared_ptr<const Line>> relex_tail(int from, int limit, Carry& carry, int& next) const;
+};
+
+/// The language a file name suggests (whole name first: CMakeLists.txt).
+[[nodiscard]] Lang lang_for(std::string_view file_name) noexcept;
+
+}  // namespace eemacs::core
