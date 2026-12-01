@@ -106,10 +106,11 @@ redisplay and input. Nothing more.
   shaping, lexing, fuzzy matching, file scanning, search) is C++. Whatever a
   user would customise (bindings, commands, modes, hooks, settings) is Lisp.
   Lisp calls into the C++ parts through `DEFUN` primitives.
-- **The UI is Lisp too.** Faces, the mode line, menus, panels, popups,
-  pages and settings are all produced by Lisp values (Emacs's own
-  mechanisms where they exist, a small widget language where they don't);
-  C++ only renders them. Everything on screen is customizable from init.el.
+- **The UI is GNU Emacs's Lisp too.** Every part of the screen is drawn from
+  Emacs's own display model (faces, text and display properties, overlays,
+  format variables, windows, child frames, images, keymaps as menus,
+  Customize); C++ only renders it, as a window system does. eemacs's
+  polished UI ships as ordinary Emacs packages that also run in GNU Emacs.
   See [docs/ui-in-lisp.md](docs/ui-in-lisp.md).
 - **core stays engine-free.** `eemacs::core` (names, settings, the document,
   edit math) and the widget libraries never link elispp, so their tests are
