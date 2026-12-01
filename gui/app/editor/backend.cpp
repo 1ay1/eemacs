@@ -167,11 +167,24 @@ struct Build {
         // isearch matches, the paren, problems: Lisp's overlays, drawn by core's index
         if (!prev || prev->vp.decorations.size() != v->overlays.size() || !v->overlays.empty())
             w.vp.decorations = Overlays(v->overlays);
+        // flymake's problems (eglot's when a server runs): underlines, gutter dots,
+        // the message at the line's end, ticks on the scroll bar, mode-line counts
+        w.vp.diagnostics.clear();
+        for (const auto& d : b->diagnostics) {
+            using S = eemacs::core::DiagnosticView::Severity;
+            const Severity sev = d.severity == S::error ? Severity::error : d.severity == S::warning ? Severity::warning
+                                                                                                  : Severity::note;
+            Range r{pos_of(d.beg), pos_of(d.end)};
+            if (r.end == r.beg) r.end.col = r.beg.col + 1;   // a point diagnostic: underline one character
+            w.vp.diagnostics.push_back({r, sev, d.message});
+            auto& n = w.buffer.diagnostics;
+            (sev == Severity::error ? n.errors : sev == Severity::warning ? n.warnings : n.notes)++;
+        }
+        if (b->lsp) w.buffer.minor_modes = {"Eglot"};
         if (!same_buffer) {   // a new buffer here: start at Lisp's window-start
             w.vp.scroll = std::make_shared<mayag::ScrollState>();
             w.vp.pos = {};
             w.vp.pos.to(v->start_line, w.vp.text->line_count());
-            w.vp.diagnostics.clear();
             w.vp.fringe.clear();
         }
         if (moved) TextArea::reveal(w.vp, m.look);   // follow point, not the wheel
@@ -340,6 +353,26 @@ std::optional<Palette> engine_palette(const Model& m) {
                    .list = completions_of(m, mb)};
 }
 
+std::optional<CompletionPopup> engine_popup(const Model& m) {
+    if (!m.snapshot || !m.snapshot->popup || m.snapshot->minibuffer) return std::nullopt;
+    const auto& p = *m.snapshot->popup;
+    CompletionPopup out{.selected = p.selected - p.offset, .offset = 0, .rows = static_cast<int>(p.rows.size())};
+    for (const auto& r : p.rows) {
+        using K = CompletionKind;
+        const K kind = r.kind == "function" || r.kind == "method" || r.kind == "constructor" ? K::function
+                     : r.kind == "variable" || r.kind == "constant" || r.kind == "value"     ? K::variable
+                     : r.kind == "class" || r.kind == "struct" || r.kind == "interface" ||
+                               r.kind == "enum" || r.kind == "type-parameter"               ? K::type
+                     : r.kind == "keyword"                                                    ? K::keyword
+                     : r.kind == "snippet"                                                    ? K::snippet
+                     : r.kind == "field" || r.kind == "property" || r.kind == "enum-member"  ? K::field
+                     : r.kind == "module" || r.kind == "file" || r.kind == "folder"          ? K::module
+                                                                                              : K::text;
+        out.items.push_back({.label = r.text, .kind = kind, .annotation = r.detail});
+    }
+    return out;
+}
+
 void send_frame_size(const Model& m) {
     if (!g_engine || m.look.cell_w <= 0 || m.look.line_h <= 0) return;
     const int cols = std::max(10, static_cast<int>(m.size.x / m.look.cell_w));
@@ -424,6 +457,11 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
     if (const auto* cd = std::get_if<target::Candidate>(&*t)) {
         g_engine->post(std::string(count >= 2 ? "(eemacs-complete-accept " : "(eemacs-complete-select ") +
                        std::to_string(cd->index) + ")");
+        return true;
+    }
+    if (const auto* pi = std::get_if<target::PopupItem>(&*t); pi && m.snapshot && m.snapshot->popup) {
+        // the completion popup: a click inserts that candidate
+        g_engine->post("(eemacs-popup-insert " + std::to_string(m.snapshot->popup->offset + pi->index) + ")");
         return true;
     }
     if (const auto* seg = std::get_if<target::ModeLineSeg>(&*t)) {

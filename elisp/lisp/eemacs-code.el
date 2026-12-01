@@ -1,0 +1,240 @@
+;;; eemacs-code.el --- code intelligence, out of the box  -*- lexical-binding: t -*-
+
+;; Emacs's own eglot (LSP) and flymake, configured so a newcomer gets what
+;; Zed gives them with no setup, and an Emacs user gets exactly eglot:
+;;
+;;  * a file whose language has a server installed (clangd, rust-analyzer,
+;;    pyright, gopls, typescript-language-server...) starts eglot by itself;
+;;    no server, no prompt, nothing happens.  `eemacs-auto-eglot' turns it off.
+;;  * diagnostics (flymake, from eglot or any backend) go to the frontends,
+;;    which underline them, mark the gutter, show the message at the line's
+;;    end and count them in the mode line.
+;;  * completion at point is a popup (corfu's shape): it opens as you type a
+;;    word (`eemacs-auto-complete') or on M-/ / C-M-i, C-n/C-p or the arrows
+;;    move, RET/TAB insert, C-g/Escape close.  Its candidates are
+;;    `completion-at-point-functions' (eglot's when a server runs).
+;;  * M-. / M-, are xref's, as always; C-h . shows the doc at point.
+
+(require 'cl-lib)
+
+(defgroup eemacs-code nil "Code intelligence." :group 'tools)
+
+(defcustom eemacs-auto-eglot t
+  "Start eglot for a file when a language server for it is installed."
+  :type 'boolean)
+
+;;; Zero-config eglot
+
+(defun eemacs--eglot-program ()
+  "The server program eglot would run for this buffer, if it is installed."
+  (when (and buffer-file-name (require 'eglot nil t))
+    (let ((contact (ignore-errors (nth 3 (eglot--guess-contact)))))
+      (when (and (consp contact) (stringp (car contact)) (executable-find (car contact)))
+        (car contact)))))
+
+(defun eemacs--maybe-eglot ()
+  (when (and eemacs-auto-eglot (not (file-remote-p default-directory))
+             (derived-mode-p 'prog-mode) (eemacs--eglot-program))
+    (condition-case err
+        (let ((inhibit-message t)) (eglot-ensure))
+      (error (message "eglot: %s" (error-message-string err))))))
+
+(add-hook 'find-file-hook #'eemacs--maybe-eglot)
+
+(with-eval-after-load 'eglot
+  ;; quieter by default: the frontends show progress and problems themselves
+  (setq eglot-report-progress nil
+        eglot-autoshutdown t
+        eglot-events-buffer-config '(:size 0 :format full))
+  ;; typing must never wait on the server: on-type formatting is a
+  ;; synchronous request after newline, braces, semicolons
+  (add-to-list 'eglot-ignored-server-capabilities :documentOnTypeFormattingProvider)
+  ;; flymake defers its first check to the next command in the buffer; a file
+  ;; just opened (and only looked at) should show its problems anyway
+  (add-hook 'eglot-managed-mode-hook
+            (lambda ()
+              (when (eglot-managed-p)
+                (let ((b (current-buffer)))
+                  (run-at-time 0 nil (lambda ()
+                                       (when (and (buffer-live-p b) (buffer-local-value 'flymake-mode b))
+                                         (with-current-buffer b (flymake-start))))))))))
+
+;;; Diagnostics for the frontends
+
+(defun eemacs--diagnostic-severity (type)
+  (let ((name (symbol-name (or type 'note))))
+    (cond ((string-match-p "error" name) 'error)
+          ((string-match-p "warn" name) 'warning)
+          (t 'note))))
+
+(defun eemacs--buffer-diagnostics ()
+  "(BEG END SEVERITY TEXT) for every flymake diagnostic in the buffer."
+  (when (and (bound-and-true-p flymake-mode) (fboundp 'flymake-diagnostics))
+    (let (out)
+      (dolist (d (flymake-diagnostics))
+        (push (list (flymake-diagnostic-beg d) (flymake-diagnostic-end d)
+                    (eemacs--diagnostic-severity (flymake-diagnostic-type d))
+                    (car (split-string (or (flymake-diagnostic-text d) "") "\n")))
+              out))
+      out)))
+
+;;; Completion at point: a popup
+
+(defcustom eemacs-auto-complete t
+  "Open the completion popup by itself after typing part of a word."
+  :type 'boolean)
+(defcustom eemacs-auto-complete-prefix 2
+  "Characters of a word typed before the popup opens by itself."
+  :type 'integer)
+(defcustom eemacs-auto-complete-count 10
+  "Rows the popup shows."
+  :type 'integer)
+
+(defvar-local eemacs-popup--items nil "Candidates, a vector.")
+(defvar-local eemacs-popup--index 0)
+(defvar-local eemacs-popup--offset 0)
+(defvar-local eemacs-popup--beg nil "Marker: where the completed text starts.")
+(defvar-local eemacs-popup--end nil "Marker: where it ends.")
+(defvar-local eemacs-popup--props nil "The capf's extra properties (exit function, annotations).")
+(defvar-local eemacs-popup--table nil)
+(defvar eemacs-popup--auto nil "Non-nil while the popup opens by itself.")
+
+(defvar eemacs-popup-map
+  (let ((m (make-sparse-keymap)))
+    (define-key m (kbd "C-n") #'eemacs-popup-next)
+    (define-key m (kbd "<down>") #'eemacs-popup-next)
+    (define-key m (kbd "C-p") #'eemacs-popup-previous)
+    (define-key m (kbd "<up>") #'eemacs-popup-previous)
+    (define-key m (kbd "RET") #'eemacs-popup-insert)
+    (define-key m (kbd "<return>") #'eemacs-popup-insert)
+    (define-key m (kbd "TAB") #'eemacs-popup-insert)
+    (define-key m (kbd "<tab>") #'eemacs-popup-insert)
+    (define-key m (kbd "C-g") #'eemacs-popup-close)
+    (define-key m (kbd "<escape>") #'eemacs-popup-close)
+    m)
+  "Keys while the completion popup is open.")
+
+(define-minor-mode eemacs-popup-mode
+  "The completion popup is open (its keys take precedence)."
+  :keymap eemacs-popup-map)
+
+(defun eemacs-popup--open-p () (and eemacs-popup-mode eemacs-popup--items (> (length eemacs-popup--items) 0)))
+
+(defun eemacs-popup-close ()
+  "Close the completion popup."
+  (interactive)
+  (setq eemacs-popup--items nil)
+  (eemacs-popup-mode -1))
+
+(defun eemacs-popup--goto (i)
+  (let ((n (length eemacs-popup--items)))
+    (setq eemacs-popup--index (if (> n 0) (mod i n) 0))
+    (cond ((< eemacs-popup--index eemacs-popup--offset) (setq eemacs-popup--offset eemacs-popup--index))
+          ((>= eemacs-popup--index (+ eemacs-popup--offset eemacs-auto-complete-count))
+           (setq eemacs-popup--offset (1+ (- eemacs-popup--index eemacs-auto-complete-count)))))))
+
+(defun eemacs-popup-next () (interactive) (eemacs-popup--goto (1+ eemacs-popup--index)))
+(defun eemacs-popup-previous () (interactive) (eemacs-popup--goto (1- eemacs-popup--index)))
+(defun eemacs-popup-select (i) (eemacs-popup--goto i))
+
+(defun eemacs-popup-insert (&optional i)
+  "Insert the selected candidate (or candidate I, a click)."
+  (interactive)
+  (when (and i (eemacs-popup--open-p)) (eemacs-popup--goto i))
+  (when (eemacs-popup--open-p)
+    (let* ((cand (aref eemacs-popup--items eemacs-popup--index))
+           (exit (plist-get eemacs-popup--props :exit-function))
+           (beg (marker-position eemacs-popup--beg)) (end (marker-position eemacs-popup--end)))
+      (eemacs-popup-close)
+      (completion--replace beg end (substring-no-properties cand))
+      ;; eglot's exit function expands snippets and applies extra edits
+      (when exit (funcall exit cand 'finished)))))
+
+(defun eemacs-popup--candidates (beg end table pred)
+  (let* ((input (buffer-substring-no-properties beg end))
+         (all (completion-all-completions input table pred (length input)))
+         (last (last all)))
+    (when last (setcdr last nil))
+    (let ((sorter (completion-metadata-get (completion-metadata input table pred) 'display-sort-function)))
+      (if sorter (funcall sorter all)
+        (sort all (lambda (a b) (or (< (length a) (length b))
+                                    (and (= (length a) (length b)) (string< a b)))))))))
+
+(defun eemacs-popup--completion-in-region (beg end table &optional pred)
+  "`completion-in-region-function': the popup instead of *Completions*."
+  (let ((items (eemacs-popup--candidates beg end table pred)))
+    (cond
+     ((null items) (eemacs-popup-close) nil)
+     ((and (null (cdr items)) (not eemacs-popup--auto))   ; one match on M-/: just insert it
+      (setq eemacs-popup--props completion-extra-properties)
+      (completion--replace beg end (substring-no-properties (car items)))
+      (let ((exit (plist-get completion-extra-properties :exit-function)))
+        (when exit (funcall exit (car items) 'finished)))
+      t)
+     (t
+      (setq eemacs-popup--items (vconcat items)
+            eemacs-popup--index 0 eemacs-popup--offset 0
+            eemacs-popup--table table
+            eemacs-popup--props completion-extra-properties
+            eemacs-popup--beg (copy-marker beg)
+            eemacs-popup--end (copy-marker end t))
+      (eemacs-popup-mode 1)
+      t))))
+
+(setq completion-in-region-function #'eemacs-popup--completion-in-region)
+
+(defun eemacs-popup--refresh ()
+  "After a command: follow the word being typed, or close."
+  (when (eemacs-popup--open-p)
+    (cond ((memq this-command '(completion-at-point complete-symbol indent-for-tab-command
+                               eemacs-popup-next eemacs-popup-previous eemacs-popup-select)))   ; opened or moved it
+          ((not (memq this-command '(self-insert-command delete-backward-char backward-delete-char-untabify)))
+           (eemacs-popup-close))
+          ((or (< (point) eemacs-popup--beg) (> (point) (+ eemacs-popup--end 0))
+               (not (memq (char-syntax (or (char-before) ?\s)) '(?w ?_))))
+           (eemacs-popup-close))
+          ((memq this-command '(self-insert-command delete-backward-char backward-delete-char-untabify))
+           (set-marker eemacs-popup--end (point))
+           (let ((items (eemacs-popup--candidates eemacs-popup--beg eemacs-popup--end eemacs-popup--table nil)))
+             (if items (setq eemacs-popup--items (vconcat items) eemacs-popup--index 0 eemacs-popup--offset 0)
+               (eemacs-popup-close)))))))
+
+(defun eemacs-popup--auto-open ()
+  "After typing part of a word: open the popup by itself."
+  (when (and eemacs-auto-complete (eq this-command 'self-insert-command)
+             (not (eemacs-popup--open-p)) (not (minibufferp))
+             (derived-mode-p 'prog-mode)
+             (memq (char-syntax (or (char-before) ?\s)) '(?w ?_)))
+    (let ((len (- (point) (save-excursion (skip-syntax-backward "w_") (point)))))
+      (when (>= len eemacs-auto-complete-prefix)
+        (let ((eemacs-popup--auto t))
+          (ignore-errors (completion-at-point)))))))
+
+(defun eemacs-popup--post-command ()
+  (eemacs-popup--refresh)
+  (eemacs-popup--auto-open))
+(add-hook 'post-command-hook #'eemacs-popup--post-command)
+
+(global-set-key (kbd "M-/") #'completion-at-point)
+
+(defun eemacs-popup--state ()
+  "For the frontends: nil, or (POINT-WHERE-IT-STARTS INDEX OFFSET TOTAL ROWS)
+with ROWS the shown candidates as (TEXT KIND DETAIL)."
+  (when (eemacs-popup--open-p)
+    (let* ((ann (or (plist-get eemacs-popup--props :annotation-function)
+                    (completion-metadata-get (completion-metadata "" eemacs-popup--table nil) 'annotation-function)))
+           (kindf (plist-get eemacs-popup--props :company-kind))
+           (end (min (length eemacs-popup--items) (+ eemacs-popup--offset eemacs-auto-complete-count)))
+           (rows nil) (i eemacs-popup--offset))
+      (while (< i end)
+        (let ((c (aref eemacs-popup--items i)))
+          (push (list (substring-no-properties c)
+                      (let ((k (and kindf (ignore-errors (funcall kindf c))))) (and k (symbol-name k)))
+                      (let ((a (and ann (ignore-errors (funcall ann c))))) (and a (string-trim a))))
+                rows))
+        (setq i (1+ i)))
+      (list (marker-position eemacs-popup--beg) eemacs-popup--index eemacs-popup--offset
+            (length eemacs-popup--items) (nreverse rows)))))
+
+(provide 'eemacs-code)
+;;; eemacs-code.el ends here

@@ -104,6 +104,7 @@ Frame frame(const Model& m) {
     if (m.minibuffer && beginner(m))
         f.floats.push_back({palette_of(m), anchor::Docked{}});
     if (auto p = engine_palette(m)) f.floats.push_back({std::move(*p), anchor::Docked{}});
+    if (auto pop = engine_popup(m)) f.floats.push_back({std::move(*pop), anchor::AtPoint{m.selected}});
     // a hover card, just under the word it explains
     if (m.hover && !m.minibuffer && !m.open_menu && std::holds_alternative<overlay::None>(m.overlay))
         if (auto card = hover_card(m, *m.hover)) {

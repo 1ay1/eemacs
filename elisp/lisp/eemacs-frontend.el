@@ -36,9 +36,9 @@
 (defconst eemacs--overlay-kinds
   '((isearch . current_match) (lazy-highlight . search) (match . search) (highlight . search)
     (show-paren-match . paren) (show-paren-match-expression . paren) (show-paren-mismatch . error)
-    (flymake-error . error) (flymake-warning . warning) (flymake-note . note)
     (compilation-error . error) (compilation-warning . warning))
-  "Faces whose overlays the frontends draw, and as what.")
+  "Faces whose overlays the frontends draw, and as what (flymake's
+problems travel as diagnostics instead).")
 
 (defun eemacs--overlay-kind (face)
   (cond ((symbolp face) (cdr (assq face eemacs--overlay-kinds)))
@@ -65,14 +65,15 @@
 SELECTED: the id of the selected ordinary window (the one the minibuffer
 was entered from, while it's active).
 WINDOWS: (ID BUFFER POINT START MARK-OR-NIL OVERLAYS) per window, in window order.
-BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE) per displayed buffer.
+BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE DIAGNOSTICS LSP) per displayed buffer.
 MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR COMPLETIONS) while it's active,
 COMPLETIONS being `eemacs-complete--state'.
 TABS: (NAME MODIFIED) per file buffer, in the order they were opened.
 CLIPBOARD: (SEQ . TEXT), the latest kill for the OS clipboard.
 RECENT: recent files, newest first (for the start page).
 WORKSPACES: (NAME CURRENT) per tab-bar tab.
-ALL-BUFFERS: (NAME MODIFIED FILE) per user buffer, most recent first."
+ALL-BUFFERS: (NAME MODIFIED FILE) per user buffer, most recent first.
+POPUP: `eemacs-popup--state' in the selected window."
   (when (> (hash-table-count eemacs--window-ids) 64) (eemacs--forget-dead-windows))
   (let* ((mini (active-minibuffer-window))
          (sel (if (window-minibuffer-p (selected-window))
@@ -96,7 +97,9 @@ ALL-BUFFERS: (NAME MODIFIED FILE) per user buffer, most recent first."
                     (with-current-buffer b
                       (list b (buffer-name) (or buffer-file-name "")
                             (and (buffer-modified-p) t) (and buffer-read-only t)
-                            (eemacs--mode-name))))
+                            (eemacs--mode-name)
+                            (and (fboundp 'eemacs--buffer-diagnostics) (eemacs--buffer-diagnostics))
+                            (and (fboundp 'eglot-managed-p) (eglot-managed-p) t))))
                   (nreverse bufs))
           (and mini
                (with-current-buffer (window-buffer mini)
@@ -120,7 +123,10 @@ ALL-BUFFERS: (NAME MODIFIED FILE) per user buffer, most recent first."
               (let ((n (buffer-name b)))
                 (unless (or (string-prefix-p " " n) (minibufferp b))
                   (push (list n (and (buffer-file-name b) (buffer-modified-p b) t) (or (buffer-file-name b) "")) out))))
-            (nreverse out)))))
+            (nreverse out))
+          ;; the completion popup, in the selected window's buffer
+          (and (fboundp 'eemacs-popup--state)
+               (with-current-buffer (window-buffer sel) (eemacs-popup--state))))))
 
 (defun eemacs--window (id)
   "The live window the frontends call ID, or nil."

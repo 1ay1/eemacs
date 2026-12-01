@@ -33,6 +33,14 @@ struct Key {
     [[nodiscard]] static std::optional<Key> parse(std::string_view kbd);
 };
 
+/// A problem flymake knows about (from eglot or any backend).
+struct DiagnosticView {
+    enum class Severity : std::uint8_t { note, warning, error };
+    TextPos     beg, end;
+    Severity    severity = Severity::error;
+    std::string message;   // its first line
+};
+
 /// One buffer the frame shows.
 struct BufferView {
     std::uint64_t id = 0;        // stable for the buffer's life (never reused)
@@ -42,6 +50,20 @@ struct BufferView {
     bool          read_only = false;
     std::string   mode;          // "C++", "ELisp/l"
     Document      doc;           // its text: copying is O(1)
+    std::vector<DiagnosticView> diagnostics;
+    bool          lsp = false;   // a language server manages it (eglot)
+};
+
+/// The completion popup at point (corfu's shape): candidates from
+/// completion-at-point, `rows` the visible ones from `offset` on.
+struct PopupView {
+    struct Row {
+        std::string text;
+        std::string kind;     // eglot's :company-kind: "function" "variable" "field" ...
+        std::string detail;   // the annotation: a type or signature
+    };
+    int              total = 0, selected = 0, offset = 0;
+    std::vector<Row> rows;
 };
 
 /// One window: which buffer, where point is.
@@ -117,6 +139,7 @@ struct Snapshot {
         std::string file;
     };
     std::vector<Named>            all_buffers;
+    std::optional<PopupView>      popup;           // in the selected window, at point
     bool                          alive = true;    // false once kill-emacs ran
 
     [[nodiscard]] const WindowView* window(int id) const noexcept {

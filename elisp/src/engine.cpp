@@ -45,6 +45,9 @@ constexpr char k_frontend_driver[] = {
 constexpr char k_complete_driver[] = {
 #embed "../lisp/eemacs-complete.el"
     , 0};
+constexpr char k_code_driver[] = {
+#embed "../lisp/eemacs-code.el"
+    , 0};
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
@@ -162,20 +165,32 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
     }
 
     // ── the queue ──
+    // The pipe is readable exactly while the queue is non-empty: a byte is
+    // written when it becomes non-empty and drained when it becomes empty,
+    // both under the lock (unlocked, a pop could beat the write and leave a
+    // byte behind for good: "input pending" forever, and Lisp's idle loop
+    // would never read process output again).
     std::uint64_t push(std::variant<Key, Job> what) {
         std::uint64_t seq;
         {
             std::lock_guard lk(m);
             seq = ++next_seq;
+            const bool was_empty = queue.empty();
             queue.push_back({std::move(what), seq});
             idle = false;
-        }
-        if (pipe_w >= 0) {
-            const char b = 1;
-            [[maybe_unused]] const auto n = ::write(pipe_w, &b, 1);
+            if (was_empty && pipe_w >= 0) {
+                const char b = 1;
+                [[maybe_unused]] const auto n = ::write(pipe_w, &b, 1);
+            }
         }
         cv.notify_all();
         return seq;
+    }
+    /// Called with `m` held, after a pop.
+    void drain_if_empty() {
+        if (!queue.empty() || pipe_r < 0) return;
+        char buf[64];
+        while (::read(pipe_r, buf, sizeof buf) > 0) {}
     }
 
     /// Run `f` on the Lisp thread and wait for it (or for the engine to die).
@@ -242,7 +257,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     lk.unlock();
                     publish(true);   // Emacs redisplays before it waits for input
                     lk.lock();
-                    if (queue.empty()) {
+                    if (queue.empty() && between_commands()) {
                         idle_seq = popped;
                         idle = true;
                         cv.notify_all();
@@ -251,11 +266,8 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 }
                 item = std::move(queue.front());
                 queue.pop_front();
+                drain_if_empty();
                 idle = false;
-            }
-            if (pipe_r >= 0) {
-                char b;
-                [[maybe_unused]] const auto n = ::read(pipe_r, &b, 1);
             }
             dirty = true;
             if (auto* job = std::get_if<Job>(&item.what)) {
@@ -266,6 +278,14 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             popped = item.seq;
             return to_lisp(std::get<Key>(item.what));
         }
+    }
+
+    /// The command loop waits for a command (not a command waiting inside,
+    /// for a server's reply or a timeout): the command loop clears
+    /// this-command before it reads the next key; a command sets it.
+    [[nodiscard]] static bool between_commands() {
+        const el::Value v = el::find_symbol_value(el::intern("this-command"));
+        return el::nilp(v) || v == el::Qunbound;
     }
 
     [[nodiscard]] static el::Value to_lisp(const Key& k) {
@@ -355,13 +375,23 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 const el::Value r = el::XCAR(b);
                 const el::Value buf = nth(r, 0);
                 Mirror& mi = mirror_of(buf);
-                s->buffers.push_back({.id = el::native_of<el::BufferObj>(buf)->serial,
-                                      .name = str(nth(r, 1)),
-                                      .file = str(nth(r, 2)),
-                                      .modified = !el::nilp(nth(r, 3)),
-                                      .read_only = !el::nilp(nth(r, 4)),
-                                      .mode = str(nth(r, 5)),
-                                      .doc = mi.doc});
+                BufferView bv{.id = el::native_of<el::BufferObj>(buf)->serial,
+                              .name = str(nth(r, 1)),
+                              .file = str(nth(r, 2)),
+                              .modified = !el::nilp(nth(r, 3)),
+                              .read_only = !el::nilp(nth(r, 4)),
+                              .mode = str(nth(r, 5)),
+                              .doc = mi.doc,
+                              .lsp = !el::nilp(nth(r, 7))};
+                for (el::Value d = nth(r, 6); el::consp(d); d = el::XCDR(d)) {
+                    const el::Value dv = el::XCAR(d);
+                    const std::string_view sev = el::symbolp(nth(dv, 2)) ? el::symbol_name(nth(dv, 2)) : "";
+                    using S = core::DiagnosticView::Severity;
+                    bv.diagnostics.push_back({mi.pos(num(nth(dv, 0), 1)), mi.pos(num(nth(dv, 1), 1)),
+                                              sev == "error" ? S::error : sev == "warning" ? S::warning : S::note,
+                                              str(nth(dv, 3))});
+                }
+                s->buffers.push_back(std::move(bv));
             }
             for (el::Value w = nth(st, 2); el::consp(w); w = el::XCDR(w)) {
                 const el::Value r = el::XCAR(w);
@@ -417,6 +447,13 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             }
             for (el::Value b = nth(st, 9); el::consp(b); b = el::XCDR(b))
                 s->all_buffers.push_back({str(nth(el::XCAR(b), 0)), !el::nilp(nth(el::XCAR(b), 1)), str(nth(el::XCAR(b), 2))});
+            if (const el::Value p = nth(st, 10); el::consp(p)) {
+                core::PopupView pv{.total = static_cast<int>(num(nth(p, 3))), .selected = static_cast<int>(num(nth(p, 1))),
+                                   .offset = static_cast<int>(num(nth(p, 2)))};
+                for (el::Value r = nth(p, 4); el::consp(r); r = el::XCDR(r))
+                    pv.rows.push_back({str(nth(el::XCAR(r), 0)), str(nth(el::XCAR(r), 1)), str(nth(el::XCAR(r), 2))});
+                s->popup = std::move(pv);
+            }
         } catch (const el::LispSignal&) {
             // a broken frame state must not take the editor down: keep the last picture
             return;
@@ -468,6 +505,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             rt->eval(k_init_driver);
             rt->eval(k_frontend_driver);
             rt->eval(k_complete_driver);
+            rt->eval(k_code_driver);
             rt->add_buffer_observer(this);
             {
                 std::lock_guard lk(m);

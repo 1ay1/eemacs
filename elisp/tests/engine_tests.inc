@@ -369,6 +369,47 @@ void test_engine() {
         (void)seq;
     }
     {
+        std::printf("engine: a C file starts clangd by itself; its problems and completions reach the window\n");
+        if (e.eval("(and (executable-find \"clangd\") t)") != "t") {
+            std::printf("  skipped: no clangd\n");
+        } else {
+            const auto c = dir / "lsp" / "prog.c";
+            std::filesystem::create_directories(c.parent_path());
+            std::ofstream(c) << "struct point { int xcoord; int ycoord; };\nint main(void) {\n  struct point p;\n"
+                                "  int x = undefined_var;\n  return 0;\n}\n";
+            (void)e.keys("C-x C-f C-a C-k");
+            (void)e.type(c.string());
+            CHECK(e.wait_for(e.keys("RET"), 20));
+            bool got = false;
+            for (int i = 0; i < 100 && !got; ++i) {
+                (void)e.eval("(sit-for 0.2)");
+                e.wait_idle();
+                const auto* b = shown(*e.snapshot());
+                got = b && !b->diagnostics.empty();
+            }
+            auto s = e.snapshot();
+            const auto* b = shown(*s);
+            CHECK(got && b && b->lsp);
+            if (b && !b->diagnostics.empty()) {
+                const auto& d = b->diagnostics.front();
+                CHECK(d.severity == eemacs::core::DiagnosticView::Severity::error && d.beg.line == 3 &&
+                      d.message.find("undefined_var") != std::string::npos);
+            }
+            // completion: after "p." M-/ opens the popup with both members
+            (void)e.keys("M-< C-n C-n C-e RET");
+            (void)e.type("p.");
+            CHECK(e.wait_for(e.keys("M-/"), 20));
+            s = e.snapshot();
+            CHECK(s->popup && s->popup->total == 2);
+            if (s->popup && s->popup->rows.size() == 2) CHECK(s->popup->rows[0].text == "xcoord" && s->popup->rows[1].text == "ycoord");
+            CHECK(e.wait_for(e.keys("C-n RET"), 20));
+            s = e.snapshot();
+            b = shown(*s);
+            CHECK(!s->popup && b && b->doc.line(3) == "  p.ycoord");
+            (void)e.eval("(progn (set-buffer-modified-p nil) (kill-buffer))");
+        }
+    }
+    {
         std::printf("engine: init.el's bindings are the editor's bindings\n");
         const auto idir = write_init("eemacs-engine-init",
             "(global-set-key (kbd \"C-c u\") (lambda () (interactive) (insert \"from-init\")))\n");

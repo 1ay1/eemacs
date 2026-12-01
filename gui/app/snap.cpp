@@ -211,12 +211,12 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search") {
+        which == "live-git" || which == "live-search" || which == "live-code") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         // live-git / live-search: a small committed repo, then edits on top of it
         std::filesystem::path project_root = eemacs::core::Project::root_of(std::filesystem::current_path());
-        if (which == "live-git" || which == "live-search") {
+        if (which == "live-git" || which == "live-search" || which == "live-code") {
             const auto repo = std::filesystem::absolute(std::filesystem::path(out) / "repo");
             std::filesystem::remove_all(repo);
             std::filesystem::create_directories(repo / "src");
@@ -235,6 +235,20 @@ int main(int argc, char** argv) {
                              " (forward-line 1) (insert \"    count++;\\n    count++;\\n\")"
                              " (forward-line 1) (delete-region (line-beginning-position) (1+ (line-end-position))))");
             if (which == "live-search") { (void)e.keys("M-s p"); (void)e.type("count"); }
+            if (which == "live-code") {   // clangd: a problem underlined, then the completion popup
+                (void)e.eval("(progn (goto-char (point-min)) (insert \"struct point { int xcoord; int ycoord; };\\n\")"
+                             " (search-forward \"return count;\") (end-of-line) (insert \"\\n    struct point p;\\n    int y = missing_name;\\n    p.\"))");
+                for (int i = 0; i < 50; ++i) {
+                    (void)e.eval("(sit-for 0.1)");
+                    e.wait_idle();
+                    const auto s = e.snapshot();
+                    const auto* w = s->selected_window();
+                    const auto* b = w ? s->buffer(w->buffer) : nullptr;
+                    if (b && !b->diagnostics.empty()) break;
+                }
+                e.wait_for(e.keys("C-e M-/"), 10);   // edits come from commands in use: eglot syncs on them
+                if (!e.snapshot()->popup) { std::printf("  FAIL no completion popup\n"); }
+            }
             e.wait_idle();
         } else {
         const auto file = std::filesystem::path(out) / "live.c";
