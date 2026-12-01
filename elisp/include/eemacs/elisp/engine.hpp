@@ -97,5 +97,8 @@ class Engine {
 /// process). install() makes core::read_init answer from it.
 Engine& engine(const EngineOptions& opt = {});
 [[nodiscard]] bool engine_started() noexcept;
+/// Stop the process's engine (kill-emacs, join the Lisp thread). Runs at
+/// exit automatically, before elispp's statics are destroyed.
+void shutdown_engine() noexcept;
 
 } // namespace eemacs::elisp

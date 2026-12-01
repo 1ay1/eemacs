@@ -153,6 +153,7 @@ almost all of it marking. Two rules keep that off the keystroke path:
 | Launch to first frame, with init.el | < 150 ms | ~70 ms engine start |
 | Collections during a command (96 MB in one command; 200-key typing burst) | 0 | 0, enforced by `eemacs-elisp-tests` |
 | Face table read (only after a face changes; never per keystroke) | < 2 ms | ~110 µs |
+| Keystroke in a font-locked 20k-line C file (cc-mode hooks + jit-lock + snapshot) | < 8 ms (one 120 Hz frame); GNU Emacs 31 itself ~2.5 ms | ~4 ms |
 | Chrome re-evaluation per redisplay (D3 onwards) | < 1 ms | — |
 
 Every milestone below adds its own measurement to this table and must keep
@@ -173,7 +174,7 @@ This design exists for the two goals in VISION.md and nothing else:
 | # | Milestone | Done when |
 |---|-----------|-----------|
 | D1 | **Faces and themes**: the GUI draws Lisp's face table; eemacs themes become `deftheme`s; `face_changed` repaints | `(set-face-attribute 'default nil :background "#000")` repaints; `modus-vivendi` looks right — **done** (`eemacs-gui-theme`); syntax runs still classified by core's lexer until D2 |
-| D2 | **Properties and overlays in buffers**: face runs (font-lock / treesit), `display` (space, image, string, height), `invisible`, before/after-string, prefixes, `mouse-face`, `help-echo` | a buffer built by dashboard renders as in Emacs; treesit colours show |
+| D2 | **Properties and overlays in buffers**: face runs (font-lock / treesit), `display` (space, image, string, height), `invisible`, before/after-string, prefixes, `mouse-face`, `help-echo` | a buffer built by dashboard renders as in Emacs; treesit colours show — *started*: syntax colours are font-lock's `face` runs, fontified on demand like redisplay (core's lexer only for buffers without font-lock) |
 | D3 | **Format lines**: mode line, header line, tab line, tab bar from `format-mode-line`; the native status bar yields to a customized `mode-line-format` | doom-modeline or a `setq-default mode-line-format` in init.el changes the GUI |
 | D4 | **Frames**: elispp gets a window-system terminal; child frames with parameters; mouse events with positions | posframe and corfu show their child frames |
 | D5 | **Fringes, margins, images, SVG** | change bars and icons come from Lisp; `svg.el` drawings display |

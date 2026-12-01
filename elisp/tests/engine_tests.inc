@@ -598,6 +598,61 @@ void test_engine() {
         clean();
     }
     {
+        std::printf("engine: syntax colours are font-lock's faces (Emacs's own fontification)\n");
+        const auto src = dir / "colours.c";
+        std::ofstream(src) << "#include <stdio.h>\n/* a comment */\nint main(void) {\n    const char *s = \"hi\";\n    return 0;\n}\n";
+        (void)e.keys("C-x C-f C-a C-k");
+        (void)e.type(src.string());
+        CHECK(e.wait_for(e.keys("RET M-<"), 30));
+        auto runs = [&](int line) {
+            std::string out;
+            const auto* b = shown(*e.snapshot());
+            if (!b) return out;
+            const auto text = b->doc.line(line);
+            for (const auto& sp : b->doc.syntax(line))
+                out += std::string(text.substr(sp.beg, sp.end - sp.beg)) + ":" + std::to_string(static_cast<int>(sp.syntax)) + " ";
+            return out;
+        };
+        using S = eemacs::core::Syntax;
+        auto has = [&](int line, std::string_view word, S s) {
+            return runs(line).find(std::string(word) + ":" + std::to_string(static_cast<int>(s))) != std::string::npos;
+        };
+        std::printf("  line 3: %s\n", runs(3).c_str());
+        CHECK(has(0, "#include", S::preproc));
+        CHECK(has(2, "int", S::type) && has(2, "main", S::function));
+        CHECK(has(3, "const", S::keyword) && has(3, "\"hi\"", S::string));
+        CHECK(has(3, "s", S::property));   // font-lock-variable-name-face: core's lexer has no such class
+        // typing refontifies through jit-lock, as in Emacs
+        CHECK(e.wait_for(e.keys("M-> C-p")));
+        (void)e.keys("C-e RET");
+        CHECK(e.wait_for(e.type("    while (1) {}")));
+        const int typed = shown(*e.snapshot())->doc.line_count() - 2;   // above the final empty line
+        std::printf("  typed:  %s\n", runs(typed).c_str());
+        CHECK(has(typed, "while", S::keyword));
+        (void)e.eval("(progn (set-buffer-modified-p nil) (kill-buffer))");
+        // typing in a big font-locked file: jit-lock refontifies the line, the
+        // mirror re-reads only the window's lines
+        const auto bigc = dir / "big.c";
+        {
+            std::ofstream out(bigc);
+            for (int i = 0; i < 20000; ++i) out << "static int f" << i << "(int x) { return x + " << i << "; /* c */ }\n";
+        }
+        (void)e.keys("C-x C-f C-a C-k");
+        (void)e.type(bigc.string());
+        CHECK(e.wait_for(e.keys("RET M-< C-n C-n C-n C-e"), 30));
+        constexpr int n = 100;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < n; ++i) CHECK(e.wait_for(e.type(i % 2 ? "x" : " ")));
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / n;
+        std::printf("  %.0f us per keystroke in a font-locked 20k-line C file\n", us);
+        // cc-mode's change hooks dominate: GNU Emacs 31 itself spends ~2.5 ms
+        // per keystroke cycle here. Budget: under one frame at 120 Hz.
+        CHECK(us < 8000);
+        CHECK(has(3, "static", S::keyword));
+        (void)e.eval("(progn (set-buffer-modified-p nil) (kill-buffer))");
+        clean();
+    }
+    {
         std::printf("engine: a keystroke on a 100k-line buffer, end to end (queue, command, mirror, snapshot)\n");
         const auto big = dir / "big.txt";
         {

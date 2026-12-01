@@ -53,6 +53,7 @@ void append_utf8(std::string& out, const char32_t* s, std::size_t n);
 struct Mirror {
     core::Document doc;
     LineIndex      index;
+    bool           font_lock = false;   // coloured by Lisp's faces, not core's lexer
 
     Mirror(std::string_view utf8, core::Lang lang);
 

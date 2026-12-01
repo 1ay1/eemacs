@@ -326,9 +326,16 @@ Document Document::apply(const TextEdit& e, int* relexed, int lex_through) const
         const bool keeps = k == (e.first_to - first);
         line->stamp = keeps ? LineStamp{old_first.stamp.id, old_first.stamp.version + 1} : LineStamp{next_id++, 1};
         line->in = carry;
-        carry = lex(lang_, line->text, carry, line->spans, scratch);
+        if (!external_) carry = lex(lang_, line->text, carry, line->spans, scratch);
         line->out = carry;
         lines.push_back(std::move(line));
+    }
+    if (external_) {
+        // Lisp colours the new lines (jit-lock); nothing below changes here
+        Document d = splice(first, removed_to + 1, std::move(lines));
+        d.next_id_ = next_id;
+        if (relexed) *relexed = 0;
+        return d;
     }
     // the lines below, while their colours change (up to the screen's edge)
     int next = removed_to + 1;
@@ -383,6 +390,37 @@ Document Document::lex_more(int budget) const {
     const bool settled = next >= count_ || at(next).in == carry;
     d.stale_from_ = settled ? std::nullopt : std::optional<int>(next);
     return d;
+}
+
+Document Document::with_external_syntax() const {
+    Document d = *this;
+    d.external_ = true;
+    d.stale_from_.reset();
+    return d;
+}
+
+Document Document::with_syntax(int first, std::vector<std::vector<SyntaxSpan>> spans) const {
+    first = std::max(0, first);
+    const int n = std::min(static_cast<int>(spans.size()), count_ - first);
+    if (n <= 0) return *this;
+    // Only a run of lines that changed is spliced: an unchanged screen of
+    // refontified text costs a compare per line and no copy.
+    int lo = 0;
+    while (lo < n && at(first + lo).spans == spans[static_cast<std::size_t>(lo)]) ++lo;
+    if (lo == n) return *this;
+    int hi = n;
+    while (hi > lo && at(first + hi - 1).spans == spans[static_cast<std::size_t>(hi - 1)]) --hi;
+    std::vector<std::shared_ptr<const Line>> lines;
+    lines.reserve(static_cast<std::size_t>(hi - lo));
+    for (int k = lo; k < hi; ++k) {
+        auto line = std::make_shared<Line>(at(first + k));
+        if (line->spans != spans[static_cast<std::size_t>(k)]) {
+            line->spans = std::move(spans[static_cast<std::size_t>(k)]);
+            line->stamp.version += 1;   // same text, new colours
+        }
+        lines.push_back(std::move(line));
+    }
+    return splice(first + lo, first + hi, std::move(lines));
 }
 
 Document Document::splice(int first, int next, std::vector<std::shared_ptr<const Line>> lines) const {

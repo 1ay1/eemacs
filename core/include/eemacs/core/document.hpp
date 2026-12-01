@@ -105,6 +105,15 @@ class Document {
     /// (versions of relexed lines bumped, so a renderer redraws them).
     [[nodiscard]] Document lex_more(int budget) const;
 
+    /// Coloured from outside from now on (Emacs's font-lock): edits stop
+    /// relexing; changed lines keep no runs until with_syntax sets them.
+    /// The language stays (it says what the file is).
+    [[nodiscard]] Document with_external_syntax() const;
+    [[nodiscard]] bool external_syntax() const noexcept { return external_; }
+    /// Lines [first, first + spans.size()) get these runs (sorted, byte
+    /// offsets); lines whose runs differ get a new version.
+    [[nodiscard]] Document with_syntax(int first, std::vector<std::vector<SyntaxSpan>> spans) const;
+
     /// Same text, versions and ids? (Versions share structure, so this is
     /// usually a pointer compare.)
     [[nodiscard]] bool same(const Document& o) const noexcept;
@@ -132,6 +141,7 @@ class Document {
     std::uint32_t                                next_id_ = 1;
     std::uint64_t                                uid_ = 0;
     std::optional<int>                           stale_from_;
+    bool                                         external_ = false;
 
     /// Replace old lines [first, next) with `lines` (structural splice).
     [[nodiscard]] Document splice(int first, int next, std::vector<std::shared_ptr<const Line>> lines) const;

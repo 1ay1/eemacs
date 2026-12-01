@@ -67,12 +67,32 @@ and the other cursors of multiple-cursor editing (and their selections)."
             (push (list (overlay-start o) (overlay-end o) k) out))))
       out)))
 
+(defun eemacs--fontify-window (w)
+  "Run `fontification-functions' on window W's unfontified visible text,
+as Emacs's redisplay does (jit-lock fontifies on demand).  When all of it
+is fontified this is one property scan."
+  (with-current-buffer (window-buffer w)
+    (when fontification-functions
+      (let* ((start (window-start w))
+             (end (save-excursion (goto-char start) (forward-line (+ 2 (window-body-height w))) (point)))
+             (p start))
+        (save-excursion
+          (save-restriction
+            (widen)
+            (with-demoted-errors "eemacs fontification: %S"
+              (while (and p (< p end))
+                (setq p (text-property-any p end 'fontified nil))
+                (when p
+                  (run-hook-with-args 'fontification-functions p)
+                  (let ((n (next-single-property-change p 'fontified nil end)))
+                    (setq p (if (and n (> n p)) n (1+ p)))))))))))))
+
 (defun eemacs--frame-state ()
   "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
 was entered from, while it's active).
 WINDOWS: (ID BUFFER POINT START MARK-OR-NIL OVERLAYS) per window, in window order.
-BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE DIAGNOSTICS LSP) per displayed buffer.
+BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE DIAGNOSTICS LSP FONT-LOCK) per displayed buffer.
 MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR COMPLETIONS) while it's active,
 COMPLETIONS being `eemacs-complete--state'.
 TABS: (NAME MODIFIED) per file buffer, in the order they were opened.
@@ -92,6 +112,7 @@ FIND: `eemacs--find-state' in the selected window."
          (wins (mapcar
                 (lambda (w)
                   (let ((b (window-buffer w)))
+                    (eemacs--fontify-window w)
                     (unless (memq b bufs) (push b bufs))
                     (list (eemacs--window-id w) b (window-point w) (window-start w)
                           (with-current-buffer b
@@ -107,7 +128,8 @@ FIND: `eemacs--find-state' in the selected window."
                             (and (buffer-modified-p) t) (and buffer-read-only t)
                             (eemacs--mode-name)
                             (and (fboundp 'eemacs--buffer-diagnostics) (eemacs--buffer-diagnostics))
-                            (and (fboundp 'eglot-managed-p) (eglot-managed-p) t))))
+                            (and (fboundp 'eglot-managed-p) (eglot-managed-p) t)
+                            (and font-lock-mode t))))
                   (nreverse bufs))
           (and mini
                (with-current-buffer (window-buffer mini)

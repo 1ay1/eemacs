@@ -9,6 +9,7 @@
 #include <eemacs/elisp/engine.hpp>
 
 #include <chrono>
+#include <cstdlib>
 #include <condition_variable>
 #include <deque>
 #include <fcntl.h>
@@ -23,6 +24,7 @@
 // elispp internals: the bridge is part of the engine's world
 #include "core/value.hpp"
 #include "editor/buffer.hpp"
+#include "editor/textprop.hpp"
 #include "gc/heap.hpp"
 #include "runtime/runtime.hpp"
 
@@ -91,6 +93,15 @@ constexpr std::int64_t k_alt = 0x0400000, k_super = 0x0800000, k_hyper = 0x10000
 [[nodiscard]] el::Value nth(el::Value l, int n) {
     for (; n > 0 && el::consp(l); --n) l = el::XCDR(l);
     return el::consp(l) ? el::XCAR(l) : Qnil;
+}
+[[nodiscard]] std::size_t utf8_len(char lead) noexcept {
+    const auto c = static_cast<unsigned char>(lead);
+    return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+}
+[[nodiscard]] std::int64_t utf8_chars(std::string_view s) noexcept {
+    std::int64_t n = 0;
+    for (const char c : s) n += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+    return n;
 }
 
 /// The driver's records back into an InitResult (see eemacs-run-init).
@@ -384,6 +395,83 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
     }
 
     // ── snapshots ──
+    int visible_lines = 80;   // the frame's height in lines (resize)
+
+    /// What a face draws as. Font-lock's faces (and treesit's, which are
+    /// the same) map onto core's syntax classes; other faces are plain text
+    /// until buffers draw arbitrary faces.
+    std::unordered_map<const void*, core::Syntax> face_syntax;
+    [[nodiscard]] core::Syntax syntax_of_symbol(el::Value face) {
+        const void* key = el::xsymbol(face);
+        if (const auto it = face_syntax.find(key); it != face_syntax.end()) return it->second;
+        const std::string_view n = el::symbol_name(face);
+        using S = core::Syntax;
+        auto has = [&](std::string_view x) { return n.find(x) != std::string_view::npos; };
+        S s = S::text;
+        if (n.starts_with("font-lock-")) {
+            if (has("keyword") || has("warning") || has("negation")) s = S::keyword;
+            else if (has("type")) s = S::type;
+            else if (has("function")) s = S::function;
+            else if (has("number")) s = S::number;
+            else if (has("comment") || has("doc")) s = S::comment;
+            else if (has("string") || has("regexp")) s = S::string;
+            else if (has("constant") || has("escape")) s = S::constant;
+            else if (has("builtin")) s = S::builtin;
+            else if (has("preprocessor")) s = S::preproc;
+            else if (has("variable") || has("property")) s = S::property;
+            else if (has("operator")) s = S::op;
+            else if (has("punctuation") || has("bracket") || has("delimiter")) s = S::punct;
+        } else if (n.starts_with("outline-") || n.starts_with("org-level-") || has("header") || has("heading")) {
+            s = S::heading;
+        }
+        face_syntax.emplace(key, s);
+        return s;
+    }
+    /// A `face' property value (a face, a list of faces, an anonymous face).
+    [[nodiscard]] core::Syntax syntax_of(el::Value face) {
+        if (el::nilp(face)) return core::Syntax::text;
+        if (el::symbolp(face)) return syntax_of_symbol(face);
+        for (el::Value l = face; el::consp(l); l = el::XCDR(l)) {
+            const el::Value f = el::XCAR(l);
+            if (el::symbolp(f) && !el::nilp(f) && el::symbol_name(f)[0] != ':')
+                if (const auto s = syntax_of_symbol(f); s != core::Syntax::text) return s;
+            if (el::symbolp(f) && el::symbol_name(f).starts_with(":")) l = el::consp(el::XCDR(l)) ? el::XCDR(l) : l;   // skip a plist value
+        }
+        return core::Syntax::text;
+    }
+
+    /// Lines [first, first + n) of `mi` take their runs from buffer `b`'s
+    /// face properties. Unchanged lines cost a compare (Document::with_syntax).
+    void sync_faces(el::BufferObj* b, Mirror& mi, int first, int n) {
+        static const el::Value q_face = el::intern("face");
+        const int last = std::min(mi.doc.line_count(), first + n);
+        if (first >= last) return;
+        const auto& runs = b->props.runs;
+        std::vector<std::vector<core::SyntaxSpan>> spans(static_cast<std::size_t>(last - first));
+        for (int l = first; l < last; ++l) {
+            if (runs.empty()) break;
+            const std::int64_t ls = mi.index.start_of(l);                 // 0-based char offset
+            const std::string_view text = mi.doc.line(l);
+            const std::int64_t le = ls + utf8_chars(text);
+            auto& out = spans[static_cast<std::size_t>(l - first)];
+            auto it = std::upper_bound(runs.begin(), runs.end(), ls, [](std::int64_t p, const el::PropRun& r) { return p < r.end; });
+            // walk runs over the line, converting char columns to bytes
+            std::size_t byte = 0;
+            std::int64_t col = ls;
+            for (; it != runs.end() && it->start < le; ++it) {
+                const core::Syntax sy = syntax_of(el::textget(it->plist, q_face));
+                const std::int64_t a = std::max(it->start, ls), z = std::min(it->end, le);
+                while (col < a && byte < text.size()) { byte += utf8_len(text[byte]); ++col; }
+                const std::size_t ba = byte;
+                while (col < z && byte < text.size()) { byte += utf8_len(text[byte]); ++col; }
+                if (sy == core::Syntax::text || byte == ba) continue;
+                if (!out.empty() && out.back().syntax == sy && out.back().end == ba) out.back().end = static_cast<std::uint32_t>(byte);
+                else out.push_back({static_cast<std::uint32_t>(ba), static_cast<std::uint32_t>(byte), sy});
+            }
+        }
+        mi.doc = mi.doc.with_syntax(first, std::move(spans));
+    }
+
     static Layout layout_of(el::Value l) {
         Layout out;
         const std::string_view kind = el::symbolp(nth(l, 0)) ? el::symbol_name(nth(l, 0)) : "window";
@@ -408,6 +496,22 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             el::GcRoot keep(st);
             s->selected = static_cast<int>(num(nth(st, 0)));
             s->layout = layout_of(nth(st, 1));
+            // Font-locked buffers are coloured by Lisp: their mirrors stop
+            // lexing, and each window's visible lines take their runs from
+            // the buffer's `face' properties (fontified just now).
+            for (el::Value b = nth(st, 3); el::consp(b); b = el::XCDR(b)) {
+                const el::Value r = el::XCAR(b);
+                if (el::nilp(nth(r, 8))) continue;
+                Mirror& mi = mirror_of(nth(r, 0));
+                if (!mi.doc.external_syntax()) mi.doc = mi.doc.with_external_syntax();
+                mi.font_lock = true;
+            }
+            for (el::Value w = nth(st, 2); el::consp(w); w = el::XCDR(w)) {
+                const el::Value r = el::XCAR(w);
+                auto* bo = el::native_of<el::BufferObj>(nth(r, 1));
+                Mirror& mi = mirror_of(nth(r, 1));
+                if (mi.font_lock) sync_faces(bo, mi, mi.pos(num(nth(r, 3), 1)).line, visible_lines + 4);
+            }
             for (el::Value b = nth(st, 3); el::consp(b); b = el::XCDR(b)) {
                 const el::Value r = el::XCAR(b);
                 const el::Value buf = nth(r, 0);
@@ -551,6 +655,9 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 return 1;
             }
             rt->eval("(setq noninteractive nil)");
+            // an interactive Emacs fontifies: global-font-lock-mode's default
+            // was computed while batch (noninteractive) loaded it
+            rt->eval("(unless (getenv \"EEMACS_NO_FONT_LOCK\") (global-font-lock-mode 1))");
             rt->eval(k_init_driver);
             rt->eval(k_frontend_driver);
             rt->eval(k_complete_driver);
@@ -688,7 +795,8 @@ std::uint64_t Engine::post(std::string source) {
 }
 
 void Engine::resize(int columns, int lines) {
-    impl_->push(Impl::Job([columns, lines] {
+    impl_->push(Impl::Job([this, columns, lines] {
+        impl_->visible_lines = std::max(10, lines);
         try {
             el::funcall_lisp(el::intern("set-frame-size"),
                              {el::funcall_lisp(el::intern("selected-frame"), {}), el::make_fixnum(columns),
@@ -735,9 +843,20 @@ Engine& engine(const EngineOptions& opt) {
     // never destroyed: the Lisp thread waits for input until the process ends
     auto* e = new Engine(opt);
     g_engine.store(e);
+    // ... but it must stop before exit() destroys elispp's statics, or the
+    // Lisp thread walks freed process tables (SIGBUS in reap_children).
+    // Programs call shutdown_engine() before main returns; this is the backstop.
+    static const int registered = std::atexit([] { shutdown_engine(); });
+    (void)registered;
     return *e;
 }
 
 bool engine_started() noexcept { return g_engine.load() != nullptr; }
+
+void shutdown_engine() noexcept {
+    // ~Engine runs kill-emacs on the Lisp thread and joins it (giving a
+    // stuck command a few seconds); afterwards no Lisp runs in the process.
+    if (Engine* e = g_engine.exchange(nullptr)) delete e;
+}
 
 } // namespace eemacs::elisp
