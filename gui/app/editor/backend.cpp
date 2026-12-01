@@ -71,14 +71,16 @@ using mayag::Key;
 
 [[nodiscard]] Pos pos_of(eemacs::core::TextPos p) { return Pos{p.line, p.col}; }
 
-/// The window a new Lisp window copies its look from (line numbers, guides).
+/// The window a new Lisp window copies its look from: a code window on
+/// screen (line numbers, guides as the settings left them), never a page.
 [[nodiscard]] Window like_any(const WindowNode& tree) {
     std::optional<Window> w;
-    for_each_window(tree, [&](const Window& x) { if (!w) w = x; });
+    for_each_window(tree, [&](const Window& x) { if (!w && !is_page(x.buffer.name) && !x.page) w = x; });
     Window t = w ? *w : Window{};
     t.page.reset();
     t.tabs.reset();
     t.vp = Viewport{};
+    t.header_line = true;
     return t;
 }
 
@@ -141,6 +143,16 @@ struct Build {
             }
         }
         w.vp.text = Text::of(b->doc);
+        if (is_page(b->name)) {   // the start page / Settings: drawn as a page (view() fills w.page)
+            w.display.numbers = LineNumbers::off;
+            w.display.fill_column.reset();
+            w.display.indent_guides = false;
+            w.header_line = false;
+        } else if (prev && is_page(prev->buffer.name)) {
+            w.display = like.display;   // back to code: the code look
+            w.header_line = true;
+        }
+        w.page.reset();
         const Pos point = pos_of(v->point);
         const bool moved = !same_buffer || prev->vp.point != point;
         w.vp.point = point;
@@ -431,7 +443,7 @@ bool engine_command(Model& m, eemacs::core::Command c) {
         case C::load_theme: case C::next_theme: case C::toggle_line_numbers: case C::toggle_hl_line:
         case C::toggle_scroll_bar: case C::toggle_tab_line: case C::toggle_header_line:
         case C::toggle_sidebar: case C::toggle_indent_guides: case C::toggle_sideline:
-        case C::toggle_profile: case C::welcome: case C::settings: case C::choose_setup:
+        case C::toggle_profile: case C::choose_setup:
         case C::describe_mouse: case C::about: case C::filter_tree:
         case C::new_tab: case C::close_tab: case C::next_tab: case C::prev_tab: case C::close_other_tabs:
             return false;
@@ -442,6 +454,9 @@ bool engine_command(Model& m, eemacs::core::Command c) {
     m.open_menu.reset();
     m.menu_sel.reset();
     m.overlay = overlay::None{};
+    // the start page and Settings are buffers in Lisp's windows, drawn as pages
+    if (c == C::welcome) { g_engine->post("(eemacs-show-page \"Welcome\")"); return true; }
+    if (c == C::settings) { g_engine->post("(eemacs-show-page \"Settings\")"); return true; }
     g_engine->post("(if (commandp '" + sym + ") (call-interactively '" + sym +
                    ") (message \"%s isn't available yet\" '" + sym + "))");
     return true;
@@ -459,6 +474,10 @@ bool engine_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta) {
     if (!ta) return false;
     Window* w = window(m, ta->window);
     if (!w) return true;
+    if (w->page || is_page(w->buffer.name)) {   // a rendered page scrolls in pixels; not buffer state
+        w->vp.scroll->scroll_by(delta);
+        return true;
+    }
     TextArea::scroll(w->vp, -delta.y, m.look);
     // Lisp's window-start follows, so C-v and redisplay agree with the view
     g_engine->post("(eemacs-scroll-to " + std::to_string(std::to_underlying(ta->window)) + " " +

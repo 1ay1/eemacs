@@ -34,7 +34,7 @@
       s)))
 
 (defun eemacs--frame-state ()
-  "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD).
+  "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
 was entered from, while it's active).
 WINDOWS: (ID BUFFER POINT START MARK-OR-NIL) per window, in window order.
@@ -42,7 +42,8 @@ BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE) per displayed buffer.
 MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR COMPLETIONS) while it's active,
 COMPLETIONS being `eemacs-complete--state'.
 TABS: (NAME MODIFIED) per file buffer, in the order they were opened.
-CLIPBOARD: (SEQ . TEXT), the latest kill for the OS clipboard."
+CLIPBOARD: (SEQ . TEXT), the latest kill for the OS clipboard.
+RECENT: recent files, newest first (for the start page)."
   (when (> (hash-table-count eemacs--window-ids) 64) (eemacs--forget-dead-windows))
   (let* ((mini (active-minibuffer-window))
          (sel (if (window-minibuffer-p (selected-window))
@@ -75,7 +76,8 @@ CLIPBOARD: (SEQ . TEXT), the latest kill for the OS clipboard."
                        (and (fboundp 'eemacs-complete--state) (eemacs-complete--state)))))
           (mapcar (lambda (b) (list (buffer-name b) (and (buffer-modified-p b) t)))
                   (eemacs--file-buffers))
-          (cons eemacs--clipboard-seq eemacs--clipboard-out))))
+          (cons eemacs--clipboard-seq eemacs--clipboard-out)
+          (eemacs--recent))))
 
 (defun eemacs--window (id)
   "The live window the frontends call ID, or nil."
@@ -157,6 +159,50 @@ nil (the file's own crumb), jump to a definition in it (imenu)."
   (let ((w (eemacs--window id)))
     (when (and w (not (window-minibuffer-p (selected-window)))) (select-window w))
     (if dir (dired dir) (call-interactively #'imenu))))
+
+;;; Pages: buffers the frontend draws as a rendered page (the start page,
+;;; Settings).  They are ordinary buffers, so C-x b, C-x k and windows
+;;; treat them like any other; the text in them is what a terminal or an
+;;; Emacs user's `describe-buffer' sees.
+
+(defconst eemacs--page-text
+  '(("Welcome" . "Welcome to eemacs.\n\nOpen a file: C-x C-f    Find in project: C-x p f    Run a command: M-x\n")
+    ("Settings" . "eemacs settings.\n\nEvery setting is a Customize variable: M-x customize-group RET eemacs.\n")))
+
+(defun eemacs-show-page (name)
+  "Show the page buffer NAME (\"Welcome\", \"Settings\") in the selected window."
+  (interactive (list "Welcome"))
+  (when (active-minibuffer-window) (abort-minibuffers))
+  (let ((b (get-buffer name)))
+    (unless b
+      (setq b (get-buffer-create name))
+      (with-current-buffer b
+        (insert (or (cdr (assoc name eemacs--page-text)) ""))
+        (special-mode)
+        (setq buffer-undo-list t)))
+    (switch-to-buffer b)))
+
+(defun eemacs-welcome () "The start page." (interactive) (eemacs-show-page "Welcome"))
+
+(defun eemacs-start (config-dir welcome)
+  "At launch: remember recent files in CONFIG-DIR; with WELCOME and no
+file open, show the start page (a beginner's first sight; Emacs users
+get *scratch*, as Emacs gives them)."
+  (require 'recentf)
+  (setq recentf-save-file (expand-file-name "recent" config-dir)
+        recentf-max-saved-items 30
+        recentf-auto-cleanup 'never)
+  (recentf-mode 1)
+  (when (and welcome (null (eemacs--file-buffers)))
+    (eemacs-welcome)))
+
+(defun eemacs--recent ()
+  "Recent files for the start page, newest first (open ones too)."
+  (and (bound-and-true-p recentf-mode)
+       (let ((n 0) out)
+         (dolist (f recentf-list)
+           (when (< n 8) (push f out) (setq n (1+ n))))
+         (nreverse out))))
 
 (defun eemacs-open-from-panel (file)
   "A click on FILE in the project panel: visit it in the selected window

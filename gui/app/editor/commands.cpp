@@ -12,6 +12,8 @@
 #include <eemacs/core/layout.hpp>
 #include <eemacs/core/tabs.hpp>
 
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 
 #include <algorithm>
@@ -227,10 +229,24 @@ Page welcome_page(const Model& m) {
         p.actions.push_back({icons[i], std::move(title), std::string(easy ? ci.summary : ci.doc),
                              keys_for(m, cmds[i])});
     }
-    for (const Buffer* b : welcome_recent(m)) {
-        std::string where;
-        for (const auto& d : b->info.dirs) where += (where.empty() ? "" : "/") + d;
-        p.recent.push_back({b->info.name, where.empty() ? "open" : where});
+    if (m.snapshot) {   // recentf: what was opened last time, and this time
+        for (const auto& f : m.snapshot->recent) {
+            const std::filesystem::path fp(f);
+            std::string where = fp.parent_path().string();
+            if (g_project) {
+                std::error_code ec;
+                const auto rel = std::filesystem::relative(fp.parent_path(), g_project->root(), ec);
+                if (!ec && !rel.native().starts_with("..")) where = rel == "." ? g_project->name() : rel.string();
+            }
+            if (const char* home = std::getenv("HOME"); home && where.starts_with(home)) where = "~" + where.substr(std::strlen(home));
+            p.recent.push_back({fp.filename().string(), where});
+        }
+    } else {
+        for (const Buffer* b : welcome_recent(m)) {
+            std::string where;
+            for (const auto& d : b->info.dirs) where += (where.empty() ? "" : "/") + d;
+            p.recent.push_back({b->info.name, where.empty() ? "open" : where});
+        }
     }
     p.footer = easy ? "Coming from Emacs?" : "Prefer plain names and \u2318 shortcuts?";
     p.footer_link = easy ? "Turn on Emacs Mode" : "Turn off Emacs Mode";

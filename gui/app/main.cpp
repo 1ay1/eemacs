@@ -56,6 +56,11 @@ bool start_backend(const std::vector<std::string>& args) {
     (void)engine.eval("(setq default-directory " + lisp_path(root.string() + "/") + ")");
     for (const auto& f : files)
         (void)engine.eval("(find-file " + lisp_path(std::filesystem::absolute(f).string()) + ")");
+    // recent files kept with the config; nothing opened: the start page
+    const auto cfg = eemacs::app::g_config_path.empty() ? std::string("/tmp/eemacs-no-config") : eemacs::app::g_config_path;
+    std::error_code ec;
+    std::filesystem::create_directories(cfg, ec);
+    (void)engine.eval("(eemacs-start " + lisp_path(cfg) + " t)");
     engine.wait_idle();
     eemacs::app::g_engine = &engine.link();
     return true;

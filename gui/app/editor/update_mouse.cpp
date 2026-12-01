@@ -2,6 +2,7 @@
 // tree; every gesture names a node, every node is a typed Target, and this
 // file is an exhaustive visit over them.
 
+#include "editor/backend.hpp"
 #include "editor/reduce.hpp"
 
 namespace eemacs::app {
@@ -174,6 +175,17 @@ Cmd update(Model& m, const Click& c) {
         },
         [&](const target::PageRecent& x) -> Cmd {
             m.selected = x.window;
+            if (m.snapshot && g_engine) {   // a recent file: Lisp visits it
+                if (x.index < m.snapshot->recent.size()) {
+                    std::string path;
+                    for (const char ch : m.snapshot->recent[x.index]) {
+                        if (ch == '"' || ch == '\\') path += '\\';
+                        path += ch;
+                    }
+                    g_engine->post("(eemacs-open-from-panel \"" + path + "\")");
+                }
+                return {};
+            }
             const auto files = welcome_recent(m);
             if (Window* w = window(m, x.window); w && x.index < files.size()) show(*w, *files[x.index]);
             return {};

@@ -210,7 +210,7 @@ int main(int argc, char** argv) {
 #if EEMACS_HAVE_ELISP
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
-    if (which == "live" || which == "live-mx" || which == "live-find") {
+    if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: no Emacs Lisp\n"); return 1; }
         const auto file = std::filesystem::path(out) / "live.c";
@@ -222,6 +222,11 @@ int main(int argc, char** argv) {
         (void)e.type("  /* typed through Lisp */");
         e.wait_for(e.keys("C-x 3 C-x o C-x b *scratch* RET C-x o"));
         if (which == "live-mx") { (void)e.keys("M-x"); e.wait_for(e.type("buf")); }
+        if (which == "live-welcome") {
+            (void)e.eval("(eemacs-start \"" + std::filesystem::absolute(out).string() + "\" nil)");
+            (void)e.eval("(progn (delete-other-windows) (eemacs-show-page \"Welcome\"))");
+            e.wait_idle();
+        }
         if (which == "live-find") {
             (void)e.keys("C-x C-f C-a C-k");
             e.wait_for(e.type(std::filesystem::absolute(std::filesystem::path("/usr/share/emacs/31.1/lisp")).string() + "/"));

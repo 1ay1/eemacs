@@ -102,6 +102,7 @@ struct Snapshot {
     /// changes (0: nothing killed yet).
     std::uint64_t                 clipboard_seq = 0;
     std::string                   clipboard;
+    std::vector<std::string>      recent;          // recent files (absolute), newest first
     bool                          alive = true;    // false once kill-emacs ran
 
     [[nodiscard]] const WindowView* window(int id) const noexcept {

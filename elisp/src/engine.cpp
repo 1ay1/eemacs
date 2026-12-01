@@ -400,6 +400,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 s->clipboard_seq = static_cast<std::uint64_t>(num(el::XCAR(c)));
                 s->clipboard = str(el::XCDR(c));
             }
+            for (el::Value r = nth(st, 7); el::consp(r); r = el::XCDR(r)) s->recent.push_back(str(el::XCAR(r)));
         } catch (const el::LispSignal&) {
             // a broken frame state must not take the editor down: keep the last picture
             return;

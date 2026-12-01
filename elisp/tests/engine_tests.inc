@@ -276,6 +276,26 @@ void test_engine() {
         clean();
     }
     {
+        std::printf("engine: the start page is a buffer; recent files come from recentf\n");
+        const auto cfg = dir / "cfg";
+        std::filesystem::create_directories(cfg);
+        bool ok = false;
+        (void)e.eval("(eemacs-start \"" + cfg.string() + "\" nil)", &ok);
+        CHECK(ok);
+        const auto fresh = dir / "fresh.txt";
+        std::ofstream(fresh) << "new\n";
+        (void)e.eval("(find-file \"" + fresh.string() + "\")");
+        (void)e.post("(eemacs-show-page \"Welcome\")");
+        CHECK(e.wait_idle());
+        auto s = e.snapshot();
+        CHECK(shown(*s) && shown(*s)->name == "Welcome" && shown(*s)->read_only);
+        CHECK(!s->recent.empty() && s->recent.front() == fresh.string());
+        const auto seq = e.keys("C-x b");
+        (void)e.type("hello.c");
+        CHECK(e.wait_for(e.keys("RET")) && shown(*e.snapshot())->name == "hello.c");
+        (void)seq;
+    }
+    {
         std::printf("engine: init.el's bindings are the editor's bindings\n");
         const auto idir = write_init("eemacs-engine-init",
             "(global-set-key (kbd \"C-c u\") (lambda () (interactive) (insert \"from-init\")))\n");
