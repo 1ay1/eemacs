@@ -147,10 +147,8 @@ struct Build {
             w.display.numbers = LineNumbers::off;
             w.display.fill_column.reset();
             w.display.indent_guides = false;
-            w.header_line = false;
         } else if (prev && is_page(prev->buffer.name)) {
             w.display = like.display;   // back to code: the code look
-            w.header_line = true;
         }
         w.page.reset();
         const Pos point = pos_of(v->point);
@@ -172,6 +170,15 @@ struct Build {
 };
 
 } // namespace
+
+bool frame_owns_keys(const Model& m, const mayag::KeyEvent* k) noexcept {
+    if (k && k->key == mayag::Key::f10 && !k->mods.ctrl && !k->mods.alt) return true;   // the menu bar
+    if (m.open_menu) return true;
+    if (m.tree_filter && m.tree_filter->typing) return true;
+    return std::holds_alternative<overlay::Onboarding>(m.overlay) || std::holds_alternative<overlay::QuitPrompt>(m.overlay) ||
+           std::holds_alternative<overlay::Context>(m.overlay) || std::holds_alternative<overlay::TreeMenu>(m.overlay) ||
+           std::holds_alternative<overlay::ChangeMenu>(m.overlay);
+}
 
 std::optional<eemacs::core::Key> emacs_key(const mayag::KeyEvent& k) {
     eemacs::core::Key out;
@@ -203,11 +210,19 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     m.tree = b.node(s.layout);
     m.selected = WindowId{static_cast<std::uint16_t>(s.selected)};
     m.minibuffer.reset();   // the engine's minibuffer is drawn from the snapshot
+    // workspace tabs are Lisp's tab-bar; the frame's tab bar draws them
+    if (!s.workspaces.empty()) {
+        m.tabs = eemacs::core::Tabs::named(s.workspaces);
+        m.tabs.select(s.workspace);
+        m.shown_tab = m.tabs.current_id();
+        m.tab_layouts.clear();
+    }
     // the file tabs (tab-line-mode): every file buffer, the shown one current
     std::vector<TabLine::Tab> tabs;
     for (const auto& t : s.tabs) tabs.push_back({t.name, t.modified});
     for_each_window(m.tree, [&](Window& w) {
-        if (tabs.empty()) {
+        w.header_line = m.breadcrumbs && !is_page(w.buffer.name);   // a setting, not window state
+        if (tabs.empty() || !m.file_tabs) {
             w.tabs.reset();
             return;
         }
@@ -396,6 +411,15 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
         g_engine->post("(eemacs-crumb-click " + std::to_string(std::to_underlying(cr->window)) + " " + dir + ")");
         return true;
     }
+    if (const auto* wt = std::get_if<target::Tab>(&*t)) {   // a workspace tab: tab-bar in Lisp
+        g_engine->post(std::string("(eemacs-workspace '") + (button == mayag::MouseButton::middle ? "close " : "select ") +
+                       std::to_string(wt->index) + ")");
+        return true;
+    }
+    if (const auto* wc = std::get_if<target::TabClose>(&*t)) {
+        g_engine->post("(eemacs-workspace 'close " + std::to_string(wc->index) + ")");
+        return true;
+    }
     const auto tab = [&](WindowId wid, int index, bool close) {
         if (const auto* name = tab_name(m, wid, index))
             g_engine->post("(eemacs-tab " + std::to_string(std::to_underlying(wid)) + " " + lisp_str(*name) +
@@ -439,13 +463,24 @@ bool engine_command(Model& m, eemacs::core::Command c) {
     if (!on_engine(m) || !g_engine) return false;
     using C = eemacs::core::Command;
     switch (c) {
+        // workspace tabs are Lisp's tab-bar (each keeps its own windows)
+        case C::new_tab:          g_engine->post("(eemacs-workspace 'new)"); return true;
+        case C::close_tab:        g_engine->post("(call-interactively 'tab-close)"); return true;
+        case C::next_tab:         g_engine->post("(call-interactively 'tab-next)"); return true;
+        case C::prev_tab:         g_engine->post("(call-interactively 'tab-previous)"); return true;
+        case C::close_other_tabs: g_engine->post("(call-interactively 'tab-close-other)"); return true;
+        // the frame's chrome over every window: settings, so they survive Lisp's window changes
+        case C::toggle_tab_line:
+            set_setting(m, eemacs::core::Setting::file_tabs, !m.file_tabs);
+            return true;
+        case C::toggle_header_line:
+            set_setting(m, eemacs::core::Setting::breadcrumbs, !m.breadcrumbs);
+            return true;
         // what the frontend draws or configures: not buffer state
         case C::load_theme: case C::next_theme: case C::toggle_line_numbers: case C::toggle_hl_line:
-        case C::toggle_scroll_bar: case C::toggle_tab_line: case C::toggle_header_line:
-        case C::toggle_sidebar: case C::toggle_indent_guides: case C::toggle_sideline:
+        case C::toggle_scroll_bar: case C::toggle_sidebar: case C::toggle_indent_guides: case C::toggle_sideline:
         case C::toggle_profile: case C::choose_setup:
         case C::describe_mouse: case C::about: case C::filter_tree:
-        case C::new_tab: case C::close_tab: case C::next_tab: case C::prev_tab: case C::close_other_tabs:
             return false;
         default: break;
     }

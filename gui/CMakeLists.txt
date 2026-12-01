@@ -43,6 +43,12 @@ foreach(app IN ITEMS eemacs-gui eemacs-gui-snap)
 endforeach()
 eemacs_link_elisp(eemacs-gui)
 eemacs_link_elisp(eemacs-gui-snap)
+# the real editor, end to end: the engine behind the window, Emacs Mode on and
+# off by every path, splits, workspaces, chrome settings (skips without Emacs Lisp)
+if(TARGET eemacs_elisp)
+    add_test(NAME eemacs-gui-engine COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/engine-snap 1440 900 live-toggle --beginner)
+    set_tests_properties(eemacs-gui-engine PROPERTIES TIMEOUT 90)
+endif()
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)
 eemacs_gui_pch(eemacs-gui-tests)

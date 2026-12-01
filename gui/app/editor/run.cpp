@@ -513,6 +513,15 @@ Cmd activate_menu(Model& m, MenuId id, int i) {
     m.menu_sel.reset();
     m.overlay = overlay::None{};
     if (!action) return {};
+    if (*action == Command::switch_buffer && id == MenuId{3} && m.snapshot && g_engine) {   // a buffer: Lisp switches
+        std::string name;
+        for (const char ch : it->label) {
+            if (ch == '"' || ch == '\\') name += '\\';
+            name += ch;
+        }
+        g_engine->post("(when (get-buffer \"" + name + "\") (switch-to-buffer \"" + name + "\"))");
+        return {};
+    }
     if (*action == Command::switch_buffer && id == MenuId{3} && buffer_named(m, it->label)) {
         if (const Buffer* b = buffer_named(m, it->label); b && selected_window(m)) show(*selected_window(m), *b);
         return {};

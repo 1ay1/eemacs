@@ -66,6 +66,8 @@ void set_profile(Model& m, Profile p);
 [[nodiscard]] Page settings_page(const Model& m);
 /// PageSetting{index, option} clicked: flip the switch / pick the option.
 void apply_setting(Model& m, int index, int option);
+/// Set one setting to `value` (its option index), as the Settings page does.
+void set_setting(Model& m, eemacs::core::Setting s, int value);
 /// The Settings page's tab `tab` (its tab strip, Ctrl+Tab on the page).
 void show_settings_tab(Model& m, int tab);
 /// Where setting `s` sits in PageSetting::index order (-1: not offered).

@@ -1,5 +1,6 @@
 // eemacs::app — command table, menus, key maps, popup contents.
 
+#include "editor/backend.hpp"
 #include "editor/reduce.hpp"   // tab layouts are saved with the settings
 
 #include <eemacs/core/config.hpp>
@@ -107,8 +108,8 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
          .add(Command::toggle_indent_guides, "Indent Guides", on(w && w->display.indent_guides))
          .add(Command::toggle_sideline, "Inline Diagnostics", on(w && w->display.sideline))
          .add(Command::toggle_scroll_bar, "Scroll Bar", on(w && w->display.scroll_bar))
-         .add(Command::toggle_tab_line, "Tab Line", on(w && w->tabs.has_value()))
-         .add(Command::toggle_header_line, "Breadcrumbs", on(w && w->header_line))
+         .add(Command::toggle_tab_line, "Tab Line", on(m.snapshot ? m.file_tabs : (w && w->tabs.has_value())))
+         .add(Command::toggle_header_line, "Breadcrumbs", on(m.snapshot ? m.breadcrumbs : (w && w->header_line)))
          .sep().header("APPEARANCE")
          .add(Command::load_theme, "Choose Theme\u2026").add(Command::next_theme, "Next Theme");
         if (easy) b.sep().add(Command::split_right).add(Command::split_below).add(Command::delete_window);
@@ -116,6 +117,15 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
         break;
     case 3:
         b.header(easy ? "OPEN FILES" : "BUFFERS");
+        if (m.snapshot) {   // Lisp's buffers: a beginner sees files; Emacs Mode sees every buffer
+            for (const auto& buf : m.snapshot->all_buffers) {
+                if (easy && (buf.file.empty() && !is_page(buf.name))) continue;
+                const bool cur = w && w->buffer.name == buf.name;
+                b.s.entries.emplace_back(menu::Item{buf.name, buf.modified ? (easy ? "unsaved" : "modified") : "", true,
+                                                    cur ? menu::Check::radio_on : menu::Check::radio_off});
+                b.s.actions.emplace_back(Command::switch_buffer);
+            }
+        } else
         for (const auto& buf : m.buffers) {
             if (hidden_for(m, buf)) continue;
             const bool cur = w && w->buffer.name == buf.info.name;
@@ -342,8 +352,8 @@ template <class F> void each_code_window(Model& m, F&& f) {
     case Setting::trailing_ws:   return d.trailing_whitespace;
     case Setting::sideline:      return d.sideline;
     case Setting::scroll_bar:    return d.scroll_bar;
-    case Setting::file_tabs:     return w && w->tabs.has_value();
-    case Setting::breadcrumbs:   return w && w->header_line;
+    case Setting::file_tabs:     return m.snapshot ? m.file_tabs : (w && w->tabs.has_value());
+    case Setting::breadcrumbs:   return m.snapshot ? m.breadcrumbs : (w && w->header_line);
     case Setting::project_panel: return m.sidebar;
     case Setting::emacs_mode:    return !beginner(m);
     case Setting::menu_bar:       return m.prefs.menu_bar;
@@ -381,13 +391,19 @@ void set(Model& m, Setting s, int v) {
     case Setting::sideline:      each_code_window(m, [&](Window& w) { w.display.sideline = v; }); break;
     case Setting::scroll_bar:    each_code_window(m, [&](Window& w) { w.display.scroll_bar = v; }); break;
     case Setting::file_tabs: {
+        m.file_tabs = v;
+        if (m.snapshot) { apply_snapshot(m, m.snapshot); break; }   // redraw the engine's windows with it
         std::vector<TabLine::Tab> tabs;
         for (const auto& b : m.buffers)
             if (!hidden_for(m, b)) tabs.push_back({b.info.name, b.info.modified});
         for_each_window(m.tree, [&](Window& w) { if (v) { if (!w.tabs) w.tabs = tabs; } else w.tabs.reset(); });
         break;
     }
-    case Setting::breadcrumbs:   each_code_window(m, [&](Window& w) { w.header_line = v; }); break;
+    case Setting::breadcrumbs:
+        m.breadcrumbs = v;
+        if (m.snapshot) { apply_snapshot(m, m.snapshot); break; }
+        each_code_window(m, [&](Window& w) { w.header_line = v; });
+        break;
     case Setting::project_panel: m.sidebar = v; break;
     case Setting::emacs_mode:    set_profile(m, v ? Profile::emacs : Profile::beginner); break;
     case Setting::menu_bar:       m.prefs.menu_bar = v; break;
@@ -459,6 +475,8 @@ Page settings_page(const Model& m) {
     }
     return p;
 }
+
+void set_setting(Model& m, Setting s, int value) { set(m, s, value); }
 
 void apply_setting(Model& m, int index, int option) {
     const auto ids = offered();
@@ -578,6 +596,7 @@ bool load_settings(Model& m) {
     g_config_base = eemacs::core::load_custom(dir);
     const bool restored = restore_settings(m, g_config_base);
     restore_tabs(m, g_config_base);   // after the profile: switching it reshapes the layout
+    if (g_engine) m.tabs = {}, m.tab_layouts.clear();   // the editor: Lisp's windows, not a saved bench layout
     // init.el loads after custom.el: what it sets wins, and is locked
     const EchoState keep = m.echo;
     const auto init = eemacs::core::read_init(dir);
@@ -594,8 +613,10 @@ void persist_settings(const Model& m) {
     // nothing to write: no folder (tests, snapshots), or the first-run question is still up
     if (g_config_path.empty() || std::holds_alternative<overlay::Onboarding>(m.overlay)) return;
     auto c = eemacs::core::merged_for_save(g_config_base, access(const_cast<Model&>(m)), m.locks);
-    eemacs::core::save_tabs(c, m.tabs, eemacs::core::Frontend::gui);   // the open tabs, for next time
-    eemacs::core::save_layouts(c, tab_layouts_for_save(m), eemacs::core::Frontend::gui);   // and each one's panes
+    if (!m.snapshot) {   // the bench's own panes; the editor's windows and tabs are Lisp's
+        eemacs::core::save_tabs(c, m.tabs, eemacs::core::Frontend::gui);   // the open tabs, for next time
+        eemacs::core::save_layouts(c, tab_layouts_for_save(m), eemacs::core::Frontend::gui);   // and each one's panes
+    }
     if (c == g_config_last) return;
     if (eemacs::core::save_custom(g_config_path, c)) g_config_last = std::move(c);
 }

@@ -95,6 +95,10 @@ struct Model {
     int                      engine_profile = -1;   // the profile Lisp was last told
     std::uint64_t            clipboard_seq = 0;   // the last kill copied to the OS clipboard
     std::optional<std::string> branch;          // the project's git branch (read at start)
+    /// Settings that are about every window, kept here (windows come and go
+    /// with Lisp; each snapshot's windows get them).
+    bool                     file_tabs = true;     // tab-line-mode
+    bool                     breadcrumbs = true;   // the header line
     std::vector<Buffer>      buffers;
     WindowNode               tree;
     WindowId                 selected{1};

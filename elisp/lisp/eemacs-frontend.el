@@ -34,7 +34,7 @@
       s)))
 
 (defun eemacs--frame-state ()
-  "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT).
+  "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
 was entered from, while it's active).
 WINDOWS: (ID BUFFER POINT START MARK-OR-NIL) per window, in window order.
@@ -43,7 +43,9 @@ MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR COMPLETIONS) while it's active,
 COMPLETIONS being `eemacs-complete--state'.
 TABS: (NAME MODIFIED) per file buffer, in the order they were opened.
 CLIPBOARD: (SEQ . TEXT), the latest kill for the OS clipboard.
-RECENT: recent files, newest first (for the start page)."
+RECENT: recent files, newest first (for the start page).
+WORKSPACES: (NAME CURRENT) per tab-bar tab.
+ALL-BUFFERS: (NAME MODIFIED FILE) per user buffer, most recent first."
   (when (> (hash-table-count eemacs--window-ids) 64) (eemacs--forget-dead-windows))
   (let* ((mini (active-minibuffer-window))
          (sel (if (window-minibuffer-p (selected-window))
@@ -77,7 +79,20 @@ RECENT: recent files, newest first (for the start page)."
           (mapcar (lambda (b) (list (buffer-name b) (and (buffer-modified-p b) t)))
                   (eemacs--file-buffers))
           (cons eemacs--clipboard-seq eemacs--clipboard-out)
-          (eemacs--recent))))
+          (eemacs--recent)
+          ;; workspace tabs (tab-bar): names and which is current
+          (let ((i 0) (cur (or (ignore-errors (tab-bar--current-tab-index)) 0)) out)
+            (dolist (tb (funcall tab-bar-tabs-function))
+              (push (list (alist-get 'name tb) (= i cur)) out)
+              (setq i (1+ i)))
+            (nreverse out))
+          ;; every buffer a user would switch to (no hidden " *" ones)
+          (let (out)
+            (dolist (b (buffer-list))
+              (let ((n (buffer-name b)))
+                (unless (or (string-prefix-p " " n) (minibufferp b))
+                  (push (list n (and (buffer-file-name b) (buffer-modified-p b) t) (or (buffer-file-name b) "")) out))))
+            (nreverse out)))))
 
 (defun eemacs--window (id)
   "The live window the frontends call ID, or nil."
@@ -203,6 +218,15 @@ get *scratch*, as Emacs gives them)."
          (dolist (f recentf-list)
            (when (< n 8) (push f out) (setq n (1+ n))))
          (nreverse out))))
+
+(defun eemacs-workspace (op &optional index)
+  "A click in the workspace tab bar: OP is `select', `close' or `new'
+(INDEX is 0-based), done by `tab-bar', which keeps each tab's windows."
+  (when (active-minibuffer-window) (abort-minibuffers))
+  (pcase op
+    ('select (tab-bar-select-tab (1+ index)))
+    ('close (tab-bar-close-tab (1+ index)))
+    ('new (tab-bar-new-tab))))
 
 (defun eemacs-open-from-panel (file)
   "A click on FILE in the project panel: visit it in the selected window

@@ -210,9 +210,9 @@ int main(int argc, char** argv) {
 #if EEMACS_HAVE_ELISP
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
-    if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome") {
+    if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle") {
         auto& e = eemacs::elisp::engine();
-        if (!e.ok()) { std::printf("live: no Emacs Lisp\n"); return 1; }
+        if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         const auto file = std::filesystem::path(out) / "live.c";
         std::ofstream(file) << "// eemacs: elispp is the backend of everything\n#include <stdio.h>\n\n"
                                "int main(void) {\n    printf(\"hello\\n\");\n    return 0;\n}\n";
@@ -243,6 +243,120 @@ int main(int argc, char** argv) {
         return mayag::run_headless<eemacs::app::App>(std::move(cfg), [&](auto& app) {
             for (int i = 0; i < 3; ++i) app.tick();
             app.send(eemacs::app::EngineFrame{});
+            int bad = 0;
+            if (which == "live-toggle") {
+                // Emacs Mode on and off by every path a user has (menu, Settings
+                // switch, start-page link, chooser), typing and splitting in
+                // between; after every step the frame must draw exactly Lisp's
+                // windows and buffers, and lay out clean
+                auto& mm = const_cast<eemacs::app::Model&>(app.model());
+                const auto settle = [&] {
+                    e.wait_idle();
+                    app.send(eemacs::app::EngineFrame{});
+                    for (int i = 0; i < 20; ++i) app.tick();
+                };
+                const auto check = [&](const char* step) {
+                    const auto& m = app.model();
+                    std::vector<std::string> frame_bufs;
+                    eemacs::gui::for_each_window(m.tree, [&](const eemacs::gui::Window& x) { frame_bufs.push_back(x.buffer.name); });
+                    std::vector<std::string> lisp_bufs;
+                    for (const auto& w : m.snapshot->windows)
+                        if (const auto* b = m.snapshot->buffer(w.buffer)) lisp_bufs.push_back(b->name);
+                    const auto issues = mayag::layout::audit(app.tree()).size();
+                    const bool sel_ok = std::to_underlying(m.selected) == m.snapshot->selected;
+                    const bool ok = frame_bufs == lisp_bufs && issues == 0 && sel_ok && !m.minibuffer;
+                    std::string fb;
+                    for (const auto& b : frame_bufs) fb += " " + b;
+                    std::printf("  %s %-22s %-8s [%s ] tabs=%zu issues=%zu\n", ok ? "ok  " : "FAIL", step,
+                                m.profile == eemacs::core::Profile::beginner ? "beginner" : "emacs", fb.c_str(),
+                                m.tabs.names.size(), issues);
+                    if (!ok) ++bad;
+                };
+                const auto expect = [&](bool cond, const char* what) {
+                    std::printf("  %s %s\n", cond ? "ok  " : "FAIL", what);
+                    if (!cond) ++bad;
+                };
+                const auto lisp_text = [&] { return e.eval("(buffer-substring-no-properties 1 (point-max))"); };
+                settle();
+                check("start");
+
+                // the first-run chooser: its keys are the window's, never typed into a buffer
+                mm.overlay = eemacs::app::overlay::Onboarding{};
+                const std::string before = lisp_text();
+                app.send(eemacs::app::KeyMsg{key(mayag::Key::q)});   // a letter while it's up: not typed
+                app.send(eemacs::app::Typed{"q"});
+                app.send(eemacs::app::KeyMsg{key(mayag::Key::down)});
+                app.send(eemacs::app::KeyMsg{key(mayag::Key::enter)});
+                settle();
+                expect(lisp_text() == before && std::holds_alternative<eemacs::app::overlay::None>(app.model().overlay) &&
+                           app.model().profile == eemacs::core::Profile::emacs,
+                       "chooser by keyboard: Emacs picked, nothing typed into the buffer");
+                check("after chooser");
+                app.send(eemacs::app::KeyMsg{key(mayag::Key::f10)});
+                expect(app.model().open_menu.has_value(), "F10 opens the menu bar");
+                app.send(eemacs::app::KeyMsg{key(mayag::Key::escape)});
+                settle();
+                expect(!app.model().open_menu && lisp_text() == before, "Escape closes it; nothing typed");
+
+                const auto via = [&](int how) {
+                    switch (how) {
+                        case 0: (void)eemacs::app::run(mm, eemacs::core::Command::toggle_profile); return "menu: Emacs Mode";
+                        case 1: eemacs::app::set_setting(mm, eemacs::core::Setting::emacs_mode,
+                                                         mm.profile == eemacs::core::Profile::beginner); return "Settings switch";
+                        case 2: app.send(eemacs::app::Click{mayag::Clicked{.node = encode(target::ChooserOption{1})}});
+                                mm.overlay = eemacs::app::overlay::Onboarding{};
+                                app.send(eemacs::app::Click{mayag::Clicked{.node = encode(target::ChooserOption{
+                                    static_cast<std::uint8_t>(mm.profile == eemacs::core::Profile::beginner ? 1 : 0)})}});
+                                return "chooser click";
+                        default: (void)eemacs::app::run(mm, eemacs::core::Command::toggle_profile); return "menu again";
+                    }
+                };
+                for (int how = 0; how < 4; ++how) {
+                    const auto was = app.model().profile;
+                    const char* path = via(how);
+                    settle();
+                    expect(app.model().profile != was, path);
+                    expect(e.eval("eemacs-beginner") == (app.model().profile == eemacs::core::Profile::beginner ? "t" : "nil"),
+                           "  Lisp knows the profile");
+                    check("  toggled");
+                    app.send(eemacs::app::Typed{"x"});
+                    settle();
+                    expect(lisp_text().find("x") != std::string::npos, "  typing still edits");
+                    app.send(eemacs::app::KeyMsg{key(mayag::Key::x, true)});
+                    app.send(eemacs::app::KeyMsg{key(mayag::Key::n2)});
+                    app.send(eemacs::app::Typed{"2"});
+                    settle();
+                    check("  C-x 2");
+                    expect(app.model().snapshot->windows.size() >= 2, "  the split is Lisp's");
+                    (void)eemacs::app::run(mm, eemacs::core::Command::new_tab);   // a workspace
+                    settle();
+                    check("  new workspace");
+                    expect(app.model().tabs.names.size() == 2, "  two workspaces, from tab-bar");
+                    app.send(eemacs::app::Click{mayag::Clicked{.node = encode(target::TabClose{1})}});
+                    settle();
+                    expect(app.model().tabs.names.size() <= 1, "  closed");
+                    app.send(eemacs::app::KeyMsg{key(mayag::Key::x, true)});
+                    app.send(eemacs::app::Typed{"1"});
+                    settle();
+                    check("  C-x 1");
+                    for (int i = 0; i < 30; ++i) app.tick();
+                    const auto& fb = app.window().framebuffer();
+                    (void)mayag::imageio::write_png(out + "/toggle-" + std::to_string(how) + ".png", fb.to_rgba8(),
+                                                    fb.width(), fb.height());
+                }
+                // the file tabs and breadcrumbs are settings: they survive Lisp's windows changing
+                (void)eemacs::app::run(mm, eemacs::core::Command::toggle_tab_line);
+                app.send(eemacs::app::KeyMsg{key(mayag::Key::x, true)});
+                app.send(eemacs::app::Typed{"3"});
+                settle();
+                bool none = true;
+                eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& x) { none = none && !x.tabs; });
+                expect(none, "Tab Line off stays off in a new window");
+                (void)eemacs::app::run(mm, eemacs::core::Command::toggle_tab_line);
+                settle();
+                check("end");
+                (void)e.eval("(progn (delete-other-windows) (set-buffer-modified-p nil))");
+            }
             for (int i = 0; i < 60; ++i) app.tick();
             const auto& fb = app.window().framebuffer();
             const std::string path = out + "/" + std::string(which) + ".png";
@@ -251,7 +365,7 @@ int main(int argc, char** argv) {
             std::printf("live      %s  %dx%d  layout issues: %zu\n", path.c_str(), fb.width(), fb.height(), issues.size());
             if (!issues.empty()) std::printf("%s", mayag::layout::format_issues(issues, 40).c_str());
             a11y_summary(app.tree());
-            return ok && issues.empty() ? 0 : 1;
+            return ok && issues.empty() && bad == 0 ? 0 : 1;
         });
     }
 #endif

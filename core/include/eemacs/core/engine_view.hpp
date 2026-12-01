@@ -103,6 +103,16 @@ struct Snapshot {
     std::uint64_t                 clipboard_seq = 0;
     std::string                   clipboard;
     std::vector<std::string>      recent;          // recent files (absolute), newest first
+    /// Workspace tabs (Lisp's tab-bar: each keeps its own windows).
+    std::vector<std::string>      workspaces;
+    int                           workspace = 0;   // the current one
+    /// Every buffer a user would switch to, most recent first.
+    struct Named {
+        std::string name;
+        bool        modified = false;
+        std::string file;
+    };
+    std::vector<Named>            all_buffers;
     bool                          alive = true;    // false once kill-emacs ran
 
     [[nodiscard]] const WindowView* window(int id) const noexcept {

@@ -401,6 +401,12 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 s->clipboard = str(el::XCDR(c));
             }
             for (el::Value r = nth(st, 7); el::consp(r); r = el::XCDR(r)) s->recent.push_back(str(el::XCAR(r)));
+            for (el::Value t = nth(st, 8); el::consp(t); t = el::XCDR(t)) {
+                if (!el::nilp(nth(el::XCAR(t), 1))) s->workspace = static_cast<int>(s->workspaces.size());
+                s->workspaces.push_back(str(nth(el::XCAR(t), 0)));
+            }
+            for (el::Value b = nth(st, 9); el::consp(b); b = el::XCDR(b))
+                s->all_buffers.push_back({str(nth(el::XCAR(b), 0)), !el::nilp(nth(el::XCAR(b), 1)), str(nth(el::XCAR(b), 2))});
         } catch (const el::LispSignal&) {
             // a broken frame state must not take the editor down: keep the last picture
             return;

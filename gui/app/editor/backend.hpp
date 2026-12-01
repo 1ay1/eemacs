@@ -33,6 +33,13 @@ inline eemacs::core::EngineLink* g_engine = nullptr;
 /// key (its character arrives as text) or a bare modifier.
 [[nodiscard]] std::optional<eemacs::core::Key> emacs_key(const mayag::KeyEvent& k);
 
+/// Does the window, not Lisp, own the keyboard right now? While a surface
+/// the frame draws and runs is up — the first-run chooser, the quit
+/// prompt, an open menu, a context menu, the project panel's filter — its
+/// keys go to it (and Escape closes it); F10 opens the menu bar. Everything
+/// else is Lisp's.
+[[nodiscard]] bool frame_owns_keys(const Model& m, const mayag::KeyEvent* k = nullptr) noexcept;
+
 /// Draw this snapshot: buffers, windows, layout, echo area, minibuffer.
 void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> s);
 

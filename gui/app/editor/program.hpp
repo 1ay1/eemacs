@@ -101,7 +101,8 @@ struct App {
     }
 
     static Cmd update(Model& m, const KeyMsg& k) {
-        if (on_engine(m)) {   // every key is Lisp's: global-map decides what it does
+        // Lisp has the keyboard unless a surface the window runs is up
+        if (on_engine(m) && !frame_owns_keys(m, &k.ev)) {
             if (auto key = emacs_key(k.ev)) g_engine->send(*key);
             return {};
         }
@@ -109,8 +110,9 @@ struct App {
     }
     static Cmd update(Model& m, const Typed& t) {
         if (on_engine(m)) {
-            g_engine->type(t.text);
-            return {};
+            if (!frame_owns_keys(m)) g_engine->type(t.text);
+            else if (m.tree_filter && m.tree_filter->typing) return eemacs::app::update(m, t);   // the panel's filter
+            return {};   // a chooser or menu is up: text goes nowhere
         }
         return eemacs::app::update(m, t);
     }
