@@ -4,10 +4,12 @@
 // "keystroke" is the model update alone; "key + frame" adds building the
 // widget tree, layout and painting with mayag's software rasteriser (a
 // real window paints on the GPU, so that part is an upper bound).
+// `eemacs-gui-bench N keys` types for a while (for a profiler to attach).
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 #include "demo/program.hpp"
@@ -48,6 +50,7 @@ template <class F> double best_ms(int reps, F&& f) {
 
 int main(int argc, char** argv) {
     const int lines = argc > 1 ? std::atoi(argv[1]) : 100000;
+    const bool keys_only = argc > 2 && std::strcmp(argv[2], "keys") == 0;
     using namespace eemacs::gui;
     mayag::AppConfig cfg;
     cfg.size = {1440, 900};
@@ -73,6 +76,10 @@ int main(int argc, char** argv) {
         w->vp.point = {lines / 2, 4};
         w->vp.scroll->offset = {0, static_cast<float>(lines / 2 - 10) * m.look.line_h};
         for (int i = 0; i < 3; ++i) app.tick();
+        if (keys_only) {
+            for (int i = 0; i < 4000; ++i) app.send(demo::Typed{"x"});
+            return 0;
+        }
 
         const double t_frame = best_ms(5, [&] { demo::show(*w, *b); app.tick(); });
         const double t_key = best_ms(5, [&] { app.send(demo::Typed{"x"}); });

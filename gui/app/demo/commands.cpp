@@ -192,7 +192,7 @@ const std::vector<CompletionItem>& corfu_items() {
 bool hidden_for(const Model& m, const Buffer& b) noexcept {
     // Internal *buffers* and Lisp files are Emacs plumbing: a beginner never
     // needs to see them (Help › Emacs Mode brings them back).
-    return beginner(m) && (b.info.name.starts_with('*') || b.text->lang == Lang::elisp);
+    return beginner(m) && (b.info.name.starts_with('*') || b.text->lang() == Lang::elisp);
 }
 
 std::vector<Command> welcome_commands(const Model& m) {

@@ -1,45 +1,48 @@
 #pragma once
-// eemacs::tui — Text: an immutable, fontified snapshot of a buffer.
+// eemacs::tui — Text: an immutable snapshot of a buffer, for drawing.
 //
-// The UI never sees a live buffer. It sees a `std::shared_ptr<const Text>`:
-// lines plus per-line font-lock spans, frozen at the moment the snapshot
-// was taken. Sharing is cheap, the render thread can't race the editor,
-// and a widget holding one is still a plain value.
+// The UI never sees a live buffer. It sees a shared_ptr<const Text> around a
+// core::Document version: lines, per-line syntax runs and per-line stamps,
+// frozen when taken. Cheap to share (the document shares structure between
+// versions), cannot race the editor, and a widget holding one is a value.
+// The lexing is core's, one implementation for both frontends.
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <eemacs/core/document.hpp>
 
 #include "../face/face.hpp"
 #include "geometry.hpp"
 
 namespace eemacs::tui {
 
-enum class Lang : std::uint8_t { plain, cpp, c, elisp, python, rust, shell, json, cmake, markdown };
+using Lang = eemacs::core::Lang;
+using Syn = eemacs::core::Syntax;
+using SynSpan = eemacs::core::SyntaxSpan;
 
-/// A face over bytes [beg, beg+len) of ONE line.
-struct FaceSpan {
-    std::uint32_t beg = 0;
-    std::uint32_t len = 0;
-    Face          face = Face::default_;
-};
+/// The face a syntax class draws in.
+[[nodiscard]] Face face_of(Syn s) noexcept;
 
 struct Text {
-    std::vector<std::string>           lines;
-    std::vector<std::vector<FaceSpan>> faces;   // parallel to lines; sorted, non-overlapping
-    Lang                               lang = Lang::plain;
+    eemacs::core::Document doc;
 
-    [[nodiscard]] int line_count() const noexcept { return static_cast<int>(lines.size()); }
-    [[nodiscard]] std::string_view line(int i) const noexcept {
-        return i >= 0 && i < line_count() ? std::string_view(lines[static_cast<std::size_t>(i)])
-                                          : std::string_view{};
-    }
+    [[nodiscard]] int line_count() const noexcept { return doc.line_count(); }
+    [[nodiscard]] std::string_view line(int i) const noexcept { return doc.line(i); }
+    [[nodiscard]] std::span<const SynSpan> syntax(int i) const noexcept { return doc.syntax(i); }
+    [[nodiscard]] eemacs::core::LineStamp stamp(int i) const noexcept { return doc.stamp(i); }
+    [[nodiscard]] Lang lang() const noexcept { return doc.lang(); }
+    /// Every line as strings (core/edit's TextEdit input).
+    [[nodiscard]] std::vector<std::string> lines() const { return doc.lines(); }
 
-    /// Split + fontify. Uses maya's lexers for C-family/Python/Rust/shell/
-    /// JSON and eemacs's own for Emacs Lisp.
+    /// Split + lex `src`.
     [[nodiscard]] static std::shared_ptr<const Text> make(std::string_view src, Lang lang);
+    /// The snapshot of a document version (after an edit).
+    [[nodiscard]] static std::shared_ptr<const Text> of(eemacs::core::Document d);
 };
 
 // ── code-point / column helpers ──────────────────────────────────────────

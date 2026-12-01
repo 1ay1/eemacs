@@ -45,8 +45,7 @@ void apply(Model& m, Window& w, const eemacs::core::TextEdit& e, eemacs::core::E
     if (!b) return;
     if (!e.changed) { w.vp.mark.reset(); return; }
     Buffer before = *b;
-    const auto& old = b->text->lines;
-    eemacs::core::track_edit(b->changes, e, old);
+    eemacs::core::track_edit(b->changes, e, b->text->line(e.first));
     for (int& li : b->problem_lines) li = eemacs::core::follow_line(e, li);
     for (auto& f : b->fringe)
         if (f.mark == FringeMark::breakpoint) f.line = eemacs::core::follow_line(e, f.line);
@@ -58,9 +57,10 @@ void apply(Model& m, Window& w, const eemacs::core::TextEdit& e, eemacs::core::E
         d.range.beg.line = *eemacs::core::moved_line(e, d.range.beg.line);
         d.range.end.line = *eemacs::core::moved_line(e, d.range.end.line);
     }
-    std::string src;
-    for (std::size_t i = 0; i < e.lines.size(); ++i) src += e.lines[i] + (i + 1 < e.lines.size() ? "\n" : "");
-    b->text = Text::make(src, b->text->lang);
+    // the document takes the edit: the touched lines relexed, through the
+    // bottom of the pane (what's below catches up when idle)
+    const int screen_end = w.vp.top + rows_of(w.id) + 1;
+    b->text = Text::of(b->text->doc.apply(e, nullptr, std::max(screen_end, e.first + e.added + 1)));
     b->info.modified = true;
     refresh_marks(*b);
 
@@ -153,7 +153,7 @@ void refresh_marks(Buffer& b) {
 Cmd type_text(Model& m, std::string_view text) {
     Window* w = selected_window(m);
     if (!w || !editable(m, *w)) return {};
-    const auto& lines = w->vp.text->lines;
+    const Text& lines = *w->vp.text;
     if (const auto sel = selection(*w))   // typing over a selection replaces it
         { apply(m, *w, eemacs::core::replace_range(lines, tp(sel->first), tp(sel->second), text), eemacs::core::EditKind::typing, sel->first); return {}; }
     const Pos p = w->vp.point;
@@ -180,7 +180,7 @@ Cmd indent(Model& m) {
 Cmd delete_char(Model& m, bool forward) {
     Window* w = selected_window(m);
     if (!w || !editable(m, *w)) return {};
-    const auto& lines = w->vp.text->lines;
+    const Text& lines = *w->vp.text;
     if (const auto sel = selection(*w))
         { apply(m, *w, eemacs::core::replace_range(lines, tp(sel->first), tp(sel->second), ""), eemacs::core::EditKind::deleting, sel->first); return {}; }
     const Pos p = w->vp.point;
@@ -199,7 +199,7 @@ Cmd cut_region(Model& m) {
     const Text& t = *w->vp.text;
     std::string text = eemacs::core::region_text([&](int i) { return t.line(i); }, sel->first.line, sel->first.col,
                                                  sel->second.line, sel->second.col);
-    apply(m, *w, eemacs::core::replace_range(t.lines, tp(sel->first), tp(sel->second), ""), eemacs::core::EditKind::deleting, sel->first);
+    apply(m, *w, eemacs::core::replace_range(t, tp(sel->first), tp(sel->second), ""), eemacs::core::EditKind::deleting, sel->first);
     m.edit_run.reset();   // a cut is its own undo step
     std::string said = eemacs::core::copy_message(text, beginner(m));
     if (said.starts_with("Copied")) said.replace(0, 6, "Cut");

@@ -16,11 +16,11 @@ namespace eemacs::tui {
 namespace {
 
 /// Face of the syntax span covering byte `b` (spans sorted, non-overlapping).
-[[nodiscard]] Face syntax_at(const std::vector<FaceSpan>& spans, std::size_t b) noexcept {
-    auto it = std::ranges::upper_bound(spans, static_cast<std::uint32_t>(b), {}, &FaceSpan::beg);
+[[nodiscard]] Face syntax_at(std::span<const SynSpan> spans, std::size_t b) noexcept {
+    auto it = std::ranges::upper_bound(spans, static_cast<std::uint32_t>(b), {}, &SynSpan::beg);
     if (it == spans.begin()) return Face::default_;
     --it;
-    return b < std::size_t{it->beg} + it->len ? it->face : Face::default_;
+    return b < std::size_t{it->end} ? face_of(it->syntax) : Face::default_;
 }
 
 [[nodiscard]] bool in(ColSpan s, int c) noexcept { return c >= s.first && c < s.last; }
@@ -96,7 +96,7 @@ Element TextArea::line(int li, int width) const {
     }
 
     const std::string_view s = t.line(li);
-    const auto& spans = t.faces[static_cast<std::size_t>(li)];
+    const auto spans = t.syntax(li);
     const ColSpan region_span = selected && vp.mark ? span_on(Range{*vp.mark, vp.point}, li) : ColSpan{};
 
     std::vector<std::pair<ColSpan, Face>> decos;

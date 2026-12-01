@@ -53,7 +53,7 @@ namespace {
     const auto* ta = std::get_if<target::TextArea>(&hv->target);
     if (!ta) return std::nullopt;
     const Window* w = find_window(m.tree.root, ta->window);
-    if (!w || is_page(w->buffer.name) || w->vp.text->lang != Lang::cpp) return std::nullopt;
+    if (!w || is_page(w->buffer.name) || w->vp.text->lang() != Lang::cpp) return std::nullopt;
     const Text& t = *w->vp.text;
     const int li = w->vp.top + hv->local.y;
     if (li < 0 || li >= t.line_count()) return std::nullopt;

@@ -5,6 +5,7 @@
 // pinned to a line (change marks, problems, breakpoints) can follow.
 // Columns are code points, as everywhere in eemacs.
 
+#include <concepts>
 #include <optional>
 #include <span>
 #include <string>
@@ -20,11 +21,12 @@ struct TextPos {
     constexpr auto operator<=>(const TextPos&) const = default;
 };
 
-/// What an edit did. Lines before `first` are untouched; `first` itself was
-/// rewritten; the next `added` lines are new; everything that was after the
-/// replaced range moved by `shift` (added minus the lines joined away).
+/// What an edit did. Lines before `first` are untouched; old lines
+/// [first, first + removed] were replaced by `lines` (added + 1 of them);
+/// everything after moved by `shift`. Only the replaced lines are held: an
+/// edit to a 100k-line file carries one or two strings, never the file.
 struct TextEdit {
-    std::vector<std::string> lines;
+    std::vector<std::string> lines;          // the new lines first .. first + added
     TextPos                  point;          // after the inserted text
     int                      first = 0;
     int                      added = 0;      // new lines after `first`
@@ -32,15 +34,67 @@ struct TextEdit {
     int                      first_to = 0;   // where old line `first`'s pins go (Enter at column 0 pushes its text down)
     bool                     changed = false;
     [[nodiscard]] int shift() const noexcept { return added - removed; }
+    /// New line `first + k` (k in [0, added]).
+    [[nodiscard]] const std::string& new_line(int k) const { return lines[static_cast<std::size_t>(k)]; }
 };
 
+/// Where an edit reads the text from: anything with a line count and line i.
+/// (A Document, or a vector of strings.)
+template <class T>
+concept LineSource = requires(const T& t, int i) {
+    { t.line_count() } -> std::convertible_to<int>;
+    { t.line(i) } -> std::convertible_to<std::string_view>;
+};
+
+/// A vector of lines as a LineSource (tests, small buffers).
+struct LineVector {
+    std::span<const std::string> v;
+    [[nodiscard]] int line_count() const noexcept { return static_cast<int>(v.size()); }
+    [[nodiscard]] std::string_view line(int i) const noexcept {
+        return i >= 0 && i < line_count() ? std::string_view(v[static_cast<std::size_t>(i)]) : std::string_view{};
+    }
+};
+
+namespace detail {
+struct LineReader {   // type-erased LineSource: the edit math is compiled once
+    const void* src;
+    int (*count)(const void*);
+    std::string_view (*get)(const void*, int);
+    [[nodiscard]] int line_count() const { return count(src); }
+    [[nodiscard]] std::string_view line(int i) const { return get(src, i); }
+};
+template <LineSource S> [[nodiscard]] LineReader reader(const S& s) {
+    return {&s, [](const void* p) { return static_cast<int>(static_cast<const S*>(p)->line_count()); },
+            [](const void* p, int i) { return std::string_view(static_cast<const S*>(p)->line(i)); }};
+}
+TextEdit replace_range(const LineReader& r, TextPos beg, TextPos end, std::string_view text);
+TextEdit delete_backward(const LineReader& r, TextPos p);
+TextEdit delete_forward(const LineReader& r, TextPos p);
+}  // namespace detail
+
 /// Replace [beg, end) (either order, clamped to the text) with `text`, which
-/// may hold newlines. An empty range inserts; empty text deletes.
-[[nodiscard]] TextEdit replace_range(std::span<const std::string> lines, TextPos beg, TextPos end, std::string_view text);
+/// may hold newlines. An empty range inserts; empty text deletes. Reads only
+/// the two lines at the ends of the range.
+template <LineSource S>
+[[nodiscard]] TextEdit replace_range(const S& src, TextPos beg, TextPos end, std::string_view text) {
+    return detail::replace_range(detail::reader(src), beg, end, text);
+}
 /// Backspace: the character before `p`, or the line break before line `p.line`.
-[[nodiscard]] TextEdit delete_backward(std::span<const std::string> lines, TextPos p);
+template <LineSource S> [[nodiscard]] TextEdit delete_backward(const S& src, TextPos p) {
+    return detail::delete_backward(detail::reader(src), p);
+}
 /// Delete (C-d): the character after `p`, or the line break at the end of its line.
-[[nodiscard]] TextEdit delete_forward(std::span<const std::string> lines, TextPos p);
+template <LineSource S> [[nodiscard]] TextEdit delete_forward(const S& src, TextPos p) {
+    return detail::delete_forward(detail::reader(src), p);
+}
+// a plain vector of lines
+[[nodiscard]] inline TextEdit replace_range(std::span<const std::string> lines, TextPos beg, TextPos end, std::string_view text) {
+    return replace_range(LineVector{lines}, beg, end, text);
+}
+[[nodiscard]] inline TextEdit delete_backward(std::span<const std::string> lines, TextPos p) { return delete_backward(LineVector{lines}, p); }
+[[nodiscard]] inline TextEdit delete_forward(std::span<const std::string> lines, TextPos p) { return delete_forward(LineVector{lines}, p); }
+/// The whole text after `e`, from the text before it (tests and small buffers).
+[[nodiscard]] std::vector<std::string> applied(std::span<const std::string> before, const TextEdit& e);
 
 /// Where old line `line` is after `e`: the same line, shifted, or nothing
 /// when it was joined into `e.first` (its text now lives there).
@@ -62,9 +116,10 @@ struct LineState {
 /// From the gutter's marks and what the lines were (the sample's history).
 [[nodiscard]] std::vector<LineState> line_states(std::span<const ChangedLine> marks, std::span<const LineHistory> history);
 /// Follow an edit: lines move; a line edited for the first time remembers
-/// what it was (`old` is the text before the edit); lines Enter opens are
+/// what it was; lines Enter opens are
 /// added; a line edited back to what it was is no longer changed.
-void track_edit(std::vector<LineState>& s, const TextEdit& e, std::span<const std::string> old);
+/// `was_first_line` is old line e.first (what the edit rewrote).
+void track_edit(std::vector<LineState>& s, const TextEdit& e, std::string_view was_first_line);
 /// Views for revert_plan / change_card (valid while `s` lives).
 [[nodiscard]] std::vector<LineHistory> history_of(std::span<const LineState> s);
 

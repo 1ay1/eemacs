@@ -168,17 +168,18 @@ void test_text() {
     std::printf("text: columns, words, fontify\n");
     const auto t = Text::make("int main() {\n  return 0; \n}\n", Lang::cpp);
     CHECK(t->line_count() == 4);
-    CHECK(!t->faces[0].empty());                         // `int` got a face
+    CHECK(!t->syntax(0).empty());                         // `int` got a face
     const Range w = word_at(*t, {0, 5});
     CHECK(w.beg == (Pos{0, 4}) && w.end == (Pos{0, 8})); // "main"
     CHECK(col_at_display("h\u00e9llo", 0, 2) == 2);
     CHECK(display_width_to("\u4e2d\u6587x", 2) == 4);   // wide chars
     const auto el = Text::make("(defun foo () \"doc\" ;; hi\n  nil)", Lang::elisp);
     bool fn = false, str = false, com = false;
-    for (const auto& s : el->faces[0]) {
-        fn |= s.face == Face::font_lock_function;
-        str |= s.face == Face::font_lock_string;
-        com |= s.face == Face::font_lock_comment;
+    for (const auto& sp : el->syntax(0)) {
+        const Face f = face_of(sp.syntax);
+        fn |= f == Face::font_lock_function;
+        str |= f == Face::font_lock_string;
+        com |= f == Face::font_lock_comment;
     }
     CHECK(fn && str && com);
 }

@@ -86,8 +86,7 @@ class Document {
     [[nodiscard]] std::vector<std::string> lines() const;
 
     /// Apply `e` (from replace_range / delete_*): lines [e.first, e.first +
-    /// e.removed] are replaced by e.lines[e.first .. e.first + e.added]; the
-    /// rest of e.lines is ignored, never copied. Relexes from e.first until
+    /// e.removed] are replaced by e.lines (added + 1 of them). Relexes from e.first until
     /// the carried state settles, but no further than line `lex_through`
     /// (the last line on screen): what lies beyond is left stale, marked, and
     /// finished by lex_more() in idle time. jit-lock's idea, without its

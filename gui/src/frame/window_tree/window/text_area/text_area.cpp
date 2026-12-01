@@ -44,7 +44,7 @@ using Token = mayag::var::Token;
 /// One line, as a row of syntax-coloured runs.
 [[nodiscard]] Node line_runs(const Text& t, int li, const Look& l, Token base) {
     const std::string_view s = t.line(li);
-    const auto& spans = t.spans[static_cast<std::size_t>(li)];
+    const auto spans = t.syntax(li);
     std::vector<Node> runs;
     const auto push = [&](std::size_t a, std::size_t b, Token tok, bool italic_) {
         if (b <= a) return;
@@ -56,8 +56,8 @@ using Token = mayag::var::Token;
     std::size_t at = 0;
     for (const auto& sp : spans) {
         if (sp.beg > at) push(at, sp.beg, base, false);
-        push(sp.beg, std::min<std::size_t>(sp.beg + sp.len, s.size()), token_of(sp.syn), sp.syn == Syn::comment);
-        at = std::max<std::size_t>(at, sp.beg + sp.len);
+        push(sp.beg, std::min<std::size_t>(sp.end, s.size()), token_of(sp.syntax), sp.syntax == Syn::comment);
+        at = std::max<std::size_t>(at, sp.end);
     }
     if (at < s.size()) push(at, s.size(), base, false);
     return h_list(std::move(runs)).build();

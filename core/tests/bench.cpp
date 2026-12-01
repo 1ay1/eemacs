@@ -43,19 +43,8 @@ int main(int argc, char** argv) {
     Document d;
     const double load = best_us(3, [&] { d = Document::from(src, Lang::cpp); });
     // an edit is a TextEdit over the lines it touches: build it the way the editor will (one line, not the file)
-    const auto edit_at = [&](int line, int col, std::string_view text) {
-        const std::string l(d.line(line));
-        TextEdit e;
-        e.first = line;
-        e.lines.resize(static_cast<std::size_t>(line));   // unused prefix, never read
-        auto r = replace_range(std::vector<std::string>{l}, {0, col}, {0, col}, text);
-        for (auto& x : r.lines) e.lines.push_back(std::move(x));
-        e.added = r.added;
-        e.removed = 0;
-        e.first_to = line + r.first_to;
-        e.changed = true;
-        return e;
-    };
+    // an edit reads only the lines it touches, straight from the document
+    const auto edit_at = [&](int line, int col, std::string_view text) { return replace_range(d, {line, col}, {line, col}, text); };
     int relexed = 0;
     const auto timed_apply = [&](int line, int col, std::string_view text) {
         const TextEdit e = edit_at(line, col, text);   // built outside the timing: the editor's edit is O(touched lines)

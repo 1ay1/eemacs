@@ -33,21 +33,40 @@ Node ScrollBar::view(const Ctx&) const {
     std::vector<Node> layers;
     const float vh = scroll && scroll->viewport.y > 0 ? scroll->viewport.y : height_px;
 
-    // overview ruler: ticks scaled to the whole file
-    const auto tick = [&](int line, mayag::var::Token tok, float x, float w) {
-        if (total_lines <= 0 || vh <= 0) return;
-        const float y = std::clamp(static_cast<float>(line) / static_cast<float>(total_lines) * vh, 0.0f, vh - 3);
-        layers.push_back((box() | size(w, 3) | radius(corner(1.5f)) | bg(tok) | absolute(x, y)).build());
-    };
-    if (decorations)
-        for (const auto& d : *decorations)
-            tick(d.range.beg.line, d.kind == Highlight::match ? face::match : face::fade(face::fg_warning, 0.7f), 2, 4);
-    if (diagnostics)
-        for (const auto& d : *diagnostics)
-            tick(d.range.beg.line,
-                 d.severity == Severity::error ? face::fg_error
-                 : d.severity == Severity::warning ? face::fg_warning : face::fg_info,
-                 7, 4);
+    // overview ruler: ticks scaled to the whole file, bucketed by pixel row
+    // (a tick is 3 px tall), so 50,000 matches draw as at most vh/3 ticks per
+    // lane; one pass over the marks, never one node per mark
+    if (total_lines > 0 && vh > 0) {
+        const int rows = std::max(1, static_cast<int>(vh / 3.0f));
+        struct Lane { std::uint8_t search = 0, match = 0, problem = 0; };   // problem: 1 note, 2 warning, 3 error
+        std::vector<Lane> lanes(static_cast<std::size_t>(rows));
+        const auto row_of = [&](int line) {
+            return static_cast<std::size_t>(std::clamp(static_cast<long long>(line) * rows / total_lines, 0LL,
+                                                       static_cast<long long>(rows - 1)));
+        };
+        if (decorations)
+            for (const auto& d : *decorations) {
+                Lane& l = lanes[row_of(d.range.beg.line)];
+                (d.kind == Highlight::match ? l.match : l.search) = 1;
+            }
+        if (diagnostics)
+            for (const auto& d : *diagnostics) {
+                Lane& l = lanes[row_of(d.range.beg.line)];
+                const std::uint8_t r = d.severity == Severity::error ? 3 : d.severity == Severity::warning ? 2 : 1;
+                l.problem = std::max(l.problem, r);
+            }
+        const auto tick = [&](int row, mayag::var::Token tok, float x) {
+            const float y = std::min(static_cast<float>(row) * vh / static_cast<float>(rows), vh - 3);
+            layers.push_back((box() | size(4, 3) | radius(corner(1.5f)) | bg(tok) | absolute(x, y)).build());
+        };
+        for (int r = 0; r < rows; ++r) {
+            const Lane& l = lanes[static_cast<std::size_t>(r)];
+            if (l.match) tick(r, face::match, 2);
+            else if (l.search) tick(r, face::fade(face::fg_warning, 0.7f), 2);
+            if (l.problem)
+                tick(r, l.problem == 3 ? face::fg_error : l.problem == 2 ? face::fg_warning : face::fg_info, 7);
+        }
+    }
 
     if (scroll) {
         const Thumb t = thumb(*scroll);

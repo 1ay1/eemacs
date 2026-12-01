@@ -22,6 +22,7 @@
 #include <eemacs/core/quit.hpp>
 #include <eemacs/core/edit.hpp>
 #include <eemacs/core/document.hpp>
+#include <eemacs/core/overlay.hpp>
 
 namespace {
 
@@ -217,34 +218,35 @@ void test_table() {
     {   // editing: insert, Enter, Backspace across a line, Delete, a selection; code points, not bytes
         const std::vector<std::string> t = {"ab", "c\u2014d", "e"};
         auto e = replace_range(t, {1, 2}, {1, 2}, "X");
-        CHECK(e.lines[1] == "c\u2014Xd" && e.point == (TextPos{1, 3}) && e.first == 1 && e.shift() == 0 && e.changed);
+        CHECK(e.lines.size() == 1 && e.lines[0] == "c\u2014Xd" && e.point == (TextPos{1, 3}) && e.first == 1 && e.shift() == 0 && e.changed);
         e = replace_range(t, {0, 1}, {0, 1}, "\n  ");
-        CHECK(e.lines.size() == 4 && e.lines[0] == "a" && e.lines[1] == "  b" && e.point == (TextPos{1, 2}) && e.shift() == 1);
+        CHECK(e.lines.size() == 2 && e.lines[0] == "a" && e.lines[1] == "  b" && applied(t, e).size() == 4 && e.point == (TextPos{1, 2}) && e.shift() == 1);
         CHECK(moved_line(e, 2) == 3 && moved_line(e, 0) == 0 && touched_line(e, 1) && !touched_line(e, 2));
         e = delete_backward(t, {1, 0});
-        CHECK(e.lines.size() == 2 && e.lines[0] == "abc\u2014d" && e.point == (TextPos{0, 2}) && e.shift() == -1);
+        CHECK(e.lines.size() == 1 && e.lines[0] == "abc\u2014d" && applied(t, e).size() == 2 && e.point == (TextPos{0, 2}) && e.shift() == -1);
         CHECK(!moved_line(e, 1) && follow_line(e, 1) == 0 && moved_line(e, 2) == 1 && follow_line(e, -1) == -1);
         CHECK(!delete_backward(t, {0, 0}).changed && !delete_forward(t, {2, 1}).changed);
-        CHECK(delete_forward(t, {1, 1}).lines[1] == "cd" && delete_forward(t, {0, 2}).lines[0] == "abc\u2014d");
+        CHECK(delete_forward(t, {1, 1}).lines[0] == "cd" && delete_forward(t, {0, 2}).lines[0] == "abc\u2014d");
         e = replace_range(t, {2, 1}, {0, 1}, "Z");   // either order
-        CHECK(e.lines.size() == 1 && e.lines[0] == "aZ" && e.removed == 2);
+        CHECK(e.lines.size() == 1 && e.lines[0] == "aZ" && e.removed == 2 && applied(t, e).size() == 1);
         // change tracking: first edit remembers the line; Enter adds lines; editing back clears it
         const std::vector<std::string> src = {"one", "two", "three"};
         const std::vector<ChangedLine> marks = {{2, ChangeKind::added}};
         auto st = line_states(marks, {});
         e = replace_range(src, {0, 3}, {0, 3}, "!");
-        track_edit(st, e, src);
+        track_edit(st, e, src[static_cast<std::size_t>(e.first)]);
         CHECK(st.size() == 2 && st[0].kind == ChangeKind::modified && st[0].was[0] == "one" && st[1].line == 2);
-        const auto e2 = delete_backward(e.lines, {0, 4});
-        track_edit(st, e2, e.lines);
+        const auto after = applied(src, e);
+        const auto e2 = delete_backward(after, {0, 4});
+        track_edit(st, e2, after[0]);
         CHECK(st.size() == 1 && st[0].line == 2);   // back to "one"
         e = replace_range(src, {1, 3}, {1, 3}, "\n");   // Enter at the end of "two"
         st = line_states(marks, {});
-        track_edit(st, e, src);
+        track_edit(st, e, src[static_cast<std::size_t>(e.first)]);
         CHECK(st.size() == 2 && st[0].line == 2 && st[0].kind == ChangeKind::added && st[1].line == 3);
         e = replace_range(src, {1, 0}, {1, 0}, "\n");   // Enter at its start: the new line is above
         st = {};
-        track_edit(st, e, src);
+        track_edit(st, e, src[static_cast<std::size_t>(e.first)]);
         CHECK(st.size() == 1 && st[0].line == 1 && st[0].kind == ChangeKind::added);
         CHECK(moved_line(e, 1) == 2 && follow_line(e, 2) == 3);   // "two" went down, and what's pinned to it
         CHECK(history_of(line_states(marks, {})).empty());
@@ -268,14 +270,13 @@ void test_table() {
         CHECK(!d0.syntax(0).empty() && d0.syntax(0).front().syntax == Syntax::type);
         CHECK(d0.syntax(301).size() == 1 && d0.syntax(301).front().syntax == Syntax::comment);   // inside /* */
         // type a character mid-file: one line relexed, its id kept, its version bumped, others untouched
-        const auto lines0 = d0.lines();
         int relexed = -1;
-        const Document d1 = d0.apply(replace_range(lines0, {150, 0}, {150, 0}, "x"), &relexed);
+        const Document d1 = d0.apply(replace_range(d0, {150, 0}, {150, 0}, "x"), &relexed);
         CHECK(relexed == 1 && d1.line(150).starts_with("xint") && d0.line(150).starts_with("int"));   // d0 intact
         CHECK(d1.stamp(150).id == d0.stamp(150).id && d1.stamp(150).version == d0.stamp(150).version + 1);
         CHECK(d1.stamp(149) == d0.stamp(149) && d1.stamp(151) == d0.stamp(151));
         // open a block comment: everything below changes colour (relexed until the end)
-        const Document d2 = d1.apply(replace_range(d1.lines(), {10, 0}, {10, 0}, "/*"), &relexed);
+        const Document d2 = d1.apply(replace_range(d1, {10, 0}, {10, 0}, "/*"), &relexed);
         CHECK(relexed > 280 && d2.syntax(200).size() == 1 && d2.syntax(200).front().syntax == Syntax::comment);
         CHECK(d2.stamp(200).id == d1.stamp(200).id && d2.stamp(200).version == d1.stamp(200).version + 1);
         // the incremental result equals lexing the edited text from scratch, line for line
@@ -286,7 +287,7 @@ void test_table() {
         CHECK(same);
         // bounded to the screen: the edit relexes only through line 40, the rest is marked stale
         // and finished in idle slices, ending identical to a full relex
-        Document d2b = d1.apply(replace_range(d1.lines(), {10, 0}, {10, 0}, "/*"), &relexed, 40);
+        Document d2b = d1.apply(replace_range(d1, {10, 0}, {10, 0}, "/*"), &relexed, 40);
         CHECK(relexed == 31 && d2b.stale_from() == 41);
         CHECK(d2b.syntax(30).size() == 1 && d2b.syntax(30).front().syntax == Syntax::comment);
         int guard = 0;
@@ -297,10 +298,10 @@ void test_table() {
         CHECK(same_b);
         // Enter and Backspace across chunk boundaries keep the text and line ids straight
         Document d3 = d0;
-        for (int k = 0; k < 70; ++k) d3 = d3.apply(replace_range(d3.lines(), {60, 2}, {60, 2}, "\n"));
+        for (int k = 0; k < 70; ++k) d3 = d3.apply(replace_range(d3, {60, 2}, {60, 2}, "\n"));
         CHECK(d3.line_count() == 373 && d3.line(60) == "in" && d3.stamp(60).id == d0.stamp(60).id);
         CHECK(d3.line(130).starts_with("t f60") && d3.line(131) == d0.line(61) && d3.stamp(131).id == d0.stamp(61).id);
-        for (int k = 0; k < 70; ++k) d3 = d3.apply(delete_backward(d3.lines(), {61, 0}));
+        for (int k = 0; k < 70; ++k) d3 = d3.apply(delete_backward(d3, {61, 0}));
         CHECK(d3.text() == src);
         const Document fresh3 = Document::from(d3.text(), Lang::cpp);
         bool same3 = true;
@@ -310,6 +311,45 @@ void test_table() {
         const Document el = Document::from("(defun my/go (x)\n  \"Doc\nstring\"\n  'sym)", Lang::elisp);
         CHECK(el.syntax(0).size() >= 2 && el.syntax(2).front().syntax == Syntax::string);
         CHECK(lang_for("CMakeLists.txt") == Lang::cmake && lang_for("x.hpp") == Lang::cpp && lang_for("init.el") == Lang::elisp);
+    }
+    {   // overlays: per-line lookup, ruler density, and edits that move lines without touching every entry
+        std::vector<Overlay> v;
+        for (int li = 0; li < 1000; li += 2) v.push_back({li, 3, li, 8, OverlayKind::search});
+        v.push_back({500, 0, 502, 4, OverlayKind::error});   // spans three lines
+        const Overlays o(std::move(v));
+        std::vector<OverlayOnLine> on;
+        o.on(10, on);
+        CHECK(on.size() == 1 && on[0].beg == 3 && on[0].end == 8);
+        o.on(11, on);
+        CHECK(on.empty());
+        o.on(501, on);
+        CHECK(on.size() == 1 && on[0].kind == OverlayKind::error && on[0].beg == 0);
+        o.on(502, on);
+        CHECK(on.size() == 2 && on[0].end == 4);
+        std::vector<Overlays::Bucket> ticks;
+        o.density(1000, 10, ticks);
+        CHECK(ticks.size() == 10 && ticks[0].search == 50 && ticks[5].problems == 1 && ticks[5].worst == OverlayKind::error);
+        // Enter on line 10: line 10 is rewritten (its match dropped), everything below moves down one
+        const Overlays o2 = o.edited(10, 0, 1);
+        o2.on(10, on);
+        CHECK(on.empty());
+        o2.on(13, on);
+        CHECK(on.size() == 1);   // was line 12
+        o2.on(12, on);
+        CHECK(on.empty());
+        o.on(12, on);
+        CHECK(on.size() == 1);   // the old version is untouched
+        CHECK(o2.size() == o.size() - 1);
+        // many edits compact; lookups stay right
+        Overlays o3 = o;
+        for (int k = 0; k < 100; ++k) o3 = o3.edited(999, 0, 1);   // lines added at the end: nothing moves
+        o3.on(500, on);
+        CHECK(on.size() == 2);
+        Overlays o4 = o;
+        for (int k = 0; k < 40; ++k) o4 = o4.edited(1, 0, 1);   // 40 lines opened near the top
+        o4.on(40 + 600, on);
+        CHECK(on.size() == 1 && on[0].beg == 3);   // was line 600
+        CHECK(o4.all().size() == o.size() && o4.all().back().beg_line == 998 + 40);   // line 1 held nothing
     }
 }
 

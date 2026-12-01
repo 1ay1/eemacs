@@ -159,11 +159,12 @@ void revert_change_at(Model& m, WindowId id, int line) {
     if (!plan) { message(m, eemacs::core::revert_refusal(h->kind, easy), echo::Severity::hint); return; }
     Buffer before = *b;   // for undo
     // the buffer's text with those lines put back (same line count: nothing else moves)
-    std::vector<std::string> lines = b->text->lines;
-    for (const auto& r : *plan) lines[static_cast<std::size_t>(r.line)] = std::string(r.was);
-    std::string src;
-    for (std::size_t i = 0; i < lines.size(); ++i) src += lines[i] + (i + 1 < lines.size() ? "\n" : "");
-    b->text = Text::make(src, b->text->lang);
+    auto doc = b->text->doc;
+    for (const auto& r : *plan) {   // each line replaced whole, through the document
+        const int cols = eemacs::core::code_points(doc.line(r.line));
+        doc = doc.apply(eemacs::core::replace_range(doc, {r.line, 0}, {r.line, cols}, r.was));
+    }
+    b->text = Text::of(std::move(doc));
     const auto on_hunk = [&](int li) { return li >= h->first && li <= h->last; };
     std::erase_if(b->changes, [&](const eemacs::core::LineState& s) { return on_hunk(s.line); });
     std::erase_if(b->decorations, [&](const Decoration& d) { return on_hunk(d.range.beg.line) || on_hunk(d.range.end.line); });

@@ -1,52 +1,49 @@
 #pragma once
-// eemacs::gui — Text: an immutable, fontified snapshot of a buffer.
+// eemacs::gui — Text: an immutable snapshot of a buffer, for drawing.
 //
-// The UI never sees a live buffer. It sees a shared_ptr<const Text>: lines
-// plus per-line syntax spans, frozen when taken. Cheap to share, cannot
-// race the editor, and a widget holding one is still a plain value.
+// The UI never sees a live buffer. It sees a shared_ptr<const Text> around a
+// core::Document version: lines, per-line syntax runs and per-line stamps,
+// frozen when taken. Cheap to share (the document shares structure between
+// versions), cannot race the editor, and a widget holding one is a value.
+// The lexing is core's, one implementation for both frontends.
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include <mayag/editor/syntax.hpp>
 #include <mayag/mayag.hpp>
+
+#include <eemacs/core/document.hpp>
 
 #include "geometry.hpp"
 
 namespace eemacs::gui {
 
-/// Syntax classes (font-lock faces), each mapped to a face token.
-enum class Syn : std::uint8_t {
-    text, keyword, type, function, number, string, comment, constant,
-    op, punct, preproc, property, builtin, heading,
-};
+using Lang = eemacs::core::Lang;
+using Syn = eemacs::core::Syntax;
+using SynSpan = eemacs::core::SyntaxSpan;
+
+/// The face token a syntax class draws in.
 [[nodiscard]] mayag::var::Token token_of(Syn s) noexcept;
 
-/// A syntax class over bytes [beg, beg+len) of ONE line.
-struct SynSpan {
-    std::uint32_t beg = 0, len = 0;
-    Syn           syn = Syn::text;
-};
-
-enum class Lang : std::uint8_t { plain, cpp, elisp, python, rust, shell, json, cmake, markdown };
-
 struct Text {
-    std::vector<std::string>          lines;
-    std::vector<std::vector<SynSpan>> spans;   // parallel to lines; sorted, non-overlapping
-    Lang                              lang = Lang::plain;
+    eemacs::core::Document doc;
 
-    [[nodiscard]] int line_count() const noexcept { return static_cast<int>(lines.size()); }
-    [[nodiscard]] std::string_view line(int i) const noexcept {
-        return i >= 0 && i < line_count() ? std::string_view(lines[static_cast<std::size_t>(i)])
-                                          : std::string_view{};
-    }
+    [[nodiscard]] int line_count() const noexcept { return doc.line_count(); }
+    [[nodiscard]] std::string_view line(int i) const noexcept { return doc.line(i); }
+    [[nodiscard]] std::span<const SynSpan> syntax(int i) const noexcept { return doc.syntax(i); }
+    [[nodiscard]] eemacs::core::LineStamp stamp(int i) const noexcept { return doc.stamp(i); }
+    [[nodiscard]] Lang lang() const noexcept { return doc.lang(); }
+    /// Every line as strings (core/edit's TextEdit input).
+    [[nodiscard]] std::vector<std::string> lines() const { return doc.lines(); }
 
-    /// Split + fontify: mayag's lexers for C-family/Python/Rust/shell/JSON/
-    /// CMake/Markdown, eemacs's own for Emacs Lisp.
+    /// Split + lex `src`.
     [[nodiscard]] static std::shared_ptr<const Text> make(std::string_view src, Lang lang);
+    /// The snapshot of a document version (after an edit).
+    [[nodiscard]] static std::shared_ptr<const Text> of(eemacs::core::Document d);
 };
 
 // ── code-point helpers ──────────────────────────────────────────────────

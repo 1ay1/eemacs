@@ -317,7 +317,7 @@ Document Document::apply(const TextEdit& e, int* relexed, int lex_through) const
     Carry carry = old_first.in;
     for (int k = 0; k <= e.added; ++k) {
         auto line = std::make_shared<Line>();
-        line->text = e.lines[static_cast<std::size_t>(first + k)];
+        line->text = e.new_line(k);
         // the line that is the old first line, edited, keeps its id (Enter
         // at column 0 pushes it down: then it's the last new line)
         const bool keeps = k == (e.first_to - first);
