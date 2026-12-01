@@ -259,6 +259,9 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 if (queue.empty()) {
                     lk.unlock();
                     publish(true);   // Emacs redisplays before it waits for input
+                    // The frame is out: now is when a collection costs nothing
+                    // the user sees. Only between commands, never mid-command.
+                    if (between_commands() && el::gc_wanted() && !input_pending()) el::gc_idle_point();
                     lk.lock();
                     if (queue.empty() && between_commands()) {
                         idle_seq = popped;
@@ -503,6 +506,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
     int body() {
         try {
             rt->bootstrap();
+            el::gc_defer_to_idle = true;   // collect between commands, not during them
             if (rt->eval_to_string("(and (fboundp 'advice-add) (fboundp 'add-variable-watcher))") != "t") {
                 std::lock_guard lk(m);
                 state = State::failed;

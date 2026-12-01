@@ -543,6 +543,29 @@ void test_engine() {
         CHECK(s->alive && !s->minibuffer && s->selected_window() && s->selected_window()->point.line == 0);
     }
     {
+        std::printf("engine: the collector runs between commands, never during one\n");
+        // (TOTAL IDLE PENDING): in-command collections = TOTAL - IDLE.
+        auto in_command = [&] {
+            const auto s = e.eval("(let ((s (elispp--gc-stats))) (- (nth 0 s) (nth 1 s)))");
+            return std::strtol(s.c_str(), nullptr, 10);
+        };
+        auto idle_gcs = [&] { return std::strtol(e.eval("(nth 1 (elispp--gc-stats))").c_str(), nullptr, 10); };
+        // A command that allocates past the soft threshold (64 MB): ~96 MB of vectors.
+        (void)e.eval("(global-set-key (kbd \"C-c g\") (lambda () (interactive)"
+                     " (let (l) (dotimes (_ 12000) (setq l (make-vector 1000 nil))) (setq eemacs--gc-junk l))))");
+        const long before = in_command(), idle0 = idle_gcs();
+        CHECK(e.wait_for(e.keys("C-c g"), 30));
+        CHECK(e.wait_idle(10));
+        CHECK(in_command() == before);   // the command was never interrupted
+        CHECK(idle_gcs() > idle0);        // the debt was paid at the idle point
+        // A typing burst never collects mid-command either.
+        for (int i = 0; i < 200; ++i) (void)e.type("z");
+        CHECK(e.wait_for(e.keys("C-g"), 30));
+        CHECK(in_command() == before);
+        (void)e.eval("(progn (global-unset-key (kbd \"C-c g\")) (setq eemacs--gc-junk nil))");
+        clean();
+    }
+    {
         std::printf("engine: a keystroke on a 100k-line buffer, end to end (queue, command, mirror, snapshot)\n");
         const auto big = dir / "big.txt";
         {

@@ -1,21 +1,41 @@
-# The UI is Lisp, and it is GNU Emacs's Lisp
+# The UI: GNU Emacs's display model for content, native chrome fed by Lisp
 
-Every part of the eemacs UI can be programmed in Emacs Lisp, using the same
-display model GNU Emacs has: frames, windows, buffers, faces, text and
-display properties, overlays, format variables, keymaps and images.
-eemacs adds no UI language of its own. eemacs's polished look is written as
-ordinary Emacs packages on top of that model, so:
+Every part of the eemacs UI can be programmed in Emacs Lisp, with the
+mechanisms GNU Emacs already has. eemacs adds no UI language of its own.
+The UI has two layers:
 
-- **Anything a user or package does to the UI in GNU Emacs works in eemacs.**
-  doom-modeline, corfu, posframe, vertico-posframe, which-key, dashboard,
-  treemacs and themes all draw the way they do in Emacs.
-- **eemacs's own UI packages run in GNU Emacs too.** The start page, find
-  bar, palette and mode line are `.el` files that load in `emacs` 31,
-  possibly looking plainer there.
+- **Content is GNU Emacs's display model, rendered.** Buffers, windows,
+  faces, text and display properties, overlays, fringes, format lines and
+  child frames are drawn exactly as Lisp describes them. This is what
+  packages use (magit, org, dired, compilation, flymake, doom-modeline,
+  corfu, posframe, which-key, dashboard), so it must be faithful.
+- **eemacs's chrome is native C++, and everything it shows comes from
+  Lisp.** The palette, find bar, completion popup, sidebar, tabs, start
+  page and Settings are mayag widgets: they animate, lay out and hit-test
+  at the display's refresh rate and never wait for Lisp or the collector.
+  Their *content and behaviour* come from GNU mechanisms:
 
-**C++ renders. Lisp decides.** The GUI is a window system for Emacs, the
-way NS, PGTK and w32 are. It draws what Emacs's display model says, and
-decides nothing itself.
+  | Native widget | Driven by |
+  |---------------|-----------|
+  | palette, pickers | `completing-read`, completion tables, `annotation-function`, `affixation-function` |
+  | completion popup | `completion-at-point-functions` |
+  | colours, fonts of all chrome | faces (`load-theme`, `set-face-attribute`, `custom-set-faces`) |
+  | key hints, menus, context menus | keymaps, `easy-menu-define`, `context-menu-functions` |
+  | Settings | `defcustom` / `defgroup` |
+  | status bar, tabs | `mode-line-format`, `tab-line-format`, `tab-bar-format` |
+  | find bar | isearch state (`isearch-string`, `isearch-forward`, lazy-highlight counts) |
+
+  **Yielding:** when a user enables a package that draws its own version
+  (vertico, corfu, posframe, doom-modeline, a custom `mode-line-format`),
+  the native widget steps aside and the package's buffer or child frame is
+  rendered instead. A user's init.el always wins.
+
+So anything a user or package does to the UI in GNU Emacs works in eemacs,
+and an init.el written for eemacs is still a GNU Emacs init.el.
+
+**C++ renders. Lisp decides.** For content the GUI is a window system for
+Emacs, the way NS, PGTK and w32 are. For chrome it is a native skin over
+Emacs's own data.
 
 ## The model, and what eemacs renders from it
 
@@ -27,18 +47,17 @@ decides nothing itself.
 | **fringes and margins** (`fringe-bitmap`, `define-fringe-bitmap`, `left-margin-width`) | change bars, problem dots, breakpoints |
 | **format variables** (`mode-line-format`, `header-line-format`, `tab-line-format`, `tab-bar-format`, `frame-title-format`) | status bar, breadcrumbs, file tabs, workspace tabs, title |
 | **windows** (`display-buffer-alist`, side windows, `window-parameters`) | the project panel, problems list, terminal, every split |
-| **frames and child frames** (`make-frame` with `parent-frame`, frame parameters) | every floating surface: completion popup, palette, find bar, hover cards, which-key |
+| **frames and child frames** (`make-frame` with `parent-frame`, frame parameters) | floating surfaces packages create: posframe, corfu, which-key, hover cards |
 | **images** (`create-image`, `svg.el`) | icons, the logo, diagrams, previews |
 | **keymaps as menus** (`[menu-bar]`, `easy-menu-define`, `context-menu-functions`, `tool-bar-map`, `x-popup-menu`) | the menu bar, context menus, toolbar |
 | **minibuffer** (`completing-read`, annotations, `completion-in-region-function`) | pickers and completion |
 | **Customize** (`defcustom`, `defgroup`, `:type`) | the Settings page, generated from the groups |
 | **symbol properties** | plain command names and summaries for beginners |
 
-A rich surface is a **buffer**, built with `insert` and `propertize`,
-styled by faces, with SVG icons and buttons. It is shown in a side window
-or a child frame. This is how dashboard, treemacs and corfu already work.
-A button is a text property or `button.el`, and clicking it runs a command
-through the command loop like any key.
+A package's rich surface is a **buffer**, built with `insert` and
+`propertize`, styled by faces, with SVG icons and buttons, shown in a side
+window or a child frame. Clicking a button runs a command through the
+command loop like any key.
 
 ## Going beyond GNU Emacs, compatibly
 
@@ -64,6 +83,9 @@ works.
   This is the main engineering work: text properties and overlays, display
   specs, fringes and margins, and format-mode-line output, all drawn with
   mayag (GPU) or maya (terminal).
+- **The chrome**: palette, find bar, popup, sidebar, tabs, start page,
+  Settings, as native widgets reading the Lisp data listed above, each
+  yielding to a package that replaces it.
 - **A window-system terminal** in elispp: `make-frame` and child frames
   with their parameters, `display-graphic-p`, `window-system`, font
   metrics, `posn-at-point`, `window-text-pixel-size`, images.
@@ -106,6 +128,21 @@ runs. eemacs keeps the same Lisp model and avoids each of these:
 7. **Fast start.** elispp restores a heap snapshot (about 65 ms), and
    init.el runs before the first frame.
 
+### The collector never runs while you type
+
+elispp's collector is a non-moving mark/sweep. With eglot and flymake
+loaded the live heap is about 8 MB and a full collection takes about 7 ms,
+almost all of it marking. Two rules keep that off the keystroke path:
+
+- **Idle collection.** While a command runs, allocation never triggers a
+  collection unless the heap grows past a hard ceiling
+  (`gc-cons-threshold` scaled to the live heap, never below 64 MB). The
+  engine collects when Lisp goes idle, after the snapshot for the last
+  command has been published, so the frame shows before the pause. Input
+  that arrives during an idle collection waits at most one collection.
+- **Parallel marking** (next): mark on worker threads to bring the idle
+  collection itself under 2 ms.
+
 **Budgets, enforced by tests** (a regression fails the build, not a review):
 
 | Measure | Budget | Today |
@@ -114,6 +151,7 @@ runs. eemacs keeps the same Lisp model and avoids each of these:
 | Per-keystroke frame description in Lisp | < 100 µs | 28 µs |
 | Frame render work per input (tiles re-shaded, rows rebuilt) | `eemacs-gui-tests` work budgets | holding |
 | Launch to first frame, with init.el | < 150 ms | ~70 ms engine start |
+| Collections during a command (96 MB in one command; 200-key typing burst) | 0 | 0, enforced by `eemacs-elisp-tests` |
 | Chrome re-evaluation per redisplay (D3 onwards) | < 1 ms | — |
 
 Every milestone below adds its own measurement to this table and must keep
@@ -127,16 +165,16 @@ programs every part of it with what they already know.
 
 ## Milestones
 
-| # | Moves to the display model | Done when |
-|---|----------------------------|-----------|
+| # | Milestone | Done when |
+|---|-----------|-----------|
 | D1 | **Faces and themes**: the GUI draws Lisp's face table; eemacs themes become `deftheme`s; `face_changed` repaints | `(set-face-attribute 'default nil :background "#000")` repaints; `modus-vivendi` looks right |
 | D2 | **Properties and overlays in buffers**: face runs (font-lock / treesit), `display` (space, image, string, height), `invisible`, before/after-string, prefixes, `mouse-face`, `help-echo` | a buffer built by dashboard renders as in Emacs; treesit colours show |
-| D3 | **Format lines**: mode line, header line, tab line, tab bar drawn from `format-mode-line` output | doom-modeline or a `setq-default mode-line-format` in init.el changes the GUI |
-| D4 | **Frames**: elispp gets a window-system terminal; child frames with parameters; mouse events with positions | posframe and corfu show their child frames; eemacs's popups are child frames |
+| D3 | **Format lines**: mode line, header line, tab line, tab bar from `format-mode-line`; the native status bar yields to a customized `mode-line-format` | doom-modeline or a `setq-default mode-line-format` in init.el changes the GUI |
+| D4 | **Frames**: elispp gets a window-system terminal; child frames with parameters; mouse events with positions | posframe and corfu show their child frames |
 | D5 | **Fringes, margins, images, SVG** | change bars and icons come from Lisp; `svg.el` drawings display |
 | D6 | **Menus and toolbar from keymaps**; `context-menu-mode` | `easy-menu-define` in init.el adds a menu |
 | D7 | **Settings from Customize** | a package's `defcustom`s appear on the Settings page |
-| D8 | **eemacs's UI as packages**: `eemacs-dashboard`, `eemacs-find`, `eemacs-palette`, `eemacs-modeline`, `eemacs-panel` replace the C++ widgets | each loads and works in GNU Emacs 31; `gui/app/editor` keeps only the renderer and input |
+| D8 | **Yielding**: each native widget detects its package replacement (vertico, corfu, posframe, doom-modeline, which-key) and steps aside | enabling vertico in init.el shows vertico's minibuffer, not the native palette |
 
-The find bar committed in `aaf74e3` is drawn in C++, so it is a stopgap.
-D4 and D8 replace it with `eemacs-find`: a child frame showing a buffer.
+The find bar committed in `aaf74e3` is native chrome over isearch state,
+which is the intended shape.
