@@ -425,6 +425,10 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
                     g_engine->post(click_form(ta->window, pos, "eemacs-definition-at"));
                     return true;
                 }
+                if (mods.alt && beginner(m)) {   // Alt+click: another cursor (Option on a Mac)
+                    g_engine->post(click_form(ta->window, pos, "eemacs-mc-add-at"));
+                    return true;
+                }
                 m.grab = grab::Select{ta->window, pos};
                 g_engine->post(click_form(ta->window, pos, "eemacs-click"));
                 return true;

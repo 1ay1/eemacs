@@ -23,7 +23,9 @@
 
 namespace eemacs::core {
 
-enum class OverlayKind : std::uint8_t { search, current_match, paren, error, warning, note };
+/// cursor / region: the other cursors of multiple-cursor editing (a
+/// zero-width span at a column) and their selections.
+enum class OverlayKind : std::uint8_t { search, current_match, paren, error, warning, note, cursor, region };
 
 /// A span of one or more lines: [beg, end) in (line, column) order.
 struct Overlay {

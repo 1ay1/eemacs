@@ -30,6 +30,8 @@ using Token = mayag::var::Token;
         case OverlayKind::error:         return face::fade(face::fg_error, 0.25f);
         case OverlayKind::warning:       return face::fade(face::fg_warning, 0.25f);
         case OverlayKind::note:          return face::fade(face::fg_info, 0.25f);
+        case OverlayKind::cursor:        return face::cursor;
+        case OverlayKind::region:        return face::region;
     }
     return face::lazy_highlight;
 }
@@ -152,6 +154,18 @@ Node TextArea::view(const Ctx& c) const {
             if (on.empty()) continue;
             const int cols = col_count(t.line(li));
             for (const auto& o : on) {
+                if (o.kind == OverlayKind::cursor) {   // another cursor: a bar like the caret
+                    layers.push_back((box() | size(2, lh - 2) | radius(corner(1)) | bg(face::cursor) |
+                                      absolute(col_x(o.beg) - 1, row_y(li) + 1)).build());
+                    continue;
+                }
+                if (o.kind == OverlayKind::region) {   // its selection, drawn as the region is
+                    const int b = std::min(o.end, cols + 1);
+                    if (b <= o.beg) continue;
+                    layers.push_back((box() | size(static_cast<float>(b - o.beg) * cw, lh) | radius(corner(4)) |
+                                      bg(selected ? face::region : face::region_dim) | absolute(col_x(o.beg), row_y(li))).build());
+                    continue;
+                }
                 const int b = std::min(o.end, cols);
                 if (b <= o.beg) continue;
                 layers.push_back((box() | size(static_cast<float>(b - o.beg) * cw + 2, lh - 2) | radius(corner(3)) |

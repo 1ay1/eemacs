@@ -410,7 +410,8 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     using K = core::OverlayKind;
                     const K kind = k == "current_match" ? K::current_match : k == "paren" ? K::paren
                                  : k == "error" ? K::error : k == "warning" ? K::warning
-                                 : k == "note" ? K::note : K::search;
+                                 : k == "note" ? K::note : k == "cursor" ? K::cursor : k == "region" ? K::region
+                                 : K::search;
                     const auto a = mi.pos(num(nth(ov, 0), 1)), z = mi.pos(num(nth(ov, 1), 1));
                     v.overlays.push_back({a.line, a.col, z.line, z.col, kind});
                 }

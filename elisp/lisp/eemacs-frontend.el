@@ -48,11 +48,18 @@ problems travel as diagnostics instead).")
                            k))))
 
 (defun eemacs--window-overlays (w)
-  "(START END KIND) for overlays the frontends draw in window W's visible part."
+  "(START END KIND) for overlays the frontends draw in window W's visible part,
+and the other cursors of multiple-cursor editing (and their selections)."
   (with-current-buffer (window-buffer w)
     (let* ((start (window-start w))
            (end (save-excursion (goto-char start) (forward-line (+ 10 (window-body-height w))) (point)))
            out)
+      (when (and (boundp 'eemacs-mc--cursors) eemacs-mc--cursors)
+        (dolist (c eemacs-mc--cursors)
+          (let ((p (marker-position (car c))) (m (and (cadr c) (marker-position (cadr c)))))
+            (when (and p (<= start p end))
+              (push (list p p 'cursor) out)
+              (when (and m (/= m p)) (push (list (min p m) (max p m) 'region) out))))))
       (dolist (o (overlays-in start end))
         (let ((k (eemacs--overlay-kind (overlay-get o 'face))))
           (when (and k (< (overlay-start o) (overlay-end o))

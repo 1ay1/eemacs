@@ -475,6 +475,52 @@ void test_engine() {
         (void)e.eval("(kill-buffer)");
     }
     {
+        std::printf("engine: multiple cursors (Ctrl+D, Ctrl+Shift+L, Ctrl+Alt+Down, Alt+click), one undo\n");
+        const auto mf = dir / "mc.c";
+        std::ofstream(mf) << "int foo = 1;\nfoo += foo;\nreturn foo;\n";
+        (void)e.eval("(progn (find-file \"" + mf.string() + "\") (eemacs-set-profile 'beginner 'pc) (goto-char 6))");
+        const auto text = [&] { return unprint(e.eval("(buffer-substring-no-properties 1 (point-max))")); };
+        const auto ctrl = [](char32_t c, bool shift = false) { return eemacs::core::Key{.ch = c, .ctrl = true, .shift = shift}; };
+        const auto esc = [&] { e.send(eemacs::core::Key{.name = "escape"}); return e.send(eemacs::core::Key{.name = "escape"}); };
+        for (int i = 0; i < 4; ++i) e.send(ctrl('d'));   // the word, then each next 'foo'
+        CHECK(e.wait_for(e.type("bar")));
+        CHECK(text() == "int bar = 1;\nbar += bar;\nreturn bar;\n");
+        auto s = e.snapshot();
+        int cursors = 0;
+        if (const auto* w = s->selected_window())
+            for (const auto& o : w->overlays) cursors += o.kind == eemacs::core::OverlayKind::cursor;
+        CHECK(cursors == 3);   // the other three are drawn
+        CHECK(e.wait_for(e.send(ctrl('z'))));   // one undo, every cursor
+        CHECK(text() == "int foo = 1;\nfoo += foo;\nreturn foo;\n");
+        CHECK(e.wait_for(esc()));
+        CHECK(e.eval("(length eemacs-mc--cursors)") == "0");
+        (void)e.eval("(goto-char 6)");
+        e.send(ctrl('l', true));   // every occurrence at once
+        CHECK(e.wait_for(e.type("x")));
+        CHECK(text() == "int x = 1;\nx += x;\nreturn x;\n");
+        CHECK(e.wait_for(esc()));
+        (void)e.eval("(goto-char (point-min))");
+        e.send(eemacs::core::Key{.name = "down", .ctrl = true, .meta = true});   // a cursor on each line
+        e.send(eemacs::core::Key{.name = "down", .ctrl = true, .meta = true});
+        e.send(eemacs::core::Key{.name = "end"});
+        CHECK(e.wait_for(e.type(" //")));
+        CHECK(text() == "int x = 1; //\nx += x; //\nreturn x; //\n");
+        CHECK(e.wait_for(esc()));
+        // Alt+click adds a cursor where clicked (the start of line 2)
+        (void)e.eval("(goto-char (point-min))");
+        const auto id = e.snapshot()->selected;
+        CHECK(e.wait_for(e.post("(eemacs-mc-add-at " + std::to_string(id) + " 1 0)")));
+        CHECK(e.wait_for(e.type("> ")));
+        CHECK(text() == "> int x = 1; //\n> x += x; //\nreturn x; //\n");
+        // Ctrl+Shift+Right selects a word; Right ends the selection
+        (void)e.eval("(progn (eemacs-mc-clear) (goto-char (point-min)))");
+        CHECK(e.wait_for(e.send(eemacs::core::Key{.name = "right", .ctrl = true, .shift = true})));
+        CHECK(e.eval("(and (region-active-p) t)") == "t");
+        CHECK(e.wait_for(e.send(eemacs::core::Key{.name = "right"})));
+        CHECK(e.eval("(and (region-active-p) t)") == "nil");
+        (void)e.eval("(progn (eemacs-set-profile 'emacs 'pc) (set-buffer-modified-p nil) (kill-buffer))");
+    }
+    {
         std::printf("engine: init.el's bindings are the editor's bindings\n");
         const auto idir = write_init("eemacs-engine-init",
             "(global-set-key (kbd \"C-c u\") (lambda () (interactive) (insert \"from-init\")))\n");

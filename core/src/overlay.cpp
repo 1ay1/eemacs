@@ -164,7 +164,7 @@ void Overlays::on(int line, std::vector<OverlayOnLine>& out) const {
         if (!d.log.empty() && (!d.forward(o.beg_line) || !d.forward(o.end_line))) continue;   // an end was edited away
         const int b = o.beg_line == el ? o.beg_col : 0;
         const int e = o.end_line == el ? o.end_col : INT_MAX;
-        if (e > b) out.push_back({b, e, o.kind});
+        if (e > b || (o.kind == OverlayKind::cursor && e == b)) out.push_back({b, e, o.kind});   // a cursor has no width
     }
     std::ranges::sort(out, {}, &OverlayOnLine::beg);
 }
