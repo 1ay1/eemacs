@@ -66,7 +66,7 @@ Cmd update(Model& m, const Press& p) {
             Window* w = window(m, x.window);
             if (!w) return;
             if (p.g.button == mayag::MouseButton::right) { m.overlay = overlay::Context{}; return; }
-            const Pos pos = TextArea::pos_at(*w->vp.text, *w->vp.scroll, m.look, p.g.local);
+            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, p.g.local);
             if (p.g.button == mayag::MouseButton::middle) {
                 w->vp.point = pos;
                 message(m, "mouse-2: yank at click (UI demo)", echo::Severity::hint);
@@ -80,7 +80,7 @@ Cmd update(Model& m, const Press& p) {
             m.selected = x.window;
             Window* w = window(m, x.window);
             if (!w) return;
-            const Pos pos = TextArea::pos_at(*w->vp.text, *w->vp.scroll, m.look, p.g.local);
+            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, p.g.local);
             if (p.g.button == mayag::MouseButton::right && change_kind_at(m, x.window, pos.line)) {   // its menu
                 clear_hover(m);
                 m.overlay = overlay::ChangeMenu{x.window, pos.line};
@@ -94,7 +94,9 @@ Cmd update(Model& m, const Press& p) {
         [&](const target::ScrollBar& x) {
             Window* w = window(m, x.window);
             if (!w) return;
-            w->vp.scroll->scroll_to({0, ScrollBar::offset_for(*w->vp.scroll, p.g.local.y)});
+            const auto bar = ScrollBar{.look = m.look, .total_lines = w->vp.text->line_count(),
+                                       .height_px = TextArea::view_height(w->vp)};
+            w->vp.pos = eemacs::core::LineScroll::at_progress(bar.progress_for(p.g.local.y), bar.total_lines, m.look.line_h);
             m.grab = grab::Thumb{x.window};
         },
         [&](const target::Divider& x) { m.grab = grab::Seam{x.split, x.index, Axis::row}; },
@@ -120,7 +122,7 @@ Cmd update(Model& m, const Click& c) {
         [&](const target::TextArea& x) -> Cmd {
             Window* w = window(m, x.window);
             if (!w || c.g.button != mayag::MouseButton::left) return {};
-            const Pos pos = TextArea::pos_at(*w->vp.text, *w->vp.scroll, m.look, c.g.local);
+            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, c.g.local);
             if (c.g.count == 2) {
                 const Range r = word_at(*w->vp.text, pos);
                 w->vp.mark = r.beg;
@@ -302,13 +304,13 @@ Cmd update(Model& m, const Drag& d) {
         [&](grab::Select& s) {
             Window* w = window(m, s.window);
             if (!w) return;
-            const Pos pos = TextArea::pos_at(*w->vp.text, *w->vp.scroll, m.look, d.g.local);
+            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, d.g.local);
             w->vp.mark = s.anchor;
             w->vp.point = pos;
             // autoscroll past the edges
-            const float vh = w->vp.scroll->viewport.y;
-            if (d.g.local.y < 0) w->vp.scroll->scroll_by({0, m.look.line_h});
-            else if (vh > 0 && d.g.local.y > vh) w->vp.scroll->scroll_by({0, -m.look.line_h});
+            const float vh = TextArea::view_height(w->vp);
+            if (d.g.local.y < 0) TextArea::scroll(w->vp, -m.look.line_h, m.look);
+            else if (d.g.local.y > vh) TextArea::scroll(w->vp, m.look.line_h, m.look);
         },
         [&](grab::Seam& s) {
             Split* sp = find_split(m.tree, s.split);
@@ -321,7 +323,10 @@ Cmd update(Model& m, const Drag& d) {
         },
         [&](grab::Thumb& t) {
             Window* w = window(m, t.window);
-            if (w) w->vp.scroll->scroll_to({0, ScrollBar::offset_for(*w->vp.scroll, d.g.local.y)});
+            if (!w) return;
+            const auto bar = ScrollBar{.look = m.look, .total_lines = w->vp.text->line_count(),
+                                       .height_px = TextArea::view_height(w->vp)};
+            w->vp.pos = eemacs::core::LineScroll::at_progress(bar.progress_for(d.g.local.y), bar.total_lines, m.look.line_h);
         },
         [](grab::None&) {},
     }, m.grab);
@@ -364,7 +369,9 @@ Cmd update(Model& m, const Wheel& wh) {
     }
     if (const auto id = window_of(*t)) {
         if (Window* w = window(m, *id)) {
-            w->vp.scroll->scroll_by(wh.g.delta);   // pixel-precise
+            // a page scrolls its ScrollState in pixels; code moves its line position (exact in any file)
+            if (is_page(w->buffer.name)) w->vp.scroll->scroll_by(wh.g.delta);
+            else TextArea::scroll(w->vp, -wh.g.delta.y, m.look);
             if (std::holds_alternative<overlay::Corfu>(m.overlay)) m.overlay = overlay::None{};
         }
     }

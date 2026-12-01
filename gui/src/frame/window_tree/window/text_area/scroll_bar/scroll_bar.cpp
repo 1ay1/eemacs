@@ -10,28 +10,32 @@ namespace {
 
 struct Thumb { float y = 0, h = 0; bool shown = false; };
 
-[[nodiscard]] Thumb thumb(const mayag::ScrollState& s) noexcept {
-    const float vh = s.viewport.y, ch = s.content.y;
-    if (vh <= 0 || ch <= vh + 0.5f) return {};
-    const float h = std::max(24.0f, vh * vh / ch);
-    const float travel = vh - h;
-    const float max = std::max(1.0f, s.max_offset.y);
-    return {travel * std::clamp(s.offset.y / max, 0.0f, 1.0f), h, true};
+/// The thumb for a view `vh` px tall showing `rows` of `lines` lines, at
+/// `progress` (0..1) through the file. Computed in lines, so it's right for
+/// a file of any length.
+[[nodiscard]] Thumb thumb(float vh, double rows, int lines, double progress) noexcept {
+    if (vh <= 0 || lines <= 0 || rows >= lines) return {};
+    const float h = std::max(24.0f, static_cast<float>(vh * rows / lines));
+    return {static_cast<float>((vh - h) * progress), h, true};
 }
 
 } // namespace
 
-float ScrollBar::offset_for(const mayag::ScrollState& s, float y) noexcept {
-    const Thumb t = thumb(s);
+double ScrollBar::progress_for(float y) const noexcept {
+    const Thumb t = thumb(height_px, rows(), total_lines, 0);
     if (!t.shown) return 0;
-    const float travel = std::max(1.0f, s.viewport.y - t.h);
-    return std::clamp((y - t.h / 2) / travel, 0.0f, 1.0f) * s.max_offset.y;
+    const float travel = std::max(1.0f, height_px - t.h);
+    return std::clamp(static_cast<double>((y - t.h / 2) / travel), 0.0, 1.0);
+}
+
+double ScrollBar::rows() const noexcept {
+    return look.line_h > 0 ? static_cast<double>(height_px) / look.line_h : 0.0;
 }
 
 Node ScrollBar::view(const Ctx&) const {
     using namespace mayag::dsl;
     std::vector<Node> layers;
-    const float vh = scroll && scroll->viewport.y > 0 ? scroll->viewport.y : height_px;
+    const float vh = height_px;
 
     // overview ruler: ticks scaled to the whole file, bucketed by pixel row
     // (a tick is 3 px tall), so 50,000 matches draw as at most vh/3 ticks per
@@ -69,8 +73,8 @@ Node ScrollBar::view(const Ctx&) const {
         }
     }
 
-    if (scroll) {
-        const Thumb t = thumb(*scroll);
+    {
+        const Thumb t = thumb(vh, rows(), total_lines, progress);
         if (t.shown)
             layers.push_back((box() | size(6, t.h) | radius(corner(3)) | bg(face::fade(face::fg_default, 0.18f)) |
                               group_hovered(bg(face::fade(face::fg_default, 0.38f))) | transition() |

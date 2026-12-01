@@ -22,7 +22,7 @@ using eemacs::core::LayoutNode;
         out.tabs = std::vector<std::string>{};   // the pane's tab line: its files, or none
         if (w->tabs)
             for (const auto& t : *w->tabs) out.tabs->push_back(t.name);
-        out.top = static_cast<int>(w->vp.scroll->offset.y / std::max(1.0f, line_h) + 0.5f);
+        out.top = w->vp.pos.top + (w->vp.pos.frac >= line_h / 2 ? 1 : 0);
         return out;
     }
     const auto& s = std::get<Split>(n.node);
@@ -60,9 +60,7 @@ void apply_tabs(const Model& m, Window& w, const std::optional<std::vector<std::
         w.vp.point.line = std::clamp(n.line, 0, std::max(0, t.line_count() - 1));
         w.vp.point.col = std::clamp(n.col, 0, col_count(t.line(w.vp.point.line)));
         const int top = std::clamp(n.top, 0, std::max(0, t.line_count() - 1));
-        // offset, not scroll_to: a fresh ScrollState hasn't been measured (scroll_to would clamp to 0);
-        // layout clamps the offset into range once it has
-        w.vp.scroll->offset = {0, static_cast<float>(top) * std::max(1.0f, m.look.line_h)};
+        w.vp.pos.to(top, t.line_count());
     }
     if (is_page(w.buffer.name)) {            // pages: no line numbers, fill column or guides
         w.display.numbers = LineNumbers::off;
@@ -108,8 +106,7 @@ void apply_tabs(const Model& m, Window& w, const std::optional<std::vector<std::
         const Text& t = *w->vp.text;
         w->vp.point.line = std::clamp(n.line, 0, std::max(0, t.line_count() - 1));
         w->vp.point.col = std::clamp(n.col, 0, col_count(t.line(w->vp.point.line)));
-        w->vp.scroll->offset = {0, static_cast<float>(std::clamp(n.top, 0, std::max(0, t.line_count() - 1))) *
-                                         std::max(1.0f, line_h)};
+        w->vp.pos.to(n.top, t.line_count());
         return true;
     }
     auto& sp = std::get<Split>(node.node);

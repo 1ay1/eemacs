@@ -39,7 +39,7 @@ Node Gutter::view(const Ctx&) const {
     const Look& l = look;
     const float gw = px_width();
     const float numw = gw - kNumX - kTrail;
-    const auto row_y = [&](int line) { return static_cast<float>(line) * l.line_h - offset_y; };
+    const auto row_y = [&](int line) { return static_cast<float>(line - first) * l.line_h - frac; };
 
     std::vector<Node> layers;
     for (int li = first; li < last && li < total_lines; ++li) {

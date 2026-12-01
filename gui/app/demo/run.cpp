@@ -36,9 +36,7 @@ void land_on_problem(Model& m, const eemacs::core::SampleProblem& p, std::string
     const auto at = eemacs::core::find_word(w->vp.text->line(p.line), p.word);
     w->vp.point = {p.line, at ? at->beg : 0};
     w->vp.mark.reset();
-    auto& s = *w->vp.scroll;   // the line in the upper third, with context above
-    const float vh = s.viewport.y > 0 ? s.viewport.y : 600.0f;
-    s.scroll_to({0, std::max(0.0f, static_cast<float>(p.line) * m.look.line_h - vh / 3)});
+    TextArea::center_on(w->vp, p.line, m.look);   // the line in the upper third, with context above
     message(m, std::string(note) + std::string(eemacs::core::problem_label(p.severity, beginner(m))) + ": " +
                    std::string(p.message),
             p.severity == eemacs::core::ProblemSeverity::error ? echo::Severity::error : echo::Severity::warning);
@@ -67,9 +65,7 @@ void step_through_changes(Model& m, bool forward) {
     m.selected = w->id;
     w->vp.point = {hunks[step->index].first, 0};
     w->vp.mark.reset();
-    auto& s = *w->vp.scroll;   // the line in the upper third, with context above
-    const float vh = s.viewport.y > 0 ? s.viewport.y : 600.0f;
-    s.scroll_to({0, std::max(0.0f, static_cast<float>(w->vp.point.line) * m.look.line_h - vh / 3)});
+    TextArea::center_on(w->vp, w->vp.point.line, m.look);   // the line in the upper third, with context above
     message(m, eemacs::core::hunk_message(hunks, step->index, step->wrapped, beginner(m)));
 }
 

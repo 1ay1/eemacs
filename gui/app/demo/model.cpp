@@ -211,19 +211,14 @@ void show(Window& w, const Buffer& b) {
     w.vp.diagnostics = b.diagnostics;
     w.vp.fringe = b.fringe;
     w.vp.scroll = std::make_shared<mayag::ScrollState>();
+    w.vp.pos = {};
+    w.vp.pos.to(std::max(0, b.point.line - 6), b.text->line_count());   // point in view, a little context above
     if (w.tabs)
         for (std::size_t i = 0; i < w.tabs->size(); ++i)
             if ((*w.tabs)[i].name == b.info.name) w.current_tab = static_cast<int>(i);
 }
 
-void reveal(Window& w, const Look& l) {
-    auto& s = *w.vp.scroll;
-    const float y = static_cast<float>(w.vp.point.line) * l.line_h;
-    const float vh = s.viewport.y > 0 ? s.viewport.y : 600.0f;
-    const float margin = 3 * l.line_h;
-    if (y < s.offset.y + margin) s.offset.y = std::max(0.0f, y - margin);
-    else if (y + l.line_h > s.offset.y + vh - margin) s.offset.y = y + l.line_h - vh + margin;
-}
+void reveal(Window& w, const Look& l) { TextArea::reveal(w.vp, l); }
 
 void message(Model& m, std::string text, echo::Severity s) { m.echo = echo::Message{s, std::move(text)}; }
 

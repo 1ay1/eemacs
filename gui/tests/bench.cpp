@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
         m.selected = w->id;
         demo::show(*w, *b);
         w->vp.point = {lines / 2, 4};
-        w->vp.scroll->offset = {0, static_cast<float>(lines / 2 - 10) * m.look.line_h};
+        w->vp.pos.to(lines / 2 - 10, b->text->line_count());
         for (int i = 0; i < 3; ++i) app.tick();
         if (keys_only) {
             for (int i = 0; i < 4000; ++i) app.send(demo::Typed{"x"});

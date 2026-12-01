@@ -15,6 +15,7 @@
 
 #include <mayag/mayag.hpp>
 
+#include <eemacs/core/line_scroll.hpp>
 #include <eemacs/core/overlay.hpp>
 
 #include "../../../../core/geometry.hpp"
@@ -51,6 +52,12 @@ using OverlayKind = eemacs::core::OverlayKind;
 /// What part of which text, and where point and mark are.
 struct Viewport {
     std::shared_ptr<const Text> text = std::make_shared<const Text>();
+    /// A code view's position: first line + pixels of it scrolled away (Emacs's
+    /// window-start + vscroll). Never an absolute pixel offset, so positions
+    /// stay exact in a file of any length.
+    eemacs::core::LineScroll    pos{};
+    /// For a code view, only a measurement cell (layout writes the viewport
+    /// size into it; its offset stays 0). A page scrolls by it in pixels.
     ScrollCell                  scroll = std::make_shared<mayag::ScrollState>();
     Pos                         point{};
     std::optional<Pos>          mark{};       // set ⇒ region active

@@ -64,8 +64,7 @@ void apply(Model& m, Window& w, const eemacs::core::TextEdit& e, eemacs::core::E
     if (b->info.name != kSample) follow(b->diagnostics, e);   // the sample's are rebuilt from its problems
     // the document takes the edit: the touched lines relexed, through the
     // bottom of the pane (what's below catches up when idle)
-    const auto& sc = *w.vp.scroll;
-    const int screen_end = static_cast<int>((sc.offset.y + std::max(sc.viewport.y, 600.0f)) / std::max(1.0f, m.look.line_h)) + 1;
+    const int screen_end = w.vp.pos.top + w.vp.pos.visible(TextArea::view_height(w.vp), m.look.line_h) + 1;
     b->text = Text::of(b->text->doc.apply(e, nullptr, std::max(screen_end, e.first + e.added + 1)));
     b->info.modified = true;
     refresh_marks(*b);

@@ -19,7 +19,7 @@ struct Gutter {
     int      total_lines = 0;
     int      current_line = 0;
     int      first = 0, last = 0;   // visible rows [first, last)
-    float    offset_y = 0;          // scroll offset, px
+    float    frac = 0;              // pixels of line `first` scrolled above the view
     float    height_px = 0;         // the text viewport's height
     LineNumbers                     numbers = LineNumbers::relative;
     std::vector<FringeAt>           fringe;

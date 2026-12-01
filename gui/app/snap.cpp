@@ -33,6 +33,13 @@ mayag::KeyEvent key(mayag::Key k, bool ctrl = false, bool alt = false) {
 }
 
 template <class A>
+void from_top(A& app) {   // show the code pane from line 0 (scenes that aim at fixed lines): wheel up to it
+    const auto ta = encode(target::TextArea{eemacs::gui::WindowId{1}});
+    app.send(Wheel{mayag::Scrolled{.node = ta, .local = {100, 100}, .delta = {0, 1e6f}}});
+    app.tick();
+}
+
+template <class A>
 void scene(A& app, std::string_view name) {
     if (name == "mx") {
         app.send(KeyMsg{key(mayag::Key::x, false, true)});
@@ -82,6 +89,7 @@ void scene(A& app, std::string_view name) {
         app.send(Typed{"tac"});
     } else if (name == "hover" || name == "hover-error") {
         // rest on "first" (a doc card) or on the undeclared "height" (an error card)
+        from_top(app);
         if (const auto ta = app.node_rect(encode(target::TextArea{eemacs::gui::WindowId{1}}))) {
             const auto& l = app.model().look;
             const int line = name == "hover" ? 19 : 20, col = name == "hover" ? 14 : 57;
@@ -91,11 +99,12 @@ void scene(A& app, std::string_view name) {
         }
     } else if (name == "hover-change") {
         // rest on the gutter's change mark beside line 18 (modified): what it used to be
+        from_top(app);
         if (const auto ta = app.node_rect(encode(target::TextArea{eemacs::gui::WindowId{1}}))) {
             const auto& l = app.model().look;
             const auto* w = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
-            const float off = w ? w->vp.scroll->offset.y : 0.0f;
-            app.send(Moved{{ta->origin.x - 6, ta->origin.y + (17.5f) * l.line_h - off}});
+            const float y = w ? w->vp.pos.y_of(17, l.line_h) + 0.5f * l.line_h : 17.5f * l.line_h;
+            app.send(Moved{{ta->origin.x - 6, ta->origin.y + y}});
             app.send(HoverFire{app.model().hover_seq});
         }
     } else if (name == "typing") {

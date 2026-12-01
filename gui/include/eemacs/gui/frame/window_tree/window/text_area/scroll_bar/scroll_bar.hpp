@@ -18,18 +18,20 @@ namespace eemacs::gui {
 struct ScrollBar {
     WindowId                       window{};
     Look                           look{};
-    const mayag::ScrollState*      scroll = nullptr;
     int                            total_lines = 0;
+    double                         progress = 0;    // 0..1 through the file (LineScroll::progress)
     const std::vector<Diagnostic>* diagnostics = nullptr;
     const Overlays*                decorations = nullptr;
-    float                          height_px = 0;   // fallback before layout measured
+    float                          height_px = 0;   // the view's height
 
     static constexpr float kWidth = 12.0f;
 
     [[nodiscard]] Node view(const Ctx& c) const;
 
-    /// The scroll offset that puts the thumb's centre at bar-local `y`.
-    [[nodiscard]] static float offset_for(const mayag::ScrollState& s, float y) noexcept;
+    /// Where through the file (0..1) the thumb's centre at bar-local `y` is.
+    [[nodiscard]] double progress_for(float y) const noexcept;
+    /// Lines that fit in the view.
+    [[nodiscard]] double rows() const noexcept;
 };
 
 } // namespace eemacs::gui

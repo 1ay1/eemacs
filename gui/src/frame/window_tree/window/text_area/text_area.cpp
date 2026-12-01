@@ -68,12 +68,32 @@ using Token = mayag::var::Token;
 
 } // namespace
 
-Pos TextArea::pos_at(const Text& t, const mayag::ScrollState& s, const Look& l, mayag::Vec2 local) noexcept {
+Pos TextArea::pos_at(const Text& t, const eemacs::core::LineScroll& s, const Look& l, mayag::Vec2 local) noexcept {
     if (t.line_count() == 0) return {};
-    const int li = std::clamp(static_cast<int>(std::floor((local.y + s.offset.y) / l.line_h)), 0,
-                              t.line_count() - 1);
+    const int li = std::clamp(s.line_at(local.y, l.line_h), 0, t.line_count() - 1);
     const int col = static_cast<int>(std::round((local.x - kTextX) / l.cell_w));
     return {li, std::clamp(col, 0, col_count(t.line(li)))};
+}
+
+float TextArea::view_height(const Viewport& vp) noexcept {
+    return vp.scroll && vp.scroll->viewport.y > 0 ? vp.scroll->viewport.y : 600.0f;
+}
+
+void TextArea::scroll(Viewport& vp, float dy, const Look& l) noexcept {
+    vp.pos.by(dy, l.line_h, vp.text->line_count());
+}
+
+void TextArea::center_on(Viewport& vp, int line, const Look& l) noexcept {
+    const int above = static_cast<int>(view_height(vp) / 3 / std::max(1.0f, l.line_h));
+    vp.pos.to(std::max(0, line - above), vp.text->line_count());
+}
+
+void TextArea::reveal(Viewport& vp, const Look& l) noexcept {
+    const int rows = std::max(1, static_cast<int>(view_height(vp) / std::max(1.0f, l.line_h)));
+    const int margin = std::min(3, rows / 4);
+    const int line = vp.point.line;
+    if (line < vp.pos.top + margin) vp.pos.to(std::max(0, line - margin), vp.text->line_count());
+    else if (line >= vp.pos.top + rows - margin) vp.pos.to(line - rows + margin + 1, vp.text->line_count());
 }
 
 Node TextArea::view(const Ctx& c) const {
@@ -86,14 +106,15 @@ Node TextArea::view(const Ctx& c) const {
     const float vp_h = st.viewport.y > 0 ? st.viewport.y : c.size.y;
     const float vp_w = st.viewport.x > 0 ? st.viewport.x : c.size.x;
     const int n = t.line_count();
-    const int first = std::clamp(static_cast<int>(std::floor(st.offset.y / lh)), 0, std::max(0, n - 1));
-    const int last = std::min(n, first + static_cast<int>(std::ceil(vp_h / lh)) + 2);
-    // Scroll past the end, so the last line can sit at the top (scroll-margin feel).
-    const float content_h = static_cast<float>(n) * lh + std::max(0.0f, vp_h - 3 * lh);
-
-    // (mayag's painter lands scroll content on whole device pixels, so rows
-    // keep their recorded instances while a trackpad scrolls by fractions)
-    const auto row_y = [&](int line) { return static_cast<float>(line) * lh - st.offset.y; };
+    // Where the view is: Emacs's window-start + vscroll. Every on-screen y is
+    // (line - first) * lh - frac, a small exact number in a file of any
+    // length. `frac` is snapped to device pixels, so a row's y is on the
+    // device grid and its recorded instances replay while a trackpad scrolls.
+    const float dpi = c.dpi_scale > 0 ? c.dpi_scale : 1.0f;
+    const int first = std::clamp(vp.pos.top, 0, std::max(0, n - 1));
+    const float frac = std::round(vp.pos.frac * dpi) / dpi;
+    const int last = std::min(n, first + vp.pos.visible(vp_h, lh) + 1);
+    const auto row_y = [&](int line) { return static_cast<float>(line - first) * lh - frac; };
     const auto col_x = [&](int col) { return kTextX + static_cast<float>(col) * cw; };
     const Pos point = vp.point;
     std::vector<Node> layers;
@@ -232,18 +253,18 @@ Node TextArea::view(const Ctx& c) const {
         }
     }
 
-    // The scroll node: an invisible spacer gives the content its real height
-    // (so ScrollState measures it); everything visible rides at the offset.
-    Node body = (z(box() | size(1, content_h),
-                   h_list(std::move(layers)) | size(vp_w, vp_h) | absolute(0, st.offset.y))
-                 | scroll(st, mayag::ScrollAxis::vertical) | grow() | min_size(0, 0) | clip |
+    // The view node: a scroll viewport only so layout measures its size into
+    // `st` (its content is exactly the viewport, so it never scrolls itself);
+    // the position is vp.pos, applied above.
+    Node body = (z(h_list(std::move(layers)) | size(vp_w, vp_h))
+                 | mayag::dsl::scroll(st, mayag::ScrollAxis::vertical) | grow() | min_size(0, 0) | clip |
                  cursor(mayag::CursorShape::text) | on(target::TextArea{window}) |
                  role(mayag::a11y::Role::text_field) | label("buffer"))
                     .build();
 
     Gutter g{
         .window = window, .look = l, .total_lines = n, .current_line = point.line,
-        .first = first, .last = last, .offset_y = st.offset.y, .height_px = vp_h, .numbers = display.numbers,
+        .first = first, .last = last, .frac = frac, .height_px = vp_h, .numbers = display.numbers,
         .fringe = vp.fringe, .diagnostics = &vp.diagnostics, .active = selected,
     };
     std::vector<Node> cols;
@@ -251,7 +272,7 @@ Node TextArea::view(const Ctx& c) const {
     cols.push_back(std::move(body));
     if (display.scroll_bar)
         cols.push_back(ScrollBar{
-            .window = window, .look = l, .scroll = vp.scroll.get(), .total_lines = n,
+            .window = window, .look = l, .total_lines = n, .progress = vp.pos.progress(n, lh),
             .diagnostics = &vp.diagnostics, .decorations = &vp.decorations, .height_px = vp_h,
         }.view(c));
     return (h_list(std::move(cols)) | grow() | width(pct(100)) | min_size(0, 0) |

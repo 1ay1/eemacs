@@ -12,11 +12,18 @@ namespace eemacs::core {
 struct Entries {
     std::vector<Overlay> overlays;   // sorted by beg_line
     std::vector<int>     max_end;    // prefix maximum of end_line: lets on() stop early
-    // Run-length summary for the ruler: distinct start lines, with how many
-    // searches start there and the worst problem. Built once per Entries
-    // (n/k long), so density() is a pass over distinct lines, not entries.
+    // The ruler's index: search starts as distinct lines with a prefix count
+    // (how many searches start before each), so the searches in any line
+    // range are two binary searches; problems (few) are listed apart.
     struct LineSum { int line; std::uint16_t search; std::uint8_t problems, worst; };
-    std::vector<LineSum> sums;
+    std::vector<int>      search_lines;   // distinct lines where searches start, ascending
+    std::vector<long long> search_pre;    // search_pre[i] = searches on search_lines[0..i)
+    std::vector<LineSum>  problem_sums;   // lines with problems
+    [[nodiscard]] long long searches_in(int lo, int hi) const noexcept {   // entry lines [lo, hi)
+        const auto a = std::ranges::lower_bound(search_lines, lo) - search_lines.begin();
+        const auto b = std::ranges::lower_bound(search_lines, hi) - search_lines.begin();
+        return b > a ? search_pre[static_cast<std::size_t>(b)] - search_pre[static_cast<std::size_t>(a)] : 0;
+    }
 
     explicit Entries(std::vector<Overlay> v) : overlays(std::move(v)) {
         // compaction hands over entries already in order (lines only shift): don't re-sort them
@@ -28,12 +35,21 @@ struct Entries {
         const auto rank = [](OverlayKind k) -> std::uint8_t {
             return k == OverlayKind::error ? 3 : k == OverlayKind::warning ? 2 : k == OverlayKind::note ? 1 : 0;
         };
+        search_pre.push_back(0);
         for (const Overlay& o : overlays) {
-            if (sums.empty() || sums.back().line != o.beg_line) sums.push_back({o.beg_line, 0, 0, 0});
-            auto& s = sums.back();
             const std::uint8_t r = rank(o.kind);
-            if (r == 0) { if (s.search < UINT16_MAX) ++s.search; }
-            else { if (s.problems < UINT8_MAX) ++s.problems; s.worst = std::max(s.worst, r); }
+            if (r == 0) {
+                if (search_lines.empty() || search_lines.back() != o.beg_line) {
+                    search_lines.push_back(o.beg_line);
+                    search_pre.push_back(search_pre.back());
+                }
+                ++search_pre.back();
+            } else {
+                if (problem_sums.empty() || problem_sums.back().line != o.beg_line) problem_sums.push_back({o.beg_line, 0, 0, 0});
+                auto& s = problem_sums.back();
+                if (s.problems < UINT8_MAX) ++s.problems;
+                s.worst = std::max(s.worst, r);
+            }
         }
     }
 };
@@ -46,6 +62,10 @@ struct Overlays::Data {
     struct Edit { int first = 0, removed = 0, shift = 0; };
     std::shared_ptr<const Entries> entries;
     std::vector<Edit>              log;   // short: compacted at kCompactAt
+    /// Entry-line ranges [lo, hi) whose overlays an edit in the log removed:
+    /// sorted, disjoint. (The preimage of an edited line range under the
+    /// earlier edits is one contiguous range of entry lines.)
+    std::vector<std::pair<int, int>> dead;
 
     // The ruler's buckets, computed once per (version, lines, buckets): a
     // frame asks every time, but they only change when this version does.
@@ -56,7 +76,7 @@ struct Overlays::Data {
     static constexpr std::size_t kCompactAt = 32;
 
     Data() = default;
-    Data(const Data& o) : entries(o.entries), log(o.log) {}
+    Data(const Data& o) : entries(o.entries), log(o.log), dead(o.dead) {}
 
     [[nodiscard]] std::optional<int> forward(int line) const noexcept {
         for (const Edit& e : log) {
@@ -74,6 +94,28 @@ struct Overlays::Data {
             line -= it->shift;
         }
         return line;
+    }
+    /// The smallest entry line whose current line is >= `c` (lines an edit
+    /// removed have no current line; they are skipped by `dead`). Monotone,
+    /// so a current-line range [a, b) is the entry-line range [lower(a), lower(b)).
+    [[nodiscard]] long long lower(long long c) const noexcept {
+        for (auto it = log.rbegin(); it != log.rend(); ++it) {
+            const long long first = it->first, removed = it->removed, added = it->removed + it->shift;
+            if (c < first) continue;
+            if (c <= first + added + 1) c = first + removed + 1;   // the old line after the rewritten ones
+            else c -= it->shift;
+        }
+        return c;
+    }
+    /// Searches whose current start line is in [a, b).
+    [[nodiscard]] long long searches_between(long long a, long long b) const noexcept {
+        const auto clampi = [](long long x) { return static_cast<int>(std::clamp<long long>(x, INT_MIN / 2, INT_MAX / 2)); };
+        const int lo = clampi(lower(a)), hi = clampi(lower(b));
+        if (hi <= lo) return 0;
+        long long n = entries->searches_in(lo, hi);
+        for (const auto& [dl, dh] : dead)
+            if (dh > lo && dl < hi) n -= entries->searches_in(std::max(dl, lo), std::min(dh, hi));
+        return n;
     }
     [[nodiscard]] std::vector<Overlay> materialize() const {
         std::vector<Overlay> out;
@@ -139,17 +181,23 @@ void Overlays::density(int lines, int buckets, std::vector<Bucket>& out) const {
     const auto rank = [](OverlayKind k) {
         return k == OverlayKind::error ? 3 : k == OverlayKind::warning ? 2 : k == OverlayKind::note ? 1 : 0;
     };
-    for (const auto& s : d.entries->sums) {   // per distinct line (a line edited away drops all of its marks)
+    // searches: each bucket's current-line range, counted from the prefix
+    // index through the edit log -- O(buckets x log n), whatever the matches.
+    // A line L goes to bucket floor(L*B/N), so bucket b holds [ceil(bN/B), ceil((b+1)N/B)).
+    const auto bucket_start = [&](long long b) { return (b * lines + buckets - 1) / buckets; };
+    for (int b = 0; b < buckets; ++b) {
+        const long long a = bucket_start(b), e = bucket_start(b + 1);
+        const long long n = d.searches_between(a, e);
+        out[static_cast<std::size_t>(b)].search = static_cast<std::uint16_t>(std::min<long long>(UINT16_MAX, std::max(0LL, n)));
+    }
+    for (const auto& s : d.entries->problem_sums) {   // problems: few, placed one by one
         const auto line = d.log.empty() ? std::optional<int>(s.line) : d.forward(s.line);
         if (!line) continue;
         const auto b = static_cast<std::size_t>(
             std::clamp(static_cast<long long>(*line) * buckets / lines, 0LL, static_cast<long long>(buckets - 1)));
         Bucket& k = out[b];
-        k.search = static_cast<std::uint16_t>(std::min<int>(UINT16_MAX, k.search + s.search));
-        if (s.problems) {
-            k.problems = static_cast<std::uint16_t>(std::min<int>(UINT16_MAX, k.problems + s.problems));
-            if (s.worst > rank(k.worst)) k.worst = kWorst[s.worst];
-        }
+        k.problems = static_cast<std::uint16_t>(std::min<int>(UINT16_MAX, k.problems + s.problems));
+        if (s.worst > rank(k.worst)) k.worst = kWorst[s.worst];
     }
     const std::scoped_lock lock(d.memo_mutex);
     d.memo = out;
@@ -161,13 +209,30 @@ Overlays Overlays::edited(int first, int removed, int shift) const {
     if (!data_ || data_->entries->overlays.empty()) return *this;
     auto next = std::make_shared<Data>();
     next->log = data_->log;
+    next->dead = data_->dead;
+    {   // the lines this edit rewrites or joins away, as entry lines (before the edit joins the log)
+        const int lo = static_cast<int>(std::clamp<long long>(data_->lower(first), INT_MIN / 2, INT_MAX / 2));
+        const int hi = static_cast<int>(std::clamp<long long>(data_->lower(static_cast<long long>(first) + removed + 1), INT_MIN / 2, INT_MAX / 2));
+        if (hi > lo) {   // merge into the sorted, disjoint list
+            auto& dv = next->dead;
+            dv.emplace_back(lo, hi);
+            std::ranges::sort(dv);
+            std::vector<std::pair<int, int>> merged;
+            for (const auto& r : dv) {
+                if (!merged.empty() && r.first <= merged.back().second) merged.back().second = std::max(merged.back().second, r.second);
+                else merged.push_back(r);
+            }
+            dv = std::move(merged);
+        }
+    }
     next->log.push_back({first, removed, shift});
     if (next->log.size() < Data::kCompactAt) {
         next->entries = data_->entries;   // shared: a keystroke costs one log entry
     } else {
-        next->entries = data_->entries;
+        next->entries = data_->entries;   // materialize() replays the log over these
         next->entries = std::make_shared<const Entries>(next->materialize());   // compact: replay once
         next->log.clear();
+        next->dead.clear();
     }
     Overlays out;
     out.data_ = std::move(next);

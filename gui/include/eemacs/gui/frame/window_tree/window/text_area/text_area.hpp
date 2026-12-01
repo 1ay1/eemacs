@@ -37,8 +37,16 @@ struct TextArea {
     static constexpr float kTextX = 6.0f;   // left padding inside the text column
 
     /// Buffer position under a point local to the text column.
-    [[nodiscard]] static Pos pos_at(const Text& t, const mayag::ScrollState& s, const Look& l,
+    [[nodiscard]] static Pos pos_at(const Text& t, const eemacs::core::LineScroll& s, const Look& l,
                                     mayag::Vec2 local) noexcept;
+    /// Scroll a code view by `dy` pixels (positive: towards the end of the file).
+    static void scroll(Viewport& vp, float dy, const Look& l) noexcept;
+    /// Put `line` about a third of the way down the view (search, problems).
+    static void center_on(Viewport& vp, int line, const Look& l) noexcept;
+    /// Scroll as little as possible so `vp.point` is on screen, with a margin.
+    static void reveal(Viewport& vp, const Look& l) noexcept;
+    /// The view's height in pixels as layout measured it (a guess before the first frame).
+    [[nodiscard]] static float view_height(const Viewport& vp) noexcept;
 };
 
 } // namespace eemacs::gui

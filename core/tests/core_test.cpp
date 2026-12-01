@@ -1,6 +1,7 @@
 // eemacs-core-tests — the frontend-independent layer: names, keys, search.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -23,6 +24,7 @@
 #include <eemacs/core/edit.hpp>
 #include <eemacs/core/document.hpp>
 #include <eemacs/core/overlay.hpp>
+#include <eemacs/core/line_scroll.hpp>
 
 namespace {
 
@@ -350,6 +352,44 @@ void test_table() {
         o4.on(40 + 600, on);
         CHECK(on.size() == 1 && on[0].beg == 3);   // was line 600
         CHECK(o4.all().size() == o.size() && o4.all().back().beg_line == 998 + 40);   // line 1 held nothing
+        // the ruler through random edits equals counting the materialized overlays by hand
+        bool dens_ok = true;
+        unsigned seed = 12345;
+        const auto rnd = [&](int n) { seed = seed * 1103515245u + 12345u; return static_cast<int>((seed >> 8) % static_cast<unsigned>(n)); };
+        Overlays r = o;
+        int lines = 1000;
+        for (int step = 0; step < 120 && dens_ok; ++step) {
+            const int first = rnd(lines), removed = std::min(rnd(4), lines - 1 - first), added = rnd(4);
+            r = r.edited(first, removed, added - removed);
+            lines += added - removed;
+            std::vector<Overlays::Bucket> got, want(37);
+            r.density(lines, 37, got);
+            for (const auto& ov : r.all())
+                if (ov.kind == OverlayKind::search)
+                    ++want[static_cast<std::size_t>(std::clamp(static_cast<long long>(ov.beg_line) * 37 / lines, 0LL, 36LL))].search;
+            for (std::size_t b = 0; b < 37; ++b) dens_ok = dens_ok && got[b].search == want[b].search;
+        }
+        CHECK(dens_ok);
+    }
+    {   // line scroll: exact at any file length, clamps at both ends, round-trips the thumb
+        LineScroll s;
+        s.by(30.0f, 20.0f, 100);
+        CHECK(s.top == 1 && std::abs(s.frac - 10.0f) < 1e-4f);
+        s.by(-15.0f, 20.0f, 100);
+        CHECK(s.top == 0 && std::abs(s.frac - 15.0f) < 1e-4f);
+        s.by(-100.0f, 20.0f, 100);
+        CHECK(s.top == 0 && s.frac == 0);
+        s.by(1e9f, 20.0f, 100);
+        CHECK(s.top == LineScroll::last_top(100) && s.frac == 0);
+        // ten million lines, deep in: a 0.3 px trackpad step is kept exactly, rows sit at small y
+        LineScroll big;
+        big.to(9'000'000, 10'000'000);
+        for (int i = 0; i < 10; ++i) big.by(0.3f, 21.7f, 10'000'000);
+        CHECK(big.top == 9'000'000 && std::abs(big.frac - 3.0f) < 1e-3f);
+        CHECK(std::abs(big.y_of(9'000'001, 21.7f) - 18.7f) < 1e-3f && big.line_at(19.0f, 21.7f) == 9'000'001);
+        const auto back = LineScroll::at_progress(big.progress(10'000'000, 21.7f), 10'000'000, 21.7f);
+        CHECK(back.top == big.top && std::abs(back.frac - big.frac) < 0.5f);
+        CHECK(big.visible(100.0f, 21.7f) == 5);
     }
 }
 

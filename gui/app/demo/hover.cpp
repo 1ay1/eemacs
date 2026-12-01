@@ -33,7 +33,7 @@ namespace {
         // the gutter is the strip just left of the text column: a change mark there gets its own card
         const float gw = Gutter{.look = m.look, .total_lines = w.vp.text->line_count(), .numbers = w.display.numbers}.px_width();
         if (at.x >= r.origin.x - gw && at.x < r.origin.x && at.y >= r.origin.y && at.y < r.origin.y + r.size.y) {
-            const int li = static_cast<int>((at.y - r.origin.y + w.vp.scroll->offset.y) / m.look.line_h);
+            const int li = w.vp.pos.line_at(at.y - r.origin.y, m.look.line_h);
             for (const auto& f : w.vp.fringe)
                 if (f.line == li && f.mark != FringeMark::breakpoint)
                     out = HoverTarget{w.id, Range{{li, 0}, {li, 0}}, {r.origin.x - gw, at.y}, true};
@@ -42,7 +42,7 @@ namespace {
         if (!r.contains(at)) return;
         const mayag::Vec2 local{at.x - r.origin.x, at.y - r.origin.y};
         const Text& t = *w.vp.text;
-        const Pos p = TextArea::pos_at(t, *w.vp.scroll, m.look, local);
+        const Pos p = TextArea::pos_at(t, w.vp.pos, m.look, local);
         // past the end of the line is empty space, not the last word
         const float col_f = (local.x - TextArea::kTextX) / m.look.cell_w;
         if (col_f < 0 || col_f >= static_cast<float>(col_count(t.line(p.line)))) return;

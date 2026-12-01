@@ -127,36 +127,39 @@ void test_mouse() {
         CHECK(ta.has_value());
         if (!ta) return;
         const auto& l = app.model().look;
+        // the view opens with point in sight (not necessarily at line 0): aim at lines through it
+        const int top = eemacs::gui::find_window(app.model().tree, w1)->vp.pos.top;
+        const auto row = [&](float k) { return ta->origin.y + (k - static_cast<float>(top)) * l.line_h; };
 
-        // click on line 3, column 4
-        const mayag::Vec2 p{ta->origin.x + eemacs::gui::TextArea::kTextX + 4.4f * l.cell_w, ta->origin.y + 3.5f * l.line_h};
+        // click on the view's 4th line, column 4
+        const mayag::Vec2 p{ta->origin.x + eemacs::gui::TextArea::kTextX + 4.4f * l.cell_w, row(static_cast<float>(top) + 3.5f)};
         app.window().click(p);
         app.tick();
         const auto* w = eemacs::gui::find_window(app.model().tree, w1);
-        CHECK(w && w->vp.point.line == 3 && w->vp.point.col == 4);
+        CHECK(w && w->vp.point.line == top + 3 && w->vp.point.col == 4);
 
         // double-click selects the word under the pointer
-        app.window().double_click({ta->origin.x + eemacs::gui::TextArea::kTextX + 2.5f * l.cell_w, ta->origin.y + 2.5f * l.line_h});
+        app.window().double_click({ta->origin.x + eemacs::gui::TextArea::kTextX + 2.5f * l.cell_w, row(static_cast<float>(top) + 2.5f)});
         app.tick();
         w = eemacs::gui::find_window(app.model().tree, w1);
-        CHECK(w && w->vp.mark.has_value() && w->vp.mark->line == 2 && w->vp.point.line == 2 && w->vp.point.col > w->vp.mark->col);
+        CHECK(w && w->vp.mark.has_value() && w->vp.mark->line == top + 2 && w->vp.point.line == top + 2 && w->vp.point.col > w->vp.mark->col);
 
         // drag extends a region across lines
-        app.window().press({ta->origin.x + 30, ta->origin.y + 5.5f * l.line_h});
+        app.window().press({ta->origin.x + 30, row(static_cast<float>(top) + 5.5f)});
         app.tick();
-        app.window().move_to({ta->origin.x + 200, ta->origin.y + 9.5f * l.line_h});
+        app.window().move_to({ta->origin.x + 200, row(static_cast<float>(top) + 9.5f)});
         app.tick();
-        app.window().release({ta->origin.x + 200, ta->origin.y + 9.5f * l.line_h});
+        app.window().release({ta->origin.x + 200, row(static_cast<float>(top) + 9.5f)});
         app.tick();
         w = eemacs::gui::find_window(app.model().tree, w1);
-        CHECK(w && w->vp.mark && w->vp.mark->line == 5 && w->vp.point.line == 9);
+        CHECK(w && w->vp.mark && w->vp.mark->line == top + 5 && w->vp.point.line == top + 9);
 
         // wheel scrolls that window, pixel-precise
-        const float before = w ? w->vp.scroll->offset.y : 0;
+        const auto before = w ? w->vp.pos : eemacs::core::LineScroll{};
         app.window().push(mayag::ScrollEvent{.delta = {0, -60}, .position = {ta->origin.x + 100, ta->origin.y + 100}});
         app.tick();
         w = eemacs::gui::find_window(app.model().tree, w1);
-        CHECK(w && w->vp.scroll->offset.y > before);
+        CHECK(w && (w->vp.pos.top > before.top || (w->vp.pos.top == before.top && w->vp.pos.frac > before.frac)));
 
         // drag the divider: the left window gets wider
         const auto div = app.node_rect(encode(t_::Divider{eemacs::gui::SplitId{1}, 0}));
@@ -471,6 +474,8 @@ void test_hover() {
         CHECK(ta.has_value());
         if (!ta) return;
         const auto& l = app.model().look;
+        if (auto* cw = eemacs::gui::find_window(const_cast<Model&>(app.model()).tree, w1)) cw->vp.pos = {};   // aim from line 0
+        app.tick();
         const auto at = [&](int line, int col) {
             return mayag::Vec2{ta->origin.x + eemacs::gui::TextArea::kTextX + (static_cast<float>(col) + 1.5f) * l.cell_w,
                                ta->origin.y + (static_cast<float>(line) + 0.5f) * l.line_h};
@@ -522,7 +527,7 @@ void test_persist() {
         // the code pane's cursor and scroll position: remembered with the layout
         if (auto* cw = eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})) {
             cw->vp.point = {30, 4};
-            cw->vp.scroll->offset = {0, 12.0f * mm.look.line_h};
+            cw->vp.pos.to(12, cw->vp.text->line_count());
             cw->tabs = std::vector<eemacs::gui::TabLine::Tab>{{"README.md", false}, {"text_area.cpp", true}};
             mm.selected = cw->id;
         }
@@ -575,7 +580,7 @@ void test_persist() {
             CHECK(cw && cw->vp.point.line == 30 && cw->vp.point.col == 4);
             CHECK(cw && cw->tabs && cw->tabs->size() == 2 && (*cw->tabs)[0].name == "README.md" && cw->current_tab == 1);
             const float lh = app.model().look.line_h;
-            CHECK(cw && std::abs(cw->vp.scroll->offset.y - 12.0f * lh) < lh);   // within a line
+            CHECK(cw && cw->vp.pos.top == 12);   // the first line shown
             CHECK(eemacs::gui::find_window(app.model().tree, app.model().selected) == cw);
         }
         // the renamed tab's three panes came back too: switch to it and count them
@@ -762,9 +767,11 @@ void test_change_card() {
         CHECK(ta.has_value());
         if (!ta) return;
         const auto& l = app.model().look;
+        if (auto* cw = eemacs::gui::find_window(const_cast<Model&>(app.model()).tree, eemacs::gui::WindowId{1})) cw->vp.pos = {};
+        app.tick();
         const auto* w = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
-        const float off = w ? w->vp.scroll->offset.y : 0.0f;
-        app.send(Moved{{ta->origin.x - 6, ta->origin.y + 17.5f * l.line_h - off}});   // line 18: modified
+        const float y = w ? w->vp.pos.y_of(17, l.line_h) + 0.5f * l.line_h : 17.5f * l.line_h;
+        app.send(Moved{{ta->origin.x - 6, ta->origin.y + y}});   // line 18: modified
         app.send(HoverFire{app.model().hover_seq});
         CHECK(app.model().hover && app.model().hover->gutter && app.model().hover->word.beg.line == 17);
         if (app.model().hover) {
@@ -778,13 +785,13 @@ void test_change_card() {
         const auto issues = mayag::layout::audit(app.tree());
         CHECK(issues.empty());
         // a gutter line without a mark: no card
-        app.send(Moved{{ta->origin.x - 6, ta->origin.y + 1.5f * l.line_h - off}});
+        app.send(Moved{{ta->origin.x - 6, ta->origin.y + (w ? w->vp.pos.y_of(1, l.line_h) : l.line_h) + 0.5f * l.line_h}});
         CHECK(!app.model().hover_pending);
         // right-click the mark: its menu; Undo This Change puts lines 18-19 back, the warning on
         // 'cw' (line 19) goes with it, and the marks there are gone
         const std::string old17("    const Text& text = *vp.text;");
         app.send(Press{mayag::Pressed{.node = encode(t_::Gutter{eemacs::gui::WindowId{1}}),
-                                      .local = {4, 17.5f * l.line_h - off}, .button = mayag::MouseButton::right}});
+                                      .local = {4, y}, .button = mayag::MouseButton::right}});
         app.tick();
         const auto* cm = std::get_if<overlay::ChangeMenu>(&app.model().overlay);
         CHECK(cm && cm->line == 17);
