@@ -111,49 +111,6 @@ struct KillEmacs {};
 
 } // namespace
 
-// ── Key ─────────────────────────────────────────────────────────────────
-
-std::optional<Key> Key::parse(std::string_view s) {
-    Key k;
-    while (s.size() > 2 && s[1] == '-') {
-        switch (s[0]) {
-            case 'C': k.ctrl = true; break;
-            case 'M': k.meta = true; break;
-            case 'S': k.shift = true; break;
-            case 's': k.super = true; break;
-            case 'H': k.hyper = true; break;
-            case 'A': k.alt = true; break;
-            default: return std::nullopt;
-        }
-        s.remove_prefix(2);
-    }
-    if (s.size() > 2 && s.front() == '<' && s.back() == '>') {
-        k.name = std::string(s.substr(1, s.size() - 2));
-        return k;
-    }
-    static constexpr std::pair<std::string_view, char32_t> named[] = {
-        {"RET", '\r'}, {"SPC", ' '}, {"TAB", '\t'}, {"ESC", 27}, {"DEL", 127}, {"LFD", '\n'}, {"NUL", 0}};
-    for (const auto& [n, c] : named)
-        if (s == n) { k.ch = c; return k; }
-    const auto cps = decode_utf8(s);
-    if (cps.size() != 1) return std::nullopt;
-    k.ch = cps.front();
-    return k;
-}
-
-// ── Snapshot ────────────────────────────────────────────────────────────
-
-const WindowView* Snapshot::window(int id) const noexcept {
-    for (const auto& w : windows)
-        if (w.id == id) return &w;
-    return nullptr;
-}
-const BufferView* Snapshot::buffer(std::uint64_t id) const noexcept {
-    for (const auto& b : buffers)
-        if (b.id == id) return &b;
-    return nullptr;
-}
-
 // ── Impl ────────────────────────────────────────────────────────────────
 
 struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
@@ -416,6 +373,8 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             }
             if (const el::Value mb = nth(st, 4); el::consp(mb))
                 s->minibuffer = MinibufferView{str(nth(mb, 0)), str(nth(mb, 1)), static_cast<int>(num(nth(mb, 2)))};
+            for (el::Value t = nth(st, 5); el::consp(t); t = el::XCDR(t))
+                s->tabs.push_back({str(nth(el::XCAR(t), 0)), !el::nilp(nth(el::XCAR(t), 1))});
         } catch (const el::LispSignal&) {
             // a broken frame state must not take the editor down: keep the last picture
             return;
@@ -586,6 +545,17 @@ std::string Engine::eval(std::string_view source, bool* ok_out) {
     return out;
 }
 
+std::uint64_t Engine::post(std::string source) {
+    return impl_->push(Impl::Job([this, src = std::move(source)] {
+        try {
+            (void)impl_->rt->eval(src);
+        } catch (const el::LispSignal& e) {
+            impl_->message(impl_->rt->eval_to_string(
+                "(error-message-string (quote " + impl_->rt->prin1(el::cons(e.sym, e.data)) + "))"));
+        }
+    }));
+}
+
 void Engine::resize(int columns, int lines) {
     impl_->push(Impl::Job([columns, lines] {
         try {
@@ -600,6 +570,24 @@ void Engine::resize(int columns, int lines) {
 void Engine::set_on_publish(std::function<void()> f) {
     std::lock_guard lk(impl_->m);
     impl_->on_publish = std::move(f);
+}
+
+namespace {
+struct Link final : core::EngineLink {
+    Engine& e;
+    explicit Link(Engine& en) : e(en) {}
+    void send(const Key& k) override { (void)e.send(k); }
+    void type(std::string_view utf8) override { (void)e.type(utf8); }
+    std::shared_ptr<const Snapshot> snapshot() const override { return e.snapshot(); }
+    void resize(int columns, int lines) override { e.resize(columns, lines); }
+    void set_on_publish(std::function<void()> f) override { e.set_on_publish(std::move(f)); }
+    void post(std::string lisp) override { (void)e.post(std::move(lisp)); }
+};
+} // namespace
+
+core::EngineLink& Engine::link() {
+    if (!link_) link_ = std::make_unique<Link>(*this);
+    return *link_;
 }
 
 // ── the process's engine ────────────────────────────────────────────────

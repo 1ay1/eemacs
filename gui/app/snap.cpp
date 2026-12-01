@@ -18,6 +18,10 @@
 
 #include "demo/program.hpp"
 
+#if EEMACS_HAVE_ELISP
+#include <eemacs/elisp/engine.hpp>
+#endif
+
 namespace {
 
 using namespace demo;
@@ -203,6 +207,40 @@ int main(int argc, char** argv) {
     const float h = argc > 3 ? static_cast<float>(std::atof(argv[3])) : 900.0f;
     const std::string_view which = argc > 4 ? argv[4] : "all";
     std::filesystem::create_directories(out);
+#if EEMACS_HAVE_ELISP
+    // live: the real engine (elispp) behind the frame: a file opened with
+    // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
+    if (which == "live") {
+        auto& e = eemacs::elisp::engine();
+        if (!e.ok()) { std::printf("live: no Emacs Lisp\n"); return 1; }
+        const auto file = std::filesystem::path(out) / "live.c";
+        std::ofstream(file) << "// eemacs: elispp is the backend of everything\n#include <stdio.h>\n\n"
+                               "int main(void) {\n    printf(\"hello\\n\");\n    return 0;\n}\n";
+        (void)e.keys("C-x C-f C-a C-k");
+        (void)e.type(std::filesystem::absolute(file).string());
+        (void)e.keys("RET C-n C-n C-n C-n C-e");
+        (void)e.type("  /* typed through Lisp */");
+        e.wait_for(e.keys("C-x 3 C-x o C-x b *scratch* RET C-x o"));
+        demo::g_engine = &e.link();
+        mayag::AppConfig cfg;
+        cfg.size = {w, h};
+        cfg.fonts = demo::fonts();
+        cfg.theme = eemacs::gui::themes::eemacs_mocha.chrome;
+        return mayag::run_headless<demo::App>(std::move(cfg), [&](auto& app) {
+            for (int i = 0; i < 3; ++i) app.tick();
+            app.send(demo::EngineFrame{});
+            for (int i = 0; i < 60; ++i) app.tick();
+            const auto& fb = app.window().framebuffer();
+            const std::string path = out + "/live.png";
+            const bool ok = mayag::imageio::write_png(path, fb.to_rgba8(), fb.width(), fb.height());
+            const auto issues = mayag::layout::audit(app.tree());
+            std::printf("live      %s  %dx%d  layout issues: %zu\n", path.c_str(), fb.width(), fb.height(), issues.size());
+            if (!issues.empty()) std::printf("%s", mayag::layout::format_issues(issues, 40).c_str());
+            a11y_summary(app.tree());
+            return ok && issues.empty() ? 0 : 1;
+        });
+    }
+#endif
 
     const auto fonts = demo::fonts();
     constexpr std::string_view kScenes[] = {"base", "select", "mx", "buffers", "menu", "context", "corfu",

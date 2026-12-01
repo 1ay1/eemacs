@@ -4,6 +4,8 @@
 
 #include <eemacs/core/palette.hpp>
 
+#include "demo/live.hpp"
+
 namespace demo {
 
 namespace {
@@ -98,7 +100,7 @@ Frame frame(const Model& m) {
                 status = FrameStatus{.window = w.id, .buffer = w.buffer, .point = w.vp.point, .page = w.page.has_value()};
         }
     });
-    f.echo = EchoArea{.state = echo_state(m), .keys = pretty_keys(m.keys, key_style(m)), .status = std::move(status)};
+    f.echo = EchoArea{.state = live(m) ? live_echo(m) : echo_state(m), .keys = pretty_keys(m.keys, key_style(m)), .status = std::move(status)};
     if (m.minibuffer && beginner(m))
         f.floats.push_back({palette_of(m), anchor::Docked{}});
     // a hover card, just under the word it explains

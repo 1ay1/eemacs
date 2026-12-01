@@ -15,6 +15,7 @@
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/edit.hpp>
+#include <eemacs/core/engine_view.hpp>
 #include <eemacs/core/problems.hpp>
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/tabs.hpp>
@@ -87,6 +88,9 @@ struct HoverTarget {
 };
 
 struct Model {
+    /// Live mode (live.hpp): the engine's latest picture, or null for the
+    /// test bench's sample buffers.
+    std::shared_ptr<const eemacs::core::Snapshot> live;
     std::vector<Buffer>      buffers;
     WindowNode               tree;
     WindowId                 selected{1};

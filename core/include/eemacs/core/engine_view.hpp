@@ -1,0 +1,117 @@
+#pragma once
+// eemacs::core — what the engine tells a frontend to draw, and the keys a
+// frontend sends it. Plain data, no engine: the engine (eemacs::elisp, on
+// elispp) produces Snapshots; a frontend draws them and turns its input
+// into Keys. Both frontends and their tests depend on this, never on the
+// engine (VISION.md: elispp is the backend of everything; the frontends are
+// redisplay and input).
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "document.hpp"
+#include "edit.hpp"
+
+namespace eemacs::core {
+
+/// A key press as Emacs names it: `ch` for a character (C-x is {'x',
+/// ctrl}), or `name` for a function key in Emacs's spelling: "return" "tab"
+/// "backspace" "escape" "delete" "up" "down" "left" "right" "home" "end"
+/// "prior" "next" "insert" "f1"…"f12".
+struct Key {
+    char32_t    ch = 0;
+    std::string name;
+    bool        ctrl = false, meta = false, shift = false, super = false, hyper = false, alt = false;
+
+    /// One key as `kbd' writes it: "C-x", "M-<return>", "RET", "a".
+    [[nodiscard]] static std::optional<Key> parse(std::string_view kbd);
+};
+
+/// One buffer the frame shows.
+struct BufferView {
+    std::uint64_t id = 0;        // stable for the buffer's life (never reused)
+    std::string   name;          // "frame.cpp", "*scratch*"
+    std::string   file;          // "" if it visits none
+    bool          modified = false;
+    bool          read_only = false;
+    std::string   mode;          // "C++", "ELisp/l"
+    Document      doc;           // its text: copying is O(1)
+};
+
+/// One window: which buffer, where point is.
+struct WindowView {
+    int                    id = 0;
+    std::uint64_t          buffer = 0;
+    TextPos                point{};
+    int                    start_line = 0;   // window-start's line
+    std::optional<TextPos> mark;             // the region's other end, while active
+};
+
+/// The window tree: a window, or windows side by side / stacked.
+struct Layout {
+    enum class Kind : std::uint8_t { window, side_by_side, stacked };
+    Kind                kind = Kind::window;
+    int                 window = 0;
+    std::vector<Layout> kids;
+};
+
+struct MinibufferView {
+    std::string prompt;   // "Find file: "
+    std::string input;    // what's typed
+    int         cursor = 0;
+};
+
+struct Snapshot {
+    /// A file buffer, for the tab bar: in the order the files were opened.
+    struct Tab {
+        std::string name;
+        bool        modified = false;
+    };
+
+    std::uint64_t                 seq = 0;         // events consumed when it was taken
+    int                           selected = 0;    // window id
+    Layout                        layout;
+    std::vector<Tab>              tabs;
+    std::vector<WindowView>       windows;
+    std::vector<BufferView>       buffers;
+    std::string                   echo;            // the echo area's message
+    std::optional<MinibufferView> minibuffer;
+    bool                          alive = true;    // false once kill-emacs ran
+
+    [[nodiscard]] const WindowView* window(int id) const noexcept {
+        for (const auto& w : windows)
+            if (w.id == id) return &w;
+        return nullptr;
+    }
+    [[nodiscard]] const BufferView* buffer(std::uint64_t id) const noexcept {
+        for (const auto& b : buffers)
+            if (b.id == id) return &b;
+        return nullptr;
+    }
+    [[nodiscard]] const WindowView* selected_window() const noexcept { return window(selected); }
+};
+
+/// A frontend's handle on the engine. The apps hand one in when Emacs Lisp
+/// is linked (eemacs::elisp::Engine is one); tests hand in a fake that
+/// replays snapshots. Calls are thread-safe and never block on Lisp.
+struct EngineLink {
+    virtual ~EngineLink() = default;
+    virtual void send(const Key& k) = 0;
+    /// Each character of `utf8` as a key (typing, an IME commit).
+    virtual void type(std::string_view utf8) = 0;
+    [[nodiscard]] virtual std::shared_ptr<const Snapshot> snapshot() const = 0;
+    /// The frame's size in character cells (what C-v scrolls by).
+    virtual void resize(int columns, int lines) = 0;
+    /// Who to wake after each new snapshot (called on the engine's thread).
+    virtual void set_on_publish(std::function<void()> f) = 0;
+    /// Run a Lisp form between commands, as an input event would (a click,
+    /// a menu item, a tab): queued in order with the keys, never waited for.
+    virtual void post(std::string lisp) = 0;
+};
+
+} // namespace eemacs::core

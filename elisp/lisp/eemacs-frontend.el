@@ -29,15 +29,18 @@
 
 (defun eemacs--mode-name ()
   (let ((s (condition-case nil (format-mode-line mode-name 0) (error ""))))
-    (if (string-empty-p s) (capitalize (string-remove-suffix "-mode" (symbol-name major-mode))) s)))
+    (if (equal s "")
+        (capitalize (replace-regexp-in-string "-mode\\'" "" (symbol-name major-mode)))
+      s)))
 
 (defun eemacs--frame-state ()
-  "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER).
+  "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
 was entered from, while it's active).
 WINDOWS: (ID BUFFER POINT START MARK-OR-NIL) per window, in window order.
 BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE) per displayed buffer.
-MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR) while it's active."
+MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR) while it's active.
+TABS: (NAME MODIFIED) per file buffer, in the order they were opened."
   (when (> (hash-table-count eemacs--window-ids) 64) (eemacs--forget-dead-windows))
   (let* ((mini (active-minibuffer-window))
          (sel (if (window-minibuffer-p (selected-window))
@@ -66,7 +69,78 @@ MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR) while it's active."
                (with-current-buffer (window-buffer mini)
                  (list (or (minibuffer-prompt) "")
                        (minibuffer-contents-no-properties)
-                       (max 0 (- (point) (minibuffer-prompt-end)))))))))
+                       (max 0 (- (point) (minibuffer-prompt-end))))))
+          (mapcar (lambda (b) (list (buffer-name b) (and (buffer-modified-p b) t)))
+                  (eemacs--file-buffers)))))
+
+(defun eemacs--window (id)
+  "The live window the frontends call ID, or nil."
+  (catch 'found
+    (maphash (lambda (w i) (when (and (= i id) (window-live-p w)) (throw 'found w)))
+             eemacs--window-ids)
+    nil))
+
+(defun eemacs-click (id line col &optional drag)
+  "A click in window ID at LINE and COL (0-based): select it, move point.
+With DRAG, extend the region from where the press set the mark."
+  (let ((w (eemacs--window id)))
+    (when w
+      (unless (window-minibuffer-p (selected-window)) (select-window w))
+      (with-selected-window w
+        (let ((target (save-excursion
+                        (goto-char (point-min))
+                        (forward-line line)
+                        (move-to-column col)
+                        (point))))
+          (if drag
+              (progn (unless (region-active-p) (push-mark (point) t t))
+                     (goto-char target))
+            (deactivate-mark)
+            (goto-char target)))))))
+
+(defun eemacs-select-word-or-line (id line col count)
+  "A double (COUNT 2: the word) or triple click (the line) in window ID."
+  (eemacs-click id line col)
+  (let ((w (eemacs--window id)))
+    (when w
+      (with-selected-window w
+        (if (= count 2)
+            (let ((b (bounds-of-thing-at-point 'symbol)))
+              (when b (push-mark (car b) t t) (goto-char (cdr b))))
+          (push-mark (line-beginning-position) t t)
+          (forward-line 1))))))
+
+(defun eemacs-scroll-to (id line)
+  "The frontend scrolled window ID to show LINE (0-based) at the top.
+Point stays where it is when it is still on screen, as with the wheel."
+  (let ((w (eemacs--window id)))
+    (when w
+      (with-selected-window w
+        (set-window-start w (save-excursion (goto-char (point-min)) (forward-line line) (point)) t)))))
+
+(defun eemacs-tab (id name &optional close)
+  "A click on NAME's tab in window ID: show it there; with CLOSE, the
+tab's close button: `kill-buffer', which asks first if it's modified."
+  (let ((w (eemacs--window id)))
+    (when (and w (not (window-minibuffer-p (selected-window)))) (select-window w))
+    (when (get-buffer name)
+      (if close (kill-buffer name) (switch-to-buffer name)))))
+
+(defun eemacs--file-buffers ()
+  "Buffers visiting files, in the order they were opened: the tab bar."
+  (let (out)
+    (dolist (b (buffer-list))
+      (when (buffer-file-name b) (push b out)))
+    (sort out (lambda (a b) (< (eemacs--buffer-order a) (eemacs--buffer-order b))))))
+
+(defvar eemacs--order (make-hash-table :test 'eq :weakness 'key))
+(defvar eemacs--next-order 0)
+(defun eemacs--buffer-order (b)
+  (or (gethash b eemacs--order)
+      (puthash b (setq eemacs--next-order (1+ eemacs--next-order)) eemacs--order)))
+(defun eemacs--note-visit () (eemacs--buffer-order (current-buffer)))
+;; a new file's tab goes at the end, the way it does in every editor
+(add-hook 'find-file-hook #'eemacs--note-visit)
 
 (defun eemacs--command-loop ()
   "The top level: read and run commands until `kill-emacs'."

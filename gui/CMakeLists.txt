@@ -42,6 +42,7 @@ foreach(app IN ITEMS eemacs-gui eemacs-gui-snap)
     eemacs_gui_pch(${app})
 endforeach()
 eemacs_link_elisp(eemacs-gui)
+eemacs_link_elisp(eemacs-gui-snap)
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)
 eemacs_gui_pch(eemacs-gui-tests)

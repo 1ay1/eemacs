@@ -1071,6 +1071,117 @@ void test_prefix_popups() {
     });
 }
 
+/// A stand-in engine: replays the snapshots a test builds, records the keys.
+struct FakeEngine final : eemacs::core::EngineLink {
+    std::shared_ptr<const eemacs::core::Snapshot> snap = std::make_shared<eemacs::core::Snapshot>();
+    std::vector<eemacs::core::Key> keys;
+    std::string typed;
+    std::pair<int, int> size{0, 0};
+    std::vector<std::string> posted;
+    void send(const eemacs::core::Key& k) override { keys.push_back(k); }
+    void type(std::string_view s) override { typed += s; }
+    std::shared_ptr<const eemacs::core::Snapshot> snapshot() const override { return snap; }
+    void resize(int c, int l) override { size = {c, l}; }
+    void set_on_publish(std::function<void()>) override {}
+    void post(std::string lisp) override { posted.push_back(std::move(lisp)); }
+};
+
+[[nodiscard]] eemacs::core::BufferView buffer_of(std::uint64_t id, std::string name, std::string text) {
+    eemacs::core::BufferView b;
+    b.id = id;
+    b.file = "/tmp/" + name;
+    b.mode = "C";
+    b.doc = eemacs::core::Document::from(text, eemacs::core::lang_for(name));
+    b.name = std::move(name);
+    return b;
+}
+
+void test_live() {
+    std::printf("live: the frame draws the engine's buffers and windows; keys go to Lisp\n");
+    FakeEngine fake;
+    {
+        auto s = std::make_shared<eemacs::core::Snapshot>();
+        s->selected = 1;
+        s->layout = {.kind = eemacs::core::Layout::Kind::window, .window = 1};
+        s->buffers.push_back(buffer_of(7, "hello.c", "int main() {\n  return 0;\n}\n"));
+        s->windows.push_back({.id = 1, .buffer = 7, .point = {1, 2}});
+        s->echo = "Wrote /tmp/hello.c";
+        fake.snap = s;
+    }
+    demo::g_engine = &fake;
+    with_app([&](auto& app) {
+        // the engine's one window, its buffer, point and echo
+        const auto* w = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
+        CHECK(w && w->buffer.name == "hello.c" && w->vp.point == (Pos{1, 2}) && w->vp.text->line(0) == "int main() {");
+        CHECK(w && w->selected && w->buffer.major_mode == "C");
+        app.tick();
+        CHECK(mayag::layout::audit(app.tree()).empty());
+
+        // every key goes to Lisp, with Emacs's names; plain text arrives as text
+        app.send(KeyMsg{key(mayag::Key::x, true)});
+        app.send(KeyMsg{key(mayag::Key::f, true)});
+        app.send(KeyMsg{key(mayag::Key::enter)});
+        app.send(KeyMsg{key(mayag::Key::f, false, true)});
+        app.send(KeyMsg{key(mayag::Key::a)});   // printable: its text comes as Typed
+        app.send(Typed{"\u00e9a"});
+        CHECK(fake.keys.size() == 4);
+        if (fake.keys.size() == 4) {
+            CHECK(fake.keys[0].ch == U'x' && fake.keys[0].ctrl);
+            CHECK(fake.keys[1].ch == U'f' && fake.keys[1].ctrl);
+            CHECK(fake.keys[2].name == "return");
+            CHECK(fake.keys[3].ch == U'f' && fake.keys[3].meta);
+        }
+        CHECK(fake.typed == "\u00e9a");
+        CHECK(app.model().undo.depth() == 0);   // the bench's reducers didn't run
+
+        // a press in the text moves Lisp's point there; the wheel scrolls here and tells Lisp
+        const auto ta = encode(t_::TextArea{eemacs::gui::WindowId{1}});
+        app.send(Press{mayag::Pressed{.node = ta, .local = {200, app.model().look.line_h * 1.5f}}});
+        CHECK(!fake.posted.empty() && fake.posted.back().starts_with("(eemacs-click 1 1 "));
+        app.send(Wheel{mayag::Scrolled{.node = ta, .local = {100, 100}, .delta = {0, -60}}});
+        CHECK(!fake.posted.empty() && fake.posted.back().starts_with("(eemacs-scroll-to 1 "));
+        CHECK(app.model().undo.depth() == 0);
+
+        // Lisp split the window and opened the minibuffer: the frame follows
+        auto s = std::make_shared<eemacs::core::Snapshot>(*fake.snap);
+        s->layout = eemacs::core::Layout{.kind = eemacs::core::Layout::Kind::side_by_side, .window = 0,
+                                         .kids = {eemacs::core::Layout{.window = 1}, eemacs::core::Layout{.window = 2}}};
+        s->windows.push_back({.id = 2, .buffer = 7, .point = {0, 0}});
+        s->selected = 2;
+        s->minibuffer = eemacs::core::MinibufferView{"Find file: ", "/tmp/he", 7};
+        fake.snap = s;
+        app.send(EngineFrame{});
+        int windows = 0;
+        eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++windows; });
+        CHECK(windows == 2 && app.model().selected == eemacs::gui::WindowId{2});
+        const auto e = demo::live_echo(app.model());
+        const auto* p = std::get_if<eemacs::gui::echo::Prompt>(&e);
+        CHECK(p && p->minibuffer.prompt == "Find file: " && p->minibuffer.input == "/tmp/he");
+        app.tick();
+        CHECK(mayag::layout::audit(app.tree()).empty());
+
+        // point jumping far down: the window follows it
+        std::string big;
+        for (int i = 0; i < 500; ++i) big += "line " + std::to_string(i) + "\n";
+        s = std::make_shared<eemacs::core::Snapshot>(*fake.snap);
+        s->minibuffer.reset();
+        s->buffers[0] = buffer_of(7, "hello.c", big);
+        s->windows[1].point = {400, 0};
+        fake.snap = s;
+        app.send(EngineFrame{});
+        app.tick();
+        const auto* w2 = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{2});
+        CHECK(w2 && w2->vp.pos.top > 300 && w2->vp.pos.top <= 400);
+
+        // kill-emacs: the frame quits (nothing left to draw)
+        s = std::make_shared<eemacs::core::Snapshot>(*fake.snap);
+        s->alive = false;
+        fake.snap = s;
+        app.send(EngineFrame{});
+    });
+    demo::g_engine = nullptr;
+}
+
 void test_typing() {
     std::printf("typing: text, Enter, Backspace edit the buffer; problems move with their lines; undo; paste\n");
     with_app([](auto& app) {
@@ -1213,6 +1324,7 @@ int main() {
     test_quit_prompt();
     test_typing();
     test_every_setting();
+    test_live();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

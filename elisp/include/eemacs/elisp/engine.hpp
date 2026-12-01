@@ -21,76 +21,21 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <string>
-#include <vector>
 
 #include <eemacs/core/config.hpp>
-#include <eemacs/core/document.hpp>
+#include <eemacs/core/engine_view.hpp>
 
 namespace eemacs::elisp {
 
-/// A key press as Emacs names it. `ch` for a character (with modifiers:
-/// C-x is {'x', ctrl}), or `name` for a function key in Emacs's spelling:
-/// "return" "tab" "backspace" "escape" "delete" "up" "down" "left" "right"
-/// "home" "end" "prior" "next" "insert" "f1"…"f12".
-struct Key {
-    char32_t    ch = 0;
-    std::string name;
-    bool        ctrl = false, meta = false, shift = false, super = false, hyper = false, alt = false;
-
-    /// "C-x", "M-<return>", "a" — parsed as `kbd' would (one key, no spaces).
-    [[nodiscard]] static std::optional<Key> parse(std::string_view kbd);
-};
-
-/// One buffer the frame shows.
-struct BufferView {
-    std::uint64_t  id = 0;       // stable for the buffer's life (never reused)
-    std::string    name;         // "frame.cpp", "*scratch*"
-    std::string    file;         // "" if it visits none
-    bool           modified = false;
-    bool           read_only = false;
-    std::string    mode;         // "C++", "ELisp/l"
-    core::Document doc;          // its text: copying is O(1)
-};
-
-/// One window: which buffer, where point is.
-struct WindowView {
-    int                          id = 0;
-    std::uint64_t                buffer = 0;
-    core::TextPos                point{};
-    int                          start_line = 0;   // window-start's line
-    std::optional<core::TextPos> mark;             // the region's other end, while active
-};
-
-/// The window tree: a window, or windows side by side / stacked.
-struct Layout {
-    enum class Kind : std::uint8_t { window, side_by_side, stacked };
-    Kind                kind = Kind::window;
-    int                 window = 0;
-    std::vector<Layout> kids;
-};
-
-struct MinibufferView {
-    std::string prompt;   // "Find file: "
-    std::string input;    // what's typed
-    int         cursor = 0;
-};
-
-struct Snapshot {
-    std::uint64_t                 seq = 0;         // events consumed when it was taken
-    int                           selected = 0;    // window id
-    Layout                        layout;
-    std::vector<WindowView>       windows;
-    std::vector<BufferView>       buffers;
-    std::string                   echo;            // the echo area's message
-    std::optional<MinibufferView> minibuffer;
-    bool                          alive = true;    // false once kill-emacs ran
-
-    [[nodiscard]] const WindowView* window(int id) const noexcept;
-    [[nodiscard]] const BufferView* buffer(std::uint64_t id) const noexcept;
-    [[nodiscard]] const WindowView* selected_window() const noexcept { return window(selected); }
-};
+// what crosses the boundary is core's: frontends and their tests use it
+// without the engine
+using core::BufferView;
+using core::Key;
+using core::Layout;
+using core::MinibufferView;
+using core::Snapshot;
+using core::WindowView;
 
 struct EngineOptions {
     /// Called on the Lisp thread after each new snapshot: wake the UI.
@@ -131,14 +76,21 @@ class Engine {
     /// Evaluate Lisp on the Lisp thread between commands; the printed value
     /// or the error message. For tools and tests — the UI sends keys.
     std::string eval(std::string_view source, bool* ok = nullptr);
+    /// Queue a Lisp form to run between commands, in order with the keys;
+    /// returns at once. Errors go to the echo area, as a command's would.
+    std::uint64_t post(std::string source);
 
     /// The frame's size in character cells (what C-v scrolls by).
     void resize(int columns, int lines);
 
+    /// This engine as a frontend sees it (core::EngineLink: no Lisp types).
+    [[nodiscard]] core::EngineLink& link();
+
     struct Impl;
 
   private:
-    std::unique_ptr<Impl> impl_;
+    std::unique_ptr<Impl>             impl_;
+    std::unique_ptr<core::EngineLink> link_;
 };
 
 /// The process's engine, started on first use (there is one Lisp world per

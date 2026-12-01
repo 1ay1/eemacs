@@ -2,14 +2,38 @@
 // demo — the mayag Program: model, messages, update, view, input routing.
 // One definition, used by the window app, the snapshot tool and the tests.
 
+#include "demo/live.hpp"
 #include "demo/reduce.hpp"
 
+#include <condition_variable>
+#include <mutex>
+#include <stop_token>
+
 namespace demo {
+
+/// A doorbell between threads: ring() from anywhere; wait() returns once
+/// it rang (rings while nobody waits coalesce into one) or on stop.
+struct Bell {
+    std::mutex                  m;
+    std::condition_variable_any cv;
+    bool                        rung = false;
+    void ring() {
+        { std::lock_guard lk(m); rung = true; }
+        cv.notify_one();
+    }
+    bool wait(std::stop_token st) {
+        std::unique_lock lk(m);
+        if (!cv.wait(lk, st, [&] { return rung; })) return false;
+        rung = false;
+        return true;
+    }
+};
 
 struct App {
     using Model = demo::Model;
     using Msg   = demo::Msg;
     using Cmd   = demo::Cmd;
+    using Sub   = mayag::Sub<Msg>;
 
     static Cmd init(Model& m) {
         m = initial_model();
@@ -17,7 +41,31 @@ struct App {
         const bool saved = load_settings(m);
         if (g_start_emacs) set_profile(m, Profile::emacs);
         if (g_start_beginner) set_profile(m, Profile::beginner);
-        if (g_first_run && !saved) m.overlay = overlay::Onboarding{};
+        if (g_first_run && !saved && !g_engine) m.overlay = overlay::Onboarding{};
+        if (g_engine) {   // live: the engine's buffers and windows replace the bench's
+            apply_snapshot(m, g_engine->snapshot());
+            m.sidebar = false;   // the sample project tree isn't this project (M3 brings the real one)
+            m.prefs.workspace_tabs = 2;
+        }
+        return {};
+    }
+
+    /// Live mode: wake the loop whenever the engine publishes. The engine's
+    /// hook runs on the Lisp thread and only signals; this stream (jaal's
+    /// thread) turns the signal into a message through its Sink.
+    static Sub subscribe(const Model& m) {
+        if (!live(m)) return Sub::none();
+        return Sub::stream("engine", [](mayag::Sink<Msg> out, std::stop_token st) {
+            auto bell = std::make_shared<Bell>();
+            g_engine->set_on_publish([bell] { bell->ring(); });
+            while (!st.stop_requested())
+                if (bell->wait(st)) out.send(EngineFrame{});
+            g_engine->set_on_publish({});
+        });
+    }
+    static Cmd update(Model& m, const EngineFrame&) {
+        if (g_engine) apply_snapshot(m, g_engine->snapshot());
+        if (m.live && !m.live->alive) return Cmd::quit();   // kill-emacs
         return {};
     }
 
@@ -29,20 +77,55 @@ struct App {
         return c;
     }
 
-    static Cmd update(Model& m, const KeyMsg& k)    { return persisted(m, k); }
-    static Cmd update(Model& m, const Typed& t)     { return demo::update(m, t); }
-    static Cmd update(Model& m, const Click& c)     { return persisted(m, c); }
-    static Cmd update(Model& m, const Press& p)     { return persisted(m, p); }
-    static Cmd update(Model& m, const Drag& d)      { return demo::update(m, d); }
-    static Cmd update(Model& m, const Wheel& w)     { return demo::update(m, w); }
+    static Cmd update(Model& m, const KeyMsg& k) {
+        if (live(m)) {   // every key is Lisp's: global-map decides what it does
+            if (auto key = emacs_key(k.ev)) g_engine->send(*key);
+            return {};
+        }
+        return persisted(m, k);
+    }
+    static Cmd update(Model& m, const Typed& t) {
+        if (live(m)) {
+            g_engine->type(t.text);
+            return {};
+        }
+        return demo::update(m, t);
+    }
+    static Cmd update(Model& m, const Click& c) {
+        if (live_click(m, c.g.node, c.g.local, c.g.count, c.g.button)) return {};
+        return persisted(m, c);
+    }
+    static Cmd update(Model& m, const Press& p) {
+        if (live_press(m, p.g.node, p.g.local, p.g.button)) return {};
+        return persisted(m, p);
+    }
+    static Cmd update(Model& m, const Drag& d) {
+        if (live_drag(m, d.g.local)) return {};
+        return demo::update(m, d);
+    }
+    static Cmd update(Model& m, const Wheel& w) {
+        if (live_wheel(m, w.g.node, w.g.delta)) return {};
+        return demo::update(m, w);
+    }
     static Cmd update(Model& m, const Enter& e)     { return demo::update(m, e); }
     static Cmd update(Model& m, const Dismissed& d) { return demo::update(m, d); }
-    static Cmd update(Model& m, const Resized& r)   { m.size = r.size; return {}; }
+    static Cmd update(Model& m, const Resized& r)   {
+        m.size = r.size;
+        send_frame_size(m);
+        return {};
+    }
     static Cmd update(Model& m, const Moved& mv)    { return demo::update(m, mv); }
     static Cmd update(Model& m, const HoverFire& h) { return demo::update(m, h); }
     // the window's close button (and ⌘Q from the Dock / logout): the same as C-q, so unsaved
     // edits ask first; with nothing unsaved it quits
-    static Cmd update(Model& m, const Quit&)        { return demo::run(m, eemacs::core::Command::quit); }
+    static Cmd update(Model& m, const Quit&) {
+        if (live(m)) {   // the close button runs save-buffers-kill-terminal, as C-x C-c does
+            g_engine->send(eemacs::core::Key{.ch = U'x', .ctrl = true});
+            g_engine->send(eemacs::core::Key{.ch = U'c', .ctrl = true});
+            return {};
+        }
+        return demo::run(m, eemacs::core::Command::quit);
+    }
     static Cmd update(Model& m, const Pasted& p)    { return persisted(m, p); }
 
     /// The whole frame is one widget tree. The measured metrics are kept on
