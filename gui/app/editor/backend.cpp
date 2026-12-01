@@ -194,6 +194,11 @@ struct Build {
 
 } // namespace
 
+std::string profile_form(const Model& m) {
+    return std::string("(eemacs-set-profile '") + (beginner(m) ? "beginner" : "emacs") + " '" +
+           (m.keymap == mayag::Keymap::mac ? "mac" : "pc") + ")";
+}
+
 bool frame_owns_keys(const Model& m, const mayag::KeyEvent* k) noexcept {
     if (k && k->key == mayag::Key::f10 && !k->mods.ctrl && !k->mods.alt) return true;   // the menu bar
     if (m.open_menu) return true;
@@ -227,7 +232,7 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     // Lisp knows the profile (Escape in the minibuffer depends on it)
     if (g_engine && m.engine_profile != static_cast<int>(m.profile)) {
         m.engine_profile = static_cast<int>(m.profile);
-        g_engine->post(beginner(m) ? "(setq eemacs-beginner t)" : "(setq eemacs-beginner nil)");
+        g_engine->post(profile_form(m));
     }
     Build b{m, s, m.tree, like_any(m.tree)};
     m.tree = b.node(s.layout);

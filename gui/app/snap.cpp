@@ -385,11 +385,16 @@ int main(int argc, char** argv) {
                     app.send(eemacs::app::Typed{"x"});
                     settle();
                     expect(lisp_text().find("x") != std::string::npos, "  typing still edits");
-                    app.send(eemacs::app::KeyMsg{key(mayag::Key::x, true)});
-                    app.send(eemacs::app::KeyMsg{key(mayag::Key::n2)});
-                    app.send(eemacs::app::Typed{"2"});
+                    const bool easy = app.model().profile == eemacs::core::Profile::beginner;
+                    if (easy) {   // Zed's split: Ctrl+\ (Ctrl+X is Cut for a beginner)
+                        app.send(eemacs::app::KeyMsg{key(mayag::Key::backslash, true)});
+                    } else {      // Emacs: C-x 2
+                        app.send(eemacs::app::KeyMsg{key(mayag::Key::x, true)});
+                        app.send(eemacs::app::KeyMsg{key(mayag::Key::n2)});
+                        app.send(eemacs::app::Typed{"2"});
+                    }
                     settle();
-                    check("  C-x 2");
+                    check(easy ? "  Ctrl+\\ split" : "  C-x 2");
                     expect(app.model().snapshot->windows.size() >= 2, "  the split is Lisp's");
                     (void)eemacs::app::run(mm, eemacs::core::Command::new_tab);   // a workspace
                     settle();
@@ -398,10 +403,13 @@ int main(int argc, char** argv) {
                     app.send(eemacs::app::Click{mayag::Clicked{.node = encode(target::TabClose{1})}});
                     settle();
                     expect(app.model().tabs.names.size() <= 1, "  closed");
-                    app.send(eemacs::app::KeyMsg{key(mayag::Key::x, true)});
-                    app.send(eemacs::app::Typed{"1"});
+                    if (easy) (void)eemacs::app::run(mm, eemacs::core::Command::delete_other_windows);   // View menu
+                    else {
+                        app.send(eemacs::app::KeyMsg{key(mayag::Key::x, true)});
+                        app.send(eemacs::app::Typed{"1"});
+                    }
                     settle();
-                    check("  C-x 1");
+                    check(easy ? "  one pane (menu)" : "  C-x 1");
                     for (int i = 0; i < 30; ++i) app.tick();
                     const auto& fb = app.window().framebuffer();
                     (void)mayag::imageio::write_png(out + "/toggle-" + std::to_string(how) + ".png", fb.to_rgba8(),
@@ -409,8 +417,7 @@ int main(int argc, char** argv) {
                 }
                 // the file tabs and breadcrumbs are settings: they survive Lisp's windows changing
                 (void)eemacs::app::run(mm, eemacs::core::Command::toggle_tab_line);
-                app.send(eemacs::app::KeyMsg{key(mayag::Key::x, true)});
-                app.send(eemacs::app::Typed{"3"});
+                (void)eemacs::app::run(mm, eemacs::core::Command::split_right);
                 settle();
                 bool none = true;
                 eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& x) { none = none && !x.tabs; });

@@ -414,6 +414,67 @@ void test_engine() {
         }
     }
     {
+        std::printf("engine: Beginner mode works like Zed (Ctrl+S/C/V/Z/X/A/F/P, Alt+arrows, typing over a selection)\n");
+        const auto zf = dir / "zed.txt";
+        std::ofstream(zf) << "alpha\nbeta\ngamma\n";
+        (void)e.eval("(progn (setq eemacs-auto-complete nil) (find-file \"" + zf.string() + "\"))");
+        (void)e.eval("(eemacs-set-profile 'beginner 'pc)");
+        const auto text = [&] { return unprint(e.eval("(buffer-substring-no-properties 1 (point-max))")); };
+        const auto ctrl = [](char32_t c, bool shift = false) { return eemacs::core::Key{.ch = c, .ctrl = true, .shift = shift}; };
+        CHECK(e.wait_for(e.keys("M-<")));
+        e.send(ctrl('c'));                       // nothing selected: copies the line
+        CHECK(e.wait_for(e.send(ctrl('v'))));    // pasted above
+        CHECK(text() == "alpha\nalpha\nbeta\ngamma\n");
+        e.send(ctrl('a'));                       // select all, then type over it
+        CHECK(e.wait_for(e.type("X")));
+        CHECK(text() == "X");
+        CHECK(e.wait_for(e.send(ctrl('z'))));    // undo
+        CHECK(text() == "alpha\nalpha\nbeta\ngamma\n");
+        (void)e.eval("(progn (goto-char (point-min)) (forward-line 2))");   // on beta
+        CHECK(e.wait_for(e.send(eemacs::core::Key{.name = "up", .meta = true})));   // Alt+Up moves the line
+        CHECK(text() == "alpha\nbeta\nalpha\ngamma\n");
+        CHECK(e.wait_for(e.send(ctrl('k', true))));   // Ctrl+Shift+K deletes it
+        CHECK(text() == "alpha\nalpha\ngamma\n");
+        CHECK(e.wait_for(e.send(ctrl('x'))));    // cut the line
+        CHECK(text() == "alpha\ngamma\n");
+        e.send(eemacs::core::Key{.name = "right", .shift = true});   // Shift+arrows select
+        e.send(eemacs::core::Key{.name = "right", .shift = true});
+        CHECK(e.wait_for(e.type("Z")));
+        CHECK(text() == "alpha\nZmma\n");
+        CHECK(e.wait_for(e.type("(")));          // brackets pair
+        CHECK(text() == "alpha\nZ()mma\n");
+        CHECK(e.wait_for(e.send(ctrl('s'))));    // save
+        CHECK(slurp(zf) == "alpha\nZ()mma\n" && !shown(*e.snapshot())->modified);
+        CHECK(!std::filesystem::exists(dir / "zed.txt~"));   // no backup files
+        e.send(ctrl('f'));                       // find: Enter next, Escape done
+        (void)e.type("alp");
+        CHECK(e.wait_for(e.send(eemacs::core::Key{.name = "escape"})));
+        auto s = e.snapshot();
+        CHECK(!s->minibuffer && s->selected_window() && s->selected_window()->point == (eemacs::core::TextPos{0, 3}));
+        CHECK(e.wait_for(e.send(ctrl('p', true))));   // Ctrl+Shift+P: the command palette
+        s = e.snapshot();
+        CHECK(s->minibuffer && s->minibuffer->category == "command");
+        CHECK(e.wait_for(e.send(eemacs::core::Key{.name = "escape"})));   // Escape closes it
+        CHECK(!e.snapshot()->minibuffer);
+        CHECK(e.wait_for(e.send(ctrl('p'))));   // Ctrl+P: go to file
+        CHECK(e.snapshot()->minibuffer.has_value());
+        CHECK(e.wait_for(e.send(eemacs::core::Key{.name = "escape"})));
+        CHECK(e.eval("(key-binding (kbd \"M-x\"))") == "execute-extended-command");   // Alt+X still works
+
+        // Emacs Mode: Emacs's keys come back, the settings are put back
+        (void)e.eval("(eemacs-set-profile 'emacs 'pc)");
+        CHECK(e.eval("(key-binding (kbd \"C-x\"))") == "Control-X-prefix");
+        CHECK(e.eval("(key-binding (kbd \"C-s\"))") == "isearch-forward");
+        CHECK(e.eval("(key-binding (kbd \"C-a\"))") == "move-beginning-of-line");
+        CHECK(e.eval("(list make-backup-files delete-selection-mode)") == "(t nil)");
+        // a Mac: Ctrl stays Emacs's text keys, Zed's are on Cmd
+        (void)e.eval("(eemacs-set-profile 'beginner 'mac)");
+        CHECK(e.eval("(key-binding (kbd \"C-a\"))") == "move-beginning-of-line");
+        CHECK(e.eval("(key-binding (kbd \"s-s\"))") == "eemacs-save");
+        (void)e.eval("(eemacs-set-profile 'emacs 'pc)");
+        (void)e.eval("(kill-buffer)");
+    }
+    {
         std::printf("engine: init.el's bindings are the editor's bindings\n");
         const auto idir = write_init("eemacs-engine-init",
             "(global-set-key (kbd \"C-c u\") (lambda () (interactive) (insert \"from-init\")))\n");

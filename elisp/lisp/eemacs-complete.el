@@ -38,8 +38,7 @@ used: the source decides what matches (a search, a server's answers).")
 (defvar-local eemacs-complete-dynamic-category nil)
 
 (defvar eemacs-beginner nil
-  "Non-nil in eemacs's Beginner profile: keys work as in other apps where
-that doesn't take an Emacs key away (Escape closes the minibuffer).")
+  "Non-nil in eemacs's Beginner profile (`eemacs-zed-mode' is on).")
 
 (defun eemacs-complete-escape ()
   "Escape: close the minibuffer for a beginner; a Meta prefix otherwise."

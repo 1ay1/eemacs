@@ -51,8 +51,11 @@ struct Builder {
 } // namespace
 
 eemacs::core::Naming naming(const Model& m) noexcept {
-    // a GUI has ⌘: on a Mac keyboard beginners get ⌘ shortcuts
-    return eemacs::core::naming(m.profile, m.keymap == mayag::Keymap::mac, true);
+    // a GUI has ⌘: on a Mac keyboard beginners get ⌘ shortcuts; the editor
+    // (the engine runs eemacs-zed-mode) gives them Zed's keys on a PC too
+    auto n = eemacs::core::naming(m.profile, m.keymap == mayag::Keymap::mac, true);
+    n.zed_keys = m.snapshot != nullptr && n.beginner();
+    return n;
 }
 
 std::optional<Command> accelerator(const Model& m, const mayag::KeyEvent& k) {

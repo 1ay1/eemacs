@@ -242,7 +242,7 @@ void set_profile(Model& m, Profile p) {
         // the editor: windows and buffers are Lisp's, so the profile only
         // renames things (naming(m)) and tells Lisp; nothing is rearranged
         if (changed && g_engine) {
-            g_engine->post(p == Profile::beginner ? "(setq eemacs-beginner t)" : "(setq eemacs-beginner nil)");
+            g_engine->post(profile_form(m));
             m.engine_profile = static_cast<int>(p);
         }
         return;

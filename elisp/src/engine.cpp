@@ -48,6 +48,9 @@ constexpr char k_complete_driver[] = {
 constexpr char k_code_driver[] = {
 #embed "../lisp/eemacs-code.el"
     , 0};
+constexpr char k_keys_driver[] = {
+#embed "../lisp/eemacs-keys.el"
+    , 0};
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
@@ -301,14 +304,13 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         }
         std::int64_t c = k.ch;
         std::int64_t bits = 0;
+        if (k.shift && c >= 'a' && c <= 'z') c -= 'a' - 'A';   // Shift+k is K (and C-S-k below)
         if (k.ctrl) {
             if (c >= 'a' && c <= 'z') c -= 'a' - 1;
             else if (c >= '@' && c <= '_') { if (c >= 'A' && c <= 'Z') bits |= k_shift; c -= '@'; }
-            else if (c == ' ') c = 0;
+            else if (c == ' ') bits |= k_ctrl;   // C-SPC, as a window-system Emacs reads it (global-map binds C-@ too)
             else if (c == '?') c = 127;
             else bits |= k_ctrl;
-        } else if (k.shift && c >= 'a' && c <= 'z') {
-            c -= 'a' - 'A';
         }
         if (k.meta) bits |= k_meta;
         if (k.super) bits |= k_super;
@@ -506,6 +508,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             rt->eval(k_frontend_driver);
             rt->eval(k_complete_driver);
             rt->eval(k_code_driver);
+            rt->eval(k_keys_driver);
             rt->add_buffer_observer(this);
             {
                 std::lock_guard lk(m);

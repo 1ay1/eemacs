@@ -407,6 +407,11 @@ void test_keys() {
     CHECK(keys_for(mac_gui, Command::save_buffer) == "\u2318S");
     CHECK(keys_for(tui, Command::save_buffer) == "Ctrl+X, Ctrl+S");
     CHECK(keys_for(emacs, Command::save_buffer) == "C-x C-s");
+    Naming pc_zed = naming(Profile::beginner, false, true);
+    pc_zed.zed_keys = true;   // the GUI editor: eemacs-zed-mode puts Zed's keys on Ctrl
+    CHECK(keys_for(pc_zed, Command::save_buffer) == "Ctrl+S");
+    CHECK(keys_for(pc_zed, Command::execute_command) == "Ctrl+Shift+P");
+    CHECK(keys_for(pc_zed, Command::split_right) == "Ctrl+\\");
     CHECK(accelerator(mac_gui, 's', false) == Command::save_buffer);
     CHECK(accelerator(mac_gui, 'p', true) == Command::execute_command);
     CHECK(accelerator(mac_gui, 'p', false) == Command::quick_open);

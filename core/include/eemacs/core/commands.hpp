@@ -69,6 +69,10 @@ struct Naming {
     /// ⌘ accelerators exist (a GUI on a Mac). A terminal never sees ⌘, so it
     /// shows the Emacs binding in the keyboard's notation instead.
     bool     cmd_keys = false;
+    /// The frontend runs eemacs-zed-mode for beginners: Zed's keys (Ctrl+S
+    /// on a PC, ⌘S on a Mac) are the ones to show. A frontend without it
+    /// shows the Emacs binding in the keyboard's notation.
+    bool     zed_keys = false;
 
     [[nodiscard]] constexpr bool beginner() const noexcept { return profile == Profile::beginner; }
 };

@@ -33,6 +33,10 @@ inline eemacs::core::EngineLink* g_engine = nullptr;
 /// key (its character arrives as text) or a bare modifier.
 [[nodiscard]] std::optional<eemacs::core::Key> emacs_key(const mayag::KeyEvent& k);
 
+/// The Lisp that puts the engine in this profile: Beginner is
+/// eemacs-zed-mode (Zed's keys, on Cmd for a Mac keyboard), Emacs is Emacs.
+[[nodiscard]] std::string profile_form(const Model& m);
+
 /// Does the window, not Lisp, own the keyboard right now? While a surface
 /// the frame draws and runs is up — the first-run chooser, the quit
 /// prompt, an open menu, a context menu, the project panel's filter — its

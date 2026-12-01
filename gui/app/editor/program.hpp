@@ -150,9 +150,8 @@ struct App {
     // the window's close button (and ⌘Q from the Dock / logout): the same as C-q, so unsaved
     // edits ask first; with nothing unsaved it quits
     static Cmd update(Model& m, const Quit&) {
-        if (on_engine(m)) {   // the close button runs save-buffers-kill-terminal, as C-x C-c does
-            g_engine->send(eemacs::core::Key{.ch = U'x', .ctrl = true});
-            g_engine->send(eemacs::core::Key{.ch = U'c', .ctrl = true});
+        if (on_engine(m)) {   // the close button: save-buffers-kill-terminal (asks about unsaved files)
+            g_engine->post("(call-interactively 'save-buffers-kill-terminal)");
             return {};
         }
         return eemacs::app::run(m, eemacs::core::Command::quit);

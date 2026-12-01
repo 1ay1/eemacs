@@ -180,7 +180,7 @@ std::string pretty_key(std::string_view k, KeyStyle s) {
         }
         k.remove_prefix(2);
     }
-    if (shift) mods = (mac ? "\u21E7" : "Shift+") + mods;
+    if (shift) mods = mac ? "\u21E7" + mods : mods + "Shift+";   // ⇧⌘P on a Mac, Ctrl+Shift+P on a PC
     if (k.size() > 2 && k.front() == '<' && k.back() == '>') {   // <f10>, <return>, <prior>
         k = k.substr(1, k.size() - 2);
         static constexpr std::pair<std::string_view, std::string_view> names[] = {
@@ -220,15 +220,15 @@ std::string pretty_keys(std::string_view emacs, KeyStyle s) {
 
 std::string keys_for(const Naming& n, Command c) {
     const CommandInfo& ci = info(c);
-    // ⌘ shortcuts only where ⌘ exists (a GUI on a Mac): Cmd never collides
-    // with an Emacs key. Elsewhere Ctrl IS Emacs's prefix, so beginners see
-    // the Emacs binding in their keyboard's notation — true, rather than a
-    // promise that would break C-x.
-    if (!n.cmd_keys || ci.cua.empty()) return pretty_keys(ci.keys, n.style);
+    // Beginners in a frontend with Zed's keys (eemacs-zed-mode) see them: on
+    // ⌘ for a Mac keyboard, on Ctrl for a PC. ⌘ alone never collides with
+    // Emacs, so a Mac shows it even without the mode. Otherwise: Emacs's binding.
+    if (!n.beginner() || ci.cua.empty() || (!n.zed_keys && !n.cmd_keys)) return pretty_keys(ci.keys, n.style);
     std::string_view k = ci.cua;
     const bool shift = k.starts_with("S-");
     if (shift) k.remove_prefix(2);
-    return pretty_key(std::string("s-") + (shift ? "S-" : "") + std::string(k), n.style);
+    const std::string mod = n.cmd_keys ? "s-" : "C-";
+    return pretty_key(mod + (shift ? "S-" : "") + std::string(k), n.style);
 }
 
 std::string_view label_for(const Naming& n, Command c) noexcept {
