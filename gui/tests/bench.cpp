@@ -72,6 +72,8 @@ int main(int argc, char** argv) {
         w->vp.point = {lines / 2, 4};
         w->vp.pos.to(lines / 2 - 10, b->text->line_count());
         for (int i = 0; i < 3; ++i) app.tick();
+        // `cpu` as a third argument: no rasterising (what a GPU window's CPU pays)
+        if (argc > 3 && std::strcmp(argv[3], "cpu") == 0) app.window().set_raster(false);
         if (keys_only) {
             for (int i = 0; i < 4000; ++i) app.send(demo::Typed{"x"});
             return 0;
