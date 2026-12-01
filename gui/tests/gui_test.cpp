@@ -91,6 +91,74 @@ void test_tree_algebra() {
     CHECK(std::holds_alternative<Window>(root.node));
 }
 
+/// What an input may cost, counted rather than timed (timings drift with
+/// the machine; counts don't): on a 100k-line file, a keystroke re-shades a
+/// few tiles, a trackpad scroll replays nearly every row it already drew,
+/// dragging a divider keeps the panes it doesn't touch, and a window resize
+/// keeps tiles that didn't change. A regression to "redo everything" fails
+/// here, whatever the hardware.
+void test_work_budget() {
+    std::printf("work budget: inputs redo only what they changed\n");
+    with_app([](auto& app) {
+        auto& m = const_cast<demo::Model&>(app.model());
+        m.overlay = demo::overlay::None{};
+        demo::Buffer* b = nullptr;
+        for (auto& x : m.buffers)
+            if (x.info.name == "text_area.cpp") b = &x;
+        CHECK(b != nullptr);
+        if (!b) return;
+        std::string src;
+        for (int i = 0; i < 100000; ++i)
+            src += i % 3 ? "    const auto x = value * 2 + " + std::to_string(i % 97) + ";\n" : "int f_" + std::to_string(i) + "(int value) {\n";
+        b->text = Text::make(src, Lang::cpp);
+        eemacs::gui::Window* w = eemacs::gui::find_window(m.tree, eemacs::gui::WindowId{1});
+        m.selected = w->id;
+        demo::show(*w, *b);
+        w->vp.point = {50000, 4};
+        w->vp.pos.to(49990, b->text->line_count());
+        for (int i = 0; i < 3; ++i) app.tick();
+
+        auto& win = app.window();
+        const auto shaded = [&](auto&& step, int frames) {
+            const auto t0 = win.tiles_total(), r0 = win.tiles_reused();
+            for (int i = 0; i < frames; ++i) step(i);
+            const auto t = win.tiles_total() - t0, r = win.tiles_reused() - r0;
+            return t ? static_cast<double>(t - r) / static_cast<double>(t) : 1.0;
+        };
+        const double typing = shaded([&](int) { app.send(demo::Typed{"x"}); app.tick(); }, 10);
+        std::printf("    typing re-shades %.0f%% of tiles\n", typing * 100);
+        CHECK(typing < 0.15);
+
+        const auto ta = encode(t_::TextArea{w->id});
+        const auto p0 = app.host().paint_cache_stats();
+        const double scrolling = shaded([&](int) {
+            app.send(demo::Wheel{mayag::Scrolled{.node = ta, .local = {400, 300}, .delta = {0, -3.7f}}});
+        }, 30);
+        const auto p1 = app.host().paint_cache_stats();
+        const auto hits = p1.hits - p0.hits, misses = p1.misses - p0.misses;
+        std::printf("    trackpad scroll: %llu rows replayed, %llu drawn\n", static_cast<unsigned long long>(hits),
+                    static_cast<unsigned long long>(misses));
+        CHECK(hits > 8 * misses);
+        (void)scrolling;
+
+        const auto div = encode(t_::Divider{eemacs::gui::SplitId{1}, 0});
+        app.send(demo::Press{mayag::Pressed{.node = div, .local = {2, 300}}});
+        const double dragging = shaded([&](int i) {
+            app.send(demo::Drag{mayag::Dragged{.node = div, .local = {2, 300}, .travel = {mayag::Vec2{3.0f * static_cast<float>(i + 1), 0}}}});
+        }, 20);
+        std::printf("    divider drag re-shades %.0f%% of tiles\n", dragging * 100);
+        CHECK(dragging < 0.7);
+
+        const double resizing = shaded([&](int i) {
+            win.resize({1280.0f - 4.0f * static_cast<float>(i + 1), 800.0f - 2.0f * static_cast<float>(i + 1)});
+            app.tick();
+        }, 10);
+        std::printf("    window resize re-shades %.0f%% of tiles\n", resizing * 100);
+        CHECK(resizing < 0.9);
+        CHECK(win.damage_mismatches() == 0);
+    });
+}
+
 void test_frame_renders() {
     std::printf("frame: clean layout, every region named, faces reach the pixels\n");
     with_app([](auto& app) {
@@ -1130,6 +1198,7 @@ int main() {
     test_themes();
     test_tree_algebra();
     test_frame_renders();
+    test_work_budget();
     test_mouse();
     test_chrome_clicks();
     test_profiles();
