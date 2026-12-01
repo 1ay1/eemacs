@@ -72,18 +72,52 @@ works.
 - **Hot algorithms as `DEFUN` primitives**: fuzzy matching, project scan,
   line diff, git status, and the fast lexer as a font-lock backend.
 
-## Performance
+## Performance: faster than GNU Emacs, by construction
 
-- Buffer text stays on the mirror path. Properties are mirrored as runs per
-  line, keyed by the same line stamps, so a face change redraws only its
-  lines.
-- Fontification is jit-lock's job, restricted to visible lines. The C++
-  lexer stays available as a fast default backend; font-lock or treesit
-  faces override it when a mode provides them.
-- Chrome (format lines, child-frame buffers) is recomputed at redisplay
-  points only when something changed, and sent as deltas.
-- Budgets checked by tests: chrome ≤ 1 ms per redisplay, and
-  keystroke-to-snapshot on a 100k-line file unchanged.
+GNU Emacs is slow for specific reasons: redisplay runs Lisp for every
+window on every cycle, finds line N by counting newlines, re-scans overlays
+per glyph, diffs glyph matrices, and blocks the screen while a command
+runs. eemacs keeps the same Lisp model and avoids each of these:
+
+1. **Lisp never runs per frame.** Animation, scrolling, resizing, hover,
+   cursor blink and smooth motion are pure C++ at the display's refresh
+   rate. Lisp runs only at redisplay points: after a command, or when a
+   timer or process changed something.
+2. **The UI never waits for Lisp.** The window always draws the last
+   snapshot; input is queued. A slow command delays its own result, never
+   the frame, the scroll or the next keystroke's echo.
+3. **Deltas, never re-reads.** Buffer text and its properties reach the
+   frontend as changes (BufferObserver), applied to the mirror. Properties
+   and overlays are kept as per-line runs under the same line stamps, so a
+   face change redraws only its lines.
+4. **Only what's visible.** Fontification (jit-lock, treesit) covers the
+   visible lines plus a margin. Overlays are queried per visible line from
+   an index (`core::Overlays`, O(log n + k)), not by scanning the buffer.
+   Format lines are evaluated only for windows on screen.
+5. **Only what changed.** Each piece of chrome (each window's mode line,
+   header line, tab line, each child frame) carries the ticks it depends on
+   (buffer modiff, point line, window configuration, face generation) and
+   is re-evaluated only when one of them moved. Snapshots share structure,
+   rows are cached by stamp, and mayag re-shades only the tiles that
+   changed.
+6. **Fast Lisp, C++ where it's hot.** elispp's compiler beats GNU Emacs's
+   native compiler on its benchmarks. Anything that measures hot (fuzzy
+   matching, the lexer, diffs, scans) is a C++ primitive that Lisp calls.
+7. **Fast start.** elispp restores a heap snapshot (about 65 ms), and
+   init.el runs before the first frame.
+
+**Budgets, enforced by tests** (a regression fails the build, not a review):
+
+| Measure | Budget | Today |
+|---------|--------|-------|
+| Keystroke to new snapshot, 100k-line file | < 1 ms | 66 µs |
+| Per-keystroke frame description in Lisp | < 100 µs | 28 µs |
+| Frame render work per input (tiles re-shaded, rows rebuilt) | `eemacs-gui-tests` work budgets | holding |
+| Launch to first frame, with init.el | < 150 ms | ~70 ms engine start |
+| Chrome re-evaluation per redisplay (D3 onwards) | < 1 ms | — |
+
+Every milestone below adds its own measurement to this table and must keep
+the existing rows within budget.
 
 ## Both audiences
 

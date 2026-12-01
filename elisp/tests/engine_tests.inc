@@ -560,7 +560,11 @@ void test_engine() {
         for (int i = 0; i < n; ++i) CHECK(e.wait_for(e.type("a")));
         const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / n;
         std::printf("  %.0f us per keystroke, round trip\n", us);
-        CHECK(us < 8000);   // inside a 120 Hz frame
+        CHECK(us < 1000);   // budget: a keystroke, end to end, under 1 ms on a 100k-line file (today ~65 us)
+        // the Lisp that describes the frame runs once per keystroke: budget 100 us
+        const double fs = std::strtod(e.eval("(/ (car (benchmark-run 1000 (eemacs--frame-state))) 1000)").c_str(), nullptr);
+        std::printf("  %.1f us per frame-state\n", fs * 1e6);
+        CHECK(fs < 100e-6);
         const auto s = e.snapshot();
         const auto* b = shown(*s);
         CHECK(b && b->doc.line(99998).starts_with(std::string(n, 'a') + "int x99998"));
