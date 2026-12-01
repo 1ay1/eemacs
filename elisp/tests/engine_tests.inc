@@ -562,7 +562,39 @@ void test_engine() {
         for (int i = 0; i < 200; ++i) (void)e.type("z");
         CHECK(e.wait_for(e.keys("C-g"), 30));
         CHECK(in_command() == before);
-        (void)e.eval("(progn (global-unset-key (kbd \"C-c g\")) (setq eemacs--gc-junk nil))");
+        // A key that arrives during an idle collection doesn't wait for it:
+        // keep a 2M-cons list live (tens of ms to mark) and allocate 96 MB of
+        // garbage to cross the threshold, then type at once. A plain buffer,
+        // so the key itself costs microseconds.
+        (void)e.eval("(switch-to-buffer (get-buffer-create \"*gc-test*\"))");
+        (void)e.eval("(global-set-key (kbd \"C-c g\") (lambda () (interactive)"
+                     " (setq eemacs--gc-junk (make-list 2000000 'x))"
+                     " (dotimes (_ 12000) (make-vector 1000 nil)) (message \"gc-armed\")))");
+        auto aborts = [&] { return std::strtol(e.eval("(nth 3 (elispp--gc-stats))").c_str(), nullptr, 10); };
+        const long ab0 = aborts(), idle1 = idle_gcs();
+        const double el0 = std::strtod(e.eval("gc-elapsed").c_str(), nullptr);   // aborted attempts don't count
+        (void)e.keys("C-c g");
+        // The frame for C-c g is published just before the idle collection.
+        const auto armed_by = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (e.snapshot()->echo != "gc-armed" && std::chrono::steady_clock::now() < armed_by) std::this_thread::yield();
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto qseq = e.type("q");
+        // Time to the frame showing the key (published before any collection).
+        while (e.snapshot()->seq < qseq && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(30)) std::this_thread::yield();
+        const double key_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(e.wait_for(qseq, 30));
+        std::printf("  %.2f ms for a key typed as the collector starts (aborts %ld -> %ld)\n", key_ms, ab0, aborts());
+        CHECK(aborts() > ab0);            // the collection stepped aside
+        CHECK(e.wait_idle(10));
+        CHECK(idle_gcs() > idle1);        // and was paid at a later idle point
+        const double gc_ms = (std::strtod(e.eval("gc-elapsed").c_str(), nullptr) - el0) * 1e3;
+        std::printf("  the collection it dodged took %.1f ms\n", gc_ms);
+        // The key didn't wait for it: a fraction of the collection, on this
+        // machine under this load (ctest runs suites in parallel).
+        CHECK(key_ms < 5 && key_ms < gc_ms / 4);
+        CHECK(in_command() == before);
+        (void)e.eval("(progn (global-unset-key (kbd \"C-c g\")) (setq eemacs--gc-junk nil)"
+                     " (kill-buffer \"*gc-test*\"))");
         clean();
     }
     {

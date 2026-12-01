@@ -181,6 +181,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             const bool was_empty = queue.empty();
             queue.push_back({std::move(what), seq});
             idle = false;
+            el::gc_abort_idle.store(true, std::memory_order_relaxed);   // a key never waits for the collector
             if (was_empty && pipe_w >= 0) {
                 const char b = 1;
                 [[maybe_unused]] const auto n = ::write(pipe_w, &b, 1);
@@ -261,7 +262,12 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     publish(true);   // Emacs redisplays before it waits for input
                     // The frame is out: now is when a collection costs nothing
                     // the user sees. Only between commands, never mid-command.
-                    if (between_commands() && el::gc_wanted() && !input_pending()) el::gc_idle_point();
+                    // Clear the abort flag before looking at the queue: a key
+                    // pushed after this point aborts the collection.
+                    if (between_commands() && el::gc_wanted()) {
+                        el::gc_abort_idle.store(false, std::memory_order_relaxed);
+                        if (!input_pending()) el::gc_idle_point();
+                    }
                     lk.lock();
                     if (queue.empty() && between_commands()) {
                         idle_seq = popped;

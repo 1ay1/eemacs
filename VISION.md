@@ -1,18 +1,12 @@
 # eemacs — the vision
 
-One program, two promises, and neither is a compromise of the other.
+1. **For people who don't use Emacs: a better UI and UX than Zed.**
+2. **For people who use Emacs: the state-of-the-art Emacs.**
 
-1. **To someone who has never used Emacs, eemacs is the best editor they have
-   used**: better out of the box than Zed. It's fast, beautiful, and obvious,
-   with good defaults and no Lisp anywhere in sight.
-2. **To someone who knows Emacs, eemacs *is* Emacs**: their `init.el`, their
-   keys, their packages (magit, org, vertico, eglot…), `M-x`, `C-h k`,
-   `*scratch*`, all working as they always have, in a modern face.
+That's it. Every feature is judged against both. A feature that helps one
+audience and hurts the other isn't done.
 
-Every feature is judged against both promises. A feature that delights one
-audience and breaks the other is not done.
-
-## Promise 1: better than Zed, out of the box
+## Goal 1: a better UI and UX than Zed, for non-Emacs users
 
 What a newcomer gets with zero configuration:
 
@@ -42,7 +36,7 @@ What a newcomer gets with zero configuration:
 - **Looks finished**: real typography, themes checked for contrast, smooth
   motion, and layouts audited for overflow at every size, in GUI and terminal.
 
-## Promise 2: it is Emacs
+## Goal 2: the state-of-the-art Emacs, for Emacs users
 
 - **init.el runs unmodified.** Errors are reported like Emacs reports them, and
   the forms before an error keep their effect.

@@ -157,11 +157,15 @@ almost all of it marking. Two rules keep that off the keystroke path:
 Every milestone below adds its own measurement to this table and must keep
 the existing rows within budget.
 
-## Both audiences
+## The two goals
 
-A newcomer sees none of this: the shipped packages give them the polished
-UI, and Settings and the theme gallery are all they need. An Emacs user
-programs every part of it with what they already know.
+This design exists for the two goals in VISION.md and nothing else:
+
+- **Better UI and UX than Zed for non-Emacs users:** native chrome, Zed's
+  keys, instant response; they never see Lisp, buffers or modes.
+- **State-of-the-art Emacs for Emacs users:** their init.el, packages and
+  display customizations work as in GNU Emacs, and they can reprogram the
+  chrome with mechanisms they already know.
 
 ## Milestones
 
