@@ -23,6 +23,8 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Switch Open File\u2026", "Jump between the files you have open", Category::file, ""},
     {Command::quick_open, "project-find-file", "C-x p f", "Visit a file in the current project",
      "Quick Open\u2026", "Find any file in the project by typing part of its name", Category::file, "p"},
+    {Command::search_project, "eemacs-search-project", "M-s p", "Search every file in the project as you type",
+     "Find in Project\u2026", "Search the text of every file; Enter jumps to the match", Category::file, "S-f"},
     {Command::quit, "save-buffers-kill-terminal", "C-x C-c", "Offer to save each buffer, then kill eemacs",
      "Quit eemacs", "Close eemacs (you'll be asked about unsaved files)", Category::file, "q"},
     {Command::undo, "undo", "C-/", "Undo some previous changes",

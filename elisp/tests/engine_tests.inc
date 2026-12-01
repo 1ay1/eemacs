@@ -296,6 +296,79 @@ void test_engine() {
         (void)seq;
     }
     {
+        std::printf("engine: isearch and show-paren reach the window as overlays\n");
+        (void)e.keys("C-x b");
+        (void)e.type("ovl");
+        (void)e.keys("RET");
+        (void)e.type("foo (bar) foo baz foo");
+        auto seq = e.keys("M-< C-s");
+        seq = e.type("foo");
+        CHECK(e.wait_for(seq));
+        (void)e.eval("(isearch-lazy-highlight-new-loop)");
+        (void)e.eval("(sit-for 0.3)");
+        e.wait_idle();
+        auto s = e.snapshot();
+        const auto* w = s->selected_window();
+        int cur = 0;
+        if (w) for (const auto& o : w->overlays) cur += o.kind == eemacs::core::OverlayKind::current_match;
+        CHECK(w && cur == 1);
+        if (w) for (const auto& o : w->overlays)
+            if (o.kind == eemacs::core::OverlayKind::current_match) CHECK(o.beg_line == 0 && o.beg_col == 0 && o.end_col == 3);
+        seq = e.keys("RET");
+        CHECK(e.wait_for(seq));
+        (void)e.eval("(progn (show-paren-mode 1) (goto-char 5) (show-paren-function))");
+        e.wait_idle();
+        s = e.snapshot();
+        w = s->selected_window();
+        int paren = 0;
+        if (w) for (const auto& o : w->overlays) paren += o.kind == eemacs::core::OverlayKind::paren;
+        CHECK(paren >= 1);
+        (void)e.eval("(progn (set-buffer-modified-p nil) (kill-buffer \"ovl\"))");
+    }
+    {
+        std::printf("engine: Find in Project lists matching lines live; Enter jumps to the line\n");
+        const auto proj = dir / "sproj";
+        std::filesystem::create_directories(proj / "src");
+        std::ofstream(proj / "src" / "one.c") << "int first;\nint needle_here = 1;\n";
+        std::ofstream(proj / "two.txt") << "no\nstill no\na Needle too\n";
+        (void)e.eval("(let ((default-directory \"" + proj.string() + "/\")) (call-process \"git\" nil nil nil \"init\" \"-q\"))");
+        (void)e.eval("(setq default-directory \"" + proj.string() + "/\")");
+        auto seq = e.keys("M-s p");
+        seq = e.type("needle");
+        CHECK(e.wait_for(seq));
+        auto s = e.snapshot();
+        CHECK(s->minibuffer && s->minibuffer->category == "search" && s->minibuffer->total == 2);
+        if (s->minibuffer && !s->minibuffer->rows.empty()) {
+            const auto& r = s->minibuffer->rows.front();
+            CHECK(r.text.starts_with("src/one.c:2:") || r.text.starts_with("two.txt:3:"));
+            CHECK(r.matches.size() == 6);
+        }
+        seq = e.type("_h");   // smart case, narrowing as you type
+        CHECK(e.wait_for(seq) && e.snapshot()->minibuffer && e.snapshot()->minibuffer->total == 1);
+        seq = e.keys("RET");
+        CHECK(e.wait_for(seq));
+        s = e.snapshot();
+        CHECK(shown(*s) && shown(*s)->name == "one.c" && s->selected_window() && s->selected_window()->point.line == 1 &&
+              s->selected_window()->point.col == 4);
+    }
+    {
+        std::printf("engine: a file changed on disk comes back into its buffer (auto-revert)\n");
+        const auto cfg = dir / "cfg2";
+        std::filesystem::create_directories(cfg);
+        (void)e.eval("(eemacs-start \"" + cfg.string() + "\" nil)");
+        CHECK(e.eval("global-auto-revert-mode") == "t");
+        const auto f = dir / "sproj" / "two.txt";
+        std::ofstream(f) << "rewritten outside\n";
+        (void)e.eval("(progn (find-file \"" + f.string() + "\") (auto-revert-buffers))");
+        e.wait_idle();
+        const auto* b = shown(*e.snapshot());
+        CHECK(b && b->name == "two.txt" && b->doc.line(0) == "rewritten outside");
+        const auto seq = e.keys("C-x b");
+        (void)e.type("hello.c");
+        CHECK(e.wait_for(e.keys("RET")));
+        (void)seq;
+    }
+    {
         std::printf("engine: init.el's bindings are the editor's bindings\n");
         const auto idir = write_init("eemacs-engine-init",
             "(global-set-key (kbd \"C-c u\") (lambda () (interactive) (insert \"from-init\")))\n");

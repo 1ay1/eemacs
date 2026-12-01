@@ -2,11 +2,13 @@
 
 #include "editor/backend.hpp"
 
+#include <algorithm>
 #include <map>
 
 #include <eemacs/core/palette.hpp>
 
 #include "editor/commands.hpp"
+#include "editor/vcs.hpp"
 
 namespace eemacs::app {
 
@@ -70,6 +72,12 @@ using mayag::Key;
 }
 
 [[nodiscard]] Pos pos_of(eemacs::core::TextPos p) { return Pos{p.line, p.col}; }
+
+[[nodiscard]] int modified_count(const eemacs::core::Snapshot& s) {
+    int n = 0;
+    for (const auto& t : s.tabs) n += t.modified;
+    return n;
+}
 
 /// The window a new Lisp window copies its look from: a code window on
 /// screen (line numbers, guides as the settings left them), never a page.
@@ -156,11 +164,13 @@ struct Build {
         w.vp.point = point;
         if (v->mark) w.vp.mark = pos_of(*v->mark);
         else w.vp.mark.reset();
+        // isearch matches, the paren, problems: Lisp's overlays, drawn by core's index
+        if (!prev || prev->vp.decorations.size() != v->overlays.size() || !v->overlays.empty())
+            w.vp.decorations = Overlays(v->overlays);
         if (!same_buffer) {   // a new buffer here: start at Lisp's window-start
             w.vp.scroll = std::make_shared<mayag::ScrollState>();
             w.vp.pos = {};
             w.vp.pos.to(v->start_line, w.vp.text->line_count());
-            w.vp.decorations = {};
             w.vp.diagnostics.clear();
             w.vp.fringe.clear();
         }
@@ -220,7 +230,16 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     // the file tabs (tab-line-mode): every file buffer, the shown one current
     std::vector<TabLine::Tab> tabs;
     for (const auto& t : s.tabs) tabs.push_back({t.name, t.modified});
+    // a save (a buffer stopped being modified) can change git's view of it
+    if (m.snapshot_prev_modified != modified_count(s)) {
+        if (modified_count(s) < m.snapshot_prev_modified) refresh_git(m);
+        m.snapshot_prev_modified = modified_count(s);
+    }
     for_each_window(m.tree, [&](Window& w) {
+        // change bars against HEAD (diff-hl), unsaved edits included
+        const auto* v = s.window(static_cast<int>(std::to_underlying(w.id)));
+        const auto* b = v ? s.buffer(v->buffer) : nullptr;
+        if (b && !is_page(b->name)) apply_change_bars(m, w, b->file);
         w.header_line = m.breadcrumbs && !is_page(w.buffer.name);   // a setting, not window state
         if (tabs.empty() || !m.file_tabs) {
             w.tabs.reset();
@@ -254,6 +273,26 @@ namespace {
     const bool plain = beginner(m) && mb.category == "command";
     for (const auto& r : mb.rows) {
         Candidate cand{.text = r.text, .annotation = r.annotation, .matches = r.matches};
+        if (mb.category == "search") {
+            // "file:line:col:text" -> under a FILE heading: the line's text, "line N" beside it
+            const auto c1 = r.text.find(':'), c2 = c1 == std::string::npos ? c1 : r.text.find(':', c1 + 1);
+            if (c2 != std::string::npos) {
+                std::size_t body = c2 + 1;
+                if (const auto c3 = r.text.find(':', body);
+                    c3 != std::string::npos && c3 > body &&
+                    std::all_of(r.text.begin() + static_cast<std::ptrdiff_t>(body), r.text.begin() + static_cast<std::ptrdiff_t>(c3),
+                                [](char ch) { return ch >= '0' && ch <= '9'; }))
+                    body = c3 + 1;
+                while (body < r.text.size() && (r.text[body] == ' ' || r.text[body] == '\t')) ++body;
+                cand.group = r.text.substr(0, c1);
+                cand.annotation = (beginner(m) ? "line " : "") + r.text.substr(c1 + 1, c2 - c1 - 1);
+                cand.text = r.text.substr(body);
+                const int skip = col_count(std::string_view(r.text).substr(0, body));
+                cand.matches.clear();
+                for (const int i : r.matches)
+                    if (i >= skip) cand.matches.push_back(i - skip);
+            }
+        }
         if (plain) {
             const auto known = eemacs::core::command_named(r.text);
             cand.text = known ? std::string(label_for(m, *known)) : readable(r.text);
@@ -291,6 +330,7 @@ std::optional<Palette> engine_palette(const Model& m) {
     std::string placeholder = mb.category == "command" ? "Type a command"
                             : mb.category == "file"    ? "Open a file"
                             : mb.category == "buffer"  ? "Go to an open file"
+                            : mb.category == "search"  ? "Search every file in the project"
                                                        : mb.prompt;
     return Palette{.input = mb.input,
                    .cursor = mb.cursor,

@@ -31,6 +31,11 @@
 (defvar eemacs-complete--base 0 "Length of the input part completion doesn't replace.")
 (defvar eemacs-complete--category nil)
 (defvar eemacs-complete--active nil "Non-nil in a minibuffer this mode drives.")
+(defvar-local eemacs-complete-dynamic nil
+  "A function of the input returning the candidates, already ordered.
+When set (by a command, in its minibuffer), completion styles are not
+used: the source decides what matches (a search, a server's answers).")
+(defvar-local eemacs-complete-dynamic-category nil)
 
 (defvar eemacs-beginner nil
   "Non-nil in eemacs's Beginner profile: keys work as in other apps where
@@ -99,6 +104,23 @@ that doesn't take an Emacs key away (Escape closes the minibuffer).")
                   (t (string-lessp (downcase a) (downcase b))))))))
 
 (defun eemacs-complete--compute ()
+  (if eemacs-complete-dynamic
+      (eemacs-complete--compute-dynamic)
+    (eemacs-complete--compute-table)))
+
+(defun eemacs-complete--compute-dynamic ()
+  (let* ((input (minibuffer-contents-no-properties))
+         (cands (condition-case err (funcall eemacs-complete-dynamic input)
+                  (error (message "%s" (error-message-string err)) nil))))
+    (setq eemacs-complete--all (vconcat cands)
+          eemacs-complete--total (length cands)
+          eemacs-complete--base 0
+          eemacs-complete--input input
+          eemacs-complete--category eemacs-complete-dynamic-category
+          eemacs-complete--index (if cands 0 -1)
+          eemacs-complete--offset 0)))
+
+(defun eemacs-complete--compute-table ()
   (let* ((input (minibuffer-contents-no-properties))
          (pt (max 0 (- (point) (minibuffer-prompt-end))))
          (md (completion-metadata (substring input 0 (min pt (length input)))
@@ -223,8 +245,9 @@ that doesn't take an Emacs key away (Escape closes the minibuffer).")
 ;;; Setup
 
 (defun eemacs-complete--setup ()
-  (when (and minibuffer-completion-table (not (eq minibuffer-completion-table t))
-             eemacs-complete-mode)
+  (when (and eemacs-complete-mode
+             (or eemacs-complete-dynamic
+                 (and minibuffer-completion-table (not (eq minibuffer-completion-table t)))))
     (setq-local eemacs-complete--active t)
     (setq-local eemacs-complete--input nil)
     (use-local-map (make-composed-keymap eemacs-complete-map (current-local-map)))
@@ -266,6 +289,19 @@ that doesn't take an Emacs key away (Escape closes the minibuffer).")
        (list (or (and af (ignore-errors (string-trim (or (funcall af cand) "")))) "") nil)))))
 
 (defun eemacs-complete--matches (cand)
+  "Indices of CAND's characters that matched (the faces completion put on;
+for a dynamic source, where the input occurs in it)."
+  (if eemacs-complete-dynamic
+      (let ((case-fold-search (let ((case-fold-search nil)) (not (string-match-p "[[:upper:]]" eemacs-complete--input))))
+            (input eemacs-complete--input) out)
+        (when (and (> (length input) 0) (string-match (regexp-quote input) cand
+                                                      (or (string-match "\\`[^:]+:[0-9]+:\\(?:[0-9]+:\\)?" cand) 0)))
+          (let ((i (match-beginning 0)))
+            (while (< i (match-end 0)) (push i out) (setq i (1+ i)))))
+        (nreverse out))
+    (eemacs-complete--face-matches cand)))
+
+(defun eemacs-complete--face-matches (cand)
   "Indices of CAND's characters that matched (the faces completion put on)."
   (let ((out nil) (i 0) (n (length cand)))
     (while (< i n)
@@ -296,4 +332,64 @@ the shown candidates as (TEXT ANNOTATION KEY MATCHES)."
                   (nreverse rows))))))))
 
 (provide 'eemacs-complete)
+
+;;; Project search: every line in the project matching what's typed, live
+;;; (consult-ripgrep's shape), from ripgrep (or grep -rn without it).
+
+(defcustom eemacs-search-max-results 400
+  "Most matches project search lists."
+  :type 'integer)
+
+(defvar eemacs-search-history nil)
+
+(defun eemacs-search--root ()
+  (or (and (fboundp 'project-current) (project-current)
+           (expand-file-name (project-root (project-current))))
+      default-directory))
+
+(defun eemacs-search--lines (input root)
+  "Matches of INPUT under ROOT as \"FILE:LINE:COL:TEXT\" (FILE relative).
+Case-insensitive unless INPUT has an uppercase letter (smart case)."
+  (when (>= (length input) 2)
+    (let ((default-directory root) (out nil) (n 0))
+      (with-temp-buffer
+        (if (executable-find "rg")
+            (call-process "rg" nil t nil "--vimgrep" "--smart-case" "--fixed-strings" "--max-columns" "300"
+                          "--max-count" "50" "--color" "never" "--" input ".")
+          (call-process "grep" nil t nil "-rniF" "-I" "--exclude-dir=.git" "--" input "."))
+        (goto-char (point-min))
+        (while (and (not (eobp)) (< n eemacs-search-max-results))
+          (let ((line (buffer-substring-no-properties (line-beginning-position) (line-end-position))))
+            (when (string-prefix-p "./" line) (setq line (substring line 2)))
+            (push line out)
+            (setq n (1+ n)))
+          (forward-line 1)))
+      (nreverse out))))
+
+(defun eemacs-search--parse (c)
+  "\"FILE:LINE[:COL]:TEXT\" -> (FILE LINE COL)."
+  (when (string-match "\\`\\([^:]+\\):\\([0-9]+\\):\\(?:\\([0-9]+\\):\\)?" c)
+    (list (match-string 1 c) (string-to-number (match-string 2 c))
+          (if (match-string 3 c) (string-to-number (match-string 3 c)) 1))))
+
+(defun eemacs-search-project (&optional initial)
+  "Search every file in the project as you type; RET jumps to the match."
+  (interactive)
+  (let* ((root (eemacs-search--root))
+         (pick (minibuffer-with-setup-hook
+                   (lambda ()
+                     (setq-local eemacs-complete-dynamic
+                                 (lambda (input) (eemacs-search--lines input root)))
+                     (setq-local eemacs-complete-dynamic-category 'search))
+                 (read-from-minibuffer "Search project: " initial nil nil 'eemacs-search-history)))
+         (hit (eemacs-search--parse pick)))
+    (if (not hit)
+        (message "No match chosen")
+      (push-mark nil t)
+      (find-file (expand-file-name (nth 0 hit) root))
+      (goto-char (point-min))
+      (forward-line (1- (nth 1 hit)))
+      (forward-char (min (1- (nth 2 hit)) (- (line-end-position) (point)))))))
+
+(define-key global-map (kbd "M-s p") #'eemacs-search-project)
 ;;; eemacs-complete.el ends here

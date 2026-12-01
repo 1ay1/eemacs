@@ -48,6 +48,9 @@ eemacs_link_elisp(eemacs-gui-snap)
 if(TARGET eemacs_elisp)
     add_test(NAME eemacs-gui-engine COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/engine-snap 1440 900 live-toggle --beginner)
     set_tests_properties(eemacs-gui-engine PROPERTIES TIMEOUT 90)
+    # git in the window: change bars against HEAD (unsaved edits), the panel's status
+    add_test(NAME eemacs-gui-git COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/git-snap 1440 900 live-git)
+    set_tests_properties(eemacs-gui-git PROPERTIES TIMEOUT 90)
 endif()
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)

@@ -210,9 +210,33 @@ int main(int argc, char** argv) {
 #if EEMACS_HAVE_ELISP
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
-    if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle") {
+    if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
+        which == "live-git" || which == "live-search") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
+        // live-git / live-search: a small committed repo, then edits on top of it
+        std::filesystem::path project_root = eemacs::core::Project::root_of(std::filesystem::current_path());
+        if (which == "live-git" || which == "live-search") {
+            const auto repo = std::filesystem::absolute(std::filesystem::path(out) / "repo");
+            std::filesystem::remove_all(repo);
+            std::filesystem::create_directories(repo / "src");
+            std::ofstream(repo / "src" / "main.c") << "#include <stdio.h>\n\nint main(void) {\n    int count = 0;\n"
+                                                     "    printf(\"hello\\n\");\n    return count;\n}\n";
+            std::ofstream(repo / "README.md") << "# repo\n\nCount things.\n";
+            const auto sh = "cd '" + repo.string() + "' && git init -q && git -c user.email=t@t -c user.name=t add . && "
+                            "git -c user.email=t@t -c user.name=t commit -qm init >/dev/null 2>&1";
+            if (std::system(sh.c_str()) != 0) { std::printf("live: skipped, no git\n"); return 0; }
+            std::ofstream(repo / "notes.txt") << "new file\n";
+            project_root = repo;
+            (void)e.eval("(setq default-directory \"" + repo.string() + "/\")");
+            (void)e.eval("(progn (delete-other-windows) (find-file \"" + (repo / "src" / "main.c").string() + "\"))");
+            if (which == "live-git")   // a changed line, two added, one removed: unsaved
+                (void)e.eval("(progn (goto-char (point-min)) (forward-line 3) (end-of-line) (insert \" // counted\")"
+                             " (forward-line 1) (insert \"    count++;\\n    count++;\\n\")"
+                             " (forward-line 1) (delete-region (line-beginning-position) (1+ (line-end-position))))");
+            if (which == "live-search") { (void)e.keys("M-s p"); (void)e.type("count"); }
+            e.wait_idle();
+        } else {
         const auto file = std::filesystem::path(out) / "live.c";
         std::ofstream(file) << "// eemacs: elispp is the backend of everything\n#include <stdio.h>\n\n"
                                "int main(void) {\n    printf(\"hello\\n\");\n    return 0;\n}\n";
@@ -221,6 +245,7 @@ int main(int argc, char** argv) {
         (void)e.keys("RET C-n C-n C-n C-n C-e");
         (void)e.type("  /* typed through Lisp */");
         e.wait_for(e.keys("C-x 3 C-x o C-x b *scratch* RET C-x o"));
+        }
         if (which == "live-mx") { (void)e.keys("M-x"); e.wait_for(e.type("buf")); }
         if (which == "live-welcome") {
             (void)e.eval("(eemacs-start \"" + std::filesystem::absolute(out).string() + "\" nil)");
@@ -232,8 +257,7 @@ int main(int argc, char** argv) {
             e.wait_for(e.type(std::filesystem::absolute(std::filesystem::path("/usr/share/emacs/31.1/lisp")).string() + "/"));
         }
         eemacs::app::g_engine = &e.link();
-        eemacs::app::g_project = std::make_shared<const eemacs::core::Project>(eemacs::core::Project::scan(
-            eemacs::core::Project::root_of(std::filesystem::current_path())));
+        eemacs::app::g_project = std::make_shared<const eemacs::core::Project>(eemacs::core::Project::scan(project_root));
         if (argc > 5 && std::string_view(argv[5]) == "--beginner") eemacs::app::g_start_beginner = true;
         else eemacs::app::g_start_emacs = true;
         mayag::AppConfig cfg;
@@ -244,6 +268,31 @@ int main(int argc, char** argv) {
             for (int i = 0; i < 3; ++i) app.tick();
             app.send(eemacs::app::EngineFrame{});
             int bad = 0;
+            if (which == "live-git") {
+                // the change bars: line 3 changed, 4-5 added, a removal mark where
+                // 'return count;' was (now '}'); the panel: src modified, notes.txt untracked
+                const auto* w = eemacs::gui::find_window(app.model().tree, app.model().selected);
+                std::string bars;
+                if (w) for (const auto& f : w->vp.fringe)
+                    bars += std::to_string(f.line) + (f.mark == eemacs::gui::FringeMark::added ? "+" :
+                                                      f.mark == eemacs::gui::FringeMark::modified ? "~" : "-");
+                std::printf("  bars: %s\n", bars.c_str());
+                if (bars != "3~4+5+7-") ++bad;
+                const auto sb = eemacs::app::sidebar_of(app.model());
+                std::string marks;
+                for (const auto& r : sb.rows) if (r.git) marks += r.name + "=" + std::string(1, r.git) + " ";
+                std::printf("  panel: %s\n", marks.c_str());
+                if (marks.find("notes.txt=?") == std::string::npos) ++bad;
+                // saved: still modified against HEAD (git status agrees after the save)
+                (void)e.eval("(save-buffer)");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                const auto sb2 = eemacs::app::sidebar_of(app.model());
+                bool src_m = false;
+                for (const auto& r : sb2.rows) src_m |= r.name == "src" && r.git == 'M';
+                std::printf("  after save: src %s\n", src_m ? "M" : "clean");
+                if (!src_m) ++bad;
+            }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings
                 // switch, start-page link, chooser), typing and splitting in

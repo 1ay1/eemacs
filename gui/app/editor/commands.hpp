@@ -101,7 +101,7 @@ using eemacs::core::ProjectFile;
 using eemacs::core::TreeNode;
 /// The project on disk (the folder eemacs-gui opened),
 /// or null for the bench's sample tree. Set once, before the model is made.
-inline std::shared_ptr<const eemacs::core::Project> g_project;
+inline std::shared_ptr<const eemacs::core::Project> g_project;   // replaced on rescan (UI thread only)
 [[nodiscard]] inline std::span<const TreeNode> project_tree() noexcept {
     return g_project ? g_project->tree() : eemacs::core::sample_project();
 }

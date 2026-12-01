@@ -2,6 +2,7 @@
 
 #include "editor/backend.hpp"
 #include "editor/reduce.hpp"
+#include "editor/vcs.hpp"
 
 #include <cctype>
 
@@ -47,7 +48,7 @@ Sidebar sidebar_of(const Model& m) {
             .name = std::string(n.name),
             .dir = n.dir,
             .open = n.dir && (filtering || m.tree_open[i]),
-            .git = n.git,
+            .git = g_project ? git_mark(m, i) : n.git,
             .modified = modified,
             .current = !n.dir && sel && sel->buffer.name == n.name,
             .marked = marked,

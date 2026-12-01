@@ -4,6 +4,7 @@
 
 #include "editor/backend.hpp"
 #include "editor/reduce.hpp"
+#include "editor/vcs.hpp"
 
 #include <condition_variable>
 #include <mutex>
@@ -44,6 +45,7 @@ struct App {
         if (g_first_run && !saved) m.overlay = overlay::Onboarding{};   // "I'm new / I know Emacs"
         if (g_engine) {   // the engine owns buffers and windows
             if (g_project) m.branch = g_project->branch();
+            refresh_git(m);
             apply_snapshot(m, g_engine->snapshot());
             m.sidebar = g_project != nullptr;
             m.prefs.workspace_tabs = 2;
@@ -78,6 +80,10 @@ struct App {
     /// yank asks interprogram-paste-function, which will answer with it.
     static Cmd update(Model& m, const Focused& f) {
         if (!on_engine(m) || !f.focused) return {};
+        // back from another app: files may have changed (git, a build, an editor)
+        rescan_project(m);
+        if (g_project) m.branch = g_project->branch();
+        if (m.snapshot) apply_snapshot(m, m.snapshot);
         return mayag::ReadClipboard<Msg>{[](std::string s) -> Msg { return ClipboardIs{std::move(s)}; }};
     }
     static Cmd update(Model&, const ClipboardIs& c) {

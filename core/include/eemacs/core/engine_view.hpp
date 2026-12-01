@@ -16,6 +16,7 @@
 
 #include "document.hpp"
 #include "edit.hpp"
+#include "overlay.hpp"
 
 namespace eemacs::core {
 
@@ -50,6 +51,9 @@ struct WindowView {
     TextPos                point{};
     int                    start_line = 0;   // window-start's line
     std::optional<TextPos> mark;             // the region's other end, while active
+    /// What Lisp draws over the text here: isearch matches, the matching
+    /// paren, flymake's problems (the visible part only).
+    std::vector<Overlay>   overlays;
 };
 
 /// The window tree: a window, or windows side by side / stacked.

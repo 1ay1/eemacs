@@ -372,6 +372,16 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                              .point = mi.pos(num(nth(r, 2), 1)),
                              .start_line = mi.pos(num(nth(r, 3), 1)).line};
                 if (el::fixnump(nth(r, 4))) v.mark = mi.pos(num(nth(r, 4)));
+                for (el::Value o = nth(r, 5); el::consp(o); o = el::XCDR(o)) {
+                    const el::Value ov = el::XCAR(o);
+                    const std::string_view k = el::symbolp(nth(ov, 2)) ? el::symbol_name(nth(ov, 2)) : "";
+                    using K = core::OverlayKind;
+                    const K kind = k == "current_match" ? K::current_match : k == "paren" ? K::paren
+                                 : k == "error" ? K::error : k == "warning" ? K::warning
+                                 : k == "note" ? K::note : K::search;
+                    const auto a = mi.pos(num(nth(ov, 0), 1)), z = mi.pos(num(nth(ov, 1), 1));
+                    v.overlays.push_back({a.line, a.col, z.line, z.col, kind});
+                }
                 s->windows.push_back(std::move(v));
             }
             if (const el::Value mb = nth(st, 4); el::consp(mb)) {

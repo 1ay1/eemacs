@@ -33,11 +33,38 @@
         (capitalize (replace-regexp-in-string "-mode\\'" "" (symbol-name major-mode)))
       s)))
 
+(defconst eemacs--overlay-kinds
+  '((isearch . current_match) (lazy-highlight . search) (match . search) (highlight . search)
+    (show-paren-match . paren) (show-paren-match-expression . paren) (show-paren-mismatch . error)
+    (flymake-error . error) (flymake-warning . warning) (flymake-note . note)
+    (compilation-error . error) (compilation-warning . warning))
+  "Faces whose overlays the frontends draw, and as what.")
+
+(defun eemacs--overlay-kind (face)
+  (cond ((symbolp face) (cdr (assq face eemacs--overlay-kinds)))
+        ((consp face) (let (k) (while (and face (not k))
+                                 (setq k (and (symbolp (car-safe face)) (cdr (assq (car face) eemacs--overlay-kinds)))
+                                       face (cdr-safe face)))
+                           k))))
+
+(defun eemacs--window-overlays (w)
+  "(START END KIND) for overlays the frontends draw in window W's visible part."
+  (with-current-buffer (window-buffer w)
+    (let* ((start (window-start w))
+           (end (save-excursion (goto-char start) (forward-line (+ 10 (window-body-height w))) (point)))
+           out)
+      (dolist (o (overlays-in start end))
+        (let ((k (eemacs--overlay-kind (overlay-get o 'face))))
+          (when (and k (< (overlay-start o) (overlay-end o))
+                     (or (null (overlay-get o 'window)) (eq (overlay-get o 'window) w)))
+            (push (list (overlay-start o) (overlay-end o) k) out))))
+      out)))
+
 (defun eemacs--frame-state ()
   "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
 was entered from, while it's active).
-WINDOWS: (ID BUFFER POINT START MARK-OR-NIL) per window, in window order.
+WINDOWS: (ID BUFFER POINT START MARK-OR-NIL OVERLAYS) per window, in window order.
 BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE) per displayed buffer.
 MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR COMPLETIONS) while it's active,
 COMPLETIONS being `eemacs-complete--state'.
@@ -59,7 +86,8 @@ ALL-BUFFERS: (NAME MODIFIED FILE) per user buffer, most recent first."
                     (unless (memq b bufs) (push b bufs))
                     (list (eemacs--window-id w) b (window-point w) (window-start w)
                           (with-current-buffer b
-                            (and (region-active-p) (mark t))))))
+                            (and (region-active-p) (mark t)))
+                          (eemacs--window-overlays w))))
                 ws)))
     (list (eemacs--window-id sel)
           (eemacs--layout (car (window-tree)))
@@ -208,6 +236,13 @@ get *scratch*, as Emacs gives them)."
         recentf-max-saved-items 30
         recentf-auto-cleanup 'never)
   (recentf-mode 1)
+  ;; a file changed on disk (a git checkout, a formatter, another editor)
+  ;; comes back into its unmodified buffer, as every modern editor does
+  (setq auto-revert-verbose nil
+        global-auto-revert-non-file-buffers nil)
+  (global-auto-revert-mode 1)
+  (when (fboundp 'eemacs-search-project)
+    (global-set-key (kbd "s-F") #'eemacs-search-project))
   (when (and welcome (null (eemacs--file-buffers)))
     (eemacs-welcome)))
 

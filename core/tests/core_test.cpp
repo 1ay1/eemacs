@@ -10,6 +10,7 @@
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/fuzzy.hpp>
 #include <eemacs/core/project.hpp>
+#include <eemacs/core/git.hpp>
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/hover.hpp>
 #include <eemacs/core/problems.hpp>
@@ -596,6 +597,49 @@ int main() {
         const Project moved = std::move(*p);   // views survive a move
         CHECK(moved.tree().size() == 7 && moved.tree()[0].name == "src");
         fs::remove_all(root);
+    }
+    {
+        std::printf("git: diff-hl's marks from a line diff; status and HEAD text from a real repo\n");
+        const std::vector<std::string> before = {"a", "b", "c", "d", "e"};
+        const auto marks = [&](std::vector<std::string> now) {
+            std::string s;
+            for (const auto& c : line_changes(before, LineVector{now}))
+                s += std::to_string(c.line) + (c.kind == ChangeKind::added ? "+" : c.kind == ChangeKind::modified ? "~" : "-");
+            return s;
+        };
+        CHECK(marks(before).empty());
+        CHECK(marks({"a", "b", "X", "d", "e"}) == "2~");
+        CHECK(marks({"a", "b", "new", "c", "d", "e"}) == "2+");
+        CHECK(marks({"a", "b", "d", "e"}) == "2-");
+        CHECK(marks({"a", "X", "Y", "Z", "c", "d", "e"}) == "1~2+3+");
+        CHECK(marks({"Q", "a", "b", "c", "d", "e", "R"}) == "0+6+");
+        std::vector<std::string> big;
+        for (int i = 0; i < 100000; ++i) big.push_back("line " + std::to_string(i));
+        auto edited = big;
+        edited[50000] = "changed";
+        edited.insert(edited.begin() + 70000, "inserted");
+        std::string s;
+        for (const auto& c : line_changes(big, LineVector{edited})) s += std::to_string(c.line) + ",";
+        CHECK(s == "50000,70000,");
+
+        namespace fs = std::filesystem;
+        const auto repo = fs::temp_directory_path() / "eemacs-core-git";
+        fs::remove_all(repo);
+        fs::create_directories(repo / "src");
+        { std::ofstream(repo / "src" / "a.c") << "one\ntwo\n"; }
+        const auto sh = "cd '" + repo.string() + "' && git init -q && git -c user.email=t@t -c user.name=t add . && "
+                        "git -c user.email=t@t -c user.name=t commit -qm init >/dev/null 2>&1";
+        if (std::system(sh.c_str()) == 0) {
+            { std::ofstream(repo / "src" / "a.c") << "one\nTWO\n"; }
+            { std::ofstream(repo / "new.txt") << "n\n"; }
+            const auto st = git_status(repo);
+            CHECK(st.contains("src/a.c") && st.at("src/a.c") == 'M' && st.contains("src") && st.at("new.txt") == '?');
+            const auto head = git_head_lines(repo, "src/a.c");
+            CHECK(head && head->size() == 3 && (*head)[1] == "two");
+            CHECK(!git_head_lines(repo, "new.txt"));
+        }
+        fs::remove_all(repo);
+        CHECK(git_status(fs::temp_directory_path() / "eemacs-no-such-repo").empty());
     }
     {
         std::printf("tree menu: folder vs file, keys only in Emacs Mode\n");
