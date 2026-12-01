@@ -56,6 +56,8 @@ int main(int argc, char** argv) {
     if (!bench) {
         auto& engine = eemacs::elisp::engine();
         if (engine.ok()) {
+            // ⌘S, ⌘P, ⌘Z… as Lisp bindings (s- keys), like GNU Emacs on a Mac
+            (void)engine.eval(eemacs::core::cmd_keys_lisp());
             for (const auto& f : files) (void)engine.eval(find_file_form(f));
             engine.wait_idle();
             demo::g_engine = &engine.link();

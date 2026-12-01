@@ -223,6 +223,21 @@ std::string_view label_for(const Naming& n, Command c) noexcept {
     return n.beginner() ? info(c).title : info(c).name;
 }
 
+std::string cmd_keys_lisp() {
+    std::string out = "(dolist (b '(";
+    for (const auto& ci : commands()) {
+        if (ci.cua.empty() || ci.name.empty()) continue;
+        std::string key;
+        for (const char c : ci.cua) {
+            if (c == '\\' || c == '"') key += '\\';
+            key += c;
+        }
+        out += "(\"s-" + key + "\" . " + std::string(ci.name) + ")";
+    }
+    out += ")) (when (fboundp (cdr b)) (global-set-key (kbd (car b)) (cdr b))))";
+    return out;
+}
+
 std::optional<Command> accelerator(const Naming& n, char key, bool shift) noexcept {
     if (!n.beginner() || !n.cmd_keys) return std::nullopt;
     for (const auto& ci : kCommands) {

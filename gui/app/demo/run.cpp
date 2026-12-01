@@ -1,5 +1,6 @@
 // demo — commands: what menus, M-x, which-key and keys actually do.
 
+#include "demo/live.hpp"
 #include "demo/reduce.hpp"
 
 #include <eemacs/core/clipboard.hpp>
@@ -266,6 +267,7 @@ void cycle_numbers(Window& w) {
 } // namespace
 
 Cmd run(Model& m, Command c) {
+    if (live_command(m, c)) return {};   // live mode: Lisp runs it
     Window* w = selected_window(m);
     const auto say = [&](std::string s, echo::Severity sev = echo::Severity::info) { message(m, std::move(s), sev); };
     switch (c) {

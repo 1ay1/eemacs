@@ -49,4 +49,11 @@ bool live_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, maya
 bool live_drag(Model& m, mayag::Vec2 local);
 bool live_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta);
 
+/// A menu item, palette row, page button or toolbar click names a command.
+/// In live mode, the ones that are editing (files, buffers, windows, undo,
+/// the kill ring, M-x, macros) run in Lisp as `call-interactively` of
+/// their symbol, so init.el's remaps and advice apply; the frontend's own
+/// (themes, Settings, the profile, chrome toggles) stay here. True if sent.
+bool live_command(Model& m, eemacs::core::Command c);
+
 } // namespace demo

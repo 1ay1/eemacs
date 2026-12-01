@@ -1195,6 +1195,16 @@ void test_live() {
         app.send(Click{mayag::Clicked{.node = encode(t_::Candidate{1}), .count = 2}});
         CHECK(!fake.posted.empty() && fake.posted.back() == "(eemacs-complete-accept 1)");
 
+        // the menu bar's search box and editing commands run in Lisp; a theme stays here
+        app.send(Click{mayag::Clicked{.node = encode(t_::CommandSearch{})}});
+        CHECK(!fake.posted.empty() && fake.posted.back().find("(call-interactively 'execute-extended-command)") != std::string::npos);
+        const auto before = fake.posted.size();
+        const auto theme = app.model().theme;
+        (void)demo::run(mm, eemacs::core::Command::next_theme);
+        CHECK(fake.posted.size() == before && app.model().theme != theme);
+        (void)demo::run(mm, eemacs::core::Command::split_right);
+        CHECK(fake.posted.size() == before + 1 && fake.posted.back().find("split-window-right") != std::string::npos);
+
         // point jumping far down: the window follows it
         std::string big;
         for (int i = 0; i < 500; ++i) big += "line " + std::to_string(i) + "\n";

@@ -47,6 +47,10 @@ struct CommandInfo {
 
 [[nodiscard]] std::span<const CommandInfo> commands() noexcept;
 [[nodiscard]] const CommandInfo& info(Command c) noexcept;
+/// The ⌘ accelerators as Lisp: binds s-<key> to each command's symbol in
+/// `global-map` where that command exists (what GNU Emacs's ns-win.el does
+/// on a Mac). An engine-backed frontend evaluates it once.
+[[nodiscard]] std::string cmd_keys_lisp();
 
 // ── who the UI is talking to ─────────────────────────────────────────────
 

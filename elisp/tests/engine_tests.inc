@@ -221,6 +221,20 @@ void test_engine() {
         CHECK(e.wait_for(seq) && shown(*e.snapshot()) && shown(*e.snapshot())->name == "hello.c");
     }
     {
+        std::printf("engine: the \u2318 accelerators are Lisp bindings (s-s saves, s-z undoes)\n");
+        bool ok = false;
+        (void)e.eval(eemacs::core::cmd_keys_lisp(), &ok);
+        CHECK(ok);
+        CHECK(e.eval("(key-binding (kbd \"s-s\"))") == "save-buffer");
+        CHECK(e.eval("(key-binding (kbd \"s-S-p\"))") == "execute-extended-command");
+        CHECK(e.eval("(key-binding (kbd \"s-\\\\\"))") != "nil");
+        (void)e.type("!");
+        auto seq = e.send(eemacs::core::Key{.ch = U's', .super = true});
+        CHECK(e.wait_for(seq));
+        const auto* b = shown(*e.snapshot());
+        CHECK(b && b->name == "hello.c" && !b->modified);
+    }
+    {
         std::printf("engine: init.el's bindings are the editor's bindings\n");
         const auto idir = write_init("eemacs-engine-init",
             "(global-set-key (kbd \"C-c u\") (lambda () (interactive) (insert \"from-init\")))\n");

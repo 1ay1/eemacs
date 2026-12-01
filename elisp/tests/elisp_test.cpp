@@ -4,6 +4,7 @@
 // Skipped (passes, saying so) when no Emacs Lisp tree is installed: elispp
 // needs Emacs's own lisp/ (subr.el, use-package, nadvice).
 
+#include <eemacs/core/commands.hpp>
 #include <eemacs/core/config.hpp>
 #include <eemacs/elisp/elisp.hpp>
 #include <eemacs/elisp/engine.hpp>

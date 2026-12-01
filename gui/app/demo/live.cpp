@@ -352,6 +352,30 @@ bool live_drag(Model& m, mayag::Vec2 local) {
     return true;
 }
 
+bool live_command(Model& m, eemacs::core::Command c) {
+    if (!live(m) || !g_engine) return false;
+    using C = eemacs::core::Command;
+    switch (c) {
+        // what the frontend draws or configures: not buffer state
+        case C::load_theme: case C::next_theme: case C::toggle_line_numbers: case C::toggle_hl_line:
+        case C::toggle_scroll_bar: case C::toggle_tab_line: case C::toggle_header_line:
+        case C::toggle_sidebar: case C::toggle_indent_guides: case C::toggle_sideline:
+        case C::toggle_profile: case C::welcome: case C::settings: case C::choose_setup:
+        case C::describe_mouse: case C::about: case C::filter_tree:
+        case C::new_tab: case C::close_tab: case C::next_tab: case C::prev_tab: case C::close_other_tabs:
+            return false;
+        default: break;
+    }
+    const std::string sym(eemacs::core::info(c).name);
+    // a click isn't a key: nothing should wait on a pending prefix
+    m.open_menu.reset();
+    m.menu_sel.reset();
+    m.overlay = overlay::None{};
+    g_engine->post("(if (commandp '" + sym + ") (call-interactively '" + sym +
+                   ") (message \"%s isn't available yet\" '" + sym + "))");
+    return true;
+}
+
 bool live_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta) {
     if (!live(m) || !g_engine) return false;
     const auto t = decode(node);
