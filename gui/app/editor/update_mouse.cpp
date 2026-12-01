@@ -1,10 +1,10 @@
-// demo — mouse. mayag turns the pointer into gestures against the laid-out
+// eemacs::app — mouse. mayag turns the pointer into gestures against the laid-out
 // tree; every gesture names a node, every node is a typed Target, and this
 // file is an exhaustive visit over them.
 
-#include "demo/reduce.hpp"
+#include "editor/reduce.hpp"
 
-namespace demo {
+namespace eemacs::app {
 
 namespace {
 
@@ -69,7 +69,7 @@ Cmd update(Model& m, const Press& p) {
             const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, p.g.local);
             if (p.g.button == mayag::MouseButton::middle) {
                 w->vp.point = pos;
-                message(m, "mouse-2: yank at click (UI demo)", echo::Severity::hint);
+                message(m, "mouse-2: yank at click (widget bench)", echo::Severity::hint);
                 return;
             }
             w->vp.point = pos;
@@ -226,9 +226,9 @@ Cmd update(Model& m, const Click& c) {
             if (x.index < w->buffer.dirs.size()) {
                 std::string path;
                 for (std::size_t i = 0; i <= x.index; ++i) path += w->buffer.dirs[i] + "/";
-                message(m, "dired " + path + " (UI demo)", echo::Severity::hint);
+                message(m, "dired " + path + " (widget bench)", echo::Severity::hint);
             } else {
-                message(m, "imenu: jump to a definition in " + w->buffer.name + " (UI demo)", echo::Severity::hint);
+                message(m, "imenu: jump to a definition in " + w->buffer.name + " (widget bench)", echo::Severity::hint);
             }
             return {};
         },
@@ -238,7 +238,7 @@ Cmd update(Model& m, const Click& c) {
                 case ModeSeg::buffer:      return run(m, Command::switch_buffer);
                 case ModeSeg::position:    return run(m, Command::toggle_line_numbers);
                 case ModeSeg::vc:          return run(m, Command::magit_status);
-                case ModeSeg::major_mode:  message(m, "describe-mode (UI demo)", echo::Severity::hint); return {};
+                case ModeSeg::major_mode:  message(m, "describe-mode (widget bench)", echo::Severity::hint); return {};
                 case ModeSeg::diagnostics: return run(m, Command::show_problems);
                 default: return {};
             }
@@ -274,7 +274,7 @@ Cmd update(Model& m, const Click& c) {
                         m.magit_args[a] = !m.magit_args[a];
                     } else {
                         m.overlay = overlay::None{};
-                        message(m, "magit: " + std::string(s.description) + " (UI demo)");
+                        message(m, "magit: " + std::string(s.description) + " (widget bench)");
                     }
                 }
             return {};
@@ -401,4 +401,4 @@ Cmd update(Model& m, const Dismissed& d) {
     return {};
 }
 
-} // namespace demo
+} // namespace eemacs::app

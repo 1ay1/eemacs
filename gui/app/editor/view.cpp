@@ -1,12 +1,12 @@
-// demo — view: the Model projected into the widget tree.
+// eemacs::app — view: the Model projected into the widget tree.
 
-#include "demo/reduce.hpp"
+#include "editor/reduce.hpp"
 
 #include <eemacs/core/palette.hpp>
 
-#include "demo/live.hpp"
+#include "editor/backend.hpp"
 
-namespace demo {
+namespace eemacs::app {
 
 namespace {
 
@@ -100,10 +100,10 @@ Frame frame(const Model& m) {
                 status = FrameStatus{.window = w.id, .buffer = w.buffer, .point = w.vp.point, .page = w.page.has_value()};
         }
     });
-    f.echo = EchoArea{.state = live(m) ? live_echo(m) : echo_state(m), .keys = pretty_keys(m.keys, key_style(m)), .status = std::move(status)};
+    f.echo = EchoArea{.state = on_engine(m) ? engine_echo(m) : echo_state(m), .keys = pretty_keys(m.keys, key_style(m)), .status = std::move(status)};
     if (m.minibuffer && beginner(m))
         f.floats.push_back({palette_of(m), anchor::Docked{}});
-    if (auto p = live_palette(m)) f.floats.push_back({std::move(*p), anchor::Docked{}});
+    if (auto p = engine_palette(m)) f.floats.push_back({std::move(*p), anchor::Docked{}});
     // a hover card, just under the word it explains
     if (m.hover && !m.minibuffer && !m.open_menu && std::holds_alternative<overlay::None>(m.overlay))
         if (auto card = hover_card(m, *m.hover)) {
@@ -180,4 +180,4 @@ Frame frame(const Model& m) {
     return f;
 }
 
-} // namespace demo
+} // namespace eemacs::app

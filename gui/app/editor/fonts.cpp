@@ -1,8 +1,8 @@
-// demo — fonts.
+// eemacs::app — fonts.
 
-#include "demo/program.hpp"
+#include "editor/program.hpp"
 
-namespace demo {
+namespace eemacs::app {
 
 std::shared_ptr<mayag::typo::FontStack> fonts() {
     namespace sys = mayag::typo::system;
@@ -15,4 +15,4 @@ std::shared_ptr<mayag::typo::FontStack> fonts() {
     return stack;
 }
 
-} // namespace demo
+} // namespace eemacs::app

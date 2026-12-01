@@ -1,8 +1,8 @@
-// demo — keyboard (KeyEvent for keys and chords, TextEvent for typed text).
+// eemacs::app — keyboard (KeyEvent for keys and chords, TextEvent for typed text).
 
-#include "demo/reduce.hpp"
+#include "editor/reduce.hpp"
 
-namespace demo {
+namespace eemacs::app {
 
 namespace {
 
@@ -107,7 +107,7 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
             return {};
         }
         message(m, beginner(m) ? std::string(b->title) + " isn't available in this preview yet"
-                               : seq + " (prefix) is not wired in the UI demo",
+                               : seq + " (prefix) is not on the widget bench",
                 echo::Severity::hint);
         return {};
     }
@@ -198,7 +198,7 @@ Cmd update(Model& m, const KeyMsg& key) {
     if (std::holds_alternative<overlay::Magit>(m.overlay) && !k.mods.ctrl && !k.mods.alt && k.key >= Key::a &&
         k.key <= Key::z) {
         m.overlay = overlay::None{};
-        message(m, "magit: " + key_name(k) + " (UI demo)");
+        message(m, "magit: " + key_name(k) + " (widget bench)");
         return {};
     }
     if (plain(k, Key::escape) || ctrl(k, Key::g)) {
@@ -247,4 +247,4 @@ Cmd update(Model& m, const Typed& t) {
     return type_text(m, t.text);
 }
 
-} // namespace demo
+} // namespace eemacs::app

@@ -1,14 +1,14 @@
-// demo — live mode: snapshots in, keys out.
+// eemacs::app — the backend link: snapshots in, keys and clicks out (backend.hpp).
 
-#include "demo/live.hpp"
+#include "editor/backend.hpp"
 
 #include <map>
 
 #include <eemacs/core/palette.hpp>
 
-#include "demo/commands.hpp"
+#include "editor/commands.hpp"
 
-namespace demo {
+namespace eemacs::app {
 
 namespace {
 
@@ -121,15 +121,24 @@ struct Build {
         const auto* b = v ? s.buffer(v->buffer) : nullptr;
         if (!v || !b) return w;
         const bool same_buffer = prev && prev->buffer.name == b->name;
-        w.buffer = BufferInfo{};   // only what Lisp says: no symbol, branch or problems yet (M4)
+        w.buffer = BufferInfo{};   // only what Lisp and the disk say (problems and symbols: M4)
         w.buffer.name = b->name;
         w.buffer.modified = b->modified;
         w.buffer.readonly = b->read_only;
         w.buffer.major_mode = b->mode;
         if (!b->file.empty()) {
+            // the breadcrumb: folders from the project root down (outside it: the parent folder)
             const std::filesystem::path p(b->file);
-            if (p.has_parent_path() && p.parent_path().has_filename())
+            std::error_code ec;
+            const auto rel = g_project ? std::filesystem::relative(p.parent_path(), g_project->root(), ec)
+                                       : std::filesystem::path();
+            if (g_project && !ec && !rel.empty() && !rel.native().starts_with("..")) {
+                if (rel != ".")
+                    for (const auto& part : rel) w.buffer.dirs.push_back(part.string());
+                w.buffer.vc_branch = m.branch;
+            } else if (p.has_parent_path() && p.parent_path().has_filename()) {
                 w.buffer.dirs.push_back(p.parent_path().filename().string());
+            }
         }
         w.vp.text = Text::of(b->doc);
         const Pos point = pos_of(v->point);
@@ -171,11 +180,11 @@ std::optional<eemacs::core::Key> emacs_key(const mayag::KeyEvent& k) {
 
 void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap) {
     if (!snap) return;
-    m.live = snap;
+    m.snapshot = snap;
     const auto& s = *snap;
     // Lisp knows the profile (Escape in the minibuffer depends on it)
-    if (g_engine && m.live_profile != static_cast<int>(m.profile)) {
-        m.live_profile = static_cast<int>(m.profile);
+    if (g_engine && m.engine_profile != static_cast<int>(m.profile)) {
+        m.engine_profile = static_cast<int>(m.profile);
         g_engine->post(beginner(m) ? "(setq eemacs-beginner t)" : "(setq eemacs-beginner nil)");
     }
     Build b{m, s, m.tree, like_any(m.tree)};
@@ -232,8 +241,8 @@ namespace {
 }
 } // namespace
 
-EchoState live_echo(const Model& m) {
-    const auto& s = *m.live;
+EchoState engine_echo(const Model& m) {
+    const auto& s = *m.snapshot;
     if (s.minibuffer) {
         const auto& mb = *s.minibuffer;
         echo::Prompt p{.minibuffer = Minibuffer{.prompt = mb.prompt, .input = mb.input, .cursor = mb.cursor}};
@@ -248,9 +257,9 @@ EchoState live_echo(const Model& m) {
     return echo::Message{echo::Severity::info, s.echo};
 }
 
-std::optional<Palette> live_palette(const Model& m) {
-    if (!m.live || !m.live->minibuffer || !m.live->minibuffer->completing || !beginner(m)) return std::nullopt;
-    const auto& mb = *m.live->minibuffer;
+std::optional<Palette> engine_palette(const Model& m) {
+    if (!m.snapshot || !m.snapshot->minibuffer || !m.snapshot->minibuffer->completing || !beginner(m)) return std::nullopt;
+    const auto& mb = *m.snapshot->minibuffer;
     // the prompt says what's being chosen, in a beginner's words
     std::string placeholder = mb.category == "command" ? "Type a command"
                             : mb.category == "file"    ? "Open a file"
@@ -296,23 +305,44 @@ namespace {
 
 } // namespace
 
-bool live_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseButton button) {
-    if (!live(m) || !g_engine) return false;
+bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseButton button) {
+    if (!on_engine(m) || !g_engine) return false;
     const auto t = decode(node);
     if (!t) return false;
     if (const auto* ta = std::get_if<target::TextArea>(&*t)) {
         Window* w = window(m, ta->window);
-        if (!w || button != mayag::MouseButton::left) return true;
+        if (!w) return true;
         const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local);
-        m.grab = grab::Select{ta->window, pos};
-        g_engine->post(click_form(ta->window, pos, "eemacs-click"));
+        switch (button) {
+            case mayag::MouseButton::left:
+                m.grab = grab::Select{ta->window, pos};
+                g_engine->post(click_form(ta->window, pos, "eemacs-click"));
+                return true;
+            case mayag::MouseButton::middle:   // X11's paste-at-click (mouse-yank-at-point: at point)
+                g_engine->post(click_form(ta->window, pos, "eemacs-middle-click"));
+                return true;
+            default:   // right: the context menu is the frame's; its items run Lisp commands
+                g_engine->post(click_form(ta->window, pos, "eemacs-click"));
+                return false;
+        }
+    }
+    if (const auto* gu = std::get_if<target::Gutter>(&*t)) {   // a line number: select the line
+        Window* w = window(m, gu->window);
+        if (!w || button != mayag::MouseButton::left) return false;
+        const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local);
+        m.grab = grab::Select{gu->window, Pos{pos.line, 0}, true};
+        g_engine->post(click_form(gu->window, pos, "eemacs-select-word-or-line", "3"));
         return true;
+    }
+    if (const auto* sb = std::get_if<target::ScrollBar>(&*t)) {   // jump the view there; Lisp follows
+        m.grab = grab::Thumb{sb->window};
+        return engine_drag(m, local);
     }
     return false;
 }
 
-bool live_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, mayag::MouseButton button) {
-    if (!live(m) || !g_engine) return false;
+bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, mayag::MouseButton button) {
+    if (!on_engine(m) || !g_engine) return false;
     const auto t = decode(node);
     if (!t) return false;
     if (const auto* ta = std::get_if<target::TextArea>(&*t)) {
@@ -329,6 +359,31 @@ bool live_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, maya
                        std::to_string(cd->index) + ")");
         return true;
     }
+    if (const auto* seg = std::get_if<target::ModeLineSeg>(&*t)) {
+        const char* name = nullptr;
+        switch (seg->seg) {
+            case ModeSeg::buffer:      name = "buffer"; break;
+            case ModeSeg::major_mode:  name = "major_mode"; break;
+            case ModeSeg::minor_modes: name = "minor_modes"; break;
+            case ModeSeg::vc:          name = "vc"; break;
+            case ModeSeg::encoding:    name = "encoding"; break;
+            default: return false;   // position (line numbers), problems: the frame's
+        }
+        g_engine->post("(eemacs-mode-line-click " + std::to_string(std::to_underlying(seg->window)) + " '" + name + ")");
+        return true;
+    }
+    if (const auto* cr = std::get_if<target::HeaderCrumb>(&*t)) {
+        const Window* w = find_window(m.tree, cr->window);
+        if (!w) return true;
+        std::string dir = "nil";
+        if (cr->index < w->buffer.dirs.size() && g_project) {
+            auto p = g_project->root();
+            for (std::size_t i = 0; i <= cr->index; ++i) p /= w->buffer.dirs[i];
+            dir = lisp_str(p.string() + "/");
+        }
+        g_engine->post("(eemacs-crumb-click " + std::to_string(std::to_underlying(cr->window)) + " " + dir + ")");
+        return true;
+    }
     const auto tab = [&](WindowId wid, int index, bool close) {
         if (const auto* name = tab_name(m, wid, index))
             g_engine->post("(eemacs-tab " + std::to_string(std::to_underlying(wid)) + " " + lisp_str(*name) +
@@ -341,19 +396,35 @@ bool live_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, maya
     return false;
 }
 
-bool live_drag(Model& m, mayag::Vec2 local) {
-    if (!live(m) || !g_engine) return false;
+bool engine_drag(Model& m, mayag::Vec2 local) {
+    if (!on_engine(m) || !g_engine) return false;
+    if (const auto* th = std::get_if<grab::Thumb>(&m.grab)) {
+        // the scroll bar is the view's; Lisp follows so redisplay agrees with it
+        Window* w = window(m, th->window);
+        if (!w) return true;
+        const auto bar = ScrollBar{.look = m.look, .total_lines = w->vp.text->line_count(),
+                                   .height_px = TextArea::view_height(w->vp)};
+        w->vp.pos = eemacs::core::LineScroll::at_progress(bar.progress_for(local.y), bar.total_lines, m.look.line_h);
+        g_engine->post("(eemacs-scroll-to " + std::to_string(std::to_underlying(th->window)) + " " +
+                       std::to_string(w->vp.pos.top) + ")");
+        return true;
+    }
     const auto* s = std::get_if<grab::Select>(&m.grab);
     if (!s) return false;
     Window* w = window(m, s->window);
     if (!w) return true;
-    const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local);
+    // past the top or bottom edge: scroll toward the pointer while selecting
+    const float vh = TextArea::view_height(w->vp);
+    if (local.y < 0) TextArea::scroll(w->vp, -m.look.line_h, m.look);
+    else if (local.y > vh) TextArea::scroll(w->vp, m.look.line_h, m.look);
+    Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local);
+    if (s->anchor.col == 0 && s->lines) pos = Pos{pos.line + (pos.line >= s->anchor.line ? 1 : 0), 0};   // whole lines
     g_engine->post(click_form(s->window, pos, "eemacs-click", "t"));
     return true;
 }
 
-bool live_command(Model& m, eemacs::core::Command c) {
-    if (!live(m) || !g_engine) return false;
+bool engine_command(Model& m, eemacs::core::Command c) {
+    if (!on_engine(m) || !g_engine) return false;
     using C = eemacs::core::Command;
     switch (c) {
         // what the frontend draws or configures: not buffer state
@@ -376,8 +447,8 @@ bool live_command(Model& m, eemacs::core::Command c) {
     return true;
 }
 
-bool live_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta) {
-    if (!live(m) || !g_engine) return false;
+bool engine_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta) {
+    if (!on_engine(m) || !g_engine) return false;
     const auto t = decode(node);
     if (!t) return false;
     if (std::holds_alternative<target::Candidate>(*t) || std::holds_alternative<target::Minibuffer>(*t)) {
@@ -395,4 +466,4 @@ bool live_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta) {
     return true;
 }
 
-} // namespace demo
+} // namespace eemacs::app

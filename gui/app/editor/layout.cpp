@@ -1,14 +1,14 @@
-// demo — window layouts ⇄ core's frontend-neutral LayoutNode, so each
+// eemacs::app — window layouts ⇄ core's frontend-neutral LayoutNode, so each
 // workspace tab's panes can be saved in custom.el and rebuilt next launch.
 
-#include "demo/reduce.hpp"
+#include "editor/reduce.hpp"
 
 #include <eemacs/core/layout.hpp>
 
 #include <algorithm>
 #include <utility>
 
-namespace demo {
+namespace eemacs::app {
 
 namespace {
 
@@ -161,4 +161,4 @@ void restore_tab_layouts(Model& m, std::span<const std::optional<LayoutNode>> sa
     }
 }
 
-} // namespace demo
+} // namespace eemacs::app

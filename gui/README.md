@@ -1,17 +1,28 @@
 # eemacs — GUI
 
-The GPU frontend, in type-driven C++26 on [mayag](https://github.com/1ay1/mayag)
-(`namespace eemacs::gui`, target `eemacs::gui`). Same widget tree as the TUI, drawn
-in pixels: SDF shapes, real font shaping, springs, Vulkan/Wayland (software headless).
+The GPU frontend, in type-driven C++26 on [mayag](https://github.com/1ay1/mayag).
+Same widget tree as the TUI, drawn in pixels: SDF shapes, real font shaping, springs,
+Vulkan/Wayland (software headless).
+
+```
+include/ src/   eemacs::gui   the widgets (one small TU each); no engine, no app state
+app/editor/     eemacs::app   the editor window: model, view, input routing;
+                              backend.{hpp,cpp} is its link to elispp (VISION.md)
+app/main.cpp    eemacs-gui    the app; app/snap.cpp: headless frames
+```
+
+Built from the top-level project (`cmake -S . -B build -G Ninja && ninja -C build`):
 
 ```sh
-cd gui
-git submodule update --init --recursive    # mayag lives in gui/third_party/mayag
-cmake -S . -B build -G Ninja && ninja -C build    # picks clang: mayag's shared PCH needs it
-./build/bin/eemacs-gui                          # interactive window
-./build/bin/eemacs-gui-snap out 1440 900 all    # every scene → out/*.png + layout audit + a11y
-./build/bin/eemacs-gui-tests                    # gestures, pixels, layout audit, contrast
+build/bin/eemacs-gui ~/code/project          # open a folder (or FILE...)
+build/bin/eemacs-gui --bench                 # the widget bench: every widget on sample buffers, no Lisp
+build/bin/eemacs-gui-snap out 1440 900 live  # the real engine, rendered headlessly (+ live-mx, live-find)
+build/bin/eemacs-gui-snap out 1440 900 all   # every bench scene → out/*.png + layout audit + a11y
+build/bin/eemacs-gui-tests                   # gestures, pixels, layout audit, contrast, the engine link
 ```
+
+The editor never fakes editing: every buffer, window and key is Lisp's.
+Without an Emacs `lisp/` tree for elispp, `eemacs-gui` says so and exits.
 
 ## The widget tree is the file tree
 

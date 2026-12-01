@@ -1,14 +1,14 @@
 #pragma once
-// demo — messages and the reducer.
+// eemacs::app — messages and the reducer.
 
-#include "demo/commands.hpp"
+#include "editor/commands.hpp"
 
 #include <span>
 
 #include <eemacs/core/changes.hpp>
 #include <eemacs/core/layout.hpp>
 
-namespace demo {
+namespace eemacs::app {
 
 struct KeyMsg    { mayag::KeyEvent ev; };
 struct Typed     { std::string text; };
@@ -23,9 +23,9 @@ struct Moved     { mayag::Vec2 at; };            // the pointer moved (window co
 struct HoverFire { std::uint32_t seq; };         // a hover delay ran out
 struct Quit      {};
 struct Pasted    { std::string text; };       // the clipboard's answer to Paste
-struct EngineFrame {};                        // the engine published a new snapshot (live mode)
+struct EngineFrame {};                        // the engine published a new snapshot
 struct Focused     { bool focused = true; };  // the window gained / lost focus
-struct ClipboardIs { std::string text; };     // the OS clipboard, read on focus (live mode)
+struct ClipboardIs { std::string text; };     // the OS clipboard, read on focus
 
 using Msg = std::variant<KeyMsg, Typed, Click, Press, Drag, Wheel, Enter, Dismissed, Resized, Moved, HoverFire, Quit, Pasted,
                          EngineFrame, Focused, ClipboardIs>;
@@ -43,7 +43,7 @@ using Cmd = mayag::Cmd<Msg, mayag::write_clipboard, mayag::read_clipboard>;
 [[nodiscard]] Cmd update(Model& m, const HoverFire& h);
 [[nodiscard]] Cmd update(Model& m, const Pasted& p);
 /// The card for a hover target: its problem if one sits under it, else its
-/// documentation; nothing for words the demo knows nothing about.
+/// documentation; nothing for words the bench knows nothing about.
 [[nodiscard]] std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h);
 /// Drop the card and any pending delay (a key, a click, a scroll).
 inline void clear_hover(Model& m) { m.hover.reset(); m.hover_pending.reset(); }
@@ -81,4 +81,4 @@ void restore_tab_layouts(Model& m, std::span<const std::optional<eemacs::core::L
 /// Item `item` of the project panel's right-click menu for row `row`.
 [[nodiscard]] Cmd activate_tree_menu(Model& m, int row, int item);
 
-} // namespace demo
+} // namespace eemacs::app

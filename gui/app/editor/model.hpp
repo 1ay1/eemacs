@@ -1,10 +1,12 @@
 #pragma once
-// demo — a model + reducer that exercises every eemacs::gui widget.
+// eemacs::app — the editor window's model: what every eemacs::gui widget
+// draws, and the frame's own state (menus, overlays, the project panel,
+// settings, workspace tabs, grabs).
 //
-// NOT the editor: the GUI's test bench. Sample buffers, a window tree,
-// menus, the minibuffer with vertico-style completion, corfu, which-key, a
-// magit transient, themes, and full mouse handling, so every widget can be
-// seen and poked — interactively, headlessly, and in tests.
+// Buffers and windows come from the engine (backend.hpp: `snapshot`). The
+// sample `buffers` and the C++ reducers that edit them are the widget
+// bench, used only without an engine (`--bench` and the tests), so every
+// widget can be exercised without Lisp.
 
 #include <map>
 #include <optional>
@@ -22,7 +24,7 @@
 #include <eemacs/core/undo.hpp>
 #include <eemacs/gui/gui.hpp>
 
-namespace demo {
+namespace eemacs::app {
 
 using namespace eemacs::gui;
 
@@ -73,7 +75,7 @@ using Overlay = std::variant<overlay::None, overlay::WhichKey, overlay::Magit, o
 /// What a press grabbed (drives the drags that follow).
 namespace grab {
 struct None {};
-struct Select { WindowId window; Pos anchor; };
+struct Select { WindowId window; Pos anchor; bool lines = false; };   // lines: began in the gutter
 struct Seam { SplitId split; int index; Axis axis; float last = 0; };
 struct Thumb { WindowId window; };
 } // namespace grab
@@ -88,11 +90,11 @@ struct HoverTarget {
 };
 
 struct Model {
-    /// Live mode (live.hpp): the engine's latest picture, or null for the
-    /// test bench's sample buffers.
-    std::shared_ptr<const eemacs::core::Snapshot> live;
-    int                      live_profile = -1;   // the profile Lisp was last told
+    /// The engine's latest picture (backend.hpp); null only on the bench.
+    std::shared_ptr<const eemacs::core::Snapshot> snapshot;
+    int                      engine_profile = -1;   // the profile Lisp was last told
     std::uint64_t            clipboard_seq = 0;   // the last kill copied to the OS clipboard
+    std::optional<std::string> branch;          // the project's git branch (read at start)
     std::vector<Buffer>      buffers;
     WindowNode               tree;
     WindowId                 selected{1};
@@ -189,4 +191,4 @@ void dismiss(Model& m);
 /// Scroll so point is visible (after keyboard motion).
 void reveal(Window& w, const Look& l);
 
-} // namespace demo
+} // namespace eemacs::app

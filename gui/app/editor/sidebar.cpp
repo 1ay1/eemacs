@@ -1,7 +1,7 @@
-// demo — the project panel: a sample project, what's open, what a click does.
+// eemacs::app — the project panel: a sample project, what's open, what a click does.
 
-#include "demo/live.hpp"
-#include "demo/reduce.hpp"
+#include "editor/backend.hpp"
+#include "editor/reduce.hpp"
 
 #include <cctype>
 
@@ -9,7 +9,7 @@
 #include <eemacs/core/tree_menu.hpp>
 
 
-namespace demo {
+namespace eemacs::app {
 
 Sidebar sidebar_of(const Model& m) {
     const auto tree = project_tree();
@@ -38,8 +38,8 @@ Sidebar sidebar_of(const Model& m) {
         const TreeNode& n = tree[i];
         const Buffer* b = n.dir ? nullptr : buffer_named(m, n.name);
         bool modified = b && b->info.modified;
-        if (m.live && !n.dir)   // what Lisp says about its file buffers
-            for (const auto& t : m.live->tabs)
+        if (m.snapshot && !n.dir)   // what Lisp says about its file buffers
+            for (const auto& t : m.snapshot->tabs)
                 if (t.name == n.name) modified = t.modified;
         const bool marked = menu_for && menu_for->row == static_cast<int>(s.rows.size());
         s.rows.push_back({
@@ -129,7 +129,7 @@ void activate_tree(Model& m, int row) {
         m.tree_open[i] = !m.tree_open[i];
         return;
     }
-    if (g_project && g_engine) {   // live: Lisp visits the file (find-file-hook, modes, all of it)
+    if (g_project && g_engine) {   // Lisp visits the file (find-file-hook, modes, all of it)
         std::string path;
         for (const char c : g_project->absolute(i).string()) {
             if (c == '"' || c == '\\') path += '\\';
@@ -146,7 +146,7 @@ void activate_tree(Model& m, int row) {
         return;
     }
     message(m, beginner(m) ? "This preview only has a few files \u2014 try text_area.cpp or README.md"
-                           : "find-file: " + std::string(n.name) + " (UI demo: not loaded)",
+                           : "find-file: " + std::string(n.name) + " (widget bench: sample files only)",
             echo::Severity::hint);
 }
 
@@ -217,4 +217,4 @@ Cmd activate_tree_menu(Model& m, int row, int item) {
     return {};
 }
 
-} // namespace demo
+} // namespace eemacs::app

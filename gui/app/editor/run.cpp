@@ -1,7 +1,7 @@
-// demo — commands: what menus, M-x, which-key and keys actually do.
+// eemacs::app — commands: what menus, M-x, which-key and keys actually do.
 
-#include "demo/live.hpp"
-#include "demo/reduce.hpp"
+#include "editor/backend.hpp"
+#include "editor/reduce.hpp"
 
 #include <eemacs/core/clipboard.hpp>
 #include <eemacs/core/changes.hpp>
@@ -10,7 +10,7 @@
 #include <eemacs/core/quit.hpp>
 #include <eemacs/core/undo.hpp>
 
-namespace demo {
+namespace eemacs::app {
 
 namespace {
 
@@ -267,7 +267,7 @@ void cycle_numbers(Window& w) {
 } // namespace
 
 Cmd run(Model& m, Command c) {
-    if (live_command(m, c)) return {};   // live mode: Lisp runs it
+    if (engine_command(m, c)) return {};   // an editing command: Lisp runs it
     Window* w = selected_window(m);
     const auto say = [&](std::string s, echo::Severity sev = echo::Severity::info) { message(m, std::move(s), sev); };
     switch (c) {
@@ -452,7 +452,7 @@ Cmd run(Model& m, Command c) {
     case Command::about: say("eemacs 0.1 \u2014 a type-driven Emacs UI on mayag (C++26, GPU)"); break;
     default:
         say(std::string(label_for(m, c)) + (beginner(m) ? " isn't available in this preview yet"
-                                                        : " (not in the UI demo yet)"),
+                                                        : " (not on the widget bench)"),
             echo::Severity::hint);
         break;
     }
@@ -485,7 +485,7 @@ Cmd accept(Model& m) {
             if (was_page && !is_page(pick)) w.display = Display{};
         } else {
             message(m, beginner(m) ? pick + " isn't loaded in this preview \u2014 try text_area.cpp or README.md"
-                                   : "find-file: " + pick + " (UI demo: not loaded)",
+                                   : "find-file: " + pick + " (widget bench: sample files only)",
                     echo::Severity::hint);
         }
         break;
@@ -520,4 +520,4 @@ Cmd activate_menu(Model& m, MenuId id, int i) {
     return run(m, *action);
 }
 
-} // namespace demo
+} // namespace eemacs::app

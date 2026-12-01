@@ -1,6 +1,6 @@
-// demo — command table, menus, key maps, popup contents.
+// eemacs::app — command table, menus, key maps, popup contents.
 
-#include "demo/reduce.hpp"   // tab layouts are saved with the settings
+#include "editor/reduce.hpp"   // tab layouts are saved with the settings
 
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/fuzzy.hpp>
@@ -17,7 +17,7 @@
 #include <algorithm>
 #include <cctype>
 
-namespace demo {
+namespace eemacs::app {
 
 namespace {
 
@@ -680,4 +680,4 @@ std::vector<Candidate> candidates(const Model& m) {
     return out;
 }
 
-} // namespace demo
+} // namespace eemacs::app

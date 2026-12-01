@@ -102,6 +102,13 @@ With DRAG, extend the region from where the press set the mark."
             (deactivate-mark)
             (goto-char target)))))))
 
+(defun eemacs-middle-click (id line col)
+  "The middle button in window ID: yank there (at point when
+`mouse-yank-at-point'), as `mouse-yank-primary' does."
+  (unless mouse-yank-at-point (eemacs-click id line col))
+  (let ((w (eemacs--window id)))
+    (when w (with-selected-window w (yank)))))
+
 (defun eemacs-select-word-or-line (id line col count)
   "A double (COUNT 2: the word) or triple click (the line) in window ID."
   (eemacs-click id line col)
@@ -129,6 +136,27 @@ tab's close button: `kill-buffer', which asks first if it's modified."
     (when (and w (not (window-minibuffer-p (selected-window)))) (select-window w))
     (when (get-buffer name)
       (if close (kill-buffer name) (switch-to-buffer name)))))
+
+(defun eemacs-mode-line-click (id segment)
+  "A click on SEGMENT (a symbol) of window ID's mode line, as Emacs's own
+mode line does it: the buffer name switches buffers, the mode describes
+itself, the branch opens version control, the coding system explains."
+  (let ((w (eemacs--window id)))
+    (when (and w (not (window-minibuffer-p (selected-window)))) (select-window w))
+    (pcase segment
+      ('buffer (call-interactively #'switch-to-buffer))
+      ('major_mode (describe-mode))
+      ('minor_modes (describe-mode))
+      ('vc (if (fboundp 'magit-status) (call-interactively 'magit-status)
+             (vc-dir (or (and (project-current) (project-root (project-current))) default-directory))))
+      ('encoding (describe-current-coding-system)))))
+
+(defun eemacs-crumb-click (id dir)
+  "A click on a folder in window ID's breadcrumb: DIR in Dired; with DIR
+nil (the file's own crumb), jump to a definition in it (imenu)."
+  (let ((w (eemacs--window id)))
+    (when (and w (not (window-minibuffer-p (selected-window)))) (select-window w))
+    (if dir (dired dir) (call-interactively #'imenu))))
 
 (defun eemacs-open-from-panel (file)
   "A click on FILE in the project panel: visit it in the selected window

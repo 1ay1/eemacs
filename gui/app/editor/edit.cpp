@@ -1,14 +1,14 @@
-// demo — typing in a buffer: text, Enter, Tab, Backspace, Delete and cutting
+// eemacs::app — typing in a buffer: text, Enter, Tab, Backspace, Delete and cutting
 // a selection edit the selected pane's buffer. Whatever is pinned to a line
 // follows the edit: change marks (with what each line was, for the hover
 // card and revert), problems, breakpoints and search highlights. Each run of
 // keystrokes is one undo step.
 
-#include "demo/reduce.hpp"
+#include "editor/reduce.hpp"
 
 #include <eemacs/core/clipboard.hpp>
 
-namespace demo {
+namespace eemacs::app {
 
 namespace {
 
@@ -230,4 +230,4 @@ Cmd update(Model& m, const Pasted& p) {
     return c;
 }
 
-} // namespace demo
+} // namespace eemacs::app

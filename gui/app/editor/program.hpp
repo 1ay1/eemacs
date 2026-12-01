@@ -1,15 +1,15 @@
 #pragma once
-// demo — the mayag Program: model, messages, update, view, input routing.
+// eemacs::app — the mayag Program: model, messages, update, view, input routing.
 // One definition, used by the window app, the snapshot tool and the tests.
 
-#include "demo/live.hpp"
-#include "demo/reduce.hpp"
+#include "editor/backend.hpp"
+#include "editor/reduce.hpp"
 
 #include <condition_variable>
 #include <mutex>
 #include <stop_token>
 
-namespace demo {
+namespace eemacs::app {
 
 /// A doorbell between threads: ring() from anywhere; wait() returns once
 /// it rang (rings while nobody waits coalesce into one) or on stop.
@@ -30,9 +30,9 @@ struct Bell {
 };
 
 struct App {
-    using Model = demo::Model;
-    using Msg   = demo::Msg;
-    using Cmd   = demo::Cmd;
+    using Model = eemacs::app::Model;
+    using Msg   = eemacs::app::Msg;
+    using Cmd   = eemacs::app::Cmd;
     using Sub   = mayag::Sub<Msg>;
 
     static Cmd init(Model& m) {
@@ -41,20 +41,21 @@ struct App {
         const bool saved = load_settings(m);
         if (g_start_emacs) set_profile(m, Profile::emacs);
         if (g_start_beginner) set_profile(m, Profile::beginner);
-        if (g_first_run && !saved && !g_engine) m.overlay = overlay::Onboarding{};
-        if (g_engine) {   // live: the engine's buffers and windows replace the bench's
+        if (g_first_run && !saved) m.overlay = overlay::Onboarding{};   // "I'm new / I know Emacs"
+        if (g_engine) {   // the engine owns buffers and windows
+            if (g_project) m.branch = g_project->branch();
             apply_snapshot(m, g_engine->snapshot());
-            m.sidebar = g_project != nullptr;   // the real project's tree (none: the sample would mislead)
+            m.sidebar = g_project != nullptr;
             m.prefs.workspace_tabs = 2;
         }
         return {};
     }
 
-    /// Live mode: wake the loop whenever the engine publishes. The engine's
+    /// Wake the loop whenever the engine publishes. The engine's
     /// hook runs on the Lisp thread and only signals; this stream (jaal's
     /// thread) turns the signal into a message through its Sink.
     static Sub subscribe(const Model& m) {
-        if (!live(m)) return Sub::none();
+        if (!on_engine(m)) return Sub::none();
         return Sub::stream("engine", [](mayag::Sink<Msg> out, std::stop_token st) {
             auto bell = std::make_shared<Bell>();
             g_engine->set_on_publish([bell] { bell->ring(); });
@@ -65,18 +66,18 @@ struct App {
     }
     static Cmd update(Model& m, const EngineFrame&) {
         if (g_engine) apply_snapshot(m, g_engine->snapshot());
-        if (m.live && !m.live->alive) return Cmd::quit();   // kill-emacs
+        if (m.snapshot && !m.snapshot->alive) return Cmd::quit();   // kill-emacs
         // a kill in Lisp: the OS clipboard gets it (once)
-        if (m.live && m.live->clipboard_seq != m.clipboard_seq) {
-            m.clipboard_seq = m.live->clipboard_seq;
-            return mayag::WriteClipboard{m.live->clipboard};
+        if (m.snapshot && m.snapshot->clipboard_seq != m.clipboard_seq) {
+            m.clipboard_seq = m.snapshot->clipboard_seq;
+            return mayag::WriteClipboard{m.snapshot->clipboard};
         }
         return {};
     }
     /// The window gained focus: another app may have copied something; Lisp's
     /// yank asks interprogram-paste-function, which will answer with it.
     static Cmd update(Model& m, const Focused& f) {
-        if (!live(m) || !f.focused) return {};
+        if (!on_engine(m) || !f.focused) return {};
         return mayag::ReadClipboard<Msg>{[](std::string s) -> Msg { return ClipboardIs{std::move(s)}; }};
     }
     static Cmd update(Model&, const ClipboardIs& c) {
@@ -94,59 +95,59 @@ struct App {
     /// Every input may change a setting; write the file when one did (a
     /// comparison against the last write, so usually nothing happens).
     template <class M> static Cmd persisted(Model& m, const M& msg) {
-        Cmd c = demo::update(m, msg);
+        Cmd c = eemacs::app::update(m, msg);
         persist_settings(m);
         return c;
     }
 
     static Cmd update(Model& m, const KeyMsg& k) {
-        if (live(m)) {   // every key is Lisp's: global-map decides what it does
+        if (on_engine(m)) {   // every key is Lisp's: global-map decides what it does
             if (auto key = emacs_key(k.ev)) g_engine->send(*key);
             return {};
         }
         return persisted(m, k);
     }
     static Cmd update(Model& m, const Typed& t) {
-        if (live(m)) {
+        if (on_engine(m)) {
             g_engine->type(t.text);
             return {};
         }
-        return demo::update(m, t);
+        return eemacs::app::update(m, t);
     }
     static Cmd update(Model& m, const Click& c) {
-        if (live_click(m, c.g.node, c.g.local, c.g.count, c.g.button)) return {};
+        if (engine_click(m, c.g.node, c.g.local, c.g.count, c.g.button)) return {};
         return persisted(m, c);
     }
     static Cmd update(Model& m, const Press& p) {
-        if (live_press(m, p.g.node, p.g.local, p.g.button)) return {};
+        if (engine_press(m, p.g.node, p.g.local, p.g.button)) return {};
         return persisted(m, p);
     }
     static Cmd update(Model& m, const Drag& d) {
-        if (live_drag(m, d.g.local)) return {};
-        return demo::update(m, d);
+        if (engine_drag(m, d.g.local)) return {};
+        return eemacs::app::update(m, d);
     }
     static Cmd update(Model& m, const Wheel& w) {
-        if (live_wheel(m, w.g.node, w.g.delta)) return {};
-        return demo::update(m, w);
+        if (engine_wheel(m, w.g.node, w.g.delta)) return {};
+        return eemacs::app::update(m, w);
     }
-    static Cmd update(Model& m, const Enter& e)     { return demo::update(m, e); }
-    static Cmd update(Model& m, const Dismissed& d) { return demo::update(m, d); }
+    static Cmd update(Model& m, const Enter& e)     { return eemacs::app::update(m, e); }
+    static Cmd update(Model& m, const Dismissed& d) { return eemacs::app::update(m, d); }
     static Cmd update(Model& m, const Resized& r)   {
         m.size = r.size;
         send_frame_size(m);
         return {};
     }
-    static Cmd update(Model& m, const Moved& mv)    { return demo::update(m, mv); }
-    static Cmd update(Model& m, const HoverFire& h) { return demo::update(m, h); }
+    static Cmd update(Model& m, const Moved& mv)    { return eemacs::app::update(m, mv); }
+    static Cmd update(Model& m, const HoverFire& h) { return eemacs::app::update(m, h); }
     // the window's close button (and ⌘Q from the Dock / logout): the same as C-q, so unsaved
     // edits ask first; with nothing unsaved it quits
     static Cmd update(Model& m, const Quit&) {
-        if (live(m)) {   // the close button runs save-buffers-kill-terminal, as C-x C-c does
+        if (on_engine(m)) {   // the close button runs save-buffers-kill-terminal, as C-x C-c does
             g_engine->send(eemacs::core::Key{.ch = U'x', .ctrl = true});
             g_engine->send(eemacs::core::Key{.ch = U'c', .ctrl = true});
             return {};
         }
-        return demo::run(m, eemacs::core::Command::quit);
+        return eemacs::app::run(m, eemacs::core::Command::quit);
     }
     static Cmd update(Model& m, const Pasted& p)    { return persisted(m, p); }
 
@@ -193,4 +194,4 @@ struct App {
 /// real monospace family (JetBrains Mono, ...) for buffers.
 [[nodiscard]] std::shared_ptr<mayag::typo::FontStack> fonts();
 
-} // namespace demo
+} // namespace eemacs::app

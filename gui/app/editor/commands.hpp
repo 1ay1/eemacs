@@ -1,5 +1,5 @@
 #pragma once
-// demo — commands, and the menus / key tables / popups that name them.
+// eemacs::app — commands, and the menus / key tables / popups that name them.
 
 #include <array>
 #include <optional>
@@ -12,12 +12,12 @@
 #include <eemacs/core/problems.hpp>
 #include <eemacs/core/project.hpp>
 
-#include "demo/model.hpp"
+#include "editor/model.hpp"
 
-namespace demo {
+namespace eemacs::app {
 
 // The command layer lives in eemacs::core (shared with the TUI); this
-// demo adds the Model-aware conveniences on top.
+// The app adds the Model-aware conveniences on top.
 using eemacs::core::Category;
 using eemacs::core::Command;
 using eemacs::core::CommandInfo;
@@ -97,7 +97,7 @@ void choose_setup(Model& m, int option);
 
 using eemacs::core::ProjectFile;
 using eemacs::core::TreeNode;
-/// The project on disk (live mode: the folder eemacs-gui was started in),
+/// The project on disk (the folder eemacs-gui opened),
 /// or null for the bench's sample tree. Set once, before the model is made.
 inline std::shared_ptr<const eemacs::core::Project> g_project;
 [[nodiscard]] inline std::span<const TreeNode> project_tree() noexcept {
@@ -173,4 +173,4 @@ struct MagitGroup { std::string_view heading; std::vector<MagitSuffix> suffixes;
 /// The minibuffer's current candidates.
 [[nodiscard]] std::vector<Candidate> candidates(const Model& m);
 
-} // namespace demo
+} // namespace eemacs::app

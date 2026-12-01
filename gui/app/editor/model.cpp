@@ -1,12 +1,13 @@
-// demo — sample buffers and the initial frame layout.
+// eemacs::app — sample buffers and the initial frame layout.
 
-#include "demo/commands.hpp"
+#include "editor/backend.hpp"
+#include "editor/commands.hpp"
 
 #include <algorithm>
 
 #include <eemacs/core/problems.hpp>
 
-namespace demo {
+namespace eemacs::app {
 
 namespace {
 
@@ -107,7 +108,7 @@ A modern Emacs. This is the GUI frontend, drawn on the GPU by mayag.
 - faces resolve against a live theme: load-theme restyles everything
 - the mouse is first-class: click, double/triple-click, drag, wheel, hover
 
-## Keys in this demo
+## Keys
 
     M-x       command palette (vertico + marginalia)
     C-x       which-key            C-x 2/3/0/o   windows
@@ -237,6 +238,15 @@ void open_minibuffer(Model& m, Reading r) {
 void set_profile(Model& m, Profile p) {
     const bool changed = m.profile != p;
     m.profile = p;
+    if (m.snapshot) {
+        // the editor: windows and buffers are Lisp's, so the profile only
+        // renames things (naming(m)) and tells Lisp; nothing is rearranged
+        if (changed && g_engine) {
+            g_engine->post(p == Profile::beginner ? "(setq eemacs-beginner t)" : "(setq eemacs-beginner nil)");
+            m.engine_profile = static_cast<int>(p);
+        }
+        return;
+    }
     // Welcome is written in the shortcuts this profile shows.
     for (auto& b : m.buffers)
         if (b.info.name == "Welcome") b.text = Text::make(welcome_text(m), Lang::markdown);
@@ -343,4 +353,4 @@ Model initial_model() {
     return m;
 }
 
-} // namespace demo
+} // namespace eemacs::app

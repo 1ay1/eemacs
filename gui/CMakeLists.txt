@@ -1,7 +1,7 @@
 # eemacs window frontend, on mayag.
 #
 #   eemacs::gui        widget library     include/eemacs/gui/  (src/ mirrors the widget tree)
-#   eemacs-gui         the editor         app/main.cpp + app/demo/
+#   eemacs-gui         the editor         app/main.cpp + app/editor/  (namespace eemacs::app)
 #   eemacs-gui-snap    headless frames    app/snap.cpp  (PNG + layout audit + a11y tree)
 #   eemacs-gui-tests   unit tests         tests/
 
@@ -28,7 +28,7 @@ if(TARGET mayag_pch_gui)
     target_sources(eemacs_gui PRIVATE ${EEMACS_PCH_CODE})
 endif()
 
-file(GLOB_RECURSE EEMACS_GUI_APP_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/app/demo/*.cpp)
+file(GLOB_RECURSE EEMACS_GUI_APP_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/app/editor/*.cpp)
 add_library(eemacs_gui_app STATIC ${EEMACS_GUI_APP_SOURCES})
 target_include_directories(eemacs_gui_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(eemacs_gui_app PUBLIC eemacs::gui eemacs::core)

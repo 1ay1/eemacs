@@ -1,14 +1,16 @@
-// eemacs-gui — the window frontend, on the GPU.
+// eemacs-gui — the eemacs editor window, on the GPU.
 //
-//   eemacs-gui [FOLDER | FILE...]  edit a project: Emacs (elispp) is the backend
-//   eemacs-gui --demo              the widget test bench (sample buffers)
+//   eemacs-gui [FOLDER | FILE...]   open a project / files
+//   eemacs-gui --bench              the widget bench: every widget on sample
+//                                   buffers, no Lisp (for widget work)
 //
-// With Emacs Lisp linked and an Emacs install found, every buffer, window and
-// key is Lisp's (VISION.md): C-x C-f opens real files, C-x C-s writes them,
-// and init.el's bindings are the editor's. Without it, the test bench runs.
+// elispp is the backend of everything (VISION.md): every buffer, window and
+// key is Lisp's, so C-x C-f opens real files, C-x C-s writes them, and
+// init.el's bindings are the editor's. The window is redisplay and input.
 
-#include "demo/program.hpp"
+#include "editor/program.hpp"
 
+#include <cstdio>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -30,9 +32,37 @@ namespace {
     return s + "\"";
 }
 
-/// "(find-file \"/abs/path\")".
-[[nodiscard]] std::string find_file_form(const std::string& path) {
-    return "(find-file " + lisp_path(std::filesystem::absolute(path).string()) + ")";
+/// Start the backend: ⌘ keys, the project, the files asked for. False if
+/// there is no Emacs Lisp to run (no Emacs install for elispp to load).
+bool start_backend(const std::vector<std::string>& args) {
+#if EEMACS_HAVE_ELISP
+    eemacs::elisp::install();   // init.el runs in the engine, before the frame
+    auto& engine = eemacs::elisp::engine();
+    if (!engine.ok()) return false;
+    // ⌘S, ⌘P, ⌘Z… as Lisp bindings (s- keys), like GNU Emacs on a Mac
+    (void)engine.eval(eemacs::core::cmd_keys_lisp());
+    // the project: a folder given on the command line, else the repository
+    // the first file is in, else where we were started
+    std::filesystem::path where = std::filesystem::current_path();
+    std::vector<std::string> files;
+    for (const auto& a : args) {
+        std::error_code ec;
+        if (std::filesystem::is_directory(a, ec)) where = a;
+        else files.push_back(a);
+    }
+    if (!files.empty() && args.size() == files.size()) where = files.front();
+    const auto root = eemacs::core::Project::root_of(where);
+    eemacs::app::g_project = std::make_shared<const eemacs::core::Project>(eemacs::core::Project::scan(root));
+    (void)engine.eval("(setq default-directory " + lisp_path(root.string() + "/") + ")");
+    for (const auto& f : files)
+        (void)engine.eval("(find-file " + lisp_path(std::filesystem::absolute(f).string()) + ")");
+    engine.wait_idle();
+    eemacs::app::g_engine = &engine.link();
+    return true;
+#else
+    (void)args;
+    return false;
+#endif
 }
 
 } // namespace
@@ -43,51 +73,31 @@ int main(int argc, char** argv) {
     // and ~/.config/eemacs/init.el — your own Lisp — loads after it and wins.
     // `--emacs` / `--beginner` pick a setup for this launch; `--no-config`
     // reads and writes nothing.
-    demo::g_first_run = true;
-    demo::g_config_path = eemacs::core::config_dir().string();
+    eemacs::app::g_first_run = true;
+    eemacs::app::g_config_path = eemacs::core::config_dir().string();
     bool bench = false;
-    std::vector<std::string> files;
+    std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
-        if (a == "--emacs" || a == "--beginner") demo::g_first_run = false;
-        if (a == "--emacs") demo::g_start_emacs = true;
-        if (a == "--beginner") demo::g_start_beginner = true;
-        if (a == "--no-config") demo::g_config_path.clear();
-        if (a == "--demo") bench = true;
-        if (!a.starts_with("--")) files.emplace_back(a);
+        if (a == "--emacs" || a == "--beginner") eemacs::app::g_first_run = false;
+        if (a == "--emacs") eemacs::app::g_start_emacs = true;
+        if (a == "--beginner") eemacs::app::g_start_beginner = true;
+        if (a == "--no-config") eemacs::app::g_config_path.clear();
+        if (a == "--bench") bench = true;
+        if (!a.starts_with("--")) args.emplace_back(a);
     }
-#if EEMACS_HAVE_ELISP
-    eemacs::elisp::install();   // init.el runs in the engine, before the frame
-    if (!bench) {
-        auto& engine = eemacs::elisp::engine();
-        if (engine.ok()) {
-            // ⌘S, ⌘P, ⌘Z… as Lisp bindings (s- keys), like GNU Emacs on a Mac
-            (void)engine.eval(eemacs::core::cmd_keys_lisp());
-            // the project: a folder given on the command line, else the
-            // repository the first file is in, else where we were started
-            std::filesystem::path where = std::filesystem::current_path();
-            std::vector<std::string> to_open;
-            for (const auto& f : files) {
-                std::error_code ec;
-                if (std::filesystem::is_directory(f, ec)) where = f;
-                else to_open.push_back(f);
-            }
-            if (!to_open.empty() && files.size() == to_open.size()) where = to_open.front();
-            const auto root = eemacs::core::Project::root_of(where);
-            demo::g_project = std::make_shared<const eemacs::core::Project>(eemacs::core::Project::scan(root));
-            (void)engine.eval("(setq default-directory " + lisp_path(root.string() + "/") + ")");
-            for (const auto& f : to_open) (void)engine.eval(find_file_form(f));
-            engine.wait_idle();
-            demo::g_engine = &engine.link();
-        }
+    // never a fake editor: without its backend eemacs says so and stops
+    if (!bench && !start_backend(args)) {
+        std::fprintf(stderr,
+                     "eemacs: no Emacs Lisp to run. eemacs runs Emacs's own Lisp (elispp) and needs an\n"
+                     "Emacs install's lisp/ tree: install Emacs, or point ELISPP_EMACS_DIR at one\n"
+                     "(e.g. /usr/share/emacs/31.1). `eemacs-gui --bench` shows the widgets without it.\n");
+        return 1;
     }
-#else
-    (void)bench;
-#endif
     mayag::AppConfig cfg;
     cfg.title = "eemacs";
     cfg.size  = {1440, 900};
     cfg.theme = eemacs::gui::themes::eemacs_mocha.chrome;
-    cfg.fonts = demo::fonts();
-    return mayag::run<demo::App>(std::move(cfg));
+    cfg.fonts = eemacs::app::fonts();
+    return mayag::run<eemacs::app::App>(std::move(cfg));
 }

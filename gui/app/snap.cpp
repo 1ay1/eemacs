@@ -16,7 +16,7 @@
 #include <string>
 #include <string_view>
 
-#include "demo/program.hpp"
+#include "editor/program.hpp"
 
 #if EEMACS_HAVE_ELISP
 #include <eemacs/elisp/engine.hpp>
@@ -24,7 +24,7 @@
 
 namespace {
 
-using namespace demo;
+using namespace eemacs::app;
 using eemacs::gui::encode;
 namespace target = eemacs::gui::target;
 
@@ -113,7 +113,7 @@ void scene(A& app, std::string_view name) {
         }
     } else if (name == "typing") {
         // a new line typed above the problems: they, the change marks and the scroll ticks move down
-        auto& mm = const_cast<demo::Model&>(app.model());
+        auto& mm = const_cast<eemacs::app::Model&>(app.model());
         mm.selected = eemacs::gui::WindowId{1};
         if (auto* w = eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})) w->vp.point = {16, 0};
         app.send(KeyMsg{key(mayag::Key::enter)});
@@ -121,12 +121,12 @@ void scene(A& app, std::string_view name) {
         app.send(Typed{"    // typed in the preview"});
     } else if (name == "filter") {
         // C-x p / then "tac": the panel narrows to text_area.cpp with its folders
-        (void)demo::run(const_cast<demo::Model&>(app.model()), eemacs::core::Command::filter_tree);
+        (void)eemacs::app::run(const_cast<eemacs::app::Model&>(app.model()), eemacs::core::Command::filter_tree);
         for (const auto [k, t] : {std::pair{mayag::Key::t, "t"}, {mayag::Key::a, "a"}, {mayag::Key::c, "c"}}) {
             mayag::KeyEvent e;
             e.key = k;
-            app.send(demo::KeyMsg{e});
-            app.send(demo::Typed{t});
+            app.send(eemacs::app::KeyMsg{e});
+            app.send(eemacs::app::Typed{t});
         }
     } else if (name == "treemenu") {
         // right-click text_area.cpp in the project panel (row 10 with the default folders)
@@ -146,7 +146,7 @@ void scene(A& app, std::string_view name) {
         app.send(Click{mayag::Clicked{.node = encode(target::PageTab{eemacs::gui::WindowId{2},
                                                                     static_cast<std::uint8_t>(name == "settings-look" ? 0 : 2)})}});
     } else if (name == "bigtype") {
-        auto& mm = const_cast<demo::Model&>(app.model());
+        auto& mm = const_cast<eemacs::app::Model&>(app.model());
         using S = eemacs::core::Setting;
         change_setting(mm, S::ui_font_size, 3);
         change_setting(mm, S::code_font_size, 4);
@@ -154,7 +154,7 @@ void scene(A& app, std::string_view name) {
         change_setting(mm, S::panel_width, 2);
     } else if (name == "look") {
         // every look setting moved off its default: bigger type, roomy lines, square, flat, bar caret
-        auto& mm = const_cast<demo::Model&>(app.model());
+        auto& mm = const_cast<eemacs::app::Model&>(app.model());
         using S = eemacs::core::Setting;
         change_setting(mm, S::ui_font_size, 2);
         change_setting(mm, S::code_font_size, 3);
@@ -169,7 +169,7 @@ void scene(A& app, std::string_view name) {
         app.send(KeyMsg{key(mayag::Key::x, true)});   // C-x: which-key, square and flat
     } else if (name == "bare") {
         // the barest window: no menu bar, panel, tabs, breadcrumbs, scroll bar or numbers
-        auto& mm = const_cast<demo::Model&>(app.model());
+        auto& mm = const_cast<eemacs::app::Model&>(app.model());
         using S = eemacs::core::Setting;
         for (auto s : {S::menu_bar, S::project_panel, S::file_tabs, S::breadcrumbs, S::scroll_bar, S::fill_column})
             change_setting(mm, s, 0);
@@ -208,7 +208,7 @@ int main(int argc, char** argv) {
     const std::string_view which = argc > 4 ? argv[4] : "all";
     std::filesystem::create_directories(out);
 #if EEMACS_HAVE_ELISP
-    // live: the real engine (elispp) behind the frame: a file opened with
+    // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find") {
         auto& e = eemacs::elisp::engine();
@@ -226,18 +226,18 @@ int main(int argc, char** argv) {
             (void)e.keys("C-x C-f C-a C-k");
             e.wait_for(e.type(std::filesystem::absolute(std::filesystem::path("/usr/share/emacs/31.1/lisp")).string() + "/"));
         }
-        demo::g_engine = &e.link();
-        demo::g_project = std::make_shared<const eemacs::core::Project>(eemacs::core::Project::scan(
+        eemacs::app::g_engine = &e.link();
+        eemacs::app::g_project = std::make_shared<const eemacs::core::Project>(eemacs::core::Project::scan(
             eemacs::core::Project::root_of(std::filesystem::current_path())));
-        if (argc > 5 && std::string_view(argv[5]) == "--beginner") demo::g_start_beginner = true;
-        else demo::g_start_emacs = true;
+        if (argc > 5 && std::string_view(argv[5]) == "--beginner") eemacs::app::g_start_beginner = true;
+        else eemacs::app::g_start_emacs = true;
         mayag::AppConfig cfg;
         cfg.size = {w, h};
-        cfg.fonts = demo::fonts();
+        cfg.fonts = eemacs::app::fonts();
         cfg.theme = eemacs::gui::themes::eemacs_mocha.chrome;
-        return mayag::run_headless<demo::App>(std::move(cfg), [&](auto& app) {
+        return mayag::run_headless<eemacs::app::App>(std::move(cfg), [&](auto& app) {
             for (int i = 0; i < 3; ++i) app.tick();
-            app.send(demo::EngineFrame{});
+            app.send(eemacs::app::EngineFrame{});
             for (int i = 0; i < 60; ++i) app.tick();
             const auto& fb = app.window().framebuffer();
             const std::string path = out + "/" + std::string(which) + ".png";
@@ -251,7 +251,7 @@ int main(int argc, char** argv) {
     }
 #endif
 
-    const auto fonts = demo::fonts();
+    const auto fonts = eemacs::app::fonts();
     constexpr std::string_view kScenes[] = {"base", "select", "mx", "buffers", "menu", "context", "corfu",
                                             "eldoc", "whichkey", "magit", "split", "light", "emacs", "settings",
                                             "onboarding", "quickopen", "treemenu", "filter", "hover", "hover-error", "hover-change",
@@ -261,19 +261,19 @@ int main(int argc, char** argv) {
         if (which != "all" && which != s) continue;
         // settings-init: a private config folder whose init.el sets two settings
         const auto init_dir = std::filesystem::temp_directory_path() / "eemacs-snap-config";
-        demo::g_config_path.clear();
+        eemacs::app::g_config_path.clear();
         if (s == "settings-init") {
             std::filesystem::remove_all(init_dir);
             std::filesystem::create_directories(init_dir);
             std::ofstream(init_dir / "init.el") << ";;; init.el\n(setq display-line-numbers-type 'relative)\n\n"
                                                    "(global-hl-line-mode -1)\n";
-            demo::g_config_path = init_dir.string();
+            eemacs::app::g_config_path = init_dir.string();
         }
         mayag::AppConfig cfg;
         cfg.size = {w, h};
         cfg.fonts = fonts;
         cfg.theme = eemacs::gui::themes::eemacs_mocha.chrome;
-        failures += mayag::run_headless<demo::App>(std::move(cfg), [&](auto& app) {
+        failures += mayag::run_headless<eemacs::app::App>(std::move(cfg), [&](auto& app) {
             for (int i = 0; i < 3; ++i) app.tick();   // fonts, layout, scroll measurements settle
             scene(app, s);
             for (int i = 0; i < 60; ++i) app.tick();   // entry springs and theme cross-fades settle
@@ -288,7 +288,7 @@ int main(int argc, char** argv) {
             return ok ? 0 : 1;
         });
         if (s == "settings-init") {
-            demo::g_config_path.clear();
+            eemacs::app::g_config_path.clear();
             std::filesystem::remove_all(init_dir);
         }
     }

@@ -1,14 +1,14 @@
-// demo — hover cards: rest the pointer on a word, after a moment a card
+// eemacs::app — hover cards: rest the pointer on a word, after a moment a card
 // explains it. A problem under the pointer wins (flymake's message, in a red
 // or amber card); otherwise the word's documentation (eldoc). Moving to
 // another word, typing, clicking or scrolling dismisses it.
 
-#include "demo/reduce.hpp"
+#include "editor/reduce.hpp"
 
 #include <eemacs/core/changes.hpp>
 #include <eemacs/core/hover.hpp>
 
-namespace demo {
+namespace eemacs::app {
 
 namespace {
 
@@ -132,4 +132,4 @@ Cmd update(Model& m, const HoverFire& h) {
     return {};
 }
 
-} // namespace demo
+} // namespace eemacs::app

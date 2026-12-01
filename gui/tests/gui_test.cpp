@@ -12,11 +12,11 @@
 #include <sstream>
 #include <string>
 
-#include "demo/program.hpp"
+#include "editor/program.hpp"
 
 namespace {
 
-using namespace demo;
+using namespace eemacs::app;
 namespace t_ = eemacs::gui::target;
 using eemacs::gui::encode;
 
@@ -44,9 +44,9 @@ template <class F>
 void with_app(F&& f, mayag::Vec2 size = {1280, 800}) {
     mayag::AppConfig cfg;
     cfg.size = size;
-    cfg.fonts = demo::fonts();
+    cfg.fonts = eemacs::app::fonts();
     cfg.theme = eemacs::gui::themes::eemacs_mocha.chrome;
-    (void)mayag::run_headless<demo::App>(std::move(cfg), [&](auto& app) {
+    (void)mayag::run_headless<eemacs::app::App>(std::move(cfg), [&](auto& app) {
         for (int i = 0; i < 3; ++i) app.tick();
         f(app);
         return 0;
@@ -100,9 +100,9 @@ void test_tree_algebra() {
 void test_work_budget() {
     std::printf("work budget: inputs redo only what they changed\n");
     with_app([](auto& app) {
-        auto& m = const_cast<demo::Model&>(app.model());
-        m.overlay = demo::overlay::None{};
-        demo::Buffer* b = nullptr;
+        auto& m = const_cast<eemacs::app::Model&>(app.model());
+        m.overlay = eemacs::app::overlay::None{};
+        eemacs::app::Buffer* b = nullptr;
         for (auto& x : m.buffers)
             if (x.info.name == "text_area.cpp") b = &x;
         CHECK(b != nullptr);
@@ -113,7 +113,7 @@ void test_work_budget() {
         b->text = Text::make(src, Lang::cpp);
         eemacs::gui::Window* w = eemacs::gui::find_window(m.tree, eemacs::gui::WindowId{1});
         m.selected = w->id;
-        demo::show(*w, *b);
+        eemacs::app::show(*w, *b);
         w->vp.point = {50000, 4};
         w->vp.pos.to(49990, b->text->line_count());
         for (int i = 0; i < 3; ++i) app.tick();
@@ -125,14 +125,14 @@ void test_work_budget() {
             const auto t = win.tiles_total() - t0, r = win.tiles_reused() - r0;
             return t ? static_cast<double>(t - r) / static_cast<double>(t) : 1.0;
         };
-        const double typing = shaded([&](int) { app.send(demo::Typed{"x"}); app.tick(); }, 10);
+        const double typing = shaded([&](int) { app.send(eemacs::app::Typed{"x"}); app.tick(); }, 10);
         std::printf("    typing re-shades %.0f%% of tiles\n", typing * 100);
         CHECK(typing < 0.15);
 
         const auto ta = encode(t_::TextArea{w->id});
         const auto p0 = app.host().paint_cache_stats();
         const double scrolling = shaded([&](int) {
-            app.send(demo::Wheel{mayag::Scrolled{.node = ta, .local = {400, 300}, .delta = {0, -3.7f}}});
+            app.send(eemacs::app::Wheel{mayag::Scrolled{.node = ta, .local = {400, 300}, .delta = {0, -3.7f}}});
         }, 30);
         const auto p1 = app.host().paint_cache_stats();
         const auto hits = p1.hits - p0.hits, misses = p1.misses - p0.misses;
@@ -142,9 +142,9 @@ void test_work_budget() {
         (void)scrolling;
 
         const auto div = encode(t_::Divider{eemacs::gui::SplitId{1}, 0});
-        app.send(demo::Press{mayag::Pressed{.node = div, .local = {2, 300}}});
+        app.send(eemacs::app::Press{mayag::Pressed{.node = div, .local = {2, 300}}});
         const double dragging = shaded([&](int i) {
-            app.send(demo::Drag{mayag::Dragged{.node = div, .local = {2, 300}, .travel = {mayag::Vec2{3.0f * static_cast<float>(i + 1), 0}}}});
+            app.send(eemacs::app::Drag{mayag::Dragged{.node = div, .local = {2, 300}, .travel = {mayag::Vec2{3.0f * static_cast<float>(i + 1), 0}}}});
         }, 20);
         std::printf("    divider drag re-shades %.0f%% of tiles\n", dragging * 100);
         CHECK(dragging < 0.7);
@@ -275,7 +275,7 @@ void test_chrome_clicks() {
         app.send(KeyMsg{key(mayag::Key::x, false, true)});
         app.send(Typed{"theme next"});
         app.tick();
-        CHECK(app.model().minibuffer && demo::candidates(app.model()).size() == 1);
+        CHECK(app.model().minibuffer && eemacs::app::candidates(app.model()).size() == 1);
         app.send(KeyMsg{key(mayag::Key::enter)});
         app.tick(); app.tick();
         CHECK(app.model().theme == 1);
@@ -314,7 +314,7 @@ void test_profiles() {
             if (w.buffer.name == "init.el" || w.buffer.name == "*scratch*") lisp_visible = true;
         });
         CHECK(!lisp_visible);
-        CHECK(demo::buffer_named(app.model(), "Welcome")->text->line_count() > 10);
+        CHECK(eemacs::app::buffer_named(app.model(), "Welcome")->text->line_count() > 10);
 
         // the start page is a rendered page: its first card opens the palette,
         // which floats (no minibuffer in the echo area) and closes on its backdrop
@@ -335,35 +335,35 @@ void test_profiles() {
         app.send(KeyMsg{key(mayag::Key::x, false, true)});
         app.send(Typed{"split-window-right"});
         app.tick();
-        auto c = demo::candidates(app.model());
+        auto c = eemacs::app::candidates(app.model());
         CHECK(c.size() == 1 && c[0].text == "Split Right" && c[0].group == std::string("PANES"));
         app.send(KeyMsg{key(mayag::Key::escape)});
         app.send(KeyMsg{key(mayag::Key::x, false, true)});
         app.send(Typed{"side by side"});
         app.tick();
-        c = demo::candidates(app.model());
+        c = eemacs::app::candidates(app.model());
         CHECK(!c.empty() && c[0].text == "Split Right");
         app.send(KeyMsg{key(mayag::Key::escape)});
 
         // Quick Open: fuzzy over the whole project, best match first; Enter opens it
         const_cast<Model&>(app.model()).selected = eemacs::gui::WindowId{1};
-        (void)demo::run(const_cast<Model&>(app.model()), Command::quick_open);
+        (void)eemacs::app::run(const_cast<Model&>(app.model()), Command::quick_open);
         app.send(Typed{"tac"});
         app.tick();
-        c = demo::candidates(app.model());
+        c = eemacs::app::candidates(app.model());
         CHECK(!c.empty() && c[0].text == "text_area.cpp" && c[0].annotation == "gui/src/text_area");
         app.send(KeyMsg{key(mayag::Key::escape)});
-        (void)demo::run(const_cast<Model&>(app.model()), Command::quick_open);
+        (void)eemacs::app::run(const_cast<Model&>(app.model()), Command::quick_open);
         app.send(Typed{"readme"});
         app.send(KeyMsg{key(mayag::Key::enter)});
         app.tick();
         CHECK(eemacs::gui::find_window(app.model().tree, app.model().selected)->buffer.name == "README.md");
-        (void)demo::run(const_cast<Model&>(app.model()), Command::quick_open);
+        (void)eemacs::app::run(const_cast<Model&>(app.model()), Command::quick_open);
         app.send(Typed{"zzzq"});
         app.tick();
-        CHECK(demo::candidates(app.model()).empty());
+        CHECK(eemacs::app::candidates(app.model()).empty());
         app.send(KeyMsg{key(mayag::Key::escape)});
-        (void)demo::run(const_cast<Model&>(app.model()), Command::quick_open);   // back to the code
+        (void)eemacs::app::run(const_cast<Model&>(app.model()), Command::quick_open);   // back to the code
         app.send(Typed{"text_area"});
         app.send(KeyMsg{key(mayag::Key::enter)});
         app.tick();
@@ -374,7 +374,7 @@ void test_profiles() {
         CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{2})->buffer.name == "Settings");
         app.tick();
         // it opens on Appearance; the Editor tab shows the editor's rows (and not Appearance's)
-        const auto idx = [](eemacs::core::Setting s) { return static_cast<std::uint8_t>(demo::setting_index(s)); };
+        const auto idx = [](eemacs::core::Setting s) { return static_cast<std::uint8_t>(eemacs::app::setting_index(s)); };
         CHECK(app.node_rect(encode(t_::PageTab{eemacs::gui::WindowId{2}, 1})).has_value());
         CHECK(app.node_rect(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 0, 0})).has_value());   // a theme tile
         app.click(encode(t_::PageTab{eemacs::gui::WindowId{2}, 1}));
@@ -398,12 +398,12 @@ void test_profiles() {
         CHECK(app.model().theme == 2);
         app.click(encode(t_::PageSetting{eemacs::gui::WindowId{2}, 0, 0}));
         const_cast<Model&>(app.model()).selected = eemacs::gui::WindowId{2};
-        (void)demo::run(const_cast<Model&>(app.model()), Command::welcome);   // back to the start page
+        (void)eemacs::app::run(const_cast<Model&>(app.model()), Command::welcome);   // back to the start page
         const_cast<Model&>(app.model()).selected = eemacs::gui::WindowId{1};
         app.tick();
 
         // Choose Your Setup: a modal; arrows move, Enter picks, clicks pick
-        (void)demo::run(const_cast<Model&>(app.model()), Command::choose_setup);
+        (void)eemacs::app::run(const_cast<Model&>(app.model()), Command::choose_setup);
         app.tick();
         CHECK(std::holds_alternative<overlay::Onboarding>(app.model().overlay));
         CHECK(app.node_rect(encode(t_::ChooserOption{1})).has_value());
@@ -417,23 +417,23 @@ void test_profiles() {
         // project panel: visible for beginners; a folder row collapses; a file opens in the selected pane
         CHECK(app.model().sidebar);
         CHECK(app.node_rect(encode(t_::SidebarRow{0})).has_value());
-        const auto rows_before = demo::visible_tree(app.model()).size();
+        const auto rows_before = eemacs::app::visible_tree(app.model()).size();
         app.click(encode(t_::SidebarRow{0}));   // "core" (closed) opens
-        CHECK(demo::visible_tree(app.model()).size() > rows_before);
+        CHECK(eemacs::app::visible_tree(app.model()).size() > rows_before);
         app.click(encode(t_::SidebarRow{0}));
-        CHECK(demo::visible_tree(app.model()).size() == rows_before);
+        CHECK(eemacs::app::visible_tree(app.model()).size() == rows_before);
         {
-            const auto rows = demo::visible_tree(app.model());
+            const auto rows = eemacs::app::visible_tree(app.model());
             for (std::size_t r = 0; r < rows.size(); ++r)
-                if (demo::project_tree()[static_cast<std::size_t>(rows[r])].name == "README.md") {
+                if (eemacs::app::project_tree()[static_cast<std::size_t>(rows[r])].name == "README.md") {
                     app.send(Click{mayag::Clicked{.node = encode(t_::SidebarRow{static_cast<std::uint16_t>(r)})}});
                     app.tick();
                 }
         }
         CHECK(eemacs::gui::find_window(app.model().tree, app.model().selected)->buffer.name == "README.md");
-        (void)demo::run(const_cast<Model&>(app.model()), Command::toggle_sidebar);
+        (void)eemacs::app::run(const_cast<Model&>(app.model()), Command::toggle_sidebar);
         CHECK(!app.model().sidebar);
-        (void)demo::run(const_cast<Model&>(app.model()), Command::toggle_sidebar);
+        (void)eemacs::app::run(const_cast<Model&>(app.model()), Command::toggle_sidebar);
 
         // right-click a folder: its menu (header = the folder) opens and the row is marked;
         // Collapse All closes every folder; Copy Path on a file says the path
@@ -442,10 +442,10 @@ void test_profiles() {
         app.tick();
         CHECK(std::holds_alternative<overlay::TreeMenu>(app.model().overlay));
         {
-            const auto entries = demo::tree_menu_entries(app.model(), 1);
+            const auto entries = eemacs::app::tree_menu_entries(app.model(), 1);
             const auto* hd = entries.empty() ? nullptr : std::get_if<eemacs::gui::menu::Header>(&entries[0]);
             CHECK(hd && hd->label == "gui");
-            CHECK(demo::sidebar_of(app.model()).rows[1].marked);
+            CHECK(eemacs::app::sidebar_of(app.model()).rows[1].marked);
             int collapse_all = -1;
             for (std::size_t k = 0; k < entries.size(); ++k)
                 if (const auto* it = std::get_if<eemacs::gui::menu::Item>(&entries[k]); it && it->label == "Collapse All")
@@ -453,13 +453,13 @@ void test_profiles() {
             CHECK(collapse_all >= 0);
             app.click(encode(t_::MenuItem{eemacs::gui::kTreeMenu, static_cast<std::uint8_t>(collapse_all)}));
             CHECK(std::holds_alternative<overlay::None>(app.model().overlay));
-            for (const int i : demo::visible_tree(app.model())) CHECK(demo::project_tree()[static_cast<std::size_t>(i)].depth == 0);
+            for (const int i : eemacs::app::visible_tree(app.model())) CHECK(eemacs::app::project_tree()[static_cast<std::size_t>(i)].depth == 0);
         }
         {
-            const auto rows = demo::visible_tree(app.model());
+            const auto rows = eemacs::app::visible_tree(app.model());
             int readme = -1;
             for (std::size_t r = 0; r < rows.size(); ++r)
-                if (demo::project_tree()[static_cast<std::size_t>(rows[r])].name == "README.md") readme = static_cast<int>(r);
+                if (eemacs::app::project_tree()[static_cast<std::size_t>(rows[r])].name == "README.md") readme = static_cast<int>(r);
             // a real right-click and a real click, so the Cmd runs: the path is on the clipboard
             app.send(Press{mayag::Pressed{.node = encode(t_::SidebarRow{static_cast<std::uint16_t>(readme)}),
                                           .local = {40, 10}, .button = mayag::MouseButton::right}});
@@ -480,18 +480,18 @@ void test_profiles() {
             app.send(KeyMsg{key(mayag::Key::w, false, true)});   // M-w
             CHECK(app.window().get_clipboard() == first);
         }
-        for (std::size_t k = 0; k < demo::project_tree().size(); ++k)   // restore the default folders
-            const_cast<Model&>(app.model()).tree_open[k] = demo::project_tree()[k].open;
+        for (std::size_t k = 0; k < eemacs::app::project_tree().size(); ++k)   // restore the default folders
+            const_cast<Model&>(app.model()).tree_open[k] = eemacs::app::project_tree()[k].open;
 
         // key notation: Emacs keys in platform style, ⌘ where the Mac has one
-        CHECK(demo::pretty_keys("C-x C-f", KeyStyle::mac) == "\u2303X \u2303F");
-        CHECK(demo::pretty_keys("C-x C-f", KeyStyle::pc) == "Ctrl+X, Ctrl+F");
-        CHECK(demo::pretty_keys("M-w", KeyStyle::emacs) == "M-w");
+        CHECK(eemacs::app::pretty_keys("C-x C-f", KeyStyle::mac) == "\u2303X \u2303F");
+        CHECK(eemacs::app::pretty_keys("C-x C-f", KeyStyle::pc) == "Ctrl+X, Ctrl+F");
+        CHECK(eemacs::app::pretty_keys("M-w", KeyStyle::emacs) == "M-w");
 
         // ⌘\ splits right on a Mac keyboard; Ctrl+\ is left to Emacs
         Model& mm = const_cast<Model&>(app.model());
         mm.keymap = mayag::Keymap::mac;
-        CHECK(demo::keys_for(mm, Command::save_buffer) == "\u2318S");
+        CHECK(eemacs::app::keys_for(mm, Command::save_buffer) == "\u2318S");
         int before = 0, after = 0;
         eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++before; });
         mayag::KeyEvent cmd_bs;
@@ -506,11 +506,11 @@ void test_profiles() {
         app.click(encode(t_::MenuTitle{eemacs::gui::MenuId{5}}));
         app.click(encode(t_::MenuItem{eemacs::gui::MenuId{5}, 3}));
         CHECK(app.model().profile == Profile::emacs);
-        CHECK(demo::keys_for(app.model(), Command::save_buffer) == "C-x C-s");
+        CHECK(eemacs::app::keys_for(app.model(), Command::save_buffer) == "C-x C-s");
         app.send(KeyMsg{key(mayag::Key::x, false, true)});
         app.send(Typed{"split-window-right"});
         app.tick();
-        c = demo::candidates(app.model());
+        c = eemacs::app::candidates(app.model());
         CHECK(c.size() == 1 && c[0].text == "split-window-right");
         app.send(KeyMsg{key(mayag::Key::escape)});
         bool init_visible = false;
@@ -524,13 +524,13 @@ void test_profiles() {
             const auto ml = app.node_rect(encode(t_::ModeLine{app.model().selected}));
             CHECK(ml.has_value());
             if (ml) CHECK(near(app.window().pixel({ml->origin.x + ml->size.x - 3, ml->origin.y + ml->size.y / 2}),
-                               demo::current_theme(app.model()).bg_bar_active, 0.08f));
+                               eemacs::app::current_theme(app.model()).bg_bar_active, 0.08f));
         }
         // ⌘ accelerators are a beginner nicety only
         mayag::KeyEvent cmd_s;
         cmd_s.key = mayag::Key::s;
         cmd_s.mods = mayag::Mods{.super = true, .keymap = mayag::Keymap::mac};
-        CHECK(!demo::accelerator(app.model(), cmd_s));
+        CHECK(!eemacs::app::accelerator(app.model(), cmd_s));
     });
 }
 
@@ -555,7 +555,7 @@ void test_hover() {
         app.tick();
         CHECK(app.model().hover.has_value());
         {
-            const auto card = demo::hover_card(app.model(), *app.model().hover);
+            const auto card = eemacs::app::hover_card(app.model(), *app.model().hover);
             CHECK(card && card->kind == eemacs::gui::Tooltip::Kind::doc && card->title &&
                   card->title->find("first") != std::string::npos);
         }
@@ -567,7 +567,7 @@ void test_hover() {
         app.tick();
         CHECK(app.model().hover.has_value());
         {
-            const auto card = demo::hover_card(app.model(), *app.model().hover);
+            const auto card = eemacs::app::hover_card(app.model(), *app.model().hover);
             CHECK(card && card->kind == eemacs::gui::Tooltip::Kind::warning && card->title &&
                   card->title->find("offset") != std::string::npos);
         }
@@ -583,15 +583,15 @@ void test_persist() {
     std::printf("custom.el: a change is saved as Customize writes it; the next launch restores it; init.el wins\n");
     const auto dir = std::filesystem::temp_directory_path() / "eemacs-gui-test";
     std::filesystem::remove_all(dir);
-    demo::g_config_path = dir.string();
-    demo::g_first_run = true;
+    eemacs::app::g_config_path = dir.string();
+    eemacs::app::g_first_run = true;
     with_app([](auto& app) {
         CHECK(std::holds_alternative<overlay::Onboarding>(app.model().overlay));   // nothing saved: ask
         app.send(KeyMsg{key(mayag::Key::right)});
         app.send(KeyMsg{key(mayag::Key::enter)});                              // "I know Emacs"
         CHECK(app.model().profile == Profile::emacs);
         Model& mm = const_cast<Model&>(app.model());
-        demo::change_setting(mm, eemacs::core::Setting::line_numbers, 1);   // Line numbers: Absolute
+        eemacs::app::change_setting(mm, eemacs::core::Setting::line_numbers, 1);   // Line numbers: Absolute
         // the code pane's cursor and scroll position: remembered with the layout
         if (auto* cw = eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})) {
             cw->vp.point = {30, 4};
@@ -600,14 +600,14 @@ void test_persist() {
             mm.selected = cw->id;
         }
         const float saved_line_h = mm.look.line_h;
-        (void)demo::run(mm, Command::new_tab);   // a second tab, renamed: remembered next launch
+        (void)eemacs::app::run(mm, Command::new_tab);   // a second tab, renamed: remembered next launch
         mm.tabs.rename("notes \"draft\"");
-        (void)demo::run(mm, Command::split_right);   // its own layout: two panes side by side
-        (void)demo::run(mm, Command::split_below);   // and the right one split (three panes)
-        (void)demo::run(mm, Command::prev_tab);  // the first tab current
+        (void)eemacs::app::run(mm, Command::split_right);   // its own layout: two panes side by side
+        (void)eemacs::app::run(mm, Command::split_below);   // and the right one split (three panes)
+        (void)eemacs::app::run(mm, Command::prev_tab);  // the first tab current
         const auto saved_count = mm.tabs.names.size();
         CHECK(!mm.tab_layouts.empty());
-        demo::persist_settings(mm);
+        eemacs::app::persist_settings(mm);
         CHECK(saved_count >= 2);
         CHECK(saved_line_h > 0);
     });
@@ -658,12 +658,12 @@ void test_persist() {
             if (mm.tabs.names[i] == "notes \"draft\"") notes_at = static_cast<int>(i);
         const int was = mm.tabs.current;
         mm.tabs.select(notes_at);
-        demo::sync_tab_layout(mm);
+        eemacs::app::sync_tab_layout(mm);
         int panes = 0;
         eemacs::gui::for_each_window(mm.tree, [&](const eemacs::gui::Window&) { ++panes; });
         CHECK(panes == 3 && eemacs::gui::find_window(mm.tree, mm.selected) != nullptr);
         mm.tabs.select(was);
-        demo::sync_tab_layout(mm);
+        eemacs::app::sync_tab_layout(mm);
         app.tick();
         CHECK(mayag::layout::audit(app.tree()).empty());
         const auto* w = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
@@ -673,23 +673,23 @@ void test_persist() {
         CHECK(lock != app.model().locks.end() && lock->second.line == 3);
         // the page shows it locked; clicking it changes nothing and says where to go
         mm.settings_tab = 1;   // Editor
-        const auto page = demo::settings_page(app.model());
+        const auto page = eemacs::app::settings_page(app.model());
         bool shown = false;
         for (const auto& g : page.settings)
             for (const auto& s : g.items)
                 if (s.title == "Highlight current line") shown = s.locked == "Set in init.el, line 3";
         CHECK(shown);
-        demo::apply_setting(mm, demo::setting_index(eemacs::core::Setting::hl_line), 0);
+        eemacs::app::apply_setting(mm, eemacs::app::setting_index(eemacs::core::Setting::hl_line), 0);
         CHECK(!eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line);
-        demo::apply_setting(mm, demo::setting_index(eemacs::core::Setting::line_numbers), 0);   // Relative (not locked)
-        demo::persist_settings(mm);
+        eemacs::app::apply_setting(mm, eemacs::app::setting_index(eemacs::core::Setting::line_numbers), 0);   // Relative (not locked)
+        eemacs::app::persist_settings(mm);
     });
     // custom.el never takes over what init.el sets
     const auto saved = eemacs::core::load_custom(dir);
     CHECK(saved.get("display-line-numbers-type") == "'relative");
     CHECK(saved.get("global-hl-line-mode") == "t" || !saved.get("global-hl-line-mode"));
-    demo::g_config_path.clear();
-    demo::g_first_run = false;
+    eemacs::app::g_config_path.clear();
+    eemacs::app::g_first_run = false;
     std::filesystem::remove_all(dir);
 }
 
@@ -737,8 +737,8 @@ void test_problems_list() {
         }
         CHECK(seg.has_value());
         if (seg) app.click(*seg);
-        CHECK(app.model().minibuffer && app.model().minibuffer->reading == demo::Reading::problem);
-        const auto cands = demo::candidates(app.model());
+        CHECK(app.model().minibuffer && app.model().minibuffer->reading == eemacs::app::Reading::problem);
+        const auto cands = eemacs::app::candidates(app.model());
         CHECK(cands.size() == 3 && cands[0].group == std::string("ERRORS"));
         CHECK(cands[0].annotation == "text_area.cpp:21");
         // the second one: a warning; Enter shows its line with point on its word
@@ -755,7 +755,7 @@ void test_problems_list() {
         mayag::KeyEvent bang = key(mayag::Key::n1);
         bang.mods.shift = true;
         app.send(KeyMsg{bang});
-        CHECK(app.model().minibuffer && app.model().minibuffer->reading == demo::Reading::problem);
+        CHECK(app.model().minibuffer && app.model().minibuffer->reading == eemacs::app::Reading::problem);
         app.send(KeyMsg{key(mayag::Key::escape)});
         app.tick();
         // F8 steps through them in buffer order (lines 19, 20, 21 in the GUI sample), then wraps
@@ -799,7 +799,7 @@ void test_tree_filter() {
         type(mayag::Key::c, "c");
         app.tick();
         CHECK(app.model().tree_filter && app.model().tree_filter->query == "tac");
-        const auto s = demo::sidebar_of(app.model());
+        const auto s = eemacs::app::sidebar_of(app.model());
         CHECK(s.filter && s.filter->count.ends_with("file") || (s.filter && s.filter->count.ends_with("files")));
         bool has = false;
         for (const auto& r : s.rows) has = has || (r.name == "text_area.cpp" && !r.matches.empty());
@@ -818,9 +818,9 @@ void test_tree_filter() {
         app.send(KeyMsg{key(mayag::Key::escape)});
         CHECK(!app.model().tree_filter);
         // a '/' filters by folder: "tui/fr" leaves tui's frame.cpp, not gui's
-        (void)demo::run(const_cast<Model&>(app.model()), Command::filter_tree);
+        (void)eemacs::app::run(const_cast<Model&>(app.model()), Command::filter_tree);
         app.send(Typed{"tui/fr"});
-        const auto sf = demo::sidebar_of(app.model());
+        const auto sf = eemacs::app::sidebar_of(app.model());
         int files = 0;
         for (const auto& r : sf.rows) files += r.dir ? 0 : 1;
         CHECK(files == 1 && !sf.rows.empty() && sf.rows[0].name == "tui" && !sf.rows[0].matches.empty());
@@ -843,7 +843,7 @@ void test_change_card() {
         app.send(HoverFire{app.model().hover_seq});
         CHECK(app.model().hover && app.model().hover->gutter && app.model().hover->word.beg.line == 17);
         if (app.model().hover) {
-            const auto card = demo::hover_card(app.model(), *app.model().hover);
+            const auto card = eemacs::app::hover_card(app.model(), *app.model().hover);
             CHECK(card && card->title == "Changed since the last commit");
             bool was = false;
             for (const auto& b : card ? card->body : std::vector<std::string>{}) was = was || b.find("Text& text") != std::string::npos;
@@ -897,10 +897,10 @@ void test_change_card() {
         auto& mm = const_cast<Model&>(app.model());
         mm.selected = eemacs::gui::WindowId{1};
         const_cast<eemacs::gui::Window*>(w1)->vp.point = {23, 0};
-        (void)demo::run(mm, Command::revert_change);
+        (void)eemacs::app::run(mm, Command::revert_change);
         msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
         CHECK(msg && msg->text.find("editing core") != std::string::npos);
-        const auto entries = demo::change_menu_entries(app.model(), eemacs::gui::WindowId{1}, 23);
+        const auto entries = eemacs::app::change_menu_entries(app.model(), eemacs::gui::WindowId{1}, 23);
         const auto* undo = entries.size() > 1 ? std::get_if<eemacs::gui::menu::Item>(&entries[1]) : nullptr;
         CHECK(undo && !undo->enabled);
     });
@@ -916,20 +916,20 @@ void test_quit_prompt() {
         auto& mm = const_cast<Model&>(app.model());
         mm.selected = eemacs::gui::WindowId{1};
         eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})->vp.point = {17, 0};
-        (void)demo::run(mm, Command::revert_change);   // an edit
+        (void)eemacs::app::run(mm, Command::revert_change);   // an edit
         app.send(KeyMsg{key(mayag::Key::q, true)});
         CHECK(!app.finished() && std::holds_alternative<overlay::QuitPrompt>(app.model().overlay));
         app.tick();
         CHECK(app.node_rect(encode(t_::ChooserOption{1})).has_value());
         CHECK(mayag::layout::audit(app.tree()).empty());
-        CHECK(demo::quit_chooser(app.model(), 0).options[0].points[0] == "Unsaved: text_area.cpp");
+        CHECK(eemacs::app::quit_chooser(app.model(), 0).options[0].points[0] == "Unsaved: text_area.cpp");
         app.send(KeyMsg{key(mayag::Key::escape)});    // keep editing
         CHECK(!app.finished() && std::holds_alternative<overlay::None>(app.model().overlay));
         app.send(KeyMsg{key(mayag::Key::x, true)});    // C-x C-s: saved (in memory)
         app.send(KeyMsg{key(mayag::Key::s, true)});
         const auto* msg = std::get_if<eemacs::gui::echo::Message>(&app.model().echo);
         CHECK(msg && msg->text.starts_with("Saved text_area.cpp") && !app.model().buffers[0].info.modified);
-        CHECK(demo::unsaved_files(app.model()).empty());
+        CHECK(eemacs::app::unsaved_files(app.model()).empty());
         app.send(KeyMsg{key(mayag::Key::q, true)});    // now it just quits
         CHECK(app.finished());
     });
@@ -937,7 +937,7 @@ void test_quit_prompt() {
         auto& mm = const_cast<Model&>(app.model());
         mm.selected = eemacs::gui::WindowId{1};
         eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})->vp.point = {17, 0};
-        (void)demo::run(mm, Command::revert_change);
+        (void)eemacs::app::run(mm, Command::revert_change);
         app.send(KeyMsg{key(mayag::Key::q, true)});
         app.tick();
         app.click(encode(t_::ChooserOption{1}));      // "Quit without saving"
@@ -953,7 +953,7 @@ void test_quit_prompt() {
         auto& mm = const_cast<Model&>(app.model());
         mm.selected = eemacs::gui::WindowId{1};
         eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1})->vp.point = {17, 0};
-        (void)demo::run(mm, Command::revert_change);
+        (void)eemacs::app::run(mm, Command::revert_change);
         app.window().push(mayag::CloseRequest{});
         app.tick();
         CHECK(!app.finished() && std::holds_alternative<overlay::QuitPrompt>(app.model().overlay));
@@ -1022,8 +1022,8 @@ void test_prefix_popups() {
         int panes = 0;
         eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++panes; });
         CHECK(panes == 1);
-        (void)demo::run(const_cast<Model&>(app.model()), Command::split_right);
-        (void)demo::run(const_cast<Model&>(app.model()), Command::split_below);
+        (void)eemacs::app::run(const_cast<Model&>(app.model()), Command::split_right);
+        (void)eemacs::app::run(const_cast<Model&>(app.model()), Command::split_below);
         cx_t(mayag::Key::o);   // back to the first tab
         panes = 0;
         eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++panes; });
@@ -1096,8 +1096,8 @@ struct FakeEngine final : eemacs::core::EngineLink {
     return b;
 }
 
-void test_live() {
-    std::printf("live: the frame draws the engine's buffers and windows; keys go to Lisp\n");
+void test_engine_frame() {
+    std::printf("engine: the frame draws the engine's buffers and windows; keys go to Lisp\n");
     FakeEngine fake;
     {
         auto s = std::make_shared<eemacs::core::Snapshot>();
@@ -1108,7 +1108,7 @@ void test_live() {
         s->echo = "Wrote /tmp/hello.c";
         fake.snap = s;
     }
-    demo::g_engine = &fake;
+    eemacs::app::g_engine = &fake;
     with_app([&](auto& app) {
         // the engine's one window, its buffer, point and echo
         const auto* w = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1});
@@ -1154,7 +1154,7 @@ void test_live() {
         int windows = 0;
         eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++windows; });
         CHECK(windows == 2 && app.model().selected == eemacs::gui::WindowId{2});
-        const auto e = demo::live_echo(app.model());
+        const auto e = eemacs::app::engine_echo(app.model());
         const auto* p = std::get_if<eemacs::gui::echo::Prompt>(&e);
         CHECK(p && p->minibuffer.prompt == "Find file: " && p->minibuffer.input == "/tmp/he");
         app.tick();
@@ -1172,21 +1172,21 @@ void test_live() {
         app.send(EngineFrame{});
         auto& mm = const_cast<Model&>(app.model());
         mm.profile = Profile::emacs;
-        const auto em = demo::live_echo(app.model());
+        const auto em = eemacs::app::engine_echo(app.model());
         const auto* pe = std::get_if<eemacs::gui::echo::Prompt>(&em);
         CHECK(pe && pe->completions && pe->completions->total == 40 && pe->completions->candidates.size() == 2);
         CHECK(pe && pe->completions && pe->completions->candidates[0].text == "find-file" &&
               pe->completions->candidates[0].keys == std::optional<std::string>("C-x C-f"));
         CHECK(pe && pe->minibuffer.count == std::optional<std::string>("1/40"));
-        CHECK(!demo::live_palette(app.model()));
+        CHECK(!eemacs::app::engine_palette(app.model()));
         app.tick();
         CHECK(mayag::layout::audit(app.tree()).empty());
         mm.profile = Profile::beginner;
-        const auto pal = demo::live_palette(app.model());
+        const auto pal = eemacs::app::engine_palette(app.model());
         CHECK(pal && pal->list.candidates.size() == 2 && pal->list.candidates[0].text != "find-file");
         CHECK(pal && pal->list.candidates[0].keys && pal->list.candidates[0].keys->find("C-") == std::string::npos);
         CHECK(pal && pal->list.candidates[1].text == "Fill paragraph");
-        CHECK(std::holds_alternative<eemacs::gui::echo::Idle>(demo::live_echo(app.model())));
+        CHECK(std::holds_alternative<eemacs::gui::echo::Idle>(eemacs::app::engine_echo(app.model())));
         app.tick();
         CHECK(mayag::layout::audit(app.tree()).empty());
         // a click on a candidate selects it in Lisp; a double click accepts it
@@ -1200,9 +1200,9 @@ void test_live() {
         CHECK(!fake.posted.empty() && fake.posted.back().find("(call-interactively 'execute-extended-command)") != std::string::npos);
         const auto before = fake.posted.size();
         const auto theme = app.model().theme;
-        (void)demo::run(mm, eemacs::core::Command::next_theme);
+        (void)eemacs::app::run(mm, eemacs::core::Command::next_theme);
         CHECK(fake.posted.size() == before && app.model().theme != theme);
-        (void)demo::run(mm, eemacs::core::Command::split_right);
+        (void)eemacs::app::run(mm, eemacs::core::Command::split_right);
         CHECK(fake.posted.size() == before + 1 && fake.posted.back().find("split-window-right") != std::string::npos);
 
         // point jumping far down: the window follows it
@@ -1224,7 +1224,7 @@ void test_live() {
         fake.snap = s;
         app.send(EngineFrame{});
     });
-    demo::g_engine = nullptr;
+    eemacs::app::g_engine = nullptr;
 }
 
 void test_typing() {
@@ -1235,18 +1235,18 @@ void test_typing() {
         auto* w = eemacs::gui::find_window(mm.tree, eemacs::gui::WindowId{1});
         CHECK(w && w->buffer.name == "text_area.cpp");
         if (!w) return;
-        const auto* b = demo::buffer_named(app.model(), "text_area.cpp");
+        const auto* b = eemacs::app::buffer_named(app.model(), "text_area.cpp");
         const std::string line0(b->text->line(0));
         const int lines = b->text->line_count();
-        const auto before = demo::problems_now(app.model());
+        const auto before = eemacs::app::problems_now(app.model());
         w->vp.point = {0, 0};
         app.send(Typed{"h"});
         app.send(Typed{"i"});
-        b = demo::buffer_named(app.model(), "text_area.cpp");
+        b = eemacs::app::buffer_named(app.model(), "text_area.cpp");
         CHECK(b->text->line(0) == "hi" + line0 && w->vp.point.col == 2 && app.model().undo.depth() == 1);
         app.send(KeyMsg{key(mayag::Key::enter)});   // splits line 0 after "hi": everything below moves down
-        b = demo::buffer_named(app.model(), "text_area.cpp");
-        const auto after = demo::problems_now(app.model());
+        b = eemacs::app::buffer_named(app.model(), "text_area.cpp");
+        const auto after = eemacs::app::problems_now(app.model());
         CHECK(b->text->line_count() == lines + 1 && after.size() == before.size());
         bool moved = after.size() == before.size();
         for (std::size_t i = 0; moved && i < after.size(); ++i) moved = after[i].line == before[i].line + 1;
@@ -1254,19 +1254,19 @@ void test_typing() {
         app.tick();
         CHECK(mayag::layout::audit(app.tree()).empty());
         app.send(KeyMsg{key(mayag::Key::backspace)});   // joins it back
-        b = demo::buffer_named(app.model(), "text_area.cpp");
+        b = eemacs::app::buffer_named(app.model(), "text_area.cpp");
         CHECK(b->text->line_count() == lines && b->text->line(0) == "hi" + line0);
         app.send(KeyMsg{key(mayag::Key::slash, true)});   // C-/ three times: back to the start
         app.send(KeyMsg{key(mayag::Key::slash, true)});
         app.send(KeyMsg{key(mayag::Key::slash, true)});
-        b = demo::buffer_named(app.model(), "text_area.cpp");
-        CHECK(b->text->line(0) == line0 && demo::problems_now(app.model()).size() == before.size());
+        b = eemacs::app::buffer_named(app.model(), "text_area.cpp");
+        CHECK(b->text->line(0) == line0 && eemacs::app::problems_now(app.model()).size() == before.size());
         // a paste is one step; the unsaved dot follows
         w->vp.point = {0, 0};
-        app.send(demo::Pasted{"x\ny"});
-        b = demo::buffer_named(app.model(), "text_area.cpp");
+        app.send(eemacs::app::Pasted{"x\ny"});
+        b = eemacs::app::buffer_named(app.model(), "text_area.cpp");
         CHECK(b->text->line(0) == "x" && b->text->line(1) == "y" + line0 && b->info.modified);
-        CHECK(!demo::unsaved_files(app.model()).empty());
+        CHECK(!eemacs::app::unsaved_files(app.model()).empty());
         // the change card says what the line was; the pasted line after it is added
         CHECK(std::ranges::any_of(b->changes, [&](const eemacs::core::LineState& s) {
             return s.line == 0 && s.kind == eemacs::core::ChangeKind::modified && s.was.size() == 1 && s.was[0] == line0;
@@ -1287,19 +1287,19 @@ void test_every_setting() {
         std::size_t rows = 0;
         for (int t = 0; t < static_cast<int>(eemacs::core::setting_tabs().size()); ++t) {
             mm.settings_tab = t;
-            for (const auto& g : demo::settings_page(mm).settings) rows += g.items.size();
+            for (const auto& g : eemacs::app::settings_page(mm).settings) rows += g.items.size();
         }
         CHECK(rows == ids.size() && ids.size() >= 25);
         app.tick();
         const auto l0 = app.model().look;
         const float panel0 = l0.sidebar_w;
         // the look: bigger type, roomier lines, square corners, a bar caret, a wide panel
-        demo::change_setting(mm, S::ui_font_size, 3);
-        demo::change_setting(mm, S::code_font_size, 4);
-        demo::change_setting(mm, S::line_spacing, 2);
-        demo::change_setting(mm, S::corners, 0);
-        demo::change_setting(mm, S::cursor_style, 1);
-        demo::change_setting(mm, S::panel_width, 2);
+        eemacs::app::change_setting(mm, S::ui_font_size, 3);
+        eemacs::app::change_setting(mm, S::code_font_size, 4);
+        eemacs::app::change_setting(mm, S::line_spacing, 2);
+        eemacs::app::change_setting(mm, S::corners, 0);
+        eemacs::app::change_setting(mm, S::cursor_style, 1);
+        eemacs::app::change_setting(mm, S::panel_width, 2);
         for (int i = 0; i < 4; ++i) app.tick();   // widths measured last frame settle
         const auto& l = app.model().look;
         CHECK(l.ui > l0.ui && l.code > l0.code && l.line_h > l0.line_h && l.menu_h > l0.menu_h);
@@ -1310,36 +1310,36 @@ void test_every_setting() {
             CHECK(issues.empty());
         }
         // the chrome: no menu bar, workspace tabs always, a mode line per pane, no key hints
-        demo::change_setting(mm, S::menu_bar, 0);
-        demo::change_setting(mm, S::workspace_tabs, 1);
-        demo::change_setting(mm, S::status_bar, 2);
-        demo::change_setting(mm, S::which_key, 0);
-        demo::change_setting(mm, S::fill_width, 3);
-        demo::change_setting(mm, S::hover_cards, 0);
-        const auto f = demo::frame(app.model());
+        eemacs::app::change_setting(mm, S::menu_bar, 0);
+        eemacs::app::change_setting(mm, S::workspace_tabs, 1);
+        eemacs::app::change_setting(mm, S::status_bar, 2);
+        eemacs::app::change_setting(mm, S::which_key, 0);
+        eemacs::app::change_setting(mm, S::fill_width, 3);
+        eemacs::app::change_setting(mm, S::hover_cards, 0);
+        const auto f = eemacs::app::frame(app.model());
         CHECK(!f.menu_bar && f.tab_bar && !f.echo.status);
         bool mode_lines = true;
         eemacs::gui::for_each_window(f.windows.root, [&](const eemacs::gui::Window& w) { mode_lines = mode_lines && w.mode_line; });
         CHECK(mode_lines);
         CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.fill_column == 120);
-        CHECK(!demo::hover_delay(app.model()));
+        CHECK(!eemacs::app::hover_delay(app.model()));
         app.send(KeyMsg{key(mayag::Key::x, true)});   // C-x: waits, but no popup
         CHECK(std::holds_alternative<overlay::WhichKey>(app.model().overlay));
-        CHECK(demo::frame(app.model()).floats.empty());
+        CHECK(eemacs::app::frame(app.model()).floats.empty());
         app.send(KeyMsg{key(mayag::Key::escape)});
         app.tick();
         CHECK(mayag::layout::audit(app.tree()).empty());
         // shadows and animations off: the theme is flat and still
-        demo::change_setting(mm, S::shadows, 0);
-        demo::change_setting(mm, S::animations, 0);
-        CHECK(demo::App::theme(app.model()).depth_scale == 0.0f && demo::App::theme(app.model()).motion_scale == 0.0f);
+        eemacs::app::change_setting(mm, S::shadows, 0);
+        eemacs::app::change_setting(mm, S::animations, 0);
+        CHECK(eemacs::app::App::theme(app.model()).depth_scale == 0.0f && eemacs::app::App::theme(app.model()).motion_scale == 0.0f);
         // all of it is written to custom.el as Emacs variables, and read back
-        const auto snap = demo::settings_snapshot(app.model());
+        const auto snap = eemacs::app::settings_snapshot(app.model());
         CHECK(snap.get("eemacs-ui-font-size") == "16" && snap.get("line-spacing") == "0.5");
         CHECK(snap.get("menu-bar-mode") == "nil" && snap.get("tab-bar-show") == "t" && snap.get("cursor-type") == "'bar");
         CHECK(snap.get("fill-column") == "120" && snap.get("eldoc-idle-delay") == "nil" && snap.get("eemacs-shadows") == "nil");
-        demo::Model fresh = demo::initial_model();
-        CHECK(demo::restore_settings(fresh, snap));
+        eemacs::app::Model fresh = eemacs::app::initial_model();
+        CHECK(eemacs::app::restore_settings(fresh, snap));
         CHECK(fresh.prefs.ui_font_size == 3 && fresh.prefs.code_font_size == 4 && fresh.prefs.corners == 0 &&
               !fresh.prefs.menu_bar && fresh.prefs.status_bar == 2 && fresh.prefs.panel_width == 2 && !fresh.prefs.shadows);
     });
@@ -1369,7 +1369,7 @@ int main() {
     test_quit_prompt();
     test_typing();
     test_every_setting();
-    test_live();
+    test_engine_frame();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }
