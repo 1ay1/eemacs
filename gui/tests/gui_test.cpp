@@ -1160,6 +1160,41 @@ void test_live() {
         app.tick();
         CHECK(mayag::layout::audit(app.tree()).empty());
 
+        // a completing M-x: Emacs Mode lists symbols under the prompt; a
+        // beginner gets the palette with plain titles and keyboard keys
+        s = std::make_shared<eemacs::core::Snapshot>(*fake.snap);
+        s->minibuffer = eemacs::core::MinibufferView{.prompt = "M-x ", .input = "fi", .cursor = 2, .total = 40,
+                                                     .selected = 0, .offset = 0, .category = "command",
+                                                     .rows = {{"find-file", "Edit file FILENAME.", "C-x C-f", {0, 1}},
+                                                              {"fill-paragraph", "Fill paragraph at or after point.", "M-q", {0, 1}}},
+                                                     .completing = true};
+        fake.snap = s;
+        app.send(EngineFrame{});
+        auto& mm = const_cast<Model&>(app.model());
+        mm.profile = Profile::emacs;
+        const auto em = demo::live_echo(app.model());
+        const auto* pe = std::get_if<eemacs::gui::echo::Prompt>(&em);
+        CHECK(pe && pe->completions && pe->completions->total == 40 && pe->completions->candidates.size() == 2);
+        CHECK(pe && pe->completions && pe->completions->candidates[0].text == "find-file" &&
+              pe->completions->candidates[0].keys == std::optional<std::string>("C-x C-f"));
+        CHECK(pe && pe->minibuffer.count == std::optional<std::string>("1/40"));
+        CHECK(!demo::live_palette(app.model()));
+        app.tick();
+        CHECK(mayag::layout::audit(app.tree()).empty());
+        mm.profile = Profile::beginner;
+        const auto pal = demo::live_palette(app.model());
+        CHECK(pal && pal->list.candidates.size() == 2 && pal->list.candidates[0].text != "find-file");
+        CHECK(pal && pal->list.candidates[0].keys && pal->list.candidates[0].keys->find("C-") == std::string::npos);
+        CHECK(pal && pal->list.candidates[1].text == "Fill paragraph");
+        CHECK(std::holds_alternative<eemacs::gui::echo::Idle>(demo::live_echo(app.model())));
+        app.tick();
+        CHECK(mayag::layout::audit(app.tree()).empty());
+        // a click on a candidate selects it in Lisp; a double click accepts it
+        app.send(Click{mayag::Clicked{.node = encode(t_::Candidate{1}), .count = 1}});
+        CHECK(!fake.posted.empty() && fake.posted.back() == "(eemacs-complete-select 1)");
+        app.send(Click{mayag::Clicked{.node = encode(t_::Candidate{1}), .count = 2}});
+        CHECK(!fake.posted.empty() && fake.posted.back() == "(eemacs-complete-accept 1)");
+
         // point jumping far down: the window follows it
         std::string big;
         for (int i = 0; i < 500; ++i) big += "line " + std::to_string(i) + "\n";

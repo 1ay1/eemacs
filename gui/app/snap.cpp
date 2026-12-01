@@ -210,7 +210,7 @@ int main(int argc, char** argv) {
 #if EEMACS_HAVE_ELISP
     // live: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
-    if (which == "live") {
+    if (which == "live" || which == "live-mx" || which == "live-find") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: no Emacs Lisp\n"); return 1; }
         const auto file = std::filesystem::path(out) / "live.c";
@@ -221,7 +221,14 @@ int main(int argc, char** argv) {
         (void)e.keys("RET C-n C-n C-n C-n C-e");
         (void)e.type("  /* typed through Lisp */");
         e.wait_for(e.keys("C-x 3 C-x o C-x b *scratch* RET C-x o"));
+        if (which == "live-mx") { (void)e.keys("M-x"); e.wait_for(e.type("buf")); }
+        if (which == "live-find") {
+            (void)e.keys("C-x C-f C-a C-k");
+            e.wait_for(e.type(std::filesystem::absolute(std::filesystem::path("/usr/share/emacs/31.1/lisp")).string() + "/"));
+        }
         demo::g_engine = &e.link();
+        if (argc > 5 && std::string_view(argv[5]) == "--beginner") demo::g_start_beginner = true;
+        else demo::g_start_emacs = true;
         mayag::AppConfig cfg;
         cfg.size = {w, h};
         cfg.fonts = demo::fonts();
@@ -231,7 +238,7 @@ int main(int argc, char** argv) {
             app.send(demo::EngineFrame{});
             for (int i = 0; i < 60; ++i) app.tick();
             const auto& fb = app.window().framebuffer();
-            const std::string path = out + "/live.png";
+            const std::string path = out + "/" + std::string(which) + ".png";
             const bool ok = mayag::imageio::write_png(path, fb.to_rgba8(), fb.width(), fb.height());
             const auto issues = mayag::layout::audit(app.tree());
             std::printf("live      %s  %dx%d  layout issues: %zu\n", path.c_str(), fb.width(), fb.height(), issues.size());

@@ -169,6 +169,18 @@ std::string pretty_key(std::string_view k, KeyStyle s) {
         k.remove_prefix(2);
     }
     if (shift) mods = (mac ? "\u21E7" : "Shift+") + mods;
+    if (k.size() > 2 && k.front() == '<' && k.back() == '>') {   // <f10>, <return>, <prior>
+        k = k.substr(1, k.size() - 2);
+        static constexpr std::pair<std::string_view, std::string_view> names[] = {
+            {"return", "Enter"}, {"prior", "Page Up"}, {"next", "Page Down"}, {"backspace", "Backspace"},
+            {"delete", "Delete"}, {"escape", "Esc"}, {"tab", "Tab"}, {"home", "Home"}, {"end", "End"},
+            {"up", "\u2191"}, {"down", "\u2193"}, {"left", "\u2190"}, {"right", "\u2192"}, {"insert", "Insert"}};
+        for (const auto& [e, p] : names)
+            if (k == e) return mods + std::string(p);
+        std::string up(k);   // f10 → F10
+        if (!up.empty() && up[0] >= 'a' && up[0] <= 'z') up[0] = static_cast<char>(up[0] - 32);
+        return mods + up;
+    }
     if (k == "RET") base = mac ? "\u21A9" : "Enter";
     else if (k == "SPC") base = "Space";
     else if (k == "TAB") base = mac ? "\u21E5" : "Tab";

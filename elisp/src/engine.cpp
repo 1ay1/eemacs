@@ -42,6 +42,9 @@ constexpr char k_init_driver[] = {
 constexpr char k_frontend_driver[] = {
 #embed "../lisp/eemacs-frontend.el"
     , 0};
+constexpr char k_complete_driver[] = {
+#embed "../lisp/eemacs-complete.el"
+    , 0};
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
@@ -371,8 +374,26 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 if (el::fixnump(nth(r, 4))) v.mark = mi.pos(num(nth(r, 4)));
                 s->windows.push_back(std::move(v));
             }
-            if (const el::Value mb = nth(st, 4); el::consp(mb))
-                s->minibuffer = MinibufferView{str(nth(mb, 0)), str(nth(mb, 1)), static_cast<int>(num(nth(mb, 2)))};
+            if (const el::Value mb = nth(st, 4); el::consp(mb)) {
+                MinibufferView v{.prompt = str(nth(mb, 0)), .input = str(nth(mb, 1)),
+                                 .cursor = static_cast<int>(num(nth(mb, 2)))};
+                if (const el::Value c = nth(mb, 3); el::consp(c)) {
+                    v.completing = true;
+                    v.total = static_cast<int>(num(nth(c, 0)));
+                    v.selected = static_cast<int>(num(nth(c, 1), -1));
+                    v.offset = static_cast<int>(num(nth(c, 2)));
+                    v.category = str(nth(c, 3));
+                    for (el::Value r = nth(c, 4); el::consp(r); r = el::XCDR(r)) {
+                        const el::Value row = el::XCAR(r);
+                        core::CandidateView cv{.text = str(nth(row, 0)), .annotation = str(nth(row, 1)),
+                                               .keys = str(nth(row, 2))};
+                        for (el::Value i = nth(row, 3); el::consp(i); i = el::XCDR(i))
+                            cv.matches.push_back(static_cast<int>(num(el::XCAR(i))));
+                        v.rows.push_back(std::move(cv));
+                    }
+                }
+                s->minibuffer = std::move(v);
+            }
             for (el::Value t = nth(st, 5); el::consp(t); t = el::XCDR(t))
                 s->tabs.push_back({str(nth(el::XCAR(t), 0)), !el::nilp(nth(el::XCAR(t), 1))});
         } catch (const el::LispSignal&) {
@@ -425,6 +446,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             rt->eval("(setq noninteractive nil)");
             rt->eval(k_init_driver);
             rt->eval(k_frontend_driver);
+            rt->eval(k_complete_driver);
             rt->add_buffer_observer(this);
             {
                 std::lock_guard lk(m);

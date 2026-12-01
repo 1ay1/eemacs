@@ -33,6 +33,8 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> s);
 
 /// The echo row while the engine runs (its message, or its minibuffer).
 [[nodiscard]] EchoState live_echo(const Model& m);
+/// A beginner sees a completing minibuffer as the centred palette.
+[[nodiscard]] std::optional<Palette> live_palette(const Model& m);
 
 /// The frame's size in character cells, for the engine (what C-v scrolls by).
 void send_frame_size(const Model& m);

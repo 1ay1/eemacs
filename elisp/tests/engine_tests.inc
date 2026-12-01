@@ -181,6 +181,46 @@ void test_engine() {
         clean();
     }
     {
+        std::printf("engine: the minibuffer completes: M-x lists commands with keys; C-x C-f lists files, dirs first\n");
+        auto seq = e.keys("M-x");
+        seq = e.type("fi-fi");
+        CHECK(e.wait_for(seq));
+        auto s = e.snapshot();
+        CHECK(s->minibuffer && s->minibuffer->completing && s->minibuffer->category == "command");
+        CHECK(s->minibuffer && s->minibuffer->total > 3 && s->minibuffer->selected == 0 && !s->minibuffer->rows.empty());
+        if (s->minibuffer && !s->minibuffer->rows.empty()) {
+            const auto& top = s->minibuffer->rows.front();
+            CHECK(top.text == "find-file" && top.keys == "C-x C-f" && !top.annotation.empty() && !top.matches.empty());
+        }
+        seq = e.keys("C-n C-n");
+        CHECK(e.wait_for(seq));
+        CHECK(e.snapshot()->minibuffer && e.snapshot()->minibuffer->selected == 2);
+        seq = e.keys("C-g");
+        CHECK(e.wait_for(seq) && !e.snapshot()->minibuffer);
+
+        std::filesystem::create_directories(dir / "sub");
+        std::ofstream(dir / "sub" / "deep.txt") << "deep\n";
+        (void)e.keys("C-x C-f C-a C-k");
+        seq = e.type((dir.string() + "/"));
+        CHECK(e.wait_for(seq));
+        s = e.snapshot();
+        CHECK(s->minibuffer && s->minibuffer->category == "file" && !s->minibuffer->rows.empty() &&
+              s->minibuffer->rows.front().text == "sub/");
+        seq = e.keys("RET");   // the selected directory: entered, not opened
+        CHECK(e.wait_for(seq));
+        s = e.snapshot();
+        CHECK(s->minibuffer && s->minibuffer->input.ends_with("/sub/") && !s->minibuffer->rows.empty() &&
+              s->minibuffer->rows.front().text == "deep.txt");
+        seq = e.keys("RET");
+        CHECK(e.wait_for(seq));
+        s = e.snapshot();
+        CHECK(!s->minibuffer && shown(*s) && shown(*s)->name == "deep.txt");
+        seq = e.keys("C-x b");
+        seq = e.type("hello");
+        seq = e.keys("RET");
+        CHECK(e.wait_for(seq) && shown(*e.snapshot()) && shown(*e.snapshot())->name == "hello.c");
+    }
+    {
         std::printf("engine: init.el's bindings are the editor's bindings\n");
         const auto idir = write_init("eemacs-engine-init",
             "(global-set-key (kbd \"C-c u\") (lambda () (interactive) (insert \"from-init\")))\n");

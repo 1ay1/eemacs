@@ -11,19 +11,25 @@ namespace eemacs::gui {
 Node Completions::view(const Ctx& c) const {
     using namespace mayag::dsl;
     const Look& l = look;
-    const int n = static_cast<int>(candidates.size());
+    // `total` set: `candidates` is only the rows on screen, the first of them
+    // number `offset` (the engine sends a window, not 3000 commands)
+    const bool windowed = total > 0;
+    const int n = windowed ? total : static_cast<int>(candidates.size());
+    const int base = windowed ? offset : 0;   // index of candidates[0]
+    const auto at = [&](int i) -> const Candidate& { return candidates[static_cast<std::size_t>(i - base)]; };
+    const int have = base + static_cast<int>(candidates.size());
 
     // marginalia column: after the widest candidate shown
     float text_w = 120;
-    for (int i = offset; i < std::min(n, offset + rows); ++i)
-        text_w = std::max(text_w, l.advance(c, candidates[static_cast<std::size_t>(i)].text, l.ui + 0.5f));
+    for (int i = offset; i < std::min(have, offset + rows); ++i)
+        text_w = std::max(text_w, l.advance(c, at(i).text, l.ui + 0.5f));
     text_w = std::min(text_w + 28, 420.0f);
 
     std::vector<Node> list;
     const std::string* prev_group = nullptr;
     int shown = 0;
-    for (int i = std::max(0, offset); i < n && shown < rows; ++i, ++shown) {
-        const auto& cand = candidates[static_cast<std::size_t>(i)];
+    for (int i = std::max(0, offset); i < have && shown < rows; ++i, ++shown) {
+        const auto& cand = at(i);
         if (cand.group && (!prev_group || *prev_group != *cand.group)) {
             list.push_back((h(text_owned(*cand.group) | font(l.ui_small - 0.5f) | semibold | tracking(0.6f) |
                                   fg(face::fg_faint),

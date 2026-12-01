@@ -32,6 +32,9 @@ struct Completions {
     int                    offset = 0;
     int                    rows = 10;        // vertico-count
     float                  fixed_w = 0;      // >0: lay out at exactly this width (inside a floating panel)
+    /// >0: there are `total` candidates and `candidates` holds only those
+    /// from `offset` on (a window onto a long list the engine keeps).
+    int                    total = 0;
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

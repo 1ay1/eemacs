@@ -39,7 +39,8 @@ SELECTED: the id of the selected ordinary window (the one the minibuffer
 was entered from, while it's active).
 WINDOWS: (ID BUFFER POINT START MARK-OR-NIL) per window, in window order.
 BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE) per displayed buffer.
-MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR) while it's active.
+MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR COMPLETIONS) while it's active,
+COMPLETIONS being `eemacs-complete--state'.
 TABS: (NAME MODIFIED) per file buffer, in the order they were opened."
   (when (> (hash-table-count eemacs--window-ids) 64) (eemacs--forget-dead-windows))
   (let* ((mini (active-minibuffer-window))
@@ -69,7 +70,8 @@ TABS: (NAME MODIFIED) per file buffer, in the order they were opened."
                (with-current-buffer (window-buffer mini)
                  (list (or (minibuffer-prompt) "")
                        (minibuffer-contents-no-properties)
-                       (max 0 (- (point) (minibuffer-prompt-end))))))
+                       (max 0 (- (point) (minibuffer-prompt-end)))
+                       (and (fboundp 'eemacs-complete--state) (eemacs-complete--state)))))
           (mapcar (lambda (b) (list (buffer-name b) (and (buffer-modified-p b) t)))
                   (eemacs--file-buffers)))))
 

@@ -91,6 +91,7 @@ struct Model {
     /// Live mode (live.hpp): the engine's latest picture, or null for the
     /// test bench's sample buffers.
     std::shared_ptr<const eemacs::core::Snapshot> live;
+    int                      live_profile = -1;   // the profile Lisp was last told
     std::vector<Buffer>      buffers;
     WindowNode               tree;
     WindowId                 selected{1};

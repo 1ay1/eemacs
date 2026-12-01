@@ -103,6 +103,7 @@ Frame frame(const Model& m) {
     f.echo = EchoArea{.state = live(m) ? live_echo(m) : echo_state(m), .keys = pretty_keys(m.keys, key_style(m)), .status = std::move(status)};
     if (m.minibuffer && beginner(m))
         f.floats.push_back({palette_of(m), anchor::Docked{}});
+    if (auto p = live_palette(m)) f.floats.push_back({std::move(*p), anchor::Docked{}});
     // a hover card, just under the word it explains
     if (m.hover && !m.minibuffer && !m.open_menu && std::holds_alternative<overlay::None>(m.overlay))
         if (auto card = hover_card(m, *m.hover)) {

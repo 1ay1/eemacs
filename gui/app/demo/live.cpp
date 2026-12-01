@@ -4,6 +4,8 @@
 
 #include <map>
 
+#include <eemacs/core/palette.hpp>
+
 #include "demo/commands.hpp"
 
 namespace demo {
@@ -171,6 +173,11 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     if (!snap) return;
     m.live = snap;
     const auto& s = *snap;
+    // Lisp knows the profile (Escape in the minibuffer depends on it)
+    if (g_engine && m.live_profile != static_cast<int>(m.profile)) {
+        m.live_profile = static_cast<int>(m.profile);
+        g_engine->post(beginner(m) ? "(setq eemacs-beginner t)" : "(setq eemacs-beginner nil)");
+    }
     Build b{m, s, m.tree, like_any(m.tree)};
     m.tree = b.node(s.layout);
     m.selected = WindowId{static_cast<std::uint16_t>(s.selected)};
@@ -190,14 +197,71 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     });
 }
 
+namespace {
+/// "buffer-menu-open" → "Buffer menu open": a symbol, readable.
+[[nodiscard]] std::string readable(std::string_view sym) {
+    std::string s(sym);
+    for (char& c : s)
+        if (c == '-') c = ' ';
+    if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = static_cast<char>(s[0] - 32);
+    return s;
+}
+
+[[nodiscard]] Completions completions_of(const Model& m, const eemacs::core::MinibufferView& mb) {
+    Completions c;
+    c.total = std::max(mb.total, 1);   // windowed: rows are the visible slice
+    c.offset = mb.offset;
+    c.selected = mb.selected;
+    c.rows = 10;
+    // beginners never see Lisp: commands by their title, keys in the
+    // keyboard's notation (accepting still goes by the symbol, in Lisp)
+    const bool plain = beginner(m) && mb.category == "command";
+    for (const auto& r : mb.rows) {
+        Candidate cand{.text = r.text, .annotation = r.annotation, .matches = r.matches};
+        if (plain) {
+            const auto known = eemacs::core::command_named(r.text);
+            cand.text = known ? std::string(label_for(m, *known)) : readable(r.text);
+            if (known) cand.annotation = std::string(eemacs::core::info(*known).summary);
+            cand.matches = eemacs::core::orderless(cand.text, mb.input).value_or(std::vector<int>{});
+        }
+        if (!r.keys.empty()) cand.keys = beginner(m) ? pretty_keys(r.keys, key_style(m)) : r.keys;
+        c.candidates.push_back(std::move(cand));
+    }
+    if (mb.total == 0) c.candidates.clear();
+    return c;
+}
+} // namespace
+
 EchoState live_echo(const Model& m) {
     const auto& s = *m.live;
-    if (s.minibuffer)
-        return echo::Prompt{.minibuffer = Minibuffer{.prompt = s.minibuffer->prompt,
-                                                     .input = s.minibuffer->input,
-                                                     .cursor = s.minibuffer->cursor}};
+    if (s.minibuffer) {
+        const auto& mb = *s.minibuffer;
+        echo::Prompt p{.minibuffer = Minibuffer{.prompt = mb.prompt, .input = mb.input, .cursor = mb.cursor}};
+        if (mb.completing) {
+            p.minibuffer.count = std::to_string(mb.total ? mb.selected + 1 : 0) + "/" + std::to_string(mb.total);
+            if (beginner(m)) return echo::Idle{};   // beginners get the palette instead
+            p.completions = completions_of(m, mb);
+        }
+        return p;
+    }
     if (s.echo.empty()) return echo::Idle{};
     return echo::Message{echo::Severity::info, s.echo};
+}
+
+std::optional<Palette> live_palette(const Model& m) {
+    if (!m.live || !m.live->minibuffer || !m.live->minibuffer->completing || !beginner(m)) return std::nullopt;
+    const auto& mb = *m.live->minibuffer;
+    // the prompt says what's being chosen, in a beginner's words
+    std::string placeholder = mb.category == "command" ? "Type a command"
+                            : mb.category == "file"    ? "Open a file"
+                            : mb.category == "buffer"  ? "Go to an open file"
+                                                       : mb.prompt;
+    return Palette{.input = mb.input,
+                   .cursor = mb.cursor,
+                   .placeholder = std::move(placeholder),
+                   .count = eemacs::core::result_count(mb.total),
+                   .hint = "\u2191\u2193 to choose \u00B7 Enter to open \u00B7 Esc to close",
+                   .list = completions_of(m, mb)};
 }
 
 void send_frame_size(const Model& m) {
@@ -260,6 +324,11 @@ bool live_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, maya
         }
         return true;   // a single click already moved point on press
     }
+    if (const auto* cd = std::get_if<target::Candidate>(&*t)) {
+        g_engine->post(std::string(count >= 2 ? "(eemacs-complete-accept " : "(eemacs-complete-select ") +
+                       std::to_string(cd->index) + ")");
+        return true;
+    }
     const auto tab = [&](WindowId wid, int index, bool close) {
         if (const auto* name = tab_name(m, wid, index))
             g_engine->post("(eemacs-tab " + std::to_string(std::to_underlying(wid)) + " " + lisp_str(*name) +
@@ -287,6 +356,10 @@ bool live_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta) {
     if (!live(m) || !g_engine) return false;
     const auto t = decode(node);
     if (!t) return false;
+    if (std::holds_alternative<target::Candidate>(*t) || std::holds_alternative<target::Minibuffer>(*t)) {
+        if (delta.y != 0) g_engine->post(delta.y > 0 ? "(eemacs-complete-previous)" : "(eemacs-complete-next)");
+        return true;
+    }
     const auto* ta = std::get_if<target::TextArea>(&*t);
     if (!ta) return false;
     Window* w = window(m, ta->window);

@@ -60,10 +60,27 @@ struct Layout {
     std::vector<Layout> kids;
 };
 
+/// One row of the minibuffer's candidate list.
+struct CandidateView {
+    std::string      text;
+    std::string      annotation;   // a command's docstring, a buffer's mode and file
+    std::string      keys;         // a command's binding ("C-x C-f"), or ""
+    std::vector<int> matches;      // matched code-point indices
+};
+
 struct MinibufferView {
     std::string prompt;   // "Find file: "
     std::string input;    // what's typed
     int         cursor = 0;
+    /// The candidate list (eemacs-complete-mode): `total` match; `rows` are
+    /// those from `offset` on that are on screen; `selected` is -1 when RET
+    /// would take what's typed.
+    int                        total = 0;
+    int                        selected = -1;
+    int                        offset = 0;
+    std::string                category;   // "command" "file" "buffer" ...
+    std::vector<CandidateView> rows;
+    bool                       completing = false;
 };
 
 struct Snapshot {
