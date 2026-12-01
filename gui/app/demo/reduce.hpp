@@ -24,9 +24,11 @@ struct HoverFire { std::uint32_t seq; };         // a hover delay ran out
 struct Quit      {};
 struct Pasted    { std::string text; };       // the clipboard's answer to Paste
 struct EngineFrame {};                        // the engine published a new snapshot (live mode)
+struct Focused     { bool focused = true; };  // the window gained / lost focus
+struct ClipboardIs { std::string text; };     // the OS clipboard, read on focus (live mode)
 
 using Msg = std::variant<KeyMsg, Typed, Click, Press, Drag, Wheel, Enter, Dismissed, Resized, Moved, HoverFire, Quit, Pasted,
-                         EngineFrame>;
+                         EngineFrame, Focused, ClipboardIs>;
 using Cmd = mayag::Cmd<Msg, mayag::write_clipboard, mayag::read_clipboard>;
 
 [[nodiscard]] Cmd update(Model& m, const KeyMsg& k);

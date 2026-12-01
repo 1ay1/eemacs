@@ -396,6 +396,10 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             }
             for (el::Value t = nth(st, 5); el::consp(t); t = el::XCDR(t))
                 s->tabs.push_back({str(nth(el::XCAR(t), 0)), !el::nilp(nth(el::XCAR(t), 1))});
+            if (const el::Value c = nth(st, 6); el::consp(c)) {
+                s->clipboard_seq = static_cast<std::uint64_t>(num(el::XCAR(c)));
+                s->clipboard = str(el::XCDR(c));
+            }
         } catch (const el::LispSignal&) {
             // a broken frame state must not take the editor down: keep the last picture
             return;

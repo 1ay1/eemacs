@@ -66,6 +66,28 @@ struct App {
     static Cmd update(Model& m, const EngineFrame&) {
         if (g_engine) apply_snapshot(m, g_engine->snapshot());
         if (m.live && !m.live->alive) return Cmd::quit();   // kill-emacs
+        // a kill in Lisp: the OS clipboard gets it (once)
+        if (m.live && m.live->clipboard_seq != m.clipboard_seq) {
+            m.clipboard_seq = m.live->clipboard_seq;
+            return mayag::WriteClipboard{m.live->clipboard};
+        }
+        return {};
+    }
+    /// The window gained focus: another app may have copied something; Lisp's
+    /// yank asks interprogram-paste-function, which will answer with it.
+    static Cmd update(Model& m, const Focused& f) {
+        if (!live(m) || !f.focused) return {};
+        return mayag::ReadClipboard<Msg>{[](std::string s) -> Msg { return ClipboardIs{std::move(s)}; }};
+    }
+    static Cmd update(Model&, const ClipboardIs& c) {
+        if (g_engine) {
+            std::string s = "(eemacs-clipboard-changed \"";
+            for (const char ch : c.text) {
+                if (ch == '"' || ch == '\\') s += '\\';
+                s += ch;
+            }
+            g_engine->post(s + "\")");
+        }
         return {};
     }
 
@@ -164,6 +186,7 @@ struct App {
     static std::optional<Msg> on(const Model&, const mayag::ResizeEvent& r) { return Resized{r.size}; }
     static std::optional<Msg> on(const Model&, const mayag::MouseMove& mv)  { return Moved{mv.position}; }
     static std::optional<Msg> on(const Model&, const mayag::CloseRequest&) { return Quit{}; }
+    static std::optional<Msg> on(const Model&, const mayag::FocusEvent& f) { return Focused{f.focused}; }
 };
 
 /// The font stack every mode uses: the platform UI face for chrome, and a

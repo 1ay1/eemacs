@@ -92,6 +92,7 @@ struct Model {
     /// test bench's sample buffers.
     std::shared_ptr<const eemacs::core::Snapshot> live;
     int                      live_profile = -1;   // the profile Lisp was last told
+    std::uint64_t            clipboard_seq = 0;   // the last kill copied to the OS clipboard
     std::vector<Buffer>      buffers;
     WindowNode               tree;
     WindowId                 selected{1};

@@ -34,14 +34,15 @@
       s)))
 
 (defun eemacs--frame-state ()
-  "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS).
+  "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
 was entered from, while it's active).
 WINDOWS: (ID BUFFER POINT START MARK-OR-NIL) per window, in window order.
 BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE) per displayed buffer.
 MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR COMPLETIONS) while it's active,
 COMPLETIONS being `eemacs-complete--state'.
-TABS: (NAME MODIFIED) per file buffer, in the order they were opened."
+TABS: (NAME MODIFIED) per file buffer, in the order they were opened.
+CLIPBOARD: (SEQ . TEXT), the latest kill for the OS clipboard."
   (when (> (hash-table-count eemacs--window-ids) 64) (eemacs--forget-dead-windows))
   (let* ((mini (active-minibuffer-window))
          (sel (if (window-minibuffer-p (selected-window))
@@ -73,7 +74,8 @@ TABS: (NAME MODIFIED) per file buffer, in the order they were opened."
                        (max 0 (- (point) (minibuffer-prompt-end)))
                        (and (fboundp 'eemacs-complete--state) (eemacs-complete--state)))))
           (mapcar (lambda (b) (list (buffer-name b) (and (buffer-modified-p b) t)))
-                  (eemacs--file-buffers)))))
+                  (eemacs--file-buffers))
+          (cons eemacs--clipboard-seq eemacs--clipboard-out))))
 
 (defun eemacs--window (id)
   "The live window the frontends call ID, or nil."
@@ -149,6 +151,31 @@ tab's close button: `kill-buffer', which asks first if it's modified."
 (defun eemacs--note-visit () (eemacs--buffer-order (current-buffer)))
 ;; a new file's tab goes at the end, the way it does in every editor
 (add-hook 'find-file-hook #'eemacs--note-visit)
+
+;;; The system clipboard, the way a window-system Emacs has one: a kill
+;;; is offered to the frontend (it writes the OS clipboard); text another
+;;; app copied is handed to us when the window gains focus, and `yank'
+;;; picks it up through `interprogram-paste-function'.
+
+(defvar eemacs--clipboard-out nil "Text killed here, not yet given to the OS.")
+(defvar eemacs--clipboard-seq 0 "Bumped on each kill, so the frontend copies it once.")
+(defvar eemacs--clipboard-in nil "What another app put on the clipboard, if newer than our kills.")
+
+(defun eemacs--select-text (text)
+  (setq eemacs--clipboard-out text
+        eemacs--clipboard-seq (1+ eemacs--clipboard-seq)
+        eemacs--clipboard-in nil))
+
+(defun eemacs--selection-value ()
+  (prog1 eemacs--clipboard-in (setq eemacs--clipboard-in nil)))
+
+(defun eemacs-clipboard-changed (text)
+  "The frontend: the OS clipboard holds TEXT (the window gained focus)."
+  (unless (or (equal text "") (equal text eemacs--clipboard-out) (equal text (car kill-ring)))
+    (setq eemacs--clipboard-in text)))
+
+(setq interprogram-cut-function #'eemacs--select-text
+      interprogram-paste-function #'eemacs--selection-value)
 
 (defun eemacs--command-loop ()
   "The top level: read and run commands until `kill-emacs'."

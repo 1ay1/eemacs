@@ -98,6 +98,10 @@ struct Snapshot {
     std::vector<BufferView>       buffers;
     std::string                   echo;            // the echo area's message
     std::optional<MinibufferView> minibuffer;
+    /// The latest kill, for the OS clipboard: write it when `clipboard_seq`
+    /// changes (0: nothing killed yet).
+    std::uint64_t                 clipboard_seq = 0;
+    std::string                   clipboard;
     bool                          alive = true;    // false once kill-emacs ran
 
     [[nodiscard]] const WindowView* window(int id) const noexcept {

@@ -260,6 +260,22 @@ void test_engine() {
         CHECK(e.wait_for(e.keys("RET")));
     }
     {
+        std::printf("engine: the kill ring meets the OS clipboard (a kill goes out; another app's copy is yanked)\n");
+        const auto seq0 = e.snapshot()->clipboard_seq;
+        auto seq = e.keys("M-< C-k");
+        CHECK(e.wait_for(seq));
+        auto s = e.snapshot();
+        CHECK(s->clipboard_seq > seq0 && !s->clipboard.empty());
+        (void)e.post("(eemacs-clipboard-changed \"from another app\")");
+        seq = e.keys("C-y");
+        CHECK(e.wait_for(seq));
+        const auto* b = shown(*e.snapshot());
+        CHECK(b && b->doc.line(0).starts_with("from another app"));
+        seq = e.keys("C-/ C-/");
+        CHECK(e.wait_for(seq));
+        clean();
+    }
+    {
         std::printf("engine: init.el's bindings are the editor's bindings\n");
         const auto idir = write_init("eemacs-engine-init",
             "(global-set-key (kbd \"C-c u\") (lambda () (interactive) (insert \"from-init\")))\n");
