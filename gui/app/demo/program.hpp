@@ -44,7 +44,7 @@ struct App {
         if (g_first_run && !saved && !g_engine) m.overlay = overlay::Onboarding{};
         if (g_engine) {   // live: the engine's buffers and windows replace the bench's
             apply_snapshot(m, g_engine->snapshot());
-            m.sidebar = false;   // the sample project tree isn't this project (M3 brings the real one)
+            m.sidebar = g_project != nullptr;   // the real project's tree (none: the sample would mislead)
             m.prefs.workspace_tabs = 2;
         }
         return {};

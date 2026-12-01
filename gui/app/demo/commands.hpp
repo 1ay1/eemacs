@@ -97,7 +97,12 @@ void choose_setup(Model& m, int option);
 
 using eemacs::core::ProjectFile;
 using eemacs::core::TreeNode;
-[[nodiscard]] inline std::span<const TreeNode> project_tree() noexcept { return eemacs::core::sample_project(); }
+/// The project on disk (live mode: the folder eemacs-gui was started in),
+/// or null for the bench's sample tree. Set once, before the model is made.
+inline std::shared_ptr<const eemacs::core::Project> g_project;
+[[nodiscard]] inline std::span<const TreeNode> project_tree() noexcept {
+    return g_project ? g_project->tree() : eemacs::core::sample_project();
+}
 [[nodiscard]] inline std::vector<ProjectFile> project_files() { return eemacs::core::files_of(project_tree()); }
 /// project_tree() indices of the rows on screen (closed directories hide their children).
 [[nodiscard]] inline std::vector<int> visible_tree(const Model& m) {

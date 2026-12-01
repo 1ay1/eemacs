@@ -227,6 +227,8 @@ int main(int argc, char** argv) {
             e.wait_for(e.type(std::filesystem::absolute(std::filesystem::path("/usr/share/emacs/31.1/lisp")).string() + "/"));
         }
         demo::g_engine = &e.link();
+        demo::g_project = std::make_shared<const eemacs::core::Project>(eemacs::core::Project::scan(
+            eemacs::core::Project::root_of(std::filesystem::current_path())));
         if (argc > 5 && std::string_view(argv[5]) == "--beginner") demo::g_start_beginner = true;
         else demo::g_start_emacs = true;
         mayag::AppConfig cfg;

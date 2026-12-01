@@ -569,6 +569,35 @@ int main() {
               has("tab-line-mode") && !has("load-theme"));
     }
     {
+        std::printf("project: a folder on disk as a tree, dirs first, .gitignore honoured; root and find\n");
+        namespace fs = std::filesystem;
+        const auto root = fs::temp_directory_path() / "eemacs-core-project";
+        fs::remove_all(root);
+        fs::create_directories(root / ".git");
+        fs::create_directories(root / "src" / "deep");
+        fs::create_directories(root / "build");
+        { std::ofstream(root / ".gitignore") << "build/\n*.o\n"; }
+        { std::ofstream(root / "README.md") << "x"; }
+        { std::ofstream(root / "b.txt") << "x"; }
+        { std::ofstream(root / "src" / "main.cpp") << "x"; }
+        { std::ofstream(root / "src" / "main.o") << "x"; }
+        { std::ofstream(root / "src" / "deep" / "z.h") << "x"; }
+        { std::ofstream(root / "build" / "junk") << "x"; }
+        CHECK(Project::root_of(root / "src" / "deep" / "z.h") == fs::weakly_canonical(root));
+        const auto p = std::make_shared<Project>(Project::scan(root));
+        std::vector<std::string> names;
+        for (const auto& n : p->tree()) names.push_back(std::string(n.depth, ' ') + std::string(n.name));
+        const std::vector<std::string> want = {"src", " deep", "  z.h", " main.cpp", ".gitignore", "b.txt", "README.md"};
+        CHECK(names == want);
+        const auto z = p->find(fs::weakly_canonical(root) / "src" / "deep" / "z.h");
+        CHECK(z && *z == 2 && p->absolute(*z) == fs::weakly_canonical(root) / "src" / "deep" / "z.h");
+        CHECK(!p->find(fs::weakly_canonical(root) / "build" / "junk"));
+        CHECK(files_of(p->tree()).size() == 5);
+        const Project moved = std::move(*p);   // views survive a move
+        CHECK(moved.tree().size() == 7 && moved.tree()[0].name == "src");
+        fs::remove_all(root);
+    }
+    {
         std::printf("tree menu: folder vs file, keys only in Emacs Mode\n");
         using K = TreeMenuRow::Kind;
         const auto has = [](const std::vector<TreeMenuRow>& rows, std::string_view label) {

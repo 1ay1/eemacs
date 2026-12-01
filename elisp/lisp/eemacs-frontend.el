@@ -128,6 +128,12 @@ tab's close button: `kill-buffer', which asks first if it's modified."
     (when (get-buffer name)
       (if close (kill-buffer name) (switch-to-buffer name)))))
 
+(defun eemacs-open-from-panel (file)
+  "A click on FILE in the project panel: visit it in the selected window
+(the window the minibuffer came from, when one is open)."
+  (when (active-minibuffer-window) (abort-minibuffers))
+  (find-file file))
+
 (defun eemacs--file-buffers ()
   "Buffers visiting files, in the order they were opened: the tab bar."
   (let (out)

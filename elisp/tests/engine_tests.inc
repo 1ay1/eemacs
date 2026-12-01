@@ -235,6 +235,31 @@ void test_engine() {
         CHECK(b && b->name == "hello.c" && !b->modified);
     }
     {
+        std::printf("engine: Quick Open is project.el's project-find-file, completed in the minibuffer\n");
+        const auto proj = dir / "proj";
+        std::filesystem::create_directories(proj / "src");
+        std::ofstream(proj / "src" / "widget.cpp") << "// w\n";
+        std::ofstream(proj / "README.md") << "# r\n";
+        (void)e.eval("(let ((default-directory \"" + proj.string() + "/\")) (call-process \"git\" nil nil nil \"init\" \"-q\"))");
+        (void)e.eval("(setq default-directory \"" + proj.string() + "/\")");
+        auto seq = e.keys("C-x p f");
+        seq = e.type("widg");
+        CHECK(e.wait_for(seq));
+        auto s = e.snapshot();
+        CHECK(s->minibuffer && s->minibuffer->completing && s->minibuffer->total >= 1);
+        if (s->minibuffer && !s->minibuffer->rows.empty()) CHECK(s->minibuffer->rows.front().text.find("widget.cpp") != std::string::npos);
+        seq = e.keys("RET");
+        CHECK(e.wait_for(seq) && shown(*e.snapshot()) && shown(*e.snapshot())->name == "widget.cpp");
+        // a click in the project panel visits through Lisp too
+        (void)e.post("(eemacs-open-from-panel \"" + (proj / "README.md").string() + "\")");
+        CHECK(e.wait_idle() && shown(*e.snapshot()) && shown(*e.snapshot())->name == "README.md");
+        const auto& tabs = e.snapshot()->tabs;
+        CHECK(tabs.size() >= 2 && tabs.back().name == "README.md");   // a new file's tab goes last
+        seq = e.keys("C-x b");
+        seq = e.type("hello.c");
+        CHECK(e.wait_for(e.keys("RET")));
+    }
+    {
         std::printf("engine: init.el's bindings are the editor's bindings\n");
         const auto idir = write_init("eemacs-engine-init",
             "(global-set-key (kbd \"C-c u\") (lambda () (interactive) (insert \"from-init\")))\n");

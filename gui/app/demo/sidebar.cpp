@@ -1,6 +1,9 @@
 // demo — the project panel: a sample project, what's open, what a click does.
 
+#include "demo/live.hpp"
 #include "demo/reduce.hpp"
+
+#include <cctype>
 
 #include <eemacs/core/clipboard.hpp>
 #include <eemacs/core/tree_menu.hpp>
@@ -11,7 +14,14 @@ namespace demo {
 Sidebar sidebar_of(const Model& m) {
     const auto tree = project_tree();
     const Window* sel = find_window(m.tree, m.selected);
-    Sidebar s{.title = "EEMACS", .branch = std::string("main"), .scroll = m.sidebar_scroll};
+    std::string title = "EEMACS";
+    std::optional<std::string> branch = std::string("main");
+    if (g_project) {
+        title = g_project->name();
+        for (char& ch : title) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        branch = g_project->branch();
+    }
+    Sidebar s{.title = std::move(title), .branch = std::move(branch), .scroll = m.sidebar_scroll};
     const auto* menu_for = std::get_if<overlay::TreeMenu>(&m.overlay);
     // filtering: core's rows with their matched letters; folders all open
     const bool filtering = m.tree_filter && !m.tree_filter->query.empty();
@@ -27,6 +37,10 @@ Sidebar sidebar_of(const Model& m) {
         const auto i = static_cast<std::size_t>(rows[r]);
         const TreeNode& n = tree[i];
         const Buffer* b = n.dir ? nullptr : buffer_named(m, n.name);
+        bool modified = b && b->info.modified;
+        if (m.live && !n.dir)   // what Lisp says about its file buffers
+            for (const auto& t : m.live->tabs)
+                if (t.name == n.name) modified = t.modified;
         const bool marked = menu_for && menu_for->row == static_cast<int>(s.rows.size());
         s.rows.push_back({
             .depth = n.depth,
@@ -34,7 +48,7 @@ Sidebar sidebar_of(const Model& m) {
             .dir = n.dir,
             .open = n.dir && (filtering || m.tree_open[i]),
             .git = n.git,
-            .modified = b && b->info.modified,
+            .modified = modified,
             .current = !n.dir && sel && sel->buffer.name == n.name,
             .marked = marked,
             .matches = filtering ? filtered.matches[r] : std::vector<int>{},
@@ -113,6 +127,15 @@ void activate_tree(Model& m, int row) {
     if (n.dir) {
         if (m.tree_filter && !m.tree_filter->query.empty()) return;   // folders stay open while filtering
         m.tree_open[i] = !m.tree_open[i];
+        return;
+    }
+    if (g_project && g_engine) {   // live: Lisp visits the file (find-file-hook, modes, all of it)
+        std::string path;
+        for (const char c : g_project->absolute(i).string()) {
+            if (c == '"' || c == '\\') path += '\\';
+            path += c;
+        }
+        g_engine->post("(eemacs-open-from-panel \"" + path + "\")");
         return;
     }
     Window* w = selected_window(m);

@@ -4,6 +4,8 @@
 // depth + 1. Until a real file system is wired in, `sample_project()` is the
 // demo's project (the eemacs repo itself).
 
+#include <deque>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -21,6 +23,41 @@ struct TreeNode {
 };
 
 [[nodiscard]] std::span<const TreeNode> sample_project() noexcept;
+
+/// A folder on disk as a project tree: directories first, then files, each
+/// alphabetically (case-insensitive); `.git` and what the top-level
+/// .gitignore names are left out. Owns the names its nodes view.
+class Project {
+  public:
+    Project() = default;
+    Project(Project&&) noexcept = default;   // a deque's elements stay put when it moves
+    Project& operator=(Project&&) noexcept = default;
+    Project(const Project&) = delete;        // nodes view names_: share by pointer instead
+    Project& operator=(const Project&) = delete;
+    /// Scan `root` (at most `limit` entries; huge trees stop there).
+    [[nodiscard]] static Project scan(const std::filesystem::path& root, std::size_t limit = 200000);
+    /// The project a path is in: the nearest folder above it holding .git
+    /// (or the folder itself, or the file's folder, when none does).
+    [[nodiscard]] static std::filesystem::path root_of(const std::filesystem::path& p);
+
+    [[nodiscard]] std::span<const TreeNode> tree() const noexcept { return nodes_; }
+    [[nodiscard]] const std::filesystem::path& root() const noexcept { return root_; }
+    [[nodiscard]] std::string name() const { return root_.filename().string(); }
+    [[nodiscard]] bool truncated() const noexcept { return truncated_; }
+    /// The checked-out git branch ("main"), a short hash when detached, or
+    /// nothing outside git. Read from .git/HEAD: no process is spawned.
+    [[nodiscard]] std::optional<std::string> branch() const;
+    /// Node i's absolute path.
+    [[nodiscard]] std::filesystem::path absolute(std::size_t i) const;
+    /// The node for an absolute path, if it's in the tree.
+    [[nodiscard]] std::optional<std::size_t> find(const std::filesystem::path& abs) const;
+
+  private:
+    std::filesystem::path   root_;
+    std::deque<std::string> names_;   // stable: nodes view them
+    std::vector<TreeNode>   nodes_;
+    bool                    truncated_ = false;
+};
 
 /// Indices of the rows on screen: a closed directory hides its children.
 /// `open[i]` overrides node i's starting state (missing entries use it).
