@@ -238,6 +238,9 @@ struct Snapshot {
     };
     std::optional<std::vector<MenuItemView>> lisp_menu;
     bool                          context_menu_mode = false;   // right-click asks Lisp
+    /// Menu-bar menus Lisp adds beyond the stock ones (a mode's, easy-menu's):
+    /// (menu-bar key, title).
+    std::vector<std::pair<std::string, std::string>> menu_bar_extras;
     /// Lisp's faces, realized: shared across snapshots and replaced only
     /// when a face changes (load-theme, set-face-attribute ...).
     std::shared_ptr<const FaceSet> faces;

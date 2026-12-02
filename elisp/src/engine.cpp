@@ -304,7 +304,8 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     // pushed after this point aborts the collection.
                     if (between_commands() && el::gc_wanted()) {
                         el::gc_abort_idle.store(false, std::memory_order_relaxed);
-                        if (!input_pending()) el::gc_idle_point();
+                        if (input_pending()) ++el::gc_idle_aborts;   // the key won before it began: stepped aside
+                        else el::gc_idle_point();
                     }
                     lk.lock();
                     if (queue.empty() && between_commands()) {
@@ -724,6 +725,9 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                                                                                  : std::nullopt};
             if (const el::Value ms = nth(st, 13); el::consp(ms)) {
                 s->context_menu_mode = !el::nilp(nth(ms, 0));
+                for (el::Value x = nth(ms, 2); el::consp(x); x = el::XCDR(x))
+                    if (el::symbolp(nth(el::XCAR(x), 0)))
+                        s->menu_bar_extras.emplace_back(std::string(el::symbol_name(nth(el::XCAR(x), 0))), str(nth(el::XCAR(x), 1)));
                 if (el::consp(nth(ms, 1))) {
                     std::vector<core::Snapshot::MenuItemView> items;
                     for (el::Value l = nth(ms, 1); el::consp(l); l = el::XCDR(l)) {

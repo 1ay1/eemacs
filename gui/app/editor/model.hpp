@@ -103,6 +103,7 @@ struct Model {
     /// Lisp's child frames, as the frame draws them (backend.cpp).
     struct ChildFrameView { Window window; int left = 0, top = 0, width = 0, height = 0, border = 1; };
     std::vector<ChildFrameView> child_frames;
+    std::optional<MenuId> lisp_menu_title;   // the Lisp menu-bar title its open menu hangs from
     std::uint64_t            clipboard_seq = 0;   // the last kill copied to the OS clipboard
     std::optional<std::string> branch;          // the project's git branch (read at start)
     /// Settings that are about every window, kept here (windows come and go

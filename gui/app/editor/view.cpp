@@ -65,10 +65,25 @@ Frame frame(const Model& m) {
     f.plain = beginner(m);
     f.prefs = look_prefs(m);
     const auto titles = menu_titles(m);
+    std::vector<std::string> all_titles{titles.begin(), titles.end()};
+    std::vector<MenuId> title_ids;
+    for (std::size_t i = 0; i < titles.size(); ++i) title_ids.push_back(MenuId{static_cast<std::uint8_t>(i)});
+    // menus Lisp adds (a major mode's, easy-menu-define in init.el) follow the stock ones
+    // ... before Help, which Emacs keeps last (menu-bar-final-items)
+    if (m.snapshot) {
+        const auto at = static_cast<std::ptrdiff_t>(!all_titles.empty() && all_titles.back() == "Help" ? all_titles.size() - 1
+                                                                                                    : all_titles.size());
+        for (std::size_t i = 0; i < m.snapshot->menu_bar_extras.size() && i < 32; ++i) {
+            all_titles.insert(all_titles.begin() + at + static_cast<std::ptrdiff_t>(i), m.snapshot->menu_bar_extras[i].second);
+            title_ids.insert(title_ids.begin() + at + static_cast<std::ptrdiff_t>(i),
+                             MenuId{static_cast<std::uint8_t>(kLispMenuBarFirst + i)});
+        }
+    }
     if (m.prefs.menu_bar)
     f.menu_bar = MenuBar{
-        .titles = {titles.begin(), titles.end()},
-        .open = m.open_menu,
+        .titles = std::move(all_titles),
+        .ids = std::move(title_ids),
+        .open = m.snapshot && m.snapshot->lisp_menu && m.lisp_menu_title ? m.lisp_menu_title : m.open_menu,
         .status = std::string(f.theme->name),
         .search_keys = keys_for(m, Command::execute_command),
         .search_hint = beginner(m) ? "Search commands…" : "Search commands",
@@ -119,7 +134,11 @@ Frame frame(const Model& m) {
             entries.push_back(menu::Item{.label = it.label, .keys = it.keys, .enabled = it.enabled, .check = check,
                                          .submenu = it.kind == MI::Kind::submenu});
         }
-        f.floats.push_back({Menu{.id = kLispMenu, .entries = std::move(entries), .selected = m.menu_sel}, anchor::At{}});
+        if (m.lisp_menu_title)
+            f.floats.push_back({Menu{.id = kLispMenu, .entries = std::move(entries), .selected = m.menu_sel},
+                                anchor::Below{target::MenuTitle{*m.lisp_menu_title}}});
+        else
+            f.floats.push_back({Menu{.id = kLispMenu, .entries = std::move(entries), .selected = m.menu_sel}, anchor::At{}});
     }
     // a hover card, just under the word it explains
     if (m.hover && !m.minibuffer && !m.open_menu && std::holds_alternative<overlay::None>(m.overlay))

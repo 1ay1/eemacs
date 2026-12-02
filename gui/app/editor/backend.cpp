@@ -504,6 +504,7 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
                 // right: with context-menu-mode Lisp builds the menu (context-menu-functions);
                 // otherwise the frame's own context menu, whose items run Lisp commands
                 if (m.snapshot && m.snapshot->context_menu_mode) {
+                    m.lisp_menu_title.reset();   // at the pointer
                     g_engine->post(click_form(ta->window, pos, "eemacs-context-menu"));
                     return true;
                 }

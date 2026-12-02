@@ -621,6 +621,36 @@ int main(int argc, char** argv) {
                 app.send(eemacs::app::EngineFrame{});
                 std::printf("  Escape: menu %s\n", e.snapshot()->lisp_menu ? "open" : "closed");
                 if (e.snapshot()->lisp_menu) ++bad;
+                // easy-menu-define, as init.el would: a "Mine" title joins the menu bar
+                // (after the stock ones, beside the major mode's "C")
+                (void)e.eval("(progn (require 'easymenu) (defvar my-x nil)"
+                             " (easy-menu-define my-menu global-map \"Mine\" '(\"Mine\" [\"Say hi\" (message \"hi\") t]"
+                             "   [\"Toggle X\" (setq my-x (not my-x)) :style toggle :selected my-x])))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 20; ++i) app.tick();
+                std::string extras;
+                for (const auto& [k, t] : e.snapshot()->menu_bar_extras) extras += t + " ";
+                std::printf("  menu bar extras: %s\n", extras.c_str());
+                const auto& ex = e.snapshot()->menu_bar_extras;
+                std::size_t mine = ex.size();
+                for (std::size_t i = 0; i < ex.size(); ++i) if (ex[i].second == "Mine") mine = i;
+                if (mine == ex.size() || extras.find("C ") == std::string::npos) ++bad;
+                else {
+                    app.send(eemacs::app::Press{mayag::Pressed{.node = eemacs::gui::encode(eemacs::gui::target::MenuTitle{
+                                                                   eemacs::gui::MenuId{static_cast<std::uint8_t>(eemacs::gui::kLispMenuBarFirst + mine)}}),
+                                                               .button = mayag::MouseButton::left}});
+                    e.wait_idle();
+                    app.send(eemacs::app::EngineFrame{});
+                    for (int i = 0; i < 30; ++i) app.tick();
+                    std::printf("  Mine menu: %s\n", menu_labels().c_str());
+                    const auto& fb2 = app.window().framebuffer();
+                    (void)mayag::imageio::write_png(out + "/menu-bar.png", fb2.to_rgba8(), fb2.width(), fb2.height());
+                    const bool chose = click_item("Toggle X");
+                    const std::string x = e.eval("my-x");
+                    std::printf("  chose Toggle X: my-x = %s, menu %s\n", x.c_str(), e.snapshot()->lisp_menu ? "open" : "closed");
+                    if (!chose || x != "t" || e.snapshot()->lisp_menu) ++bad;
+                }
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

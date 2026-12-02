@@ -20,7 +20,7 @@ Node MenuBar::view(const Ctx& c) const {
                     margin(0, 8, 0, 4) | role(mayag::a11y::Role::image) | label("eemacs"))
                        .build());
     for (std::size_t i = 0; i < titles.size(); ++i) {
-        const MenuId id{static_cast<std::uint8_t>(i)};
+        const MenuId id = i < ids.size() ? ids[i] : MenuId{static_cast<std::uint8_t>(i)};
         const bool is_open = open == id;
         auto title = h(text_owned(titles[i]) | font(l.ui) | fg(is_open ? face::fg_default : face::fg_dim))
                      | pad(3, 9) | sheet::chip | on(target::MenuTitle{id}) | role(mayag::a11y::Role::menu_item) |

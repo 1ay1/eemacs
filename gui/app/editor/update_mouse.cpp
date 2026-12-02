@@ -107,6 +107,21 @@ Cmd update(Model& m, const Press& p) {
             if (const auto s = seam_below(m.tree, x.window)) m.grab = grab::Seam{s->split, s->index, Axis::column};
         },
         [&](const target::MenuTitle& x) {
+            const auto n = std::to_underlying(x.menu);
+            if (n >= kLispMenuBarFirst && n < kLispMenuBarFirst + 32 && m.snapshot && g_engine) {
+                // a menu Lisp added: Lisp opens it (or closes it, clicked again)
+                const std::size_t i = n - kLispMenuBarFirst;
+                m.open_menu.reset();
+                m.menu_sel.reset();
+                if (m.lisp_menu_title == x.menu && m.snapshot->lisp_menu) {
+                    g_engine->post("(eemacs-menu-close)");
+                    m.lisp_menu_title.reset();
+                } else if (i < m.snapshot->menu_bar_extras.size()) {
+                    g_engine->post("(eemacs-menu-bar-open '" + m.snapshot->menu_bar_extras[i].first + ")");
+                    m.lisp_menu_title = x.menu;
+                }
+                return;
+            }
             m.open_menu = m.open_menu == x.menu ? std::nullopt : std::optional<MenuId>(x.menu);
             m.menu_sel.reset();
         },

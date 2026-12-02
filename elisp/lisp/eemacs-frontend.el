@@ -309,11 +309,45 @@ for the frontend to draw.  Point moves there first, as mouse-3 does."
           (setq eemacs--menu (list map ev (vconcat (eemacs--menu-items map)))))))))
 
 (defun eemacs--menu-state ()
-  "(CONTEXT-MENU-MODE ITEMS): ITEMS of the open menu (KIND LABEL KEYS ENABLED
-CHECK), or nil."
+  "(CONTEXT-MENU-MODE ITEMS EXTRAS): ITEMS of the open menu (KIND LABEL KEYS
+ENABLED CHECK), or nil; EXTRAS the menu-bar menus Lisp adds beyond Emacs's
+stock ones, as (KEY LABEL)."
   (list (and (bound-and-true-p context-menu-mode) t)
         (and eemacs--menu
-             (mapcar (lambda (it) (seq-take it 5)) (nth 2 eemacs--menu)))))
+             (mapcar (lambda (it) (seq-take it 5)) (nth 2 eemacs--menu)))
+        (eemacs--menu-bar-extras)))
+
+(defconst eemacs--stock-menu-bar '(file edit options buffer tools help-menu mouse-1)
+  "Menu-bar keys the frontends draw themselves (Emacs's stock menus).")
+(defvar eemacs--menu-bar-cache nil)
+
+(defun eemacs--menu-bar-extras ()
+  "Menu-bar menus beyond the stock ones (a major mode's, a minor mode's,
+`easy-menu-define' in init.el), as (KEY LABEL), in menu-bar order.
+Cached on the active keymaps: `menu-bar-keymap' is too dear per keystroke."
+  (let* ((g (lookup-key global-map [menu-bar]))
+         (l (and (current-local-map) (lookup-key (current-local-map) [menu-bar])))
+         (key (list (current-local-map) (current-minor-mode-maps)
+                    (and (keymapp g) (length g)) (and (keymapp l) (length l)))))
+    (if (and eemacs--menu-bar-cache (equal (car eemacs--menu-bar-cache) key))
+        (cdr eemacs--menu-bar-cache)
+      (let (out)
+        (map-keymap (lambda (k b)
+                      (unless (memq k eemacs--stock-menu-bar)
+                        (let ((label (cond ((and (consp b) (eq (car b) 'menu-item)) (nth 1 b))
+                                           ((and (consp b) (stringp (car b))) (car b)))))
+                          (when (and (stringp label) (not (string-prefix-p "--" label)))
+                            (push (list k (substring-no-properties label)) out)))))
+                    (menu-bar-keymap))
+        (setq out (nreverse out))
+        (setq eemacs--menu-bar-cache (cons key out))
+        out))))
+
+(defun eemacs-menu-bar-open (key)
+  "Open the menu-bar menu KEY (from `menu-bar-keymap') for the frontend."
+  (let ((map (lookup-key (menu-bar-keymap) (vector key))))
+    (when (and (symbolp map) (boundp map) (keymapp (symbol-value map))) (setq map (symbol-value map)))
+    (setq eemacs--menu (and (keymapp map) (list map nil (vconcat (eemacs--menu-items map)))))))
 
 (defun eemacs-menu-close () (setq eemacs--menu nil))
 
@@ -332,7 +366,7 @@ reads it)."
            (let ((def (nth 5 it)))
              (when (commandp def)
                (let ((last-input-event ev) (last-command-event ev) (this-command def))
-                 (call-interactively def nil (vector ev)))))))))
+                 (call-interactively def nil (and ev (vector ev))))))))))
 
 (defun eemacs--frame-state ()
   "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
