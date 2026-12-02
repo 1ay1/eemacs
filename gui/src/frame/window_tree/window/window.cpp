@@ -16,7 +16,11 @@ Node Window::view(const Ctx& c, const Look& l) const {
         rows.push_back(TabLine{.window = id, .look = l, .tabs = *tabs, .current = current_tab, .active = selected,
                                .avail = avail}
                            .view(c));
-    if (header_line && !page)
+    if (lisp_header_line && !page) {
+        if (!lisp_header_line->none)
+            rows.push_back(FormatLineBar{.window = id, .look = l, .line = *lisp_header_line, .faces = faces,
+                                         .active = selected, .header = true}.view(c));
+    } else if (header_line && !page)
         rows.push_back(HeaderLine{
             .window = id, .look = l, .dirs = buffer.dirs, .file = buffer.name,
             .symbol = buffer.which_function, .active = selected, .avail = avail,
@@ -31,7 +35,11 @@ Node Window::view(const Ctx& c, const Look& l) const {
     } else {
         rows.push_back(TextArea{.window = id, .look = l, .selected = selected, .vp = vp, .display = display}.view(c));
     }
-    if (mode_line)
+    if (lisp_mode_line && !page) {
+        if (mode_line && !lisp_mode_line->none)
+            rows.push_back(FormatLineBar{.window = id, .look = l, .line = *lisp_mode_line, .faces = faces,
+                                         .active = selected}.view(c));
+    } else if (mode_line)
     rows.push_back(ModeLine{
         .window = id, .look = l, .number = number, .active = selected, .buffer = buffer,
         .point = vp.point, .total_lines = vp.text->line_count(), .recording = recording, .avail = avail,

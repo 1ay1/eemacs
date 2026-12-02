@@ -67,6 +67,15 @@ struct PopupView {
     std::vector<Row> rows;
 };
 
+/// A mode line or header line as Lisp formats it (format-mode-line):
+/// text and its face runs (SyntaxSpan::face ids into FaceSet::styles).
+struct FormatLine {
+    std::string             text;
+    std::vector<SyntaxSpan> runs;
+    bool                    none = false;   // the format is nil: no line at all
+    friend bool operator==(const FormatLine&, const FormatLine&) = default;
+};
+
 /// One window: which buffer, where point is.
 struct WindowView {
     int                    id = 0;
@@ -80,6 +89,9 @@ struct WindowView {
     /// What the window shows differently from the text: folds, display
     /// strings, overlay strings (null: nothing).
     std::shared_ptr<const DisplayMap> display;
+    /// Set when Lisp's mode line / header line are customized (not the
+    /// stock format): draw them instead of the native status bar / crumbs.
+    std::optional<FormatLine> mode_line, header_line;
 };
 
 /// The window tree: a window, or windows side by side / stacked.

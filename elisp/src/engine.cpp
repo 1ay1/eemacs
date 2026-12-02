@@ -465,10 +465,12 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         style_keys = Qnil;
         styles_grew = true;
     }
-    [[nodiscard]] std::uint16_t style_id(el::Value face) {
+    [[nodiscard]] std::uint16_t style_id(el::Value face, bool font_lock_too = false) {
         if (el::nilp(face)) return 0;
-        if (el::symbolp(face) && el::symbol_name(face).starts_with("font-lock-")) return 0;   // the theme's syntax colours
-        if (const auto it = style_of_value.find(face.bits); it != style_of_value.end()) return it->second;
+        if (!font_lock_too && el::symbolp(face) && el::symbol_name(face).starts_with("font-lock-")) return 0;   // the theme's syntax colours
+        // a separate cache key for the forced lookups
+        const std::uint64_t key = face.bits ^ (font_lock_too ? 0x8000000000000000ULL : 0);
+        if (const auto it = style_of_value.find(key); it != style_of_value.end()) return it->second;
         if (!style_keys_rooted) { el::staticpro(&style_keys); style_keys_rooted = true; }
         if (style_of_value.size() > 50000) { style_of_value.clear(); style_keys = Qnil; }
         core::FaceStyle fs;
@@ -493,9 +495,33 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 styles_grew = true;
             }
         }
-        style_of_value.emplace(face.bits, id);
+        style_of_value.emplace(key, id);
         style_keys = el::cons(face, style_keys);
         return id;
+    }
+
+    /// A string from format-mode-line: its text and face runs.
+    [[nodiscard]] std::optional<core::FormatLine> format_line(el::Value v) {
+        if (el::symbolp(v) && !el::nilp(v)) return core::FormatLine{.none = true};
+        if (!el::stringp(v)) return std::nullopt;
+        static const el::Value q_face = el::intern("face");
+        core::FormatLine fl{.text = str(v)};
+        for (auto& c : fl.text) if (c == '\n' || c == '\t') c = ' ';
+        // char offsets -> byte offsets of the UTF-8 text
+        std::vector<std::uint32_t> byte_at{0};
+        for (std::size_t b = 0; b < fl.text.size();) {
+            b += utf8_len(fl.text[b]);
+            byte_at.push_back(static_cast<std::uint32_t>(std::min(b, fl.text.size())));
+        }
+        const auto at = [&](std::int64_t ch) { return byte_at[static_cast<std::size_t>(std::clamp<std::int64_t>(ch, 0, std::int64_t(byte_at.size()) - 1))]; };
+        for (el::Value l = el::xstring(v)->plist; el::consp(l);) {
+            const el::Value a = nth(l, 0), b = nth(l, 1), plist = nth(l, 2);
+            for (int k = 0; k < 3 && el::consp(l); ++k) l = el::XCDR(l);
+            if (!el::fixnump(a) || !el::fixnump(b)) continue;
+            const std::uint16_t id = style_id(el::textget(plist, q_face), true);
+            if (id) fl.runs.push_back({at(el::xfixnum(a)), at(el::xfixnum(b)), core::Syntax::text, id});
+        }
+        return fl;
     }
 
     void sync_faces(el::BufferObj* b, Mirror& mi, int first, int n) {
@@ -627,6 +653,10 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     else prev = {edits, mi.doc, v.display = core::DisplayMap::build(edits, mi.doc)};
                 } else {
                     display_cache.erase(v.id);
+                }
+                if (const el::Value fl = nth(r, 7); el::consp(fl)) {
+                    v.mode_line = format_line(nth(fl, 0));
+                    v.header_line = format_line(nth(fl, 1));
                 }
                 s->windows.push_back(std::move(v));
             }

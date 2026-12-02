@@ -405,6 +405,26 @@ int main(int argc, char** argv) {
                 if (folded != 2) ++bad;
                 const auto& fb = app.window().framebuffer();
                 (void)mayag::imageio::write_png(out + "/org.png", fb.to_rgba8(), fb.width(), fb.height());
+                // a customized mode line (as init.el or doom-modeline sets it) and a
+                // mode's header line: Lisp's own lines replace the native bars
+                (void)e.eval("(progn (setq-default mode-line-format '(\" \" (:propertize \"%b\" face (:foreground \"#f5a97f\" :weight bold))"
+                             " \"  L%l  \" (:propertize mode-name face font-lock-keyword-face) \"  \" (:eval (format \"%d chars\" (buffer-size)))))"
+                             " (dolist (b (buffer-list)) (with-current-buffer b (kill-local-variable 'mode-line-format)))"
+                             " (with-current-buffer \"*faces*\" (setq header-line-format (propertize \" Header from Lisp\" 'face 'bold))))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 60; ++i) app.tick();
+                const auto snap2 = e.snapshot();
+                int lisp_lines = 0;
+                for (const auto& wv : snap2->windows) lisp_lines += (wv.mode_line && !wv.mode_line->none) + (wv.header_line && !wv.header_line->none);
+                const auto* sel = snap2->selected_window();
+                std::printf("  Lisp-formatted lines: %d; selected mode line: \"%s\" (%zu face runs)\n", lisp_lines,
+                            sel && sel->mode_line ? sel->mode_line->text.c_str() : "", sel && sel->mode_line ? sel->mode_line->runs.size() : 0);
+                if (lisp_lines != 3 || !sel || !sel->mode_line || sel->mode_line->text.find("notes.org") == std::string::npos ||
+                    sel->mode_line->runs.size() < 2)
+                    ++bad;
+                const auto& fb2 = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/mode-line.png", fb2.to_rgba8(), fb2.width(), fb2.height());
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

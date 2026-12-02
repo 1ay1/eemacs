@@ -12,6 +12,7 @@
 #include "../../../core/look.hpp"
 #include "../../../core/widget.hpp"
 #include "header_line/header_line.hpp"
+#include "mode_line/format_line.hpp"
 #include "mode_line/mode_line.hpp"
 #include "page/page.hpp"
 #include "tab_line/tab_line.hpp"
@@ -30,6 +31,10 @@ struct Window {
     int         current_tab = 0;
     bool        header_line = true;
     bool        mode_line = true;   // off: the frame's status bar speaks for this pane
+    /// Lisp's own mode line / header line (customized formats): drawn
+    /// instead of the native bar / crumbs, with the faces Lisp put on them.
+    std::optional<eemacs::core::FormatLine>      lisp_mode_line, lisp_header_line;
+    std::shared_ptr<const eemacs::core::FaceSet> faces;
     std::optional<std::string> recording;
     /// A rendered page (the start page) shown instead of the text; it
     /// scrolls with `vp.scroll`, and the header line is skipped.

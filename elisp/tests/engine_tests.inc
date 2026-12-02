@@ -711,6 +711,29 @@ void test_engine() {
         clean();
     }
     {
+        std::printf("engine: a customized mode-line-format / header-line-format is drawn as Lisp formats it\n");
+        auto* sel = e.snapshot()->selected_window();
+        CHECK(sel && !sel->mode_line && !sel->header_line);   // stock: the native bar draws
+        (void)e.eval("(progn (setq-default mode-line-format '(\" \" (:propertize \"%b\" face bold) \" L%l\"))"
+                     " (setq header-line-format \"hdr\"))");
+        CHECK(e.wait_idle(10));
+        auto s = e.snapshot();
+        sel = s->selected_window();
+        CHECK(sel && sel->mode_line && sel->mode_line->text.find(" L") != std::string::npos && !sel->mode_line->runs.empty());
+        CHECK(sel && sel->header_line && sel->header_line->text == "hdr");
+        const double fs = std::strtod(e.eval("(car (benchmark-run 1000 (eemacs--frame-state)))").c_str(), nullptr) / 1000;
+        std::printf("  %.1f us per frame-state with a custom mode line\n", fs * 1e6);
+        CHECK(fs < 100e-6);
+        (void)e.eval("(progn (setq mode-line-format nil) (setq header-line-format nil))");
+        CHECK(e.wait_idle(10));
+        sel = e.snapshot()->selected_window();
+        CHECK(sel && sel->mode_line && sel->mode_line->none && !sel->header_line);   // nil format: no line
+        (void)e.eval("(progn (kill-local-variable 'mode-line-format) (setq-default mode-line-format eemacs--stock-mode-line))");
+        CHECK(e.wait_idle(10));
+        CHECK(!e.snapshot()->selected_window()->mode_line);
+        clean();
+    }
+    {
         std::printf("engine: a keystroke on a 100k-line buffer, end to end (queue, command, mirror, snapshot)\n");
         const auto big = dir / "big.txt";
         {

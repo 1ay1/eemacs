@@ -174,6 +174,9 @@ struct Build {
         if (!prev || prev->vp.decorations.size() != v->overlays.size() || !v->overlays.empty())
             w.vp.decorations = Overlays(v->overlays);
         w.vp.display = v->display;   // folds, display strings, overlay strings
+        w.lisp_mode_line = v->mode_line;       // customized formats: Lisp's own lines
+        w.lisp_header_line = v->header_line;
+        w.faces = s.faces;
         // flymake's problems (eglot's when a server runs): underlines, gutter dots,
         // the message at the line's end, ticks on the scroll bar, mode-line counts
         w.vp.diagnostics.clear();

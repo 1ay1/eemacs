@@ -143,6 +143,21 @@ leave the text as it is for now."
                     out)))))
       (nreverse out))))
 
+(defvar eemacs--stock-mode-line (default-value 'mode-line-format)
+  "`mode-line-format' as Emacs ships it, before init.el: while a window's
+format is this, the frontends draw their native status bar.")
+
+(defun eemacs--format-lines (w)
+  "(MODE-LINE HEADER-LINE) of window W, each a string as
+`format-mode-line' makes it, `none' for a nil format, or nil when the
+frontend's own line stands in (the stock mode line, no header line)."
+  (with-current-buffer (window-buffer w)
+    (let ((ml mode-line-format) (hl header-line-format))
+      (list (cond ((null ml) 'none)
+                  ((eq ml eemacs--stock-mode-line) nil)
+                  (t (with-demoted-errors "mode line: %S" (format-mode-line ml nil w))))
+            (and hl (with-demoted-errors "header line: %S" (format-mode-line hl 'header-line w)))))))
+
 (defun eemacs--frame-state ()
   "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
@@ -174,7 +189,8 @@ FIND: `eemacs--find-state' in the selected window."
                           (with-current-buffer b
                             (and (region-active-p) (mark t)))
                           (eemacs--window-overlays w)
-                          (eemacs--window-display w))))
+                          (eemacs--window-display w)
+                          (eemacs--format-lines w))))
                 ws)))
     (list (eemacs--window-id sel)
           (eemacs--layout (car (window-tree)))
