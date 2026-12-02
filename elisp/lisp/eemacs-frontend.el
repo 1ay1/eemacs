@@ -159,6 +159,15 @@ leave the text as it is for now."
           (set-window-parameter w 'eemacs--display (cons key r))
           r)))))
 
+(defun eemacs--display-when (cond)
+  "Whether a display spec's (when COND . SPEC) holds.  The frontend draws
+a graphical frame (images, pixel stretches), so COND sees one, as GNU's
+redisplay on a GUI frame would: dashboard asks `display-graphic-p' to
+pick between its image and text banner layouts."
+  (ignore-errors
+    (cl-letf (((symbol-function 'display-graphic-p) (lambda (&optional _) t)))
+      (eval cond t))))
+
 (defun eemacs--margin-of (val)
   "If display spec VAL puts something in a margin or fringe, (SIDE KIND
 PAYLOAD FACE): SIDE `left'/`right', KIND `margin' (PAYLOAD a string) or
@@ -167,7 +176,7 @@ and (when COND . SPEC), as redisplay does."
   (cond ((vectorp val) (cl-some #'eemacs--margin-of (append val nil)))
         ((not (consp val)) nil)
         ((eq (car val) 'when)
-         (and (ignore-errors (eval (cadr val) t)) (eemacs--margin-of (cddr val))))
+         (and (eemacs--display-when (cadr val)) (eemacs--margin-of (cddr val))))
         ((memq (car val) '(left-fringe right-fringe))
          (list (if (eq (car val) 'left-fringe) 'left 'right) 'fringe (nth 1 val) (nth 2 val)))
         ((and (consp (car val)) (eq (caar val) 'margin))
@@ -206,7 +215,8 @@ equal-hash naming the picture.  Lists and vectors of specs are searched."
 (defun eemacs--pixel-spec (v)
   "A pixel specification (Elisp manual, Pixel Specification) in columns:
 N, (N) pixels, `left'/`center'/`right'/`text' and the margin/fringe/
-scroll-bar symbols, and (+ ...) (- ...) (* ...) of those.  nil if not one."
+scroll-bar symbols, (+ ...) (- ...) (* ...) of those, (NUM . EXPR) for
+NUM times EXPR, and an image spec for its width.  nil if not one."
   (let ((cw (float (max 1 (frame-char-width))))
         (width (or eemacs--space-width (window-body-width))))
     (cond ((numberp v) v)
@@ -217,6 +227,12 @@ scroll-bar symbols, and (+ ...) (- ...) (* ...) of those.  nil if not one."
           ((and (consp v) (memq (car v) '(+ - *)))
            (let ((args (mapcar #'eemacs--pixel-spec (cdr v))))
              (and (not (memq nil args)) args (apply (car v) args))))
+          ;; an image: its width, in columns as `image-size' gives it
+          ((and (consp v) (eq (car v) 'image))
+           (car-safe (ignore-errors (image-size v))))
+          ;; (NUM . EXPR): NUM times EXPR, as in (- center (0.5 . IMAGE))
+          ((and (consp v) (numberp (car v)))
+           (let ((e (eemacs--pixel-spec (cdr v)))) (and e (* (car v) e))))
           ((and (symbolp v) v (boundp v) (numberp (symbol-value v))) (symbol-value v))
           (t nil))))
 
@@ -225,6 +241,8 @@ scroll-bar symbols, and (+ ...) (- ...) (* ...) of those.  nil if not one."
 starts at text-area column COL; else nil."
   (cond ((vectorp val) (cl-some (lambda (v) (eemacs--space-cols v col)) (append val nil)))
         ((not (consp val)) nil)
+        ((eq (car val) 'when)
+         (and (eemacs--display-when (cadr val)) (eemacs--space-cols (cddr val) col)))
         ((eq (car val) 'space)
          (let* ((p (cdr val))
                 (wd (eemacs--pixel-spec (plist-get p :width)))
@@ -752,7 +770,7 @@ propertized strings, as the window would show them."
 SELECTED: the id of the selected ordinary window (the one the minibuffer
 was entered from, while it's active).
 WINDOWS: (ID BUFFER POINT START MARK-OR-NIL OVERLAYS) per window, in window order.
-BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE DIAGNOSTICS LSP FONT-LOCK) per displayed buffer.
+BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE DIAGNOSTICS LSP FONT-LOCK NUMBERS SPECIAL) per displayed buffer.
 MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR COMPLETIONS) while it's active,
 COMPLETIONS being `eemacs-complete--state'.
 TABS: (NAME MODIFIED) per file buffer, in the order they were opened.
@@ -796,7 +814,14 @@ FIND: `eemacs--find-state' in the selected window."
                             (and (fboundp 'eemacs--buffer-diagnostics)
                                  (eemacs--part diagnostics (eemacs--buffer-diagnostics)))
                             (and (fboundp 'eglot-managed-p) (eglot-managed-p) t)
-                            (and font-lock-mode t))))
+                            (and font-lock-mode t)
+                            ;; the buffer's own line numbers, when its Lisp chose
+                            (and (local-variable-p 'display-line-numbers)
+                                 (pcase display-line-numbers
+                                   ('nil 'off) ((or 'relative 'visual) 'relative) (_ 'absolute)))
+                            ;; an app in a buffer (dashboard, magit, help), not text
+                            ;; to edit: no line numbers or editing guides of its own
+                            (and (derived-mode-p 'special-mode) t))))
                   (nreverse bufs))
           (and mini
                (with-current-buffer (window-buffer mini)
@@ -997,10 +1022,44 @@ nil (the file's own crumb), jump to a definition in it (imenu)."
 
 (defun eemacs-welcome () "The start page." (interactive) (eemacs-show-page "Welcome"))
 
+(defun eemacs--run-startup-hook (hook)
+  "Run HOOK as GNU's startup does, but an error in one function is a
+message, not a dead startup; nothing in it may ask a question."
+  (when (fboundp 'eemacs--guard) (eemacs--guard t))
+  (unwind-protect
+      (condition-case err (run-hooks hook)
+        (error (message "Error in %s (%s): %s" hook (car err) (error-message-string err))))
+    (when (fboundp 'eemacs--guard) (eemacs--guard nil))))
+
+(defun eemacs--before-init (args)
+  "Before init.el, as GNU's `command-line' leaves things: ARGS (the files
+and folders asked for) in `command-line-args', and `after-init-time' nil
+until init.el is done (packages test it to tell init time from later)."
+  (setq command-line-args (cons "eemacs" args)
+        after-init-time nil))
+
+(defun eemacs--after-init ()
+  "After init.el, before the command line's files: `after-init-hook'."
+  (setq after-init-time (current-time))
+  (eemacs--run-startup-hook 'after-init-hook))
+
+(defun eemacs--initial-buffer ()
+  "`initial-buffer-choice' as GNU's `command-line-1' reads it: a file, a
+function returning a buffer, or t for *scratch*; nil if unset or broken."
+  (condition-case err
+      (let ((b (cond ((stringp initial-buffer-choice) (find-file-noselect initial-buffer-choice))
+                     ((functionp initial-buffer-choice) (funcall initial-buffer-choice))
+                     ((eq initial-buffer-choice t) (get-scratch-buffer-create)))))
+        (and (buffer-live-p b) b))
+    (error (message "initial-buffer-choice: %s" (error-message-string err)) nil)))
+
 (defun eemacs-start (config-dir welcome)
   "At launch: remember recent files in CONFIG-DIR; with WELCOME and no
 file open, show the start page (a beginner's first sight; Emacs users
-get *scratch*, as Emacs gives them)."
+get *scratch*, as Emacs gives them).
+Then, as GNU's startup ends: `initial-buffer-choice' (which wins over the
+start page), `emacs-startup-hook' and `window-setup-hook' (dashboard and
+friends show themselves from there)."
   (require 'recentf)
   (setq recentf-save-file (expand-file-name "recent" config-dir)
         recentf-max-saved-items 30
@@ -1013,8 +1072,12 @@ get *scratch*, as Emacs gives them)."
   (global-auto-revert-mode 1)
   (when (fboundp 'eemacs-search-project)
     (global-set-key (kbd "s-F") #'eemacs-search-project))
-  (when (and welcome (null (eemacs--file-buffers)))
-    (eemacs-welcome))
+  (let ((chosen (eemacs--initial-buffer)))
+    (cond (chosen (switch-to-buffer chosen))
+          ((and welcome (null (eemacs--file-buffers)))
+           (eemacs-welcome))))
+  (eemacs--run-startup-hook 'emacs-startup-hook)
+  (eemacs--run-startup-hook 'window-setup-hook)
   ;; a package custom.el/init.el turned on loads with "Loading X...done";
   ;; GNU's startup message covers it, here it just goes (errors stay)
   (let ((cur (current-message)))

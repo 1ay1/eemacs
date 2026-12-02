@@ -26,6 +26,7 @@
 #include "editor/buffer.hpp"
 #include "editor/textprop.hpp"
 #include "gc/heap.hpp"
+#include "host/frame.hpp"
 #include "runtime/runtime.hpp"
 
 #include "mirror.hpp"
@@ -692,6 +693,12 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                               .mode = str(nth(r, 5)),
                               .doc = mi.doc,
                               .lsp = !el::nilp(nth(r, 7))};
+                bv.special = !el::nilp(nth(r, 10));
+                if (el::symbolp(nth(r, 9)) && !el::nilp(nth(r, 9))) {
+                    const std::string_view n = el::symbol_name(nth(r, 9));
+                    using N = BufferView::Numbers;
+                    bv.numbers = n == "off" ? N::off : n == "relative" ? N::relative : N::absolute;
+                }
                 for (el::Value d = nth(r, 6); el::consp(d); d = el::XCDR(d)) {
                     const el::Value dv = el::XCAR(d);
                     const std::string_view sev = el::symbolp(nth(dv, 2)) ? el::symbol_name(nth(dv, 2)) : "";
@@ -1085,13 +1092,17 @@ std::uint64_t Engine::post(std::string source) {
     }));
 }
 
-void Engine::resize(int columns, int lines) {
-    impl_->push(Impl::Job([this, columns, lines] {
+void Engine::resize(int columns, int lines, int text_columns) {
+    impl_->push(Impl::Job([this, columns, lines, text_columns] {
         impl_->visible_lines = std::max(10, lines);
         try {
-            el::funcall_lisp(el::intern("set-frame-size"),
-                             {el::funcall_lisp(el::intern("selected-frame"), {}), el::make_fixnum(columns),
-                              el::make_fixnum(lines)});
+            const el::Value frame = el::funcall_lisp(el::intern("selected-frame"), {});
+            // the windows get the columns their text has on screen; the frame
+            // (and the minibuffer) keep the whole width
+            if (el::pvecp(frame, el::PVec::Frame))
+                el::native_of<el::FrameObj>(frame)->host_inset_cols =
+                    text_columns > 0 ? std::max(0, columns - text_columns) : 0;
+            el::funcall_lisp(el::intern("set-frame-size"), {frame, el::make_fixnum(columns), el::make_fixnum(lines)});
         } catch (const el::LispSignal&) {
         }
     }));
@@ -1116,7 +1127,7 @@ struct Link final : core::EngineLink {
     void send(const Key& k) override { (void)e.send(k); }
     void type(std::string_view utf8) override { (void)e.type(utf8); }
     std::shared_ptr<const Snapshot> snapshot() const override { return e.snapshot(); }
-    void resize(int columns, int lines) override { e.resize(columns, lines); }
+    void resize(int columns, int lines, int text_columns) override { e.resize(columns, lines, text_columns); }
     void set_on_publish(std::function<void()> f) override { e.set_on_publish(std::move(f)); }
     void post(std::string lisp) override { (void)e.post(std::move(lisp)); }
     void set_image_measure(ImageMeasure f, float cw, float ch) override { e.set_image_measure(std::move(f), cw, ch); }

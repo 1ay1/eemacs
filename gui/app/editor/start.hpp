@@ -41,6 +41,11 @@ inline bool start_backend(const std::vector<std::string>& args) {
     (void)engine.eval(faces_setup_lisp());
     // custom.el is Customize's file: options the Settings page saved apply
     // before init.el, which loads after it and wins (as in GNU Emacs)
+    {
+        std::string list = "(list";
+        for (const auto& a : args) list += " " + lisp_path(a);
+        (void)engine.eval("(eemacs--before-init " + list + "))");
+    }
     if (!g_config_path.empty()) {
         const auto cf = std::filesystem::path(g_config_path) / "custom.el";
         (void)engine.eval("(progn (setq custom-file " + lisp_path(cf.string()) + ")"
@@ -49,6 +54,8 @@ inline bool start_backend(const std::vector<std::string>& args) {
         // order): modes it turns on (corfu, a theme, hooks) see those buffers open
         g_init_result = eemacs::core::read_init(g_config_path);
     }
+    // init.el is done: after-init-hook (packages finish setting up there)
+    (void)engine.eval("(eemacs--after-init)");
     // the project: a folder given on the command line, else the repository
     // the first file is in, else where we were started
     std::filesystem::path where = std::filesystem::current_path();

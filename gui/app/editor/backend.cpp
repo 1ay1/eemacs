@@ -185,6 +185,16 @@ struct Build {
         } else if (prev && is_page(prev->buffer.name)) {
             w.display = like.display;   // back to code: the code look
         }
+        {
+            // the buffer's Lisp chose (dashboard off, a mode hook on): it wins when
+            // drawn, as in GNU; display.numbers stays the frontend's own setting
+            using N = eemacs::core::BufferView::Numbers;
+            w.lisp_numbers.reset();
+            w.app_buffer = b->special;
+            if (b->numbers != N::frontend)
+                w.lisp_numbers = b->numbers == N::off ? LineNumbers::off
+                               : b->numbers == N::relative ? LineNumbers::relative : LineNumbers::absolute;
+        }
         w.page.reset();
         const Pos point = pos_of(v->point);
         const bool moved = !same_buffer || prev->vp.point != point;
@@ -481,9 +491,10 @@ std::optional<FindBar> engine_find_bar(const Model& m) {
 
 void send_frame_size(const Model& m) {
     if (!g_engine || m.look.cell_w <= 0 || m.look.line_h <= 0) return;
+    // the frame, and the text columns decode_wanted measured once laid out
     const int cols = std::max(10, static_cast<int>(m.size.x / m.look.cell_w));
     const int lines = std::max(4, static_cast<int>(m.size.y / m.look.line_h));
-    g_engine->resize(cols, lines);
+    g_engine->resize(cols, lines, m.text_cols > 0 ? m.text_cols : -1);
 }
 
 namespace {

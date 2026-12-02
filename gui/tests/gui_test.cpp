@@ -1144,7 +1144,7 @@ struct FakeEngine final : eemacs::core::EngineLink {
     void send(const eemacs::core::Key& k) override { keys.push_back(k); }
     void type(std::string_view s) override { typed += s; }
     std::shared_ptr<const eemacs::core::Snapshot> snapshot() const override { return snap; }
-    void resize(int c, int l) override { size = {c, l}; }
+    void resize(int c, int l, int) override { size = {c, l}; }
     void set_on_publish(std::function<void()>) override {}
     void post(std::string lisp) override { posted.push_back(std::move(lisp)); }
 };

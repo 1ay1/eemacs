@@ -31,7 +31,7 @@ namespace {
         if (it == m.text_rects.end() || !it->second.ready()) return;
         const mayag::Rect r{it->second.position.target(), it->second.extent.target()};
         // the gutter is the strip just left of the text column: a change mark there gets its own card
-        const float gw = Gutter{.look = m.look, .total_lines = w.vp.text->line_count(), .numbers = w.display.numbers}.px_width();
+        const float gw = Gutter{.look = m.look, .total_lines = w.vp.text->line_count(), .numbers = w.lisp_numbers.value_or(w.app_buffer ? LineNumbers::off : w.display.numbers)}.px_width();
         if (at.x >= r.origin.x - gw && at.x < r.origin.x && at.y >= r.origin.y && at.y < r.origin.y + r.size.y) {
             const int li = w.vp.pos.line_at(at.y - r.origin.y, m.look.line_h);
             for (const auto& f : w.vp.fringe)

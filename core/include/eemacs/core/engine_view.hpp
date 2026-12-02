@@ -53,6 +53,14 @@ struct BufferView {
     Document      doc;           // its text: copying is O(1)
     std::vector<DiagnosticView> diagnostics;
     bool          lsp = false;   // a language server manages it (eglot)
+    /// The buffer's own `display-line-numbers' when its Lisp set one locally
+    /// (dashboard turns them off, a mode hook turns them on); unset: the
+    /// frontend's setting applies.
+    enum class Numbers : std::uint8_t { frontend, off, absolute, relative };
+    Numbers       numbers = Numbers::frontend;
+    /// A `special-mode' buffer: an app drawn in text (dashboard, magit, help),
+    /// not text to edit, so no editing chrome (numbers, guides, fill column).
+    bool          special = false;
 };
 
 /// The completion popup at point (corfu's shape): candidates from
@@ -313,8 +321,9 @@ struct EngineLink {
     /// Each character of `utf8` as a key (typing, an IME commit).
     virtual void type(std::string_view utf8) = 0;
     [[nodiscard]] virtual std::shared_ptr<const Snapshot> snapshot() const = 0;
-    /// The frame's size in character cells (what C-v scrolls by).
-    virtual void resize(int columns, int lines) = 0;
+    /// The frame's size in character cells (what C-v scrolls by); TEXT_COLUMNS,
+    /// if given, the columns the windows' text really gets on screen.
+    virtual void resize(int columns, int lines, int text_columns = -1) = 0;
     /// Who to wake after each new snapshot (called on the engine's thread).
     virtual void set_on_publish(std::function<void()> f) = 0;
     /// Run a Lisp form between commands, as an input event would (a click,

@@ -118,6 +118,12 @@ Frame frame(const Model& m) {
     std::optional<FrameStatus> status;
     for_each_window(f.windows.root, [&](Window& w) {
         w.selected = w.id == m.selected;
+        if (w.app_buffer) {
+            w.display.numbers = LineNumbers::off;
+            w.display.fill_column.reset();
+            w.display.indent_guides = false;
+        }
+        if (w.lisp_numbers) w.display.numbers = *w.lisp_numbers;
         w.number = n++;
         w.recording = m.macro && w.selected ? std::optional<std::string>("Def") : std::nullopt;
         if (w.buffer.name == "Welcome") w.page = welcome_page(m);
@@ -128,8 +134,11 @@ Frame frame(const Model& m) {
             w.buffer.minor_modes.clear();
             if (w.recording) w.recording = "Rec";
         }
-        // one status bar for the frame (Zed / VS Code) instead of one per pane
-        if (frame_status_bar(m)) {
+        // one status bar for the frame (Zed / VS Code) instead of one per pane;
+        // unless asked for outright, it yields to a mode line the user's Lisp
+        // made (doom-modeline, a mode-line-format in init.el), as D3 has it
+        const bool own_line = w.lisp_mode_line.has_value() && m.prefs.status_bar == 0;
+        if (frame_status_bar(m) && !own_line) {
             w.mode_line = false;
             if (w.selected)
                 status = FrameStatus{.window = w.id, .buffer = w.buffer, .point = w.vp.point, .page = w.page.has_value()};

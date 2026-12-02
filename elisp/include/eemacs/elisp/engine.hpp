@@ -83,8 +83,10 @@ class Engine {
     /// returns at once. Errors go to the echo area, as a command's would.
     std::uint64_t post(std::string source);
 
-    /// The frame's size in character cells (what C-v scrolls by).
-    void resize(int columns, int lines);
+    /// The frame's size in character cells (what C-v scrolls by); TEXT_COLUMNS,
+    /// if given, the columns Lisp's windows really get (the frontend's side
+    /// panel and gutters take the rest; the minibuffer spans COLUMNS).
+    void resize(int columns, int lines, int text_columns = -1);
 
     /// This engine as a frontend sees it (core::EngineLink: no Lisp types).
     [[nodiscard]] core::EngineLink& link();

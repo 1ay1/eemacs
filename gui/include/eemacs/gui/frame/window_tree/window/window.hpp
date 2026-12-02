@@ -34,6 +34,12 @@ struct Window {
     /// Lisp's own mode line / header line (customized formats): drawn
     /// instead of the native bar / crumbs, with the faces Lisp put on them.
     std::optional<eemacs::core::FormatLine>      lisp_mode_line, lisp_header_line, lisp_tab_line;
+    /// The buffer's own `display-line-numbers' (set locally by its Lisp):
+    /// drawn instead of display.numbers, which stays the frontend's setting.
+    std::optional<LineNumbers> lisp_numbers;
+    /// It shows an app drawn in text (special-mode: dashboard, magit, help):
+    /// drawn without the editing chrome, unless its Lisp asks for numbers.
+    bool app_buffer = false;
     std::shared_ptr<const eemacs::core::FaceSet> faces;
     std::optional<std::string> recording;
     /// A rendered page (the start page) shown instead of the text; it

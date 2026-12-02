@@ -82,14 +82,27 @@ struct App {
     /// and the cell they're counted in; decode the ones a window now shows,
     /// each on a worker (the frame never waits for pixels).
     static Cmd decode_wanted(Model& m) {
-        // the frame in cells (window-body-width, :align-to right, C-v): sent
-        // whenever it changes — a resize, a font size, the first frame
+        // the frame in cells (window-body-width, :align-to right/center, C-v):
+        // the width the windows' text columns really have on screen (no sidebar,
+        // gutter or scroll bar), sent whenever it changes — a resize, a font
+        // size, the panel, the first frame
         if (g_engine && m.look.cell_w > 0 && m.look.line_h > 0) {
+            float lo = 1e9f, hi = -1e9f;
+            for_each_window(m.tree, [&](const Window& w) {
+                const auto it = m.text_rects.find(std::to_underlying(w.id));
+                if (it == m.text_rects.end() || !it->second.ready()) return;
+                const float x = it->second.position.target().x;
+                lo = std::min(lo, x);
+                hi = std::max(hi, x + it->second.extent.target().x - TextArea::kTextX);
+            });
+            const float width = hi > lo ? hi - lo : m.size.x;
             const int cols = std::max(10, static_cast<int>(m.size.x / m.look.cell_w));
+            const int text = std::min(cols, std::max(10, static_cast<int>(width / m.look.cell_w)));
             const int lines = std::max(4, static_cast<int>(m.size.y / m.look.line_h));
-            if (cols != m.frame_cols || lines != m.frame_lines) {
+            if (cols != m.frame_cols || lines != m.frame_lines || text != m.text_cols) {
                 m.frame_cols = cols;
                 m.frame_lines = lines;
+                m.text_cols = text;
                 send_frame_size(m);
             }
         }

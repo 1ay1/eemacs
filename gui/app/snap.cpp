@@ -995,6 +995,27 @@ int main(int argc, char** argv) {
                 const auto& fb2 = app.window().framebuffer();
                 (void)mayag::imageio::write_png(out + "/vertico.png", fb2.to_rgba8(), fb2.width(), fb2.height());
                 (void)e.keys("C-g");
+                // dashboard + doom-modeline, through GNU's startup order: after-init-hook
+                // builds it, emacs-startup-hook shows it; its banner centres on the
+                // text area; a special-mode app buffer: no line numbers
+                if (e.eval("(and (require 'dashboard nil t) (require 'doom-modeline nil t) t)") == "t") {
+                    (void)e.eval("(progn (eemacs--before-init nil) (doom-modeline-mode 1) (dashboard-setup-startup-hook)"
+                                 " (eemacs--after-init) (eemacs-start \"" + out + "\" nil))");
+                    e.wait_idle();
+                    app.send(eemacs::app::EngineFrame{});
+                    for (int i = 0; i < 20; ++i) app.tick();
+                    const auto& mm = app.model();
+                    const auto* dw = eemacs::gui::find_window(mm.tree, mm.selected);
+                    const auto banner = e.eval("(with-current-buffer \"*dashboard*\" (goto-char 1) (forward-line 2)"
+                                               " (eemacs--space-of (get-text-property 0 'display (get-text-property (point) 'line-prefix)) (point)))");
+                    std::printf("  dashboard: shown %d, own mode line %d, app buffer %d, banner indent %s\n",
+                                dw && dw->buffer.name == "*dashboard*", dw && dw->lisp_mode_line.has_value(),
+                                dw && dw->app_buffer, banner.c_str());
+                    if (!dw || dw->buffer.name != "*dashboard*" || !dw->lisp_mode_line || !dw->app_buffer) ++bad;
+                    if (banner == "nil" || banner == "0") ++bad;   // centred: well right of the edge
+                    const auto& fb3 = app.window().framebuffer();
+                    (void)mayag::imageio::write_png(out + "/dashboard.png", fb3.to_rgba8(), fb3.width(), fb3.height());
+                }
                 const auto errs = e.eval("eemacs--state-errors");
                 if (errs != "nil") { std::printf("  FAIL frame-state errors: %s\n", errs.c_str()); ++bad; }
             }
