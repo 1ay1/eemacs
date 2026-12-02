@@ -19,7 +19,8 @@ struct FormatLineBar {
     eemacs::core::FormatLine                     line;
     std::shared_ptr<const eemacs::core::FaceSet> faces;
     bool                                         active = true;
-    bool                                         header = false;   // header line (else mode line)
+    enum class Area : std::uint8_t { mode_line, header_line, tab_line };
+    Area                                         area = Area::mode_line;
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

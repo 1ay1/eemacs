@@ -12,14 +12,18 @@ Node Window::view(const Ctx& c, const Look& l) const {
                       : page ? vp.scroll->viewport.x
                              : vp.scroll->viewport.x + gutter_w + (display.scroll_bar ? ScrollBar::kWidth : 0.0f);
     std::vector<Node> rows;
-    if (tabs)
+    if (lisp_tab_line) {
+        if (!lisp_tab_line->none)
+            rows.push_back(FormatLineBar{.window = id, .look = l, .line = *lisp_tab_line, .faces = faces,
+                                         .active = selected, .area = FormatLineBar::Area::tab_line}.view(c));
+    } else if (tabs)
         rows.push_back(TabLine{.window = id, .look = l, .tabs = *tabs, .current = current_tab, .active = selected,
                                .avail = avail}
                            .view(c));
     if (lisp_header_line && !page) {
         if (!lisp_header_line->none)
             rows.push_back(FormatLineBar{.window = id, .look = l, .line = *lisp_header_line, .faces = faces,
-                                         .active = selected, .header = true}.view(c));
+                                         .active = selected, .area = FormatLineBar::Area::header_line}.view(c));
     } else if (header_line && !page)
         rows.push_back(HeaderLine{
             .window = id, .look = l, .dirs = buffer.dirs, .file = buffer.name,

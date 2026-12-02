@@ -520,6 +520,13 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             if (!el::fixnump(a) || !el::fixnump(b)) continue;
             const std::uint16_t id = style_id(el::textget(plist, q_face), true);
             if (id) fl.runs.push_back({at(el::xfixnum(a)), at(el::xfixnum(b)), core::Syntax::text, id});
+            static const el::Value q_lmap = el::intern("local-map"), q_kmap = el::intern("keymap"),
+                                   q_help = el::intern("help-echo");
+            if (!el::nilp(el::textget(plist, q_lmap)) || !el::nilp(el::textget(plist, q_kmap))) {
+                const el::Value h = el::textget(plist, q_help);
+                fl.clicks.push_back({at(el::xfixnum(a)), at(el::xfixnum(b)), static_cast<int>(el::xfixnum(a)),
+                                     el::stringp(h) ? str(h) : std::string()});
+            }
         }
         return fl;
     }
@@ -657,6 +664,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 if (const el::Value fl = nth(r, 7); el::consp(fl)) {
                     v.mode_line = format_line(nth(fl, 0));
                     v.header_line = format_line(nth(fl, 1));
+                    v.tab_line = format_line(nth(fl, 2));
                 }
                 s->windows.push_back(std::move(v));
             }

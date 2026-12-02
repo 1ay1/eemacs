@@ -33,7 +33,7 @@ struct Window {
     bool        mode_line = true;   // off: the frame's status bar speaks for this pane
     /// Lisp's own mode line / header line (customized formats): drawn
     /// instead of the native bar / crumbs, with the faces Lisp put on them.
-    std::optional<eemacs::core::FormatLine>      lisp_mode_line, lisp_header_line;
+    std::optional<eemacs::core::FormatLine>      lisp_mode_line, lisp_header_line, lisp_tab_line;
     std::shared_ptr<const eemacs::core::FaceSet> faces;
     std::optional<std::string> recording;
     /// A rendered page (the start page) shown instead of the text; it

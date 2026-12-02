@@ -148,7 +148,7 @@ leave the text as it is for now."
 format is this, the frontends draw their native status bar.")
 
 (defun eemacs--format-lines (w)
-  "(MODE-LINE HEADER-LINE) of window W, each a string as
+  "(MODE-LINE HEADER-LINE TAB-LINE) of window W, each a string as
 `format-mode-line' makes it, `none' for a nil format, or nil when the
 frontend's own line stands in (the stock mode line, no header line)."
   (with-current-buffer (window-buffer w)
@@ -156,7 +156,38 @@ frontend's own line stands in (the stock mode line, no header line)."
       (list (cond ((null ml) 'none)
                   ((eq ml eemacs--stock-mode-line) nil)
                   (t (with-demoted-errors "mode line: %S" (format-mode-line ml nil w))))
-            (and hl (with-demoted-errors "header line: %S" (format-mode-line hl 'header-line w)))))))
+            (and hl (with-demoted-errors "header line: %S" (format-mode-line hl 'header-line w)))
+            (and tab-line-format
+                 (with-demoted-errors "tab line: %S" (format-mode-line tab-line-format 'tab-line w)))))))
+
+(defun eemacs--window-by-id (id)
+  (let (found)
+    (maphash (lambda (w i) (when (and (eql i id) (window-live-p w)) (setq found w))) eemacs--window-ids)
+    found))
+
+(defun eemacs-format-line-click (id area charpos &optional button)
+  "A click on window ID's mode line or header line (AREA `mode-line' or
+`header-line') at CHARPOS of its formatted string: run what the string's
+`local-map' (or `keymap') binds to [AREA BUTTON], with a mouse event whose
+position names the window, the area and the string, as Emacs would."
+  (let ((w (eemacs--window-by-id id)) (button (or button 'mouse-1)))
+    (when w
+      (let* ((s (with-selected-window w
+                  (format-mode-line (pcase area ('header-line header-line-format) ('tab-line tab-line-format)
+                                      (_ mode-line-format))
+                                    (and (memq area '(header-line tab-line)) area) w)))
+             (map (and (< charpos (length s))
+                       (or (get-text-property charpos 'local-map s) (get-text-property charpos 'keymap s))))
+             (down (intern (concat "down-" (symbol-name button))))
+             (cmd (and (keymapp map) (or (lookup-key map (vector area button))
+                                         ;; tab-line, and many packages, bind the press
+                                         (prog1 (lookup-key map (vector area down)) (setq button down)))))
+             (posn (list w area '(0 . 0) 0 (cons s charpos) nil '(0 . 0) nil '(0 . 0) '(0 . 0)))
+             (ev (list button posn)))
+        (when (and cmd (commandp cmd))
+          (let ((last-input-event ev) (last-command-event ev))
+            (call-interactively cmd nil (vector ev)))
+          t)))))
 
 (defun eemacs--frame-state ()
   "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).

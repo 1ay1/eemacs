@@ -721,6 +721,22 @@ void test_engine() {
         sel = s->selected_window();
         CHECK(sel && sel->mode_line && sel->mode_line->text.find(" L") != std::string::npos && !sel->mode_line->runs.empty());
         CHECK(sel && sel->header_line && sel->header_line->text == "hdr");
+        // a part with a local-map: its [mode-line mouse-1] binding runs with a mouse event
+        (void)e.eval("(progn (defvar eemacs--test-click nil)"
+                     " (defun eemacs--test-ml-cmd (ev) (interactive \"e\")"
+                     "   (setq eemacs--test-click (list (posn-area (event-start ev)) (windowp (posn-window (event-start ev))))))"
+                     " (setq mode-line-format (list \" \" (propertize \"CLICK\" 'local-map"
+                     "   (let ((m (make-sparse-keymap))) (define-key m [mode-line mouse-1] #'eemacs--test-ml-cmd) m) 'help-echo \"tip\"))))");
+        CHECK(e.wait_idle(10));
+        sel = e.snapshot()->selected_window();
+        CHECK(sel && sel->mode_line && sel->mode_line->clicks.size() == 1 && sel->mode_line->clicks[0].help == "tip");
+        if (sel && sel->mode_line && !sel->mode_line->clicks.empty()) {
+            (void)e.post("(eemacs-format-line-click " + std::to_string(sel->id) + " 'mode-line " +
+                         std::to_string(sel->mode_line->clicks[0].charpos) + " 'mouse-1)");
+            CHECK(e.wait_idle(10));
+            CHECK(e.eval("eemacs--test-click") == "(mode-line t)");
+        }
+        (void)e.eval("(kill-local-variable 'mode-line-format)");
         const double fs = std::strtod(e.eval("(car (benchmark-run 1000 (eemacs--frame-state)))").c_str(), nullptr) / 1000;
         std::printf("  %.1f us per frame-state with a custom mode line\n", fs * 1e6);
         CHECK(fs < 100e-6);

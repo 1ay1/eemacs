@@ -26,6 +26,7 @@ template <class... F> struct overloaded : F... { using F::operator()...; };
         [](const target::ScrollBar& x) -> std::optional<WindowId> { return x.window; },
         [](const target::ModeLine& x) -> std::optional<WindowId> { return x.window; },
         [](const target::ModeLineSeg& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::FormatLinePart& x) -> std::optional<WindowId> { return x.window; },
         [](const target::HeaderCrumb& x) -> std::optional<WindowId> { return x.window; },
         [](const target::BufferTab& x) -> std::optional<WindowId> { return x.window; },
         [](const target::PageAction& x) -> std::optional<WindowId> { return x.window; },

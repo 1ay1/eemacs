@@ -54,6 +54,7 @@ struct Gutter          { WindowId window; };
 struct ScrollBar       { WindowId window; };
 struct ModeLine        { WindowId window; };                 // drag = resize the stack
 struct ModeLineSeg     { WindowId window; ModeSeg seg; };
+struct FormatLinePart  { WindowId window; std::uint8_t header; std::uint16_t charpos; };   // a clickable part of Lisp's mode/header line
 struct PageAction      { WindowId window; std::uint8_t index; };   // a card on a start page
 struct PageRecent      { WindowId window; std::uint8_t index; };   // a recent-file row
 struct PageSetting     { WindowId window; std::uint8_t index; std::uint8_t option; };   // a settings control
@@ -80,7 +81,8 @@ using Target = std::variant<
     target::ModeLineSeg, target::Divider, target::Split, target::EchoArea, target::Minibuffer,
     target::Candidate, target::Popup, target::PopupItem, target::WhichKeyEntry,
     target::TransientSuffix, target::PageAction, target::PageRecent, target::Backdrop,
-    target::PageSetting, target::ChooserOption, target::SidebarRow, target::SidebarFilter, target::PageTab>;
+    target::PageSetting, target::ChooserOption, target::SidebarRow, target::SidebarFilter, target::PageTab,
+    target::FormatLinePart>;
 
 namespace target_detail {
 

@@ -425,6 +425,40 @@ int main(int argc, char** argv) {
                     ++bad;
                 const auto& fb2 = app.window().framebuffer();
                 (void)mayag::imageio::write_png(out + "/mode-line.png", fb2.to_rgba8(), fb2.width(), fb2.height());
+                // GNU's tab-line-mode: Lisp's tab line replaces the native one, and
+                // clicking a tab runs tab-line's own [tab-line mouse-1] binding
+                (void)e.eval("(global-tab-line-mode 1)");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 60; ++i) app.tick();
+                const auto* tsel = e.snapshot()->selected_window();
+                const bool has_tl = tsel && tsel->tab_line && !tsel->tab_line->none;
+                std::printf("  tab line: \"%s\" (%zu clickable)\n", has_tl ? tsel->tab_line->text.c_str() : "",
+                            has_tl ? tsel->tab_line->clicks.size() : 0);
+                if (!has_tl || tsel->tab_line->text.find("notes.org") == std::string::npos) ++bad;
+                // click the first tab that isn't the current buffer, through the GUI's dispatch
+                std::string before = e.eval("(buffer-name (window-buffer (selected-window)))");
+                bool clicked = false;
+                if (has_tl)
+                    for (const auto& k : tsel->tab_line->clicks) {
+                        const auto label = tsel->tab_line->text.substr(k.beg, k.end - k.beg);
+                        if (label.find("notes.org") != std::string::npos || label.size() < 3) continue;
+                        (void)eemacs::app::engine_click(const_cast<eemacs::app::Model&>(app.model()), eemacs::gui::encode(eemacs::gui::target::FormatLinePart{
+                                                                eemacs::gui::WindowId{static_cast<std::uint16_t>(tsel->id)},
+                                                                2, static_cast<std::uint16_t>(k.charpos)}),
+                                                        {}, 1, mayag::MouseButton::left);
+                        clicked = true;
+                        break;
+                    }
+                e.wait_idle();
+                const std::string after = e.eval("(buffer-name (window-buffer (selected-window)))");
+                std::printf("  clicked a tab: %s -> %s\n", before.c_str(), after.c_str());
+                if (!clicked || after == before) ++bad;
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 60; ++i) app.tick();
+                const auto& fb3 = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/tab-line.png", fb3.to_rgba8(), fb3.width(), fb3.height());
+                (void)e.eval("(global-tab-line-mode -1)");
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

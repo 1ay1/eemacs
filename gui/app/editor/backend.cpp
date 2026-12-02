@@ -176,6 +176,7 @@ struct Build {
         w.vp.display = v->display;   // folds, display strings, overlay strings
         w.lisp_mode_line = v->mode_line;       // customized formats: Lisp's own lines
         w.lisp_header_line = v->header_line;
+        w.lisp_tab_line = v->tab_line;
         w.faces = s.faces;
         // flymake's problems (eglot's when a server runs): underlines, gutter dots,
         // the message at the line's end, ticks on the scroll bar, mode-line counts
@@ -516,6 +517,13 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
     if (const auto* pi = std::get_if<target::PopupItem>(&*t); pi && m.snapshot && m.snapshot->popup) {
         // the completion popup: a click inserts that candidate
         g_engine->post("(eemacs-popup-insert " + std::to_string(m.snapshot->popup->offset + pi->index) + ")");
+        return true;
+    }
+    if (const auto* fp = std::get_if<target::FormatLinePart>(&*t)) {
+        // Lisp's mode/header line: its local-map's [mode-line mouse-N] binding runs
+        const char* b = button == mayag::MouseButton::right ? "mouse-3" : button == mayag::MouseButton::middle ? "mouse-2" : "mouse-1";
+        g_engine->post("(eemacs-format-line-click " + std::to_string(std::to_underlying(fp->window)) +
+                       (fp->header == 2 ? " 'tab-line " : fp->header == 1 ? " 'header-line " : " 'mode-line ") + std::to_string(fp->charpos) + " '" + b + ")");
         return true;
     }
     if (const auto* seg = std::get_if<target::ModeLineSeg>(&*t)) {

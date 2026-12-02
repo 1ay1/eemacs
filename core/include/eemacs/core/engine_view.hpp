@@ -70,8 +70,17 @@ struct PopupView {
 /// A mode line or header line as Lisp formats it (format-mode-line):
 /// text and its face runs (SyntaxSpan::face ids into FaceSet::styles).
 struct FormatLine {
+    /// A part with a `local-map' (or `keymap'): mouse clicks there run its
+    /// [mode-line mouse-1] ... bindings, like Emacs. `help` is its help-echo.
+    struct Click {
+        std::uint32_t beg = 0, end = 0;   // bytes of text
+        int           charpos = 0;        // in the formatted string, for Lisp
+        std::string   help;
+        friend bool operator==(const Click&, const Click&) = default;
+    };
     std::string             text;
     std::vector<SyntaxSpan> runs;
+    std::vector<Click>      clicks;
     bool                    none = false;   // the format is nil: no line at all
     friend bool operator==(const FormatLine&, const FormatLine&) = default;
 };
@@ -91,7 +100,7 @@ struct WindowView {
     std::shared_ptr<const DisplayMap> display;
     /// Set when Lisp's mode line / header line are customized (not the
     /// stock format): draw them instead of the native status bar / crumbs.
-    std::optional<FormatLine> mode_line, header_line;
+    std::optional<FormatLine> mode_line, header_line, tab_line;
 };
 
 /// The window tree: a window, or windows side by side / stacked.
