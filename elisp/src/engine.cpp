@@ -874,7 +874,10 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 s->child_frames.push_back({.window = static_cast<int>(num(nth(cv, 0))),
                                            .left = static_cast<int>(num(nth(cv, 1))), .top = static_cast<int>(num(nth(cv, 2))),
                                            .width = static_cast<int>(num(nth(cv, 3))), .height = static_cast<int>(num(nth(cv, 4))),
-                                           .border = static_cast<int>(num(nth(cv, 5), 1))});
+                                           .border = static_cast<int>(num(nth(cv, 5), 1)),
+                                           .anchor = static_cast<int>(num(nth(nth(cv, 6), 0))),
+                                           .dx = static_cast<int>(num(nth(nth(cv, 6), 1))),
+                                           .dy = static_cast<int>(num(nth(nth(cv, 6), 2)))});
             }
             if (faces_dirty) {
                 faces_dirty = false;

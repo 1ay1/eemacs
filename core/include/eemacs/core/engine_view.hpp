@@ -245,6 +245,10 @@ struct Snapshot {
         int left = 0, top = 0;          // cells, from the frame's text origin
         int width = 0, height = 0;      // cells
         int border = 1;
+        /// The ordinary window it sits over and its offset, in cells, from
+        /// that window's text area (0: none known): frontends lay windows out
+        /// their own way, so they place it relative to that window's text.
+        int anchor = 0, dx = 0, dy = 0;
         friend bool operator==(const ChildFrame&, const ChildFrame&) = default;
     };
     std::vector<ChildFrame>       child_frames;

@@ -82,6 +82,17 @@ struct App {
     /// and the cell they're counted in; decode the ones a window now shows,
     /// each on a worker (the frame never waits for pixels).
     static Cmd decode_wanted(Model& m) {
+        // the frame in cells (window-body-width, :align-to right, C-v): sent
+        // whenever it changes — a resize, a font size, the first frame
+        if (g_engine && m.look.cell_w > 0 && m.look.line_h > 0) {
+            const int cols = std::max(10, static_cast<int>(m.size.x / m.look.cell_w));
+            const int lines = std::max(4, static_cast<int>(m.size.y / m.look.line_h));
+            if (cols != m.frame_cols || lines != m.frame_lines) {
+                m.frame_cols = cols;
+                m.frame_lines = lines;
+                send_frame_size(m);
+            }
+        }
         if (g_engine && (m.image_cell_w != m.look.cell_w || m.image_line_h != m.look.line_h)) {
             m.image_cell_w = m.look.cell_w;
             m.image_line_h = m.look.line_h;

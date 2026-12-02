@@ -668,7 +668,8 @@ bool load_settings(Model& m) {
     if (g_engine) m.tabs = {}, m.tab_layouts.clear();   // the editor: Lisp's windows, not a saved bench layout
     // init.el loads after custom.el: what it sets wins, and is locked
     const EchoState keep = m.echo;
-    const auto init = eemacs::core::read_init(dir);
+    const auto init = g_init_result ? std::move(*g_init_result) : eemacs::core::read_init(dir);
+    g_init_result.reset();
     m.locks = eemacs::core::apply_init(access(m), init.sets);
     m.echo = keep;
     // like Emacs: the first error ends init.el, and the echo area says where

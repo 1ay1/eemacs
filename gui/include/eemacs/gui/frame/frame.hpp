@@ -40,6 +40,11 @@ struct Frame {
     struct ChildFrame {
         Window window;
         int    left = 0, top = 0, width = 0, height = 0, border = 1;
+        /// Where it goes, in pixels from window `over`'s text column (the
+        /// frontend's own layout of Lisp's anchor window); unset: at (left,
+        /// top) cells from the frame root.
+        std::optional<WindowId>    over;
+        mayag::Vec2                at{};
     };
     std::vector<ChildFrame> child_frames;
     bool                   plain = false;   // beginner wording (Look::plain) everywhere

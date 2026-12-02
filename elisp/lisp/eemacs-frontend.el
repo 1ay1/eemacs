@@ -199,29 +199,79 @@ equal-hash naming the picture.  Lists and vectors of specs are searched."
                    (let ((s (plist-get p :scale))) (if (numberp s) (float s) 1.0))))))
         ((consp (car val)) (cl-some #'eemacs--image-of val))))
 
-(defun eemacs--space-of (val pos)
-  "If display spec VAL is a stretch of space, (space :width N) or
-(space :align-to COL), the columns it takes when it starts at POS (its
-text then shows as that many spaces); else nil.  Pixel widths (N) count
-in `frame-char-width' cells, as on a text terminal."
-  (cond ((vectorp val) (cl-some (lambda (v) (eemacs--space-of v pos)) (append val nil)))
+(defvar eemacs--space-width nil
+  "The text area's width in columns for `right'/`center' in pixel specs
+(bound per window; nil: the selected window's body width).")
+
+(defun eemacs--pixel-spec (v)
+  "A pixel specification (Elisp manual, Pixel Specification) in columns:
+N, (N) pixels, `left'/`center'/`right'/`text' and the margin/fringe/
+scroll-bar symbols, and (+ ...) (- ...) (* ...) of those.  nil if not one."
+  (let ((cw (float (max 1 (frame-char-width))))
+        (width (or eemacs--space-width (window-body-width))))
+    (cond ((numberp v) v)
+          ((and (consp v) (numberp (car v)) (null (cdr v))) (/ (car v) cw))
+          ((memq v '(left text left-margin left-fringe)) 0)
+          ((eq v 'center) (/ width 2.0))
+          ((memq v '(right right-margin right-fringe scroll-bar)) width)
+          ((and (consp v) (memq (car v) '(+ - *)))
+           (let ((args (mapcar #'eemacs--pixel-spec (cdr v))))
+             (and (not (memq nil args)) args (apply (car v) args))))
+          ((and (symbolp v) v (boundp v) (numberp (symbol-value v))) (symbol-value v))
+          (t nil))))
+
+(defun eemacs--space-cols (val col)
+  "If display spec VAL is a stretch of space, the columns it takes when it
+starts at text-area column COL; else nil."
+  (cond ((vectorp val) (cl-some (lambda (v) (eemacs--space-cols v col)) (append val nil)))
         ((not (consp val)) nil)
         ((eq (car val) 'space)
          (let* ((p (cdr val))
-                (cols (lambda (v) (cond ((numberp v) v)
-                                        ((and (consp v) (numberp (car v)) (null (cdr v)))
-                                         (/ (car v) (float (max 1 (frame-char-width)))))
-                                        (t nil))))
-                (wd (funcall cols (plist-get p :width)))
-                (al (funcall cols (plist-get p :align-to)))
+                (wd (eemacs--pixel-spec (plist-get p :width)))
+                (al (eemacs--pixel-spec (plist-get p :align-to)))
                 (rel (plist-get p :relative-width)))
            (max 0 (round (cond (wd wd)
-                               ;; HPOS from the text area's left edge: a line prefix counts
-                               (al (- al (save-excursion (goto-char pos) (current-column))
-                                      (eemacs--prefix-width pos)))
+                               (al (- al col))
                                ((numberp rel) rel)
                                (t 1))))))
-        ((consp (car val)) (cl-some (lambda (v) (eemacs--space-of v pos)) val))))
+        ((consp (car val)) (cl-some (lambda (v) (eemacs--space-cols v col)) val))))
+
+(defun eemacs--space-of (val pos)
+  "If display spec VAL is a stretch of space, (space :width N) or
+(space :align-to COL), the columns it takes when it starts at POS (its
+text then shows as that many spaces); else nil.  :align-to counts from
+the text area's left edge, so a line prefix counts."
+  (and (consp val)
+       (eemacs--space-cols val (+ (save-excursion (goto-char pos) (current-column))
+                                  (eemacs--prefix-width pos)))))
+
+(defun eemacs--render-line (s width)
+  "Line string S as a text terminal shows it WIDTH columns wide: stretches
+of space (`display' (space ...)) become that many spaces with their face,
+and a face with :extend at the end fills to the edge."
+  (let ((eemacs--space-width width) (out nil) (col 0) (i 0) (n (length s)))
+    (while (< i n)
+      (let* ((j (or (next-single-property-change i 'display s) n))
+             (d (get-text-property i 'display s))
+             (sp (and d (eemacs--space-cols d col))))
+        (if sp
+            (let ((blank (make-string sp ?\s)))
+              (set-text-properties 0 sp (let ((pl (copy-sequence (text-properties-at i s))))
+                                          (cl-remf pl 'display) pl)
+                                   blank)
+              (push blank out)
+              (setq col (+ col sp)))
+          (let ((chunk (substring s i j)))
+            (push chunk out)
+            (setq col (+ col (string-width chunk)))))
+        (setq i j)))
+    (let* ((line (apply #'concat (nreverse out)))
+           (f (and (> (length line) 0) (get-text-property (1- (length line)) 'face line))))
+      (if (and f (< col width)
+               (cl-some (lambda (x) (and (symbolp x) (facep x) (face-attribute x :extend nil t)))
+                        (if (listp f) f (list f))))
+          (concat line (propertize (make-string (- width col) ?\s) 'face f))
+        line))))
 
 (defun eemacs--prefix-width (pos)
   "Columns the line prefix of POS's line takes (string prefixes only)."
@@ -371,10 +421,27 @@ position names the window, the area and the string, as Emacs would."
             (call-interactively cmd nil (vector ev)))
           t)))))
 
+(defun eemacs--child-anchor (left top)
+  "The ordinary window whose text area holds the parent-frame cell (LEFT .
+TOP), as (WINDOW-ID DX DY): the cell's offset from that text area's
+corner.  The frontend lays windows out in pixels its own way, so it places
+the child frame relative to that window's text, where Lisp meant it."
+  (let (best)
+    (dolist (w (window-list nil 'never))
+      (let ((e (window-inside-edges w)))
+        ;; the popup's top-left cell, or the line above it (popups open below point)
+        (when (and (<= (nth 0 e) left) (< left (max (1+ (nth 0 e)) (nth 2 e)))
+                   (<= (nth 1 e) (max 0 (1- top))) (< (max 0 (1- top)) (nth 3 e)))
+          (setq best (list (eemacs--window-id w) (- left (nth 0 e)) (- top (nth 1 e)))))))
+    (or best
+        (let ((e (window-inside-edges (frame-first-window))))
+          (list (eemacs--window-id (frame-first-window)) (- left (nth 0 e)) (- top (nth 1 e)))))))
+
 (defun eemacs--child-frames ()
   "Visible child frames of the selected frame, drawn over it: a list of
-(ID LEFT TOP WIDTH HEIGHT WINDOW BORDER) in the parent's columns/lines, WINDOW
-the child's root window (drawn like any window: its buffer, point, faces)."
+(ID LEFT TOP WIDTH HEIGHT WINDOW BORDER ANCHOR) in the parent's
+columns/lines, WINDOW the child's root window (drawn like any window: its
+buffer, point, faces), ANCHOR `eemacs--child-anchor'."
   (let ((root (selected-frame)) out)
     (while (frame-parent root) (setq root (frame-parent root)))
     (dolist (f (frame-list))
@@ -382,7 +449,8 @@ the child's root window (drawn like any window: its buffer, point, faces)."
                  (eq (frame-parent f) root))
         (let ((pos (frame-position f)) (w (frame-root-window f)))
           (push (list (eemacs--window-id w) (car pos) (cdr pos) (frame-width f) (frame-height f) w
-                      (let ((b (frame-parameter f 'child-frame-border-width))) (if (natnump b) b 1)))
+                      (let ((b (frame-parameter f 'child-frame-border-width))) (if (natnump b) b 1))
+                      (with-selected-frame root (eemacs--child-anchor (car pos) (cdr pos))))
                 out))))
     (nreverse out)))
 
@@ -675,8 +743,9 @@ propertized strings, as the window would show them."
                        (before (substring all 0 (min cursor (length all))))
                        (cl (cl-count ?\n before))
                        (cc (- (length before) (1+ (or (cl-position ?\n before :from-end t) -1))))
-                       (lines (split-string all "\n")))
-                  (list (seq-take lines 30) cl cc))))))))))
+                       (lines (split-string all "\n"))
+                       (width (window-body-width mini)))
+                  (list (mapcar (lambda (l) (eemacs--render-line l width)) (seq-take lines 30)) cl cc))))))))))
 
 (defun eemacs--frame-state ()
   "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
@@ -758,8 +827,8 @@ FIND: `eemacs--find-state' in the selected window."
           (and (fboundp 'eemacs-popup--state)
                (eemacs--part popup (with-current-buffer (window-buffer sel) (eemacs-popup--state))))
           (eemacs--part find (eemacs--find-state sel))
-          ;; child frames: (ID LEFT TOP WIDTH HEIGHT BORDER)
-          (mapcar (lambda (c) (list (nth 0 c) (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c) (nth 6 c))) children)
+          ;; child frames: (ID LEFT TOP WIDTH HEIGHT BORDER ANCHOR)
+          (mapcar (lambda (c) (list (nth 0 c) (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c) (nth 6 c) (nth 7 c))) children)
           (eemacs--part menus (eemacs--menu-state))
           (or (eemacs--part settings-page (eemacs--custom-state)) (list eemacs--custom-tick nil)))))
 

@@ -69,10 +69,10 @@ Node Frame::view(const Ctx& c) const {
         mayag::Overlay o{};
         o.id = encode(target::Popup{Layer::tooltip}) ^ (0xC417D000ULL + static_cast<std::uint64_t>(z_));
         o.layer = z_++;
-        o.anchor_id = encode(target::FrameRoot{});
+        o.anchor_id = cf.over ? encode(target::TextArea{*cf.over}) : encode(target::FrameRoot{});
         o.placement = mayag::Placement::over_start;
         o.offset = 0;
-        o.shift = {static_cast<float>(cf.left) * cw, static_cast<float>(cf.top) * lh};
+        o.shift = cf.over ? cf.at : mayag::Vec2{static_cast<float>(cf.left) * cw, static_cast<float>(cf.top) * lh};
         o.dismiss = mayag::Dismiss::never;
         o.passthrough = false;   // clicks inside reach its window (Lisp decides what they do)
         o.content = (h(node(std::move(body))) | bind(*theme) | fg(face::fg_default)).build();

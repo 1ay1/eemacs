@@ -84,6 +84,10 @@ if(TARGET eemacs_elisp)
     # sections hide whole lines and the headings after them keep their faces
     add_test(NAME eemacs-gui-magit COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/magit-snap 1440 900 live-magit)
     set_tests_properties(eemacs-gui-magit PROPERTIES TIMEOUT 90)
+    # real vertico + marginalia and corfu (skips if not in $EEMACS_PACKAGES or
+    # /tmp/eemacs-pkgs): full-width minibuffer rows, corfu's popup under point
+    add_test(NAME eemacs-gui-packages COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/packages-snap 1440 900 live-packages)
+    set_tests_properties(eemacs-gui-packages PROPERTIES TIMEOUT 60)
     # `eemacs-gui FILE` exactly as launched, on a real user's custom.el (theme,
     # relative numbers, tab-line, which-key...): the frame shows the file, every
     # part of the frame state computes, C++ fontifies without a regexp blow-up

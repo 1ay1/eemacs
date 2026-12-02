@@ -94,7 +94,26 @@ Frame frame(const Model& m) {
     if (m.sidebar) f.sidebar = sidebar_of(m);
 
     f.windows.root = m.tree;
-    for (const auto& cf : m.child_frames) f.child_frames.push_back({cf.window, cf.left, cf.top, cf.width, cf.height, cf.border});
+    for (const auto& cf : m.child_frames) {
+        Frame::ChildFrame out{cf.window, cf.left, cf.top, cf.width, cf.height, cf.border};
+        // over the window Lisp meant, at its cell offset from that window's
+        // text (its gutter, margins and header are the GUI's own pixels); the
+        // popup's own text then lines up with the buffer's columns
+        if (const Window* aw = cf.anchor ? find_window(m.tree, WindowId{static_cast<std::uint16_t>(cf.anchor)}) : nullptr) {
+            out.over = aw->id;
+            const float frac = aw->vp.pos.frac;
+            // rows count from Lisp's window-start; the GUI may have scrolled on its own
+            int lisp_top = aw->vp.pos.top;
+            if (m.snapshot)
+                if (const auto* v = m.snapshot->window(cf.anchor)) lisp_top = v->start_line;
+            // the popup's own body is [gutter][padding][text]: its text column
+            // lands on the buffer column Lisp placed it at
+            const float own_gutter = Gutter{.look = m.look, .numbers = LineNumbers::off}.px_width();
+            out.at = mayag::Vec2{TextArea::text_x(aw->vp, m.look) - TextArea::kTextX - own_gutter + static_cast<float>(cf.dx) * m.look.cell_w,
+                                 static_cast<float>(cf.dy + lisp_top - aw->vp.pos.top) * m.look.line_h - frac};
+        }
+        f.child_frames.push_back(std::move(out));
+    }
     int n = 1;
     std::optional<FrameStatus> status;
     for_each_window(f.windows.root, [&](Window& w) {

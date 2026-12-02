@@ -103,7 +103,7 @@ struct Model {
     bool                     loading_settings = false;   // custom.el / init.el being applied
     bool                     house_theme_posted = false; // the house theme was loaded in Lisp
     /// Lisp's child frames, as the frame draws them (backend.cpp).
-    struct ChildFrameView { Window window; int left = 0, top = 0, width = 0, height = 0, border = 1; };
+    struct ChildFrameView { Window window; int left = 0, top = 0, width = 0, height = 0, border = 1, anchor = 0, dx = 0, dy = 0; };
     std::vector<ChildFrameView> child_frames;
     std::optional<MenuId> lisp_menu_title;
     std::set<std::string>  custom_pending;   // Customize options changed from Settings, to save   // the Lisp menu-bar title its open menu hangs from
@@ -127,6 +127,7 @@ struct Model {
     std::vector<std::tuple<eemacs::core::ImageSpec, int, int>> pictures_wanted;
     std::uint32_t            next_picture = 0x10000;
     float                    image_cell_w = 0, image_line_h = 0;   // the cell the engine was told
+    int                      frame_cols = 0, frame_lines = 0;      // the frame size the engine was told
     int                      snapshot_prev_modified = 0;   // file buffers modified at the last snapshot
     std::vector<Buffer>      buffers;
     WindowNode               tree;

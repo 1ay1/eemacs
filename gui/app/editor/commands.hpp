@@ -142,6 +142,9 @@ inline bool g_start_emacs = false;
 inline bool g_start_beginner = false;
 /// The config folder (custom.el, init.el); empty = don't read or write (tests, snapshots).
 inline std::string g_config_path;
+/// init.el's run, when startup already ran it (before the command line's
+/// files, as Emacs does); load_settings takes it instead of running it again.
+inline std::optional<eemacs::core::InitResult> g_init_result;
 
 /// The settings this model is in, as file keys.
 [[nodiscard]] eemacs::core::Config settings_snapshot(const Model& m);

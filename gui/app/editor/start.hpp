@@ -45,6 +45,9 @@ inline bool start_backend(const std::vector<std::string>& args) {
         const auto cf = std::filesystem::path(g_config_path) / "custom.el";
         (void)engine.eval("(progn (setq custom-file " + lisp_path(cf.string()) + ")"
                           " (with-demoted-errors \"custom.el: %S\" (load custom-file t t)))");
+        // then init.el, before the command line's files are visited (Emacs's
+        // order): modes it turns on (corfu, a theme, hooks) see those buffers open
+        g_init_result = eemacs::core::read_init(g_config_path);
     }
     // the project: a folder given on the command line, else the repository
     // the first file is in, else where we were started

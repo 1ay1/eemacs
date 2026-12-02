@@ -323,7 +323,7 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom" || which == "live-yield" || which == "live-margins" || which == "live-images" || which == "live-magit") {
+        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom" || which == "live-yield" || which == "live-margins" || which == "live-images" || which == "live-magit" || which == "live-packages") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         (void)e.eval(eemacs::app::faces_setup_lisp());
@@ -952,6 +952,51 @@ int main(int argc, char** argv) {
                 if (headings != 3 || styled != 3 || e.eval("eemacs--state-errors") != "nil") ++bad;
                 const auto& fbm = app.window().framebuffer();
                 (void)mayag::imageio::write_png(out + "/magit.png", fbm.to_rgba8(), fbm.width(), fbm.height());
+            }
+            if (which == "live-packages") {
+                // real third-party UIs (from $EEMACS_PACKAGES, default
+                // /tmp/eemacs-pkgs; skipped if absent): vertico + marginalia in the
+                // minibuffer, corfu's child-frame popup at point
+                const char* env = std::getenv("EEMACS_PACKAGES");
+                const std::string dir = env ? env : "/tmp/eemacs-pkgs";
+                const auto has = e.eval("(progn (setq package-user-dir \"" + dir + "\") (package-initialize)"
+                                        " (if (and (require 'vertico nil t) (require 'marginalia nil t) (require 'corfu nil t)) \"yes\" \"no\"))");
+                if (has != "\"yes\"") { std::printf("live-packages: skipped, vertico/marginalia/corfu not in %s\n", dir.c_str()); return 0; }
+                (void)e.eval("(progn (vertico-mode 1) (marginalia-mode 1) (setq corfu-auto t corfu-auto-delay 0 corfu-auto-prefix 2)"
+                             " (global-corfu-mode 1) (delete-other-windows) (switch-to-buffer (get-buffer-create \"pk.el\"))"
+                             " (emacs-lisp-mode) (erase-buffer) (insert \"(defun f ()\\n  \"))");
+                // corfu: typing a prefix pops its child frame up under point
+                e.wait_for(e.type("(with-cur"));
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 20; ++i) app.tick();
+                const auto& mm = app.model();
+                const auto lisp_pt = e.eval("(posn-col-row (posn-at-point))");
+                const bool popup = !mm.child_frames.empty();
+                const auto* cf = popup ? &mm.child_frames.front() : nullptr;
+                std::printf("  corfu: point at %s, popup %s (anchor %d, %d,%d)\n", lisp_pt.c_str(), popup ? "shown" : "MISSING",
+                            cf ? cf->anchor : -1, cf ? cf->dx : -1, cf ? cf->dy : -1);
+                // under point: the line below, starting at or left of point's column
+                if (!cf || cf->anchor != std::to_underlying(mm.selected) || cf->dy != 2 || cf->dx > 11) ++bad;
+                const auto& fb1 = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/corfu.png", fb1.to_rgba8(), fb1.width(), fb1.height());
+                (void)e.eval("(corfu-quit)");
+                // vertico + marginalia: annotations aligned to the frame's width
+                e.wait_for(e.keys("M-x"));
+                e.wait_for(e.type("split"));
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 20; ++i) app.tick();
+                const auto r = e.eval("(let ((l (car (eemacs--minibuffer-lines)))) (list (length l) (frame-width) (cl-count-if (lambda (s) (= (string-width s) (frame-width))) l)))");
+                std::printf("  vertico: (lines frame-width full-width-lines) %s\n", r.c_str());
+                // every candidate row spans the frame (aligned annotations, extended highlight)
+                int lines = 0, width = 0, full = 0;
+                if (std::sscanf(r.c_str(), "(%d %d %d)", &lines, &width, &full) != 3 || lines < 5 || width < 100 || full < lines - 2) ++bad;
+                const auto& fb2 = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/vertico.png", fb2.to_rgba8(), fb2.width(), fb2.height());
+                (void)e.keys("C-g");
+                const auto errs = e.eval("eemacs--state-errors");
+                if (errs != "nil") { std::printf("  FAIL frame-state errors: %s\n", errs.c_str()); ++bad; }
             }
             if (which == "live-margins") {
                 // flymake's own indicator (a before-string displayed in the margin),

@@ -318,7 +318,7 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
         w.display.trailing_whitespace = false;
         w.display.cursor = false;   // a child frame's cursor is hidden, as Emacs's tty child frames
         w.selected = false;
-        m.child_frames.push_back({std::move(w), cf.left, cf.top, cf.width, cf.height, cf.border});
+        m.child_frames.push_back({std::move(w), cf.left, cf.top, cf.width, cf.height, cf.border, cf.anchor, cf.dx, cf.dy});
     }
     m.selected = WindowId{static_cast<std::uint16_t>(s.selected)};
     m.minibuffer.reset();   // the engine's minibuffer is drawn from the snapshot
