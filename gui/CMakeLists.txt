@@ -67,6 +67,9 @@ if(TARGET eemacs_elisp)
     # context-menu-mode: Emacs's right-click menu, drawn natively, items run in Lisp
     add_test(NAME eemacs-gui-menu COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/menu-snap 1440 900 live-menu)
     set_tests_properties(eemacs-gui-menu PROPERTIES TIMEOUT 90)
+    # Settings › Packages: Customize groups, set through the page, saved to custom.el
+    add_test(NAME eemacs-gui-custom COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/custom-snap 1440 900 live-custom)
+    set_tests_properties(eemacs-gui-custom PROPERTIES TIMEOUT 90)
 endif()
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)

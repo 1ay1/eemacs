@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <unistd.h>
 
 namespace eemacs::gui {
 
@@ -321,9 +322,15 @@ bool write_theme_files(const std::string& dir) {
             std::string old((std::istreambuf_iterator<char>(in)), {});
             if (old == text) continue;
         }
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        out << text;
-        if (!out) return false;
+        // atomically: another eemacs may be loading this file right now
+        const auto tmp = path.string() + "." + std::to_string(::getpid()) + ".tmp";
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            out << text;
+            if (!out) return false;
+        }
+        std::filesystem::rename(tmp, path, ec);
+        if (ec) { std::filesystem::remove(tmp, ec); return false; }
     }
     return true;
 }

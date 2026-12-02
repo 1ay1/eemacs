@@ -448,9 +448,47 @@ Page settings_page(const Model& m) {
                            : "Every switch here is an ordinary Emacs variable \u2014 the Lisp is shown under each one."};
     p.badge = mayag::dsl::Icon::settings;
     const auto tabs = eemacs::core::setting_tabs();
-    const std::size_t tab = static_cast<std::size_t>(std::clamp(m.settings_tab, 0, static_cast<int>(tabs.size()) - 1));
+    const int ntabs = settings_tab_count(m);
+    const std::size_t tab = static_cast<std::size_t>(std::clamp(m.settings_tab, 0, ntabs - 1));
     for (const auto t : tabs) p.tabs.emplace_back(t);
+    if (ntabs > static_cast<int>(tabs.size())) p.tabs.emplace_back("Packages");
     p.tab = static_cast<int>(tab);
+    if (tab >= tabs.size()) {   // Packages: Customize's options for one group, as Lisp declares them
+        p.tab_summary = easy ? "Options of the parts of the editor in use, from their own definitions."
+                             : "Customize groups (defcustom), set with customize-set-variable and saved to custom.el.";
+        const auto* cp = m.snapshot ? m.snapshot->custom.get() : nullptr;
+        if (!cp) return p;
+        Page::Group chooser{"Show options for", {}};
+        Page::Setting pick{.title = "Package", .summary = easy ? "What to set up" : "A Customize group",
+                           .index = kCustomFirst - 1};
+        for (std::size_t i = 0; i < cp->groups.size() && i < 8; ++i) {
+            pick.options.push_back(cp->groups[i].second);
+            if (cp->groups[i].first == cp->group) pick.value = static_cast<int>(i);
+        }
+        chooser.items.push_back(std::move(pick));
+        p.settings.push_back(std::move(chooser));
+        std::string heading = cp->group;
+        for (const auto& [g, t] : cp->groups) if (g == cp->group) heading = t;
+        Page::Group items{heading, {}};
+        for (std::size_t i = 0; i < cp->items.size() && i < 54; ++i) {
+            const auto& it = cp->items[i];
+            using K = eemacs::core::Snapshot::CustomPage::Item::Kind;
+            Page::Setting s{.title = it.title + (it.changed ? "  \u2022" : ""), .summary = it.doc,
+                            .index = kCustomFirst + static_cast<int>(i)};
+            if (it.kind == K::toggle) s.value = it.value;
+            else if (it.kind == K::choice) { s.options = it.options; s.value = it.value; }
+            else {
+                s.summary += (s.summary.empty() ? "" : "  ") + std::string("Now: ") + it.text;
+                s.options = {easy ? "Edit\u2026" : "Customize\u2026"};
+                s.value = -1;
+            }
+            if (!easy) s.lisp = "(setopt " + it.symbol + " " + it.lisp + ")";
+            items.items.push_back(std::move(s));
+        }
+        p.settings.push_back(std::move(items));
+        p.footer = easy ? "Changes are saved automatically." : "Saved to custom.el, as Customize would.";
+        return p;
+    }
     p.tab_summary = std::string(eemacs::core::setting_tab_summary(tab));
     const auto ids = offered();
     for (std::size_t flat = 0; flat < ids.size(); ++flat) {
@@ -487,6 +525,21 @@ Page settings_page(const Model& m) {
 void set_setting(Model& m, Setting s, int value) { set(m, s, value); }
 
 void apply_setting(Model& m, int index, int option) {
+    if (index >= kCustomFirst - 1) {   // the Packages tab: Lisp's Customize options
+        const auto* cp = m.snapshot ? m.snapshot->custom.get() : nullptr;
+        if (!cp || !g_engine) return;
+        if (index == kCustomFirst - 1) {   // the group chooser
+            if (option >= 0 && option < static_cast<int>(cp->groups.size()))
+                g_engine->post("(eemacs-custom-page '" + cp->groups[static_cast<std::size_t>(option)].first + ")");
+            return;
+        }
+        const auto i = static_cast<std::size_t>(index - kCustomFirst);
+        if (i >= cp->items.size()) return;
+        g_engine->post("(eemacs-custom-set '" + cp->items[i].symbol + " " + std::to_string(option) + ")");
+        if (cp->items[i].kind != eemacs::core::Snapshot::CustomPage::Item::Kind::other)
+            m.custom_pending.insert(cp->items[i].symbol);   // saved once Lisp's new value arrives
+        return;
+    }
     const auto ids = offered();
     if (index < 0 || index >= static_cast<int>(ids.size())) return;
     const Setting id = ids[static_cast<std::size_t>(index)];
@@ -503,9 +556,15 @@ void apply_setting(Model& m, int index, int option) {
 
 // ── custom.el / init.el (the logic is eemacs::core's; here, this model's access) ──
 
+int settings_tab_count(const Model& m) {
+    return static_cast<int>(eemacs::core::setting_tabs().size()) + (m.snapshot && g_engine ? 1 : 0);
+}
+
 void show_settings_tab(Model& m, int tab) {
-    const int n = static_cast<int>(eemacs::core::setting_tabs().size());
+    const int n = settings_tab_count(m);
     m.settings_tab = ((tab % n) + n) % n;
+    if (m.settings_tab >= static_cast<int>(eemacs::core::setting_tabs().size()) && g_engine)
+        g_engine->post("(eemacs-custom-page)");   // the options as they are now
     for_each_window(m.tree, [&](Window& w) {   // the new tab starts at its top
         if (w.buffer.name == "Settings" && w.vp.scroll) w.vp.scroll->offset = {0, 0};
     });
@@ -630,6 +689,12 @@ void persist_settings(const Model& m) {
     if (c == g_config_last) return;
     if (eemacs::core::save_custom(g_config_path, c)) g_config_last = std::move(c);
 }
+
+void save_custom_option(Model& m, const std::string& symbol, const std::string& lisp) {
+    g_config_base.set(symbol, lisp);   // custom.el keeps it beside eemacs's own settings
+    persist_settings(m);
+}
+
 
 std::string welcome_text(const Model& m) {
     const auto k = [&](Command c) { return keys_for(m, c); };

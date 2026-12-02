@@ -241,6 +241,25 @@ struct Snapshot {
     /// Menu-bar menus Lisp adds beyond the stock ones (a mode's, easy-menu's):
     /// (menu-bar key, title).
     std::vector<std::pair<std::string, std::string>> menu_bar_extras;
+    /// The Settings page's Packages tab: one Customize group's options, as
+    /// defcustom declares them. Shared across snapshots until Lisp changes it.
+    struct CustomPage {
+        struct Item {
+            enum class Kind : std::uint8_t { toggle, choice, other };
+            std::string              symbol, title, doc;
+            Kind                     kind = Kind::other;
+            std::vector<std::string> options;   // a choice's labels
+            int                      value = 0; // toggle 0/1, choice index (-1: none of them)
+            std::string              text;      // the value, printed (for `other')
+            bool                     changed = false;   // differs from its standard value
+            std::string              lisp;      // the value as a custom-set-variables expression
+        };
+        std::vector<std::pair<std::string, std::string>> groups;   // (symbol, title)
+        std::string                                      group;
+        std::vector<Item>                                items;
+        std::uint64_t                                    tick = 0;
+    };
+    std::shared_ptr<const CustomPage> custom;
     /// Lisp's faces, realized: shared across snapshots and replaced only
     /// when a face changes (load-theme, set-face-attribute ...).
     std::shared_ptr<const FaceSet> faces;

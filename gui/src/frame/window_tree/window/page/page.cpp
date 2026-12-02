@@ -189,7 +189,10 @@ Node Page::view(const Ctx& c) const {
             if (locked && !s.themes) control = (h(node(std::move(control))) | opacity(0.45f)).build();
             else if (s.disabled) control = (h(node(std::move(control))) | opacity(0.5f)).build();
 
-            const float text_w = std::max(120.0f, col_w - 32 - (control_w > 0 ? control_w + 16 : 0));
+            // a control wider than half the row goes on its own line below the
+            // text (a Customize group's many choices), so neither is squeezed
+            const bool below = !s.themes && control_w > (col_w - 32) * 0.5f;
+            const float text_w = std::max(120.0f, col_w - 32 - (control_w > 0 && !below ? control_w + 16 : 0));
             std::vector<Node> words;
             words.push_back((text_owned(s.title) | font(l.ui + 0.5f) | semibold |
                              fg(s.disabled ? face::fg_dim : face::fg_default)).build());
@@ -252,6 +255,8 @@ Node Page::view(const Ctx& c) const {
                 if (!line.empty()) grid.push_back(h_list(std::move(line), tg).build());
                 rows.push_back((v(node(std::move(text_col)), v_list(std::move(grid), 12)) | gap(12) | pad(14, 16))
                                    .build());
+            } else if (below) {
+                rows.push_back((v(node(std::move(text_col)), h(node(std::move(control)))) | gap(10) | pad(12, 16)).build());
             } else {
                 auto row = h(node(std::move(text_col)), node(std::move(control))) | gap(16) | pad(12, 16) |
                            align(mayag::Align::center) | min_size(0, 56);

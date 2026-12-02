@@ -262,6 +262,10 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     m.snapshot = snap;
     const auto& s = *snap;
     apply_faces(m, s.faces);   // Lisp's faces are the frame's colours
+    // Settings changed a Customize option: Lisp has its new value now, save it
+    if (!m.custom_pending.empty() && s.custom)
+        for (const auto& it : s.custom->items)
+            if (m.custom_pending.erase(it.symbol)) save_custom_option(m, it.symbol, it.lisp);
     // Lisp knows the profile (Escape in the minibuffer depends on it)
     if (g_engine && m.engine_profile != static_cast<int>(m.profile)) {
         m.engine_profile = static_cast<int>(m.profile);

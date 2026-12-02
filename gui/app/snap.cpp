@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu") {
+        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         (void)e.eval(eemacs::app::faces_setup_lisp());
@@ -651,6 +651,63 @@ int main(int argc, char** argv) {
                     std::printf("  chose Toggle X: my-x = %s, menu %s\n", x.c_str(), e.snapshot()->lisp_menu ? "open" : "closed");
                     if (!chose || x != "t" || e.snapshot()->lisp_menu) ++bad;
                 }
+            }
+            if (which == "live-custom") {
+                // Settings › Packages: a Customize group's options, set through the page
+                const auto cfg = std::filesystem::absolute(std::filesystem::path(out) / "config");
+                std::filesystem::remove_all(cfg);
+                std::filesystem::create_directories(cfg);
+                eemacs::app::g_config_path = cfg.string();
+                (void)e.eval("(progn (require 'flymake) (delete-other-windows) (find-file \"" +
+                             std::filesystem::absolute(std::filesystem::path(out) / "hello.c").string() + "\")"
+                             " (setq flymake-wrap-around t) (eemacs-show-page \"Settings\"))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                auto& mm = const_cast<eemacs::app::Model&>(app.model());
+                const auto win = mm.selected;
+                const int packages = eemacs::app::settings_tab_count(mm) - 1;
+                app.send(eemacs::app::Click{mayag::Clicked{.node = eemacs::gui::encode(eemacs::gui::target::PageTab{win, static_cast<std::uint8_t>(packages)})}});
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                const auto* cp = e.snapshot()->custom.get();
+                std::printf("  Packages tab: %zu groups, showing %s (%zu options)\n", cp ? cp->groups.size() : 0,
+                            cp ? cp->group.c_str() : "-", cp ? cp->items.size() : 0);
+                if (!cp || cp->groups.empty()) ++bad;
+                // pick flymake in the group chooser
+                std::size_t fg = cp ? cp->groups.size() : 0;
+                for (std::size_t i = 0; cp && i < cp->groups.size(); ++i) if (cp->groups[i].first == "flymake") fg = i;
+                if (cp && fg < cp->groups.size() && fg < 8) {
+                    app.send(eemacs::app::Click{mayag::Clicked{.node = eemacs::gui::encode(eemacs::gui::target::PageSetting{
+                                                                   win, static_cast<std::uint8_t>(eemacs::app::kCustomFirst - 1), static_cast<std::uint8_t>(fg)})}});
+                    e.wait_idle();
+                    app.send(eemacs::app::EngineFrame{});
+                    for (int i = 0; i < 30; ++i) app.tick();
+                    cp = e.snapshot()->custom.get();
+                    std::size_t wrap = cp ? cp->items.size() : 0;
+                    for (std::size_t i = 0; cp && i < cp->items.size(); ++i) if (cp->items[i].symbol == "flymake-wrap-around") wrap = i;
+                    std::printf("  flymake group: %zu options; Wrap Around is %s\n", cp ? cp->items.size() : 0,
+                                cp && wrap < cp->items.size() ? (cp->items[wrap].value ? "on" : "off") : "missing");
+                    const auto& fb = app.window().framebuffer();
+                    (void)mayag::imageio::write_png(out + "/custom.png", fb.to_rgba8(), fb.width(), fb.height());
+                    if (!cp || cp->group != "flymake" || wrap == cp->items.size()) ++bad;
+                    else {
+                        app.send(eemacs::app::Click{mayag::Clicked{.node = eemacs::gui::encode(eemacs::gui::target::PageSetting{
+                                                                       win, static_cast<std::uint8_t>(eemacs::app::kCustomFirst + wrap), 0})}});
+                        e.wait_idle();
+                        app.send(eemacs::app::EngineFrame{});
+                        e.wait_idle();
+                        app.send(eemacs::app::EngineFrame{});
+                        std::string saved;
+                        { std::ifstream in(cfg / "custom.el"); saved.assign(std::istreambuf_iterator<char>(in), {}); }
+                        const std::string v = e.eval("flymake-wrap-around");
+                        std::printf("  toggled: Lisp has %s; custom.el %s\n", v.c_str(),
+                                    saved.find("'(flymake-wrap-around nil)") != std::string::npos ? "has '(flymake-wrap-around nil)" : "lacks it");
+                        if (v != "nil" || saved.find("'(flymake-wrap-around nil)") == std::string::npos) ++bad;
+                    }
+                } else {
+                    ++bad;
+                }
+                eemacs::app::g_config_path.clear();
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

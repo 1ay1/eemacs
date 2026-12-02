@@ -404,6 +404,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         std::shared_ptr<const core::DisplayMap> map;
     };
     std::unordered_map<int, DisplayCache> display_cache;   // by window id
+    std::shared_ptr<const core::Snapshot::CustomPage> custom_page;   // last page Lisp sent
 
     /// What a face draws as. Font-lock's faces (and treesit's, which are
     /// the same) map onto core's syntax classes; other faces are plain text
@@ -743,6 +744,30 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     s->lisp_menu = std::move(items);
                 }
             }
+            if (const el::Value cs = nth(st, 14); el::consp(cs)) {
+                if (const el::Value pg = nth(cs, 1); el::consp(pg)) {
+                    auto cp = std::make_shared<core::Snapshot::CustomPage>();
+                    cp->tick = static_cast<std::uint64_t>(num(nth(cs, 0)));
+                    for (el::Value g = nth(pg, 0); el::consp(g); g = el::XCDR(g))
+                        if (el::symbolp(nth(el::XCAR(g), 0)))
+                            cp->groups.emplace_back(std::string(el::symbol_name(nth(el::XCAR(g), 0))), str(nth(el::XCAR(g), 1)));
+                    if (el::symbolp(nth(pg, 1)) && !el::nilp(nth(pg, 1))) cp->group = std::string(el::symbol_name(nth(pg, 1)));
+                    for (el::Value l = nth(pg, 2); el::consp(l); l = el::XCDR(l)) {
+                        const el::Value it = el::XCAR(l);
+                        using K = core::Snapshot::CustomPage::Item::Kind;
+                        const std::string_view k = el::symbolp(nth(it, 3)) ? el::symbol_name(nth(it, 3)) : "";
+                        core::Snapshot::CustomPage::Item ci{.symbol = std::string(el::symbol_name(nth(it, 0))),
+                                                            .title = str(nth(it, 1)), .doc = str(nth(it, 2)),
+                                                            .kind = k == "switch" ? K::toggle : k == "choice" ? K::choice : K::other,
+                                                            .value = static_cast<int>(num(nth(it, 5))), .text = str(nth(it, 6)),
+                                                            .changed = !el::nilp(nth(it, 7)), .lisp = str(nth(it, 8))};
+                        for (el::Value o = nth(it, 4); el::consp(o); o = el::XCDR(o)) ci.options.push_back(str(el::XCAR(o)));
+                        cp->items.push_back(std::move(ci));
+                    }
+                    custom_page = std::move(cp);
+                }
+            }
+            s->custom = custom_page;
             for (el::Value c = nth(st, 12); el::consp(c); c = el::XCDR(c)) {
                 const el::Value cv = el::XCAR(c);
                 s->child_frames.push_back({.window = static_cast<int>(num(nth(cv, 0))),

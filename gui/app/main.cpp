@@ -43,6 +43,13 @@ bool start_backend(const std::vector<std::string>& args) {
     (void)engine.eval(eemacs::core::cmd_keys_lisp());
     // a colour display with eemacs's themes as deftheme files, before init.el
     (void)engine.eval(eemacs::app::faces_setup_lisp());
+    // custom.el is Customize's file: options the Settings page saved apply
+    // before init.el, which loads after it and wins (as in GNU Emacs)
+    if (!eemacs::app::g_config_path.empty()) {
+        const auto cf = std::filesystem::path(eemacs::app::g_config_path) / "custom.el";
+        (void)engine.eval("(progn (setq custom-file " + lisp_path(cf.string()) + ")"
+                          " (with-demoted-errors \"custom.el: %S\" (load custom-file t t)))");
+    }
     // the project: a folder given on the command line, else the repository
     // the first file is in, else where we were started
     std::filesystem::path where = std::filesystem::current_path();

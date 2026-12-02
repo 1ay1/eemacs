@@ -70,6 +70,12 @@ void apply_setting(Model& m, int index, int option);
 void set_setting(Model& m, eemacs::core::Setting s, int value);
 /// The Settings page's tab `tab` (its tab strip, Ctrl+Tab on the page).
 void show_settings_tab(Model& m, int tab);
+/// The Settings tabs: core's, plus Packages (Lisp's Customize options) on the engine.
+[[nodiscard]] int settings_tab_count(const Model& m);
+/// Rows of the Packages tab: PageSetting::index kCustomFirst + i (the group chooser is kCustomFirst - 1).
+inline constexpr int kCustomFirst = 200;
+/// A Customize option the page changed: kept in custom.el (Customize's format).
+void save_custom_option(Model& m, const std::string& symbol, const std::string& lisp);
 /// Where setting `s` sits in PageSetting::index order (-1: not offered).
 [[nodiscard]] int setting_index(eemacs::core::Setting s);
 /// Set `s` as the page would (the tab it lives in doesn't matter).
