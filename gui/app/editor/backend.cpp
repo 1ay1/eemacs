@@ -233,6 +233,7 @@ std::string faces_setup_lisp() {
 bool frame_owns_keys(const Model& m, const mayag::KeyEvent* k) noexcept {
     if (k && k->key == mayag::Key::f10 && !k->mods.ctrl && !k->mods.alt) return true;   // the menu bar
     if (m.open_menu) return true;
+    if (m.snapshot && m.snapshot->lisp_menu) return true;   // Lisp's menu takes the keys while open
     if (m.tree_filter && m.tree_filter->typing) return true;
     return std::holds_alternative<overlay::Onboarding>(m.overlay) || std::holds_alternative<overlay::QuitPrompt>(m.overlay) ||
            std::holds_alternative<overlay::Context>(m.overlay) || std::holds_alternative<overlay::TreeMenu>(m.overlay) ||
@@ -499,7 +500,13 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
             case mayag::MouseButton::middle:   // X11's paste-at-click (mouse-yank-at-point: at point)
                 g_engine->post(click_form(ta->window, pos, "eemacs-middle-click"));
                 return true;
-            default:   // right: the context menu is the frame's; its items run Lisp commands
+            default:
+                // right: with context-menu-mode Lisp builds the menu (context-menu-functions);
+                // otherwise the frame's own context menu, whose items run Lisp commands
+                if (m.snapshot && m.snapshot->context_menu_mode) {
+                    g_engine->post(click_form(ta->window, pos, "eemacs-context-menu"));
+                    return true;
+                }
                 g_engine->post(click_form(ta->window, pos, "eemacs-click"));
                 return false;
         }

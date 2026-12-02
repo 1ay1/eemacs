@@ -192,6 +192,11 @@ Cmd update(Model& m, const Click& c) {
             return {};
         },
         [&](const target::MenuItem& x) -> Cmd {
+            if (x.menu == kLispMenu) {   // Lisp's menu: it runs (or opens the submenu)
+                if (g_engine) g_engine->post("(eemacs-menu-choose " + std::to_string(x.item) + ")");
+                m.menu_sel.reset();
+                return {};
+            }
             if (x.menu == kChangeMenu) return activate_change_menu(m, x.item);
             if (x.menu == kTreeMenu) {
                 const auto* tm = std::get_if<overlay::TreeMenu>(&m.overlay);
@@ -406,7 +411,11 @@ Cmd update(Model& m, const Dismissed& d) {
     const auto p = as<target::Popup>(decode(d.node));
     if (!p) return {};
     switch (p->layer) {
-        case Layer::menu:         m.open_menu.reset(); m.menu_sel.reset(); break;
+        case Layer::menu:
+            m.open_menu.reset();
+            m.menu_sel.reset();
+            if (m.snapshot && m.snapshot->lisp_menu && g_engine) g_engine->post("(eemacs-menu-close)");
+            break;
         case Layer::palette:      m.minibuffer.reset(); break;
         case Layer::which_key:    m.keys.clear(); [[fallthrough]];
         default:                  m.overlay = overlay::None{}; break;

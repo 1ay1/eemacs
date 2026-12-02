@@ -107,6 +107,20 @@ Frame frame(const Model& m) {
     if (auto p = engine_palette(m)) f.floats.push_back({std::move(*p), anchor::Docked{}});
     if (auto pop = engine_popup(m)) f.floats.push_back({std::move(*pop), anchor::AtPoint{m.selected}});
     if (auto fb = engine_find_bar(m)) f.floats.push_back({std::move(*fb), anchor::OverWindow{m.selected}});
+    // a menu Lisp built (context-menu-mode): drawn natively, items from Lisp
+    if (m.snapshot && m.snapshot->lisp_menu) {
+        std::vector<menu::Entry> entries;
+        for (const auto& it : *m.snapshot->lisp_menu) {
+            using MI = eemacs::core::Snapshot::MenuItemView;
+            if (it.kind == MI::Kind::separator) { entries.push_back(menu::Separator{}); continue; }
+            const auto check = it.check == MI::Check::on ? menu::Check::on : it.check == MI::Check::off ? menu::Check::off
+                             : it.check == MI::Check::radio_on ? menu::Check::radio_on
+                             : it.check == MI::Check::radio_off ? menu::Check::radio_off : menu::Check::none;
+            entries.push_back(menu::Item{.label = it.label, .keys = it.keys, .enabled = it.enabled, .check = check,
+                                         .submenu = it.kind == MI::Kind::submenu});
+        }
+        f.floats.push_back({Menu{.id = kLispMenu, .entries = std::move(entries), .selected = m.menu_sel}, anchor::At{}});
+    }
     // a hover card, just under the word it explains
     if (m.hover && !m.minibuffer && !m.open_menu && std::holds_alternative<overlay::None>(m.overlay))
         if (auto card = hover_card(m, *m.hover)) {

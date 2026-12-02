@@ -226,6 +226,18 @@ struct Snapshot {
         friend bool operator==(const ChildFrame&, const ChildFrame&) = default;
     };
     std::vector<ChildFrame>       child_frames;
+    /// A menu Lisp built from a keymap (context-menu-map ...), while open.
+    struct MenuItemView {
+        enum class Kind : std::uint8_t { item, submenu, separator };
+        enum class Check : std::uint8_t { none, off, on, radio_off, radio_on };
+        Kind        kind = Kind::item;
+        std::string label, keys;
+        bool        enabled = true;
+        Check       check = Check::none;
+        friend bool operator==(const MenuItemView&, const MenuItemView&) = default;
+    };
+    std::optional<std::vector<MenuItemView>> lisp_menu;
+    bool                          context_menu_mode = false;   // right-click asks Lisp
     /// Lisp's faces, realized: shared across snapshots and replaced only
     /// when a face changes (load-theme, set-face-attribute ...).
     std::shared_ptr<const FaceSet> faces;

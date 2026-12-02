@@ -252,6 +252,88 @@ HELP a string or nil.  Cached like `eemacs--window-display'."
           (set-window-parameter w 'eemacs--hover (cons key out))
           out)))))
 
+;;; Menus from keymaps.  A menu is a keymap, as Emacs builds them
+;;; (`context-menu-map', `easy-menu-define', [menu-bar]); the frontends draw
+;;; its items natively and send back the index chosen.
+
+(defvar eemacs--menu nil
+  "The open menu: (KEYMAP EVENT ITEMS), ITEMS a vector of (BINDING . DEF).")
+
+(defun eemacs--menu-items (map)
+  "MAP's visible items in order: a list of (KIND LABEL KEYS ENABLED CHECK DEF),
+KIND `item', `submenu' or `separator'; CHECK nil, `on', `off', `radio-on',
+`radio-off'."
+  (let (out)
+    (map-keymap
+     (lambda (_k b)
+       (let (label def props)
+         (cond ((and (consp b) (eq (car b) 'menu-item))
+                (setq label (nth 1 b) def (nth 2 b) props (nthcdr 3 b))
+                (when (and props (not (keywordp (car props)))) (setq props (cdr props))))   ; (menu-item NAME DEF CACHE . PROPS)
+               ((and (consp b) (stringp (car b)))
+                (setq label (car b) def (cdr b))
+                (when (and (consp def) (stringp (car def))) (setq def (cdr def)))))   ; ("NAME" "HELP" . DEF)
+         (when (stringp label)
+           (let ((visible (if (plist-member props :visible) (ignore-errors (eval (plist-get props :visible) t)) t)))
+             (when visible
+               (if (string-prefix-p "--" label)
+                   (push (list 'separator "" "" nil nil nil) out)
+                 (let* ((enabled (if (plist-member props :enable) (ignore-errors (eval (plist-get props :enable) t)) t))
+                        (button (plist-get props :button))
+                        (on (and button (ignore-errors (eval (cdr button) t))))
+                        (check (pcase (car-safe button)
+                                 (:toggle (if on 'on 'off)) (:radio (if on 'radio-on 'radio-off))))
+                        (sub (or (keymapp def) (and (symbolp def) (boundp def) (keymapp (symbol-value def)))))
+                        (keys (or (let ((k (plist-get props :keys))) (and (stringp k) k))
+                                  (and (symbolp def) (not sub) (commandp def)
+                                       (let ((k (where-is-internal def nil t))) (and k (key-description k))))
+                                  "")))
+                   (push (list (if sub 'submenu 'item) (substring-no-properties label) keys (and enabled t) check
+                               (if (and sub (symbolp def) (not (keymapp def))) (symbol-value def) def))
+                         out))))))))
+     map)
+    (nreverse out)))
+
+(defun eemacs-context-menu (id line col)
+  "Right-click in window ID at LINE, COL: with `context-menu-mode', open the
+menu `context-menu-map' builds for that position (`context-menu-functions'),
+for the frontend to draw.  Point moves there first, as mouse-3 does."
+  (eemacs-click id line col)
+  (let ((w (eemacs--window id)))
+    (when (and w (bound-and-true-p context-menu-mode))
+      (let* ((pos (with-current-buffer (window-buffer w)
+                    (save-excursion (goto-char (point-min)) (forward-line line) (move-to-column col) (point))))
+             (ev (list 'mouse-3 (eemacs--posn w pos line col)))
+             (map (with-selected-window w (context-menu-map ev))))
+        (when (keymapp map)
+          (setq eemacs--menu (list map ev (vconcat (eemacs--menu-items map)))))))))
+
+(defun eemacs--menu-state ()
+  "(CONTEXT-MENU-MODE ITEMS): ITEMS of the open menu (KIND LABEL KEYS ENABLED
+CHECK), or nil."
+  (list (and (bound-and-true-p context-menu-mode) t)
+        (and eemacs--menu
+             (mapcar (lambda (it) (seq-take it 5)) (nth 2 eemacs--menu)))))
+
+(defun eemacs-menu-close () (setq eemacs--menu nil))
+
+(defun eemacs-menu-choose (n)
+  "Choose item N of the open menu: a submenu opens in its place; a command
+runs with the event that opened the menu (`xref-find-definitions-at-mouse'
+reads it)."
+  (let* ((items (nth 2 eemacs--menu)) (ev (nth 1 eemacs--menu))
+         (it (and items (< -1 n (length items)) (aref items n))))
+    (cond ((null it) (setq eemacs--menu nil))
+          ((not (nth 3 it)) nil)                          ; disabled: stays open
+          ((eq (car it) 'submenu)
+           (setq eemacs--menu (list (nth 5 it) ev (vconcat (eemacs--menu-items (nth 5 it))))))
+          (t
+           (setq eemacs--menu nil)
+           (let ((def (nth 5 it)))
+             (when (commandp def)
+               (let ((last-input-event ev) (last-command-event ev) (this-command def))
+                 (call-interactively def nil (vector ev)))))))))
+
 (defun eemacs--frame-state ()
   "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
@@ -329,7 +411,8 @@ FIND: `eemacs--find-state' in the selected window."
                (with-current-buffer (window-buffer sel) (eemacs-popup--state)))
           (eemacs--find-state sel)
           ;; child frames: (ID LEFT TOP WIDTH HEIGHT BORDER)
-          (mapcar (lambda (c) (list (nth 0 c) (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c) (nth 6 c))) children))))
+          (mapcar (lambda (c) (list (nth 0 c) (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c) (nth 6 c))) children)
+          (eemacs--menu-state))))
 
 (defun eemacs--find-state (w)
   "For a find bar: nil, or (QUERY CURRENT TOTAL FAILING REPLACE).

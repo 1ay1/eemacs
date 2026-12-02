@@ -722,6 +722,23 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                                                .total = static_cast<int>(num(nth(f, 2))), .failing = !el::nilp(nth(f, 3)),
                                                .replace = el::stringp(nth(f, 4)) ? std::optional<std::string>(str(nth(f, 4)))
                                                                                  : std::nullopt};
+            if (const el::Value ms = nth(st, 13); el::consp(ms)) {
+                s->context_menu_mode = !el::nilp(nth(ms, 0));
+                if (el::consp(nth(ms, 1))) {
+                    std::vector<core::Snapshot::MenuItemView> items;
+                    for (el::Value l = nth(ms, 1); el::consp(l); l = el::XCDR(l)) {
+                        const el::Value it = el::XCAR(l);
+                        using MI = core::Snapshot::MenuItemView;
+                        const std::string_view k = el::symbolp(nth(it, 0)) ? el::symbol_name(nth(it, 0)) : "item";
+                        const std::string_view c = el::symbolp(nth(it, 4)) && !el::nilp(nth(it, 4)) ? el::symbol_name(nth(it, 4)) : "";
+                        items.push_back({.kind = k == "submenu" ? MI::Kind::submenu : k == "separator" ? MI::Kind::separator : MI::Kind::item,
+                                         .label = str(nth(it, 1)), .keys = str(nth(it, 2)), .enabled = !el::nilp(nth(it, 3)),
+                                         .check = c == "on" ? MI::Check::on : c == "off" ? MI::Check::off
+                                                : c == "radio-on" ? MI::Check::radio_on : c == "radio-off" ? MI::Check::radio_off : MI::Check::none});
+                    }
+                    s->lisp_menu = std::move(items);
+                }
+            }
             for (el::Value c = nth(st, 12); el::consp(c); c = el::XCDR(c)) {
                 const el::Value cv = el::XCAR(c);
                 s->child_frames.push_back({.window = static_cast<int>(num(nth(cv, 0))),

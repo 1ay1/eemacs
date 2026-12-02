@@ -64,6 +64,9 @@ if(TARGET eemacs_elisp)
     # mouse-face / help-echo: hovering a dired file lights it and queues its help
     add_test(NAME eemacs-gui-hover COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/hover-snap 1440 900 live-hover)
     set_tests_properties(eemacs-gui-hover PROPERTIES TIMEOUT 90)
+    # context-menu-mode: Emacs's right-click menu, drawn natively, items run in Lisp
+    add_test(NAME eemacs-gui-menu COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/menu-snap 1440 900 live-menu)
+    set_tests_properties(eemacs-gui-menu PROPERTIES TIMEOUT 90)
 endif()
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)

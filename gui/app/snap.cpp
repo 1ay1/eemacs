@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover") {
+        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         (void)e.eval(eemacs::app::faces_setup_lisp());
@@ -564,6 +564,63 @@ int main(int argc, char** argv) {
                 } else {
                     ++bad;
                 }
+            }
+            if (which == "live-menu") {
+                // context-menu-mode: a right-click builds Emacs's own menu
+                // (context-menu-functions), drawn natively; items run in Lisp
+                (void)e.eval("(progn (delete-other-windows) (find-file \"" + std::filesystem::absolute(std::filesystem::path(out) / "hello.c").string() + "\")"
+                             " (erase-buffer) (insert \"int main(void) {\\n  return 0;\\n}\\n\") (goto-char 1) (context-menu-mode 1))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 20; ++i) app.tick();
+                auto& mm = const_cast<eemacs::app::Model&>(app.model());
+                const auto node = eemacs::gui::encode(eemacs::gui::target::TextArea{mm.selected});
+                (void)eemacs::app::engine_press(mm, node, {eemacs::gui::TextArea::kTextX + 3 * mm.look.cell_w, mm.look.line_h * 1.5f},
+                                                mayag::MouseButton::right, {});
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 40; ++i) app.tick();
+                const auto menu_labels = [&] {
+                    std::string s;
+                    if (auto snap = e.snapshot(); snap->lisp_menu)
+                        for (const auto& it : *snap->lisp_menu) s += (s.empty() ? "" : " | ") + (it.label.empty() ? std::string("--") : it.label);
+                    return s;
+                };
+                const std::string top = menu_labels();
+                std::printf("  context menu: %s\n", top.c_str());
+                if (top.find("Select") == std::string::npos) ++bad;
+                const auto& fb = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/context-menu.png", fb.to_rgba8(), fb.width(), fb.height());
+                const auto click_item = [&](std::string_view label) {
+                    const auto snap = e.snapshot();
+                    if (!snap->lisp_menu) return false;
+                    for (std::size_t i = 0; i < snap->lisp_menu->size(); ++i)
+                        if ((*snap->lisp_menu)[i].label == label) {
+                            app.send(eemacs::app::Click{mayag::Clicked{.node = eemacs::gui::encode(eemacs::gui::target::MenuItem{
+                                                                         eemacs::gui::kLispMenu, static_cast<std::uint8_t>(i)})}});
+                            e.wait_idle();
+                            app.send(eemacs::app::EngineFrame{});
+                            for (int k = 0; k < 20; ++k) app.tick();
+                            return true;
+                        }
+                    return false;
+                };
+                const bool sub = click_item("Select");
+                std::printf("  Select submenu: %s\n", menu_labels().c_str());
+                const bool all = click_item("All");
+                const std::string region = e.eval("(list (region-active-p) (region-beginning) (region-end) (point-max))");
+                std::printf("  after Select > All: %s, menu %s\n", region.c_str(), e.snapshot()->lisp_menu ? "open" : "closed");
+                if (!sub || !all || region.find("(t 1 ") != 0 || e.snapshot()->lisp_menu) ++bad;
+                // Escape closes an open menu
+                (void)eemacs::app::engine_press(mm, node, {eemacs::gui::TextArea::kTextX + 3 * mm.look.cell_w, mm.look.line_h * 0.5f},
+                                                mayag::MouseButton::right, {});
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                app.send(eemacs::app::KeyMsg{mayag::KeyEvent{.key = mayag::Key::escape}});
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                std::printf("  Escape: menu %s\n", e.snapshot()->lisp_menu ? "open" : "closed");
+                if (e.snapshot()->lisp_menu) ++bad;
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

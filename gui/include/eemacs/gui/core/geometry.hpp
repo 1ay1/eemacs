@@ -14,6 +14,7 @@ enum class WindowId : std::uint16_t {};
 enum class SplitId  : std::uint16_t {};
 enum class MenuId   : std::uint8_t {};
 inline constexpr MenuId kContextMenu{0xFF};
+inline constexpr MenuId kLispMenu{0xFC};   // a menu Lisp built from a keymap (context-menu-mode ...)
 inline constexpr MenuId kTreeMenu{0xFE};      // right-click on the project panel
 inline constexpr MenuId kChangeMenu{0xFD};    // right-click on a gutter change mark
 

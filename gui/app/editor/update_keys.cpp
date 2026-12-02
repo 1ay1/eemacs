@@ -1,6 +1,7 @@
 // eemacs::app — keyboard (KeyEvent for keys and chords, TextEvent for typed text).
 
 #include "editor/reduce.hpp"
+#include "editor/backend.hpp"
 
 namespace eemacs::app {
 
@@ -181,6 +182,27 @@ Cmd update(Model& m, const KeyMsg& key) {
         return {};
     }
     if (m.open_menu) return menu_key(m, k);
+    if (m.snapshot && m.snapshot->lisp_menu) {   // Lisp's menu (context-menu-mode): arrows, Enter, Escape
+        const auto& items = *m.snapshot->lisp_menu;
+        const int n = static_cast<int>(items.size());
+        const auto step = [&](int d) {
+            int i = m.menu_sel.value_or(d > 0 ? -1 : n);
+            for (int tries = 0; tries < n; ++tries) {
+                i = (i + d + n) % n;
+                if (items[static_cast<std::size_t>(i)].kind != eemacs::core::Snapshot::MenuItemView::Kind::separator &&
+                    items[static_cast<std::size_t>(i)].enabled) break;
+            }
+            m.menu_sel = i;
+        };
+        if (plain(k, Key::escape) || ctrl(k, Key::g)) { m.menu_sel.reset(); if (g_engine) g_engine->post("(eemacs-menu-close)"); }
+        else if (plain(k, Key::down)) step(+1);
+        else if (plain(k, Key::up)) step(-1);
+        else if ((plain(k, Key::enter) || plain(k, Key::right)) && m.menu_sel && g_engine) {
+            g_engine->post("(eemacs-menu-choose " + std::to_string(*m.menu_sel) + ")");
+            m.menu_sel.reset();
+        }
+        return {};
+    }
     if (m.keys.empty() && tree_filter_key(m, k)) return {};   // typing into the project panel's filter
     if (!m.keys.empty()) return prefix_key(m, k);
 
