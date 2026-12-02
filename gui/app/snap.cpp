@@ -948,6 +948,30 @@ int main(int argc, char** argv) {
                     ++bad;
                 const auto& fb = app.window().framebuffer();
                 (void)mayag::imageio::write_png(out + "/margins.png", fb.to_rgba8(), fb.width(), fb.height());
+                // left-margin-width (olivetti, margin-mode git-gutter): the text moves
+                // right by that many columns, margin text is drawn in the margin, and
+                // a click on a character still lands on it
+                (void)e.eval("(progn (setq left-margin-width 6 right-margin-width 4) (set-window-buffer nil (current-buffer)) (goto-char 1))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 30; ++i) app.tick();
+                auto& mm = const_cast<eemacs::app::Model&>(app.model());
+                const auto* mw = eemacs::gui::find_window(mm.tree, mm.selected);
+                std::printf("  window margins: %d / %d\n", mw ? mw->vp.left_margin : -1, mw ? mw->vp.right_margin : -1);
+                if (!mw || mw->vp.left_margin != 6 || mw->vp.right_margin != 4) ++bad;
+                const auto it = mm.text_rects.find(std::to_underlying(mm.selected));
+                if (mw && it != mm.text_rects.end()) {
+                    // click the left part of 'o' in "int ok" (column 4): point goes before it
+                    const auto o = it->second.position.target();
+                    const mayag::Vec2 at{o.x + eemacs::gui::TextArea::text_x(mw->vp, mm.look) + 4.2f * mm.look.cell_w,
+                                         o.y + mm.look.line_h * 0.5f};
+                    const auto p = eemacs::gui::TextArea::pos_at(*mw->vp.text, mw->vp.pos, mm.look, {at.x - o.x, at.y - o.y},
+                                                                mw->vp.display.get(), mw->vp.left_margin);
+                    std::printf("  click in a margined window lands on line %d col %d (expect 0 4)\n", p.line, p.col);
+                    if (p.line != 0 || p.col != 4) ++bad;
+                }
+                const auto& fb2 = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/margins-wide.png", fb2.to_rgba8(), fb2.width(), fb2.height());
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

@@ -198,6 +198,8 @@ struct Build {
         if (v->display && !v->images.empty()) w.vp.display = with_pictures(m, *v->display, v->images);
         if (w.vp.hover != v->hover) { w.vp.hover = v->hover; w.vp.hovered = -1; }
         w.vp.marks = v->marks;
+        w.vp.left_margin = v->left_margin;
+        w.vp.right_margin = v->right_margin;
         w.lisp_mode_line = v->mode_line;       // customized formats: Lisp's own lines
         w.lisp_header_line = v->header_line;
         w.lisp_tab_line = v->tab_line;
@@ -516,7 +518,7 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
     if (const auto* ta = std::get_if<target::TextArea>(&*t)) {
         Window* w = window(m, ta->window);
         if (!w) return true;
-        const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get());
+        const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get(), w->vp.left_margin);
         switch (button) {
             case mayag::MouseButton::left:
                 // ⌘-click (a Mac) or Ctrl-click: go to the definition, as every editor does
@@ -549,7 +551,7 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
     if (const auto* gu = std::get_if<target::Gutter>(&*t)) {   // a line number: select the line
         Window* w = window(m, gu->window);
         if (!w || button != mayag::MouseButton::left) return false;
-        const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get());
+        const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get(), w->vp.left_margin);
         m.grab = grab::Select{gu->window, Pos{pos.line, 0}, true};
         g_engine->post(click_form(gu->window, pos, "eemacs-select-word-or-line", "3"));
         return true;
@@ -569,12 +571,12 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
         Window* w = window(m, ta->window);
         if (!w || button != mayag::MouseButton::left) return true;
         if (count >= 2) {
-            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get());
+            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get(), w->vp.left_margin);
             g_engine->post(click_form(ta->window, pos, "eemacs-select-word-or-line", count == 2 ? "2" : "3"));
         } else {
             // a click, not a drag: on a link (a button, a help reference, a dired
             // file, an org link) Lisp's keymaps there decide what it does
-            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get());
+            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get(), w->vp.left_margin);
             g_engine->post(click_form(ta->window, pos, "eemacs-click-follow"));
         }
         return true;   // a single click already moved point on press
@@ -663,7 +665,7 @@ bool engine_drag(Model& m, mayag::Vec2 local) {
     const float vh = TextArea::view_height(w->vp);
     if (local.y < 0) TextArea::scroll(w->vp, -m.look.line_h, m.look);
     else if (local.y > vh) TextArea::scroll(w->vp, m.look.line_h, m.look);
-    Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get());
+    Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get(), w->vp.left_margin);
     if (s->anchor.col == 0 && s->lines) pos = Pos{pos.line + (pos.line >= s->anchor.line ? 1 : 0), 0};   // whole lines
     g_engine->post(click_form(s->window, pos, "eemacs-click", "t"));
     return true;

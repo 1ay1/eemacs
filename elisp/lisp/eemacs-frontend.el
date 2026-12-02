@@ -694,7 +694,8 @@ FIND: `eemacs--find-state' in the selected window."
                           (eemacs--part overlays (eemacs--window-overlays w))
                           (eemacs--part display (eemacs--window-display w))
                           (eemacs--part format-lines (eemacs--format-lines w))
-                          (eemacs--part hover (eemacs--window-hover w)))))
+                          (eemacs--part hover (eemacs--window-hover w))
+                          (window-margins w))))
                 ;; child frames' windows are drawn like any window, over the frame
                 (append ws (mapcar (lambda (c) (nth 5 c)) children)))))
     (list (eemacs--window-id sel)

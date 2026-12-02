@@ -68,7 +68,7 @@ Cmd update(Model& m, const Press& p) {
             Window* w = window(m, x.window);
             if (!w) return;
             if (p.g.button == mayag::MouseButton::right) { m.overlay = overlay::Context{}; return; }
-            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, p.g.local, w->vp.display.get());
+            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, p.g.local, w->vp.display.get(), w->vp.left_margin);
             if (p.g.button == mayag::MouseButton::middle) {
                 w->vp.point = pos;
                 message(m, "mouse-2: yank at click (widget bench)", echo::Severity::hint);
@@ -82,7 +82,7 @@ Cmd update(Model& m, const Press& p) {
             m.selected = x.window;
             Window* w = window(m, x.window);
             if (!w) return;
-            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, p.g.local, w->vp.display.get());
+            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, p.g.local, w->vp.display.get(), w->vp.left_margin);
             if (p.g.button == mayag::MouseButton::right && change_kind_at(m, x.window, pos.line)) {   // its menu
                 clear_hover(m);
                 m.overlay = overlay::ChangeMenu{x.window, pos.line};
@@ -139,7 +139,7 @@ Cmd update(Model& m, const Click& c) {
         [&](const target::TextArea& x) -> Cmd {
             Window* w = window(m, x.window);
             if (!w || c.g.button != mayag::MouseButton::left) return {};
-            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, c.g.local, w->vp.display.get());
+            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, c.g.local, w->vp.display.get(), w->vp.left_margin);
             if (c.g.count == 2) {
                 const Range r = word_at(*w->vp.text, pos);
                 w->vp.mark = r.beg;
@@ -337,7 +337,7 @@ Cmd update(Model& m, const Drag& d) {
         [&](grab::Select& s) {
             Window* w = window(m, s.window);
             if (!w) return;
-            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, d.g.local, w->vp.display.get());
+            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, d.g.local, w->vp.display.get(), w->vp.left_margin);
             w->vp.mark = s.anchor;
             w->vp.point = pos;
             // autoscroll past the edges

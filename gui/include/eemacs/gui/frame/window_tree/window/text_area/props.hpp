@@ -73,6 +73,10 @@ struct Viewport {
     int                                                hovered = -1;
     /// Lisp's margin text and fringe bitmaps (flymake, diff-hl, git-gutter).
     std::vector<eemacs::core::WindowView::Mark>        marks;
+    /// Lisp's margin areas, in columns (left-margin-width, olivetti): the
+    /// left one sits between the gutter and the text, and holds left-margin
+    /// marks; the right one narrows the text from the right.
+    int left_margin = 0, right_margin = 0;
 };
 
 /// Per-window display options (the minor modes that change pixels).

@@ -129,7 +129,7 @@ using Token = mayag::var::Token;
 } // namespace
 
 Pos TextArea::pos_at(const Text& t, const eemacs::core::LineScroll& s, const Look& l, mayag::Vec2 local,
-                     const eemacs::core::DisplayMap* dm) noexcept {
+                     const eemacs::core::DisplayMap* dm, int left_margin) noexcept {
     if (t.line_count() == 0) return {};
     int li = std::clamp(s.line_at(local.y, l.line_h), 0, t.line_count() - 1);
     if (dm) {
@@ -143,7 +143,7 @@ Pos TextArea::pos_at(const Text& t, const eemacs::core::LineScroll& s, const Loo
         }
         li = std::min(li, t.line_count() - 1);
     }
-    int col = static_cast<int>(std::round((local.x - kTextX) / l.cell_w));
+    int col = static_cast<int>(std::round((local.x - kTextX - static_cast<float>(left_margin) * l.cell_w) / l.cell_w));
     if (dm) col = dm->buffer_col(li, std::max(0, col));
     return {li, std::clamp(col, 0, col_count(t.line(li)))};
 }
@@ -174,6 +174,8 @@ Node TextArea::view(const Ctx& c) const {
     const Look& l = look;
     const mayag::ScrollState& st = *vp.scroll;
     const float lh = l.line_h, cw = l.cell_w;
+    // Lisp's margins (left-margin-width, olivetti): the text starts after the left one
+    const float tx = text_x(vp, l);
 
     // Viewport size as layout measured it last frame (first frame: the window).
     const float vp_h = st.viewport.y > 0 ? st.viewport.y : c.size.y;
@@ -198,9 +200,9 @@ Node TextArea::view(const Ctx& c) const {
     };
     const auto shown = [&](int line) { return !dm || !dm->hidden(line); };
     const auto lcol_x = [&](int line, int col) {
-        return kTextX + static_cast<float>(dm ? dm->display_col(line, col) : col) * cw;
+        return tx + static_cast<float>(dm ? dm->display_col(line, col) : col) * cw;
     };
-    const auto col_x = [&](int col) { return kTextX + static_cast<float>(col) * cw; };
+    const auto col_x = [&](int col) { return tx + static_cast<float>(col) * cw; };
     const Pos point = vp.point;
     std::vector<Node> layers;
 
@@ -321,8 +323,14 @@ Node TextArea::view(const Ctx& c) const {
 
     // Lisp's right-margin / right-fringe marks, at the text column's right edge
     for (const auto& mk : vp.marks) {
-        if (!mk.right || mk.line < first || mk.line >= last || !shown(mk.line)) continue;
-        layers.push_back((h(mark_node(mk, t.faces.get(), l, 14, lh)) | absolute(vp_w - 16, row_y(mk.line))).build());
+        if (mk.line < first || mk.line >= last || !shown(mk.line)) continue;
+        // margin text goes in Lisp's margin areas when the window has them
+        // (a left mark without one stays in the gutter, see Gutter)
+        if (!mk.right && !(vp.left_margin > 0 && !mk.fringe)) continue;
+        const float mw = static_cast<float>(mk.right ? vp.right_margin : vp.left_margin) * cw;
+        const float x = mk.right ? (vp.right_margin > 0 && !mk.fringe ? vp_w - mw - 4 : vp_w - 16) : kTextX;
+        layers.push_back((h(mark_node(mk, t.faces.get(), l, std::max(14.0f, mk.fringe ? 14.0f : mw), lh)) |
+                          absolute(x, row_y(mk.line))).build());
     }
 
     // text: each row is memoized on its content stamp, so a frame rebuilds
@@ -340,7 +348,7 @@ Node TextArea::view(const Ctx& c) const {
         Node row = mayag::memo(key, [&] {
             return (h(node(line_runs(t, li, l, face::fg_default, dm))) | height(lh) | align(mayag::Align::center)).build();
         });
-        layers.push_back((h(node(std::move(row))) | absolute(kTextX, row_y(li))).build());
+        layers.push_back((h(node(std::move(row))) | absolute(tx, row_y(li))).build());
     }
 
     // images (insert-image, put-image, svg.el): drawn where their text was,
@@ -351,7 +359,7 @@ Node TextArea::view(const Ctx& c) const {
             if (!shown(li)) continue;
             int shift = 0;
             for (const auto& e : dm->edits(li)) {
-                const float x = kTextX + static_cast<float>(e.beg + shift) * cw;
+                const float x = tx + static_cast<float>(e.beg + shift) * cw;
                 shift += e.width - (e.end - e.beg);
                 if (!e.image) continue;
                 const float iw = e.px_w > 0 ? e.px_w : cw, ih = e.px_h > 0 ? e.px_h : lh;
@@ -426,7 +434,7 @@ Node TextArea::view(const Ctx& c) const {
         .window = window, .look = l, .total_lines = n, .current_line = point.line,
         .first = first, .last = last, .frac = frac, .height_px = vp_h, .numbers = display.numbers,
         .fringe = vp.fringe, .diagnostics = &vp.diagnostics, .active = selected, .display = dm,
-        .marks = &vp.marks, .faces = t.faces.get(),
+        .marks = &vp.marks, .faces = t.faces.get(), .left_margin = vp.left_margin,
     };
     std::vector<Node> cols;
     cols.push_back(g.view(c));

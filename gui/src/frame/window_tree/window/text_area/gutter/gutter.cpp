@@ -104,7 +104,7 @@ Node Gutter::view(const Ctx&) const {
         bool lisp_mark = false;
         if (marks)
             for (const auto& mk : *marks)
-                if (mk.line == li && !mk.right) {
+                if (mk.line == li && !mk.right && (mk.fringe || left_margin == 0)) {
                     layers.push_back((h(mark_node(mk, faces, l, 14, l.line_h)) | absolute(kDotX - 7, y)).build());
                     lisp_mark = true;
                     break;

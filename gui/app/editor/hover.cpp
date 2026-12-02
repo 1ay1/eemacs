@@ -42,9 +42,9 @@ namespace {
         if (!r.contains(at)) return;
         const mayag::Vec2 local{at.x - r.origin.x, at.y - r.origin.y};
         const Text& t = *w.vp.text;
-        const Pos p = TextArea::pos_at(t, w.vp.pos, m.look, local, w.vp.display.get());
+        const Pos p = TextArea::pos_at(t, w.vp.pos, m.look, local, w.vp.display.get(), w.vp.left_margin);
         // past the end of the line is empty space, not the last word
-        const float col_f = (local.x - TextArea::kTextX) / m.look.cell_w;
+        const float col_f = (local.x - TextArea::text_x(w.vp, m.look)) / m.look.cell_w;
         if (col_f < 0 || col_f >= static_cast<float>(col_count(t.line(p.line)))) return;
         const std::string_view line = t.line(p.line);
         const std::size_t b = byte_of_col(line, p.col);
@@ -121,8 +121,8 @@ void track_mouse_face(Model& m, mayag::Vec2 at) {
                 const mayag::Rect r{it->second.position.target(), it->second.extent.target()};
                 if (r.contains(at)) {
                     const mayag::Vec2 local{at.x - r.origin.x, at.y - r.origin.y};
-                    const Pos p = TextArea::pos_at(*w.vp.text, w.vp.pos, m.look, local, w.vp.display.get());
-                    const float col_f = (local.x - TextArea::kTextX) / m.look.cell_w;
+                    const Pos p = TextArea::pos_at(*w.vp.text, w.vp.pos, m.look, local, w.vp.display.get(), w.vp.left_margin);
+                    const float col_f = (local.x - TextArea::text_x(w.vp, m.look)) / m.look.cell_w;
                     const bool on_text = col_f >= 0 && col_f < static_cast<float>(col_count(w.vp.text->line(p.line)));
                     for (std::size_t i = 0; on_text && i < w.vp.hover.size(); ++i) {
                         const auto& h = w.vp.hover[i];

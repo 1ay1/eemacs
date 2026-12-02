@@ -36,12 +36,18 @@ struct TextArea {
     [[nodiscard]] Node view(const Ctx& c) const;
 
     static constexpr float kTextX = 6.0f;   // left padding inside the text column
+    /// Where column 0 of the text starts in the text column: the padding,
+    /// plus Lisp's left margin (window-margins) when there is one.
+    [[nodiscard]] static float text_x(const Viewport& vp, const Look& l) noexcept {
+        return kTextX + static_cast<float>(vp.left_margin) * l.cell_w;
+    }
 
     /// Buffer position under a point local to the text column.
     /// With Lisp's display map, folded lines take no row and display /
     /// overlay strings shift the columns after them.
     [[nodiscard]] static Pos pos_at(const Text& t, const eemacs::core::LineScroll& s, const Look& l,
-                                    mayag::Vec2 local, const eemacs::core::DisplayMap* dm = nullptr) noexcept;
+                                    mayag::Vec2 local, const eemacs::core::DisplayMap* dm = nullptr,
+                                    int left_margin = 0) noexcept;
     /// Scroll a code view by `dy` pixels (positive: towards the end of the file).
     static void scroll(Viewport& vp, float dy, const Look& l) noexcept;
     /// Put `line` about a third of the way down the view (search, problems).

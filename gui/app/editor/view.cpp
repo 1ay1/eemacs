@@ -149,7 +149,7 @@ Frame frame(const Model& m) {
             if (it != m.text_rects.end() && w) {
                 const mayag::Vec2 o = it->second.position.target();
                 const float x = m.hover->gutter ? m.hover->at.x + 4
-                                                : o.x + TextArea::kTextX + static_cast<float>(m.hover->word.beg.col) * m.look.cell_w;
+                                                : o.x + TextArea::text_x(w->vp, m.look) + static_cast<float>(m.hover->word.beg.col) * m.look.cell_w;
                 at = {x, o.y + w->vp.pos.y_of(m.hover->word.beg.line + 1, m.look.line_h) + 2};
             }
             f.floats.push_back({std::move(*card), anchor::At{at}});

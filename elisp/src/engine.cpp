@@ -735,6 +735,10 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     v.header_line = format_line(nth(fl, 1));
                     v.tab_line = format_line(nth(fl, 2));
                 }
+                if (const el::Value mg = nth(r, 9); el::consp(mg)) {   // (LEFT . RIGHT) columns
+                    v.left_margin = static_cast<int>(std::max<std::int64_t>(0, num(el::XCAR(mg))));
+                    v.right_margin = static_cast<int>(std::max<std::int64_t>(0, num(el::XCDR(mg))));
+                }
                 for (el::Value h = nth(r, 8); el::consp(h); h = el::XCDR(h)) {
                     const el::Value hv = el::XCAR(h);
                     const el::Value mf = nth(hv, 2);

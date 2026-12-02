@@ -37,6 +37,7 @@ struct Gutter {
     /// with one shows it instead of the native problem dot).
     const std::vector<eemacs::core::WindowView::Mark>* marks = nullptr;
     const eemacs::core::FaceSet*                       faces = nullptr;
+    int                                                left_margin = 0;   // Lisp's margin area: margin text goes there
 
     [[nodiscard]] float px_width() const noexcept;
     [[nodiscard]] Node view(const Ctx& c) const;

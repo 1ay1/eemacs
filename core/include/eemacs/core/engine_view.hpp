@@ -126,6 +126,9 @@ struct WindowView {
         friend bool operator==(const Mark&, const Mark&) = default;
     };
     std::vector<Mark> marks;
+    /// Lisp's margin areas in columns (window-margins: left-margin-width,
+    /// olivetti, set-window-margins); 0: none.
+    int left_margin = 0, right_margin = 0;
 };
 
 /// The window tree: a window, or windows side by side / stacked.
