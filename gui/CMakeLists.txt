@@ -80,6 +80,10 @@ if(TARGET eemacs_elisp)
     # PNG by put-image; image-size answers; tall lines grow; exact red pixels
     add_test(NAME eemacs-gui-images COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/images-snap 1440 900 live-images)
     set_tests_properties(eemacs-gui-images PROPERTIES TIMEOUT 90)
+    # the real magit (skips if not installed): status buffer faces, collapsed
+    # sections hide whole lines and the headings after them keep their faces
+    add_test(NAME eemacs-gui-magit COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/magit-snap 1440 900 live-magit)
+    set_tests_properties(eemacs-gui-magit PROPERTIES TIMEOUT 90)
     # `eemacs-gui FILE` exactly as launched, on a real user's custom.el (theme,
     # relative numbers, tab-line, which-key...): the frame shows the file, every
     # part of the frame state computes, C++ fontifies without a regexp blow-up

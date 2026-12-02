@@ -323,7 +323,7 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom" || which == "live-yield" || which == "live-margins" || which == "live-images") {
+        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom" || which == "live-yield" || which == "live-margins" || which == "live-images" || which == "live-magit") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         (void)e.eval(eemacs::app::faces_setup_lisp());
@@ -917,6 +917,42 @@ int main(int argc, char** argv) {
                 std::printf("  space/prefix: 'cd' at display column %d (expect 12), 'next' at %d (expect 4)\n", ccol, ncol);
                 if (ccol != 12 || ncol != 4) ++bad;
             }
+            if (which == "live-magit") {
+                // the real magit (from ~/.emacs.d/elpa, skipped if absent) on a tiny
+                // repo: its status buffer draws with its faces; collapsed sections
+                // hide whole lines, and the headings after them keep their faces
+                const auto repo = std::filesystem::absolute(std::filesystem::path(out) / "mrepo");
+                std::filesystem::remove_all(repo);
+                std::filesystem::create_directories(repo);
+                for (const char* f : {"a.txt", "b.txt", "c.txt"}) std::ofstream(repo / f) << "one\ntwo\nthree\n";
+                const std::string sh = "cd '" + repo.string() + "' && git init -q && git add . && git -c user.name=t -c user.email=t@t commit -qm init"
+                                       " && printf 'changed\\n' >> a.txt && printf 'changed\\n' >> b.txt && printf 'changed\\n' >> c.txt";
+                if (std::system(sh.c_str()) != 0) { std::printf("live-magit: skipped, no git\n"); return 0; }
+                const auto has = e.eval("(progn (package-initialize) (if (require 'magit nil t) \"yes\" \"no\"))");
+                if (has != "\"yes\"") { std::printf("live-magit: skipped, magit not installed\n"); return 0; }
+                (void)e.eval("(progn (delete-other-windows) (magit-status-setup-buffer \"" + repo.string() + "/\")"
+                             " (goto-char (point-min)) (magit-section-show-level-2-all) (goto-char (point-min)))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 30; ++i) app.tick();
+                const auto snap = e.snapshot();
+                const auto* sw = snap->selected_window();
+                const auto* sb = sw ? snap->buffer(sw->buffer) : nullptr;
+                int headings = 0, styled = 0;
+                if (sb && sw)
+                    for (int li = 0; li < sb->doc.line_count() && li < 40; ++li) {
+                        if (sw->display && sw->display->hidden(li)) continue;
+                        const auto line = sb->doc.line(li);
+                        if (!line.starts_with("modified")) continue;
+                        ++headings;
+                        for (const auto& sp : sb->doc.syntax(li)) if (sp.face) { ++styled; break; }
+                    }
+                std::printf("  magit: %s, %d file headings shown, %d with magit's face, frame-state errors %s\n",
+                            sb ? sb->name.c_str() : "?", headings, styled, e.eval("eemacs--state-errors").c_str());
+                if (headings != 3 || styled != 3 || e.eval("eemacs--state-errors") != "nil") ++bad;
+                const auto& fbm = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/magit.png", fbm.to_rgba8(), fbm.width(), fbm.height());
+            }
             if (which == "live-margins") {
                 // flymake's own indicator (a before-string displayed in the margin),
                 // a diff-hl-style fringe bar, and a right-margin mark on buffer text
@@ -972,6 +1008,14 @@ int main(int argc, char** argv) {
                 }
                 const auto& fb2 = app.window().framebuffer();
                 (void)mayag::imageio::write_png(out + "/margins-wide.png", fb2.to_rgba8(), fb2.width(), fb2.height());
+                // magit's collapsed sections: a margin string on a hidden line isn't shown
+                const auto hid = e.eval("(progn (goto-char (point-max)) (insert \"hidden line\\n\")"
+                                        " (let ((o (make-overlay (- (point) 12) (- (point) 12)))) (overlay-put o 'before-string"
+                                        "   (propertize \"x\" 'display '((margin right-margin) \"3 days\"))))"
+                                        " (put-text-property (- (point) 12) (point) 'invisible t)"
+                                        " (cl-count-if (lambda (d) (equal (nth 2 (nth 4 d)) \"3 days\")) (eemacs--window-display (selected-window))))");
+                std::printf("  margin strings sent from hidden text: %s (expect 0)\n", hid.c_str());
+                if (hid != "0") ++bad;
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

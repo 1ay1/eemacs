@@ -327,6 +327,9 @@ Node TextArea::view(const Ctx& c) const {
         // margin text goes in Lisp's margin areas when the window has them
         // (a left mark without one stays in the gutter, see Gutter)
         if (!mk.right && !(vp.left_margin > 0 && !mk.fringe)) continue;
+        // margin text on a side with no margin isn't shown, as in GNU (a left
+        // one without a margin still gets the gutter's marker column)
+        if (mk.right && !mk.fringe && vp.right_margin == 0) continue;
         const float mw = static_cast<float>(mk.right ? vp.right_margin : vp.left_margin) * cw;
         const float x = mk.right ? (vp.right_margin > 0 && !mk.fringe ? vp_w - mw - 4 : vp_w - 16) : kTextX;
         layers.push_back((h(mark_node(mk, t.faces.get(), l, std::max(14.0f, mk.fringe ? 14.0f : mw), lh)) |

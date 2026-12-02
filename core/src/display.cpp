@@ -37,6 +37,12 @@ std::shared_ptr<const DisplayMap> DisplayMap::build(std::span<const DisplayEdit>
         if (e.beg.line < 0 || e.beg.line >= n || e.end.line < e.beg.line || e.end.line >= n) continue;
         if (e.end.line == e.beg.line && e.end.col < e.beg.col) continue;
         const int la = e.beg.line, lb = e.end.line;
+        // whole lines made invisible (magit sections, outline bodies): those
+        // lines are simply not shown; the line after keeps its own text and faces
+        if (lb > la && e.beg.col == 0 && e.end.col == 0 && e.text.empty() && !e.image) {
+            m->hidden_.emplace_back(la, lb - 1);
+            continue;
+        }
         const int eol_a = code_points(doc.line(la));
         LineEdit le{.beg = std::clamp(e.beg.col, 0, eol_a), .text = e.text, .face = e.face, .image = e.image};
         if (lb == la) {

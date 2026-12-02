@@ -654,7 +654,31 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 const el::Value r = el::XCAR(w);
                 auto* bo = el::native_of<el::BufferObj>(nth(r, 1));
                 Mirror& mi = mirror_of(nth(r, 1));
-                if (mi.font_lock) sync_faces(bo, mi, mi.pos(num(nth(r, 3), 1)).line, visible_lines + 4);
+                if (mi.font_lock) {
+                    // the lines the window shows: folded / collapsed text (org,
+                    // magit sections) takes no rows, so the shown lines reach
+                    // further down the buffer; sync each shown stretch
+                    std::vector<std::pair<int, int>> hidden;   // [a, b] buffer lines
+                    for (el::Value d = nth(r, 6); el::consp(d); d = el::XCDR(d)) {
+                        const el::Value dv = el::XCAR(d);
+                        const auto a = mi.pos(num(nth(dv, 0), 1)), z = mi.pos(num(nth(dv, 1), 1));
+                        if (z.line > a.line) {
+                            if (a.col == 0 && z.col == 0 && str(nth(dv, 2)).empty()) hidden.emplace_back(a.line, z.line - 1);
+                            else hidden.emplace_back(a.line + 1, z.line);
+                        }
+                    }
+                    std::sort(hidden.begin(), hidden.end());
+                    int line = mi.pos(num(nth(r, 3), 1)).line, todo = visible_lines + 4;
+                    for (const auto& [ha, hb] : hidden) {
+                        if (todo <= 0) break;
+                        if (hb < line) continue;
+                        const int n = std::min(todo, std::max(0, ha - line));
+                        if (n > 0) sync_faces(bo, mi, line, n);
+                        todo -= n;
+                        line = std::max(line, hb + 1);
+                    }
+                    if (todo > 0) sync_faces(bo, mi, line, todo);
+                }
             }
             for (el::Value b = nth(st, 3); el::consp(b); b = el::XCDR(b)) {
                 const el::Value r = el::XCAR(b);

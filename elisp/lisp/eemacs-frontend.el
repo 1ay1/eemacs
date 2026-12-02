@@ -98,6 +98,20 @@ and the other cursors of multiple-cursor editing (and their selections)."
             (push (list (overlay-start o) (overlay-end o) k) out))))
       out)))
 
+(defun eemacs--visible-lines-end (start n)
+  "Where N shown lines from START end: invisible lines (a fold, a
+collapsed magit section) take no row, as on screen."
+  (save-excursion
+    (goto-char start)
+    (while (and (> n 0) (not (eobp)))
+      (forward-line 1)
+      ;; skip whole invisible lines
+      (while (and (not (eobp)) (invisible-p (point)))
+        (goto-char (next-single-char-property-change (point) 'invisible))
+        (unless (bolp) (forward-line 1)))
+      (setq n (1- n)))
+    (point)))
+
 (defun eemacs--fontify-window (w)
   "Run `fontification-functions' on window W's unfontified visible text,
 as Emacs's redisplay does (jit-lock fontifies on demand).  When all of it
@@ -105,7 +119,7 @@ is fontified this is one property scan."
   (with-current-buffer (window-buffer w)
     (when fontification-functions
       (let* ((start (window-start w))
-             (end (save-excursion (goto-char start) (forward-line (+ 2 (window-body-height w))) (point)))
+             (end (eemacs--visible-lines-end start (+ 2 (window-body-height w))))
              (p start))
         (save-excursion
           (save-restriction
@@ -287,9 +301,13 @@ in `frame-char-width' cells, as on a text terminal."
         (let (ins)
           (dolist (o (overlays-in start end))
             (let ((a (overlay-get o 'after-string)) (b (overlay-get o 'before-string)))
-              (when (and (stringp a) (> (length a) 0) (<= start (overlay-end o) end))
+              ;; as redisplay: strings of overlays inside invisible text (a
+              ;; collapsed magit section, a fold) aren't shown
+              (when (and (stringp a) (> (length a) 0) (<= start (overlay-end o) end)
+                         (not (and (< (overlay-end o) (point-max)) (invisible-p (overlay-end o)))))
                 (push (list (overlay-end o) 0 a) ins))
-              (when (and (stringp b) (> (length b) 0) (<= start (overlay-start o) end))
+              (when (and (stringp b) (> (length b) 0) (<= start (overlay-start o) end)
+                         (not (and (< (overlay-start o) (point-max)) (invisible-p (overlay-start o)))))
                 (push (list (overlay-start o) 1 b) ins))))
           (setq ins (sort ins (lambda (x y) (if (= (car x) (car y)) (< (cadr x) (cadr y)) (< (car x) (car y))))))
           (dolist (i ins)
