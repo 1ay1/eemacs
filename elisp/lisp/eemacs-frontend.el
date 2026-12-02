@@ -131,12 +131,14 @@ leave the text as it is for now."
            (end (save-excursion (goto-char start) (forward-line lines) (point)))
            ;; text properties change only with the modified tick; overlays
            ;; don't touch it, so any overlay that could matter recomputes
-           (key (list (current-buffer) (buffer-modified-tick) start lines buffer-invisibility-spec))
+           (key (list (current-buffer) (buffer-modified-tick) start lines buffer-invisibility-spec
+                      (and (boundp 'line-prefix) line-prefix)))
            (cached (window-parameter w 'eemacs--display))
            (ovs (overlays-in start end)))
       (if (and (equal (car cached) key)
                (not (cl-some (lambda (o) (or (overlay-get o 'invisible) (overlay-get o 'display)
-                                             (overlay-get o 'before-string) (overlay-get o 'after-string)))
+                                             (overlay-get o 'before-string) (overlay-get o 'after-string)
+                                             (overlay-get o 'line-prefix)))
                              ovs)))
           (cdr cached)
         (let ((r (eemacs--window-display-1 w start lines end)))
@@ -183,6 +185,47 @@ equal-hash naming the picture.  Lists and vectors of specs are searched."
                    (let ((s (plist-get p :scale))) (if (numberp s) (float s) 1.0))))))
         ((consp (car val)) (cl-some #'eemacs--image-of val))))
 
+(defun eemacs--space-of (val pos)
+  "If display spec VAL is a stretch of space, (space :width N) or
+(space :align-to COL), the columns it takes when it starts at POS (its
+text then shows as that many spaces); else nil.  Pixel widths (N) count
+in `frame-char-width' cells, as on a text terminal."
+  (cond ((vectorp val) (cl-some (lambda (v) (eemacs--space-of v pos)) (append val nil)))
+        ((not (consp val)) nil)
+        ((eq (car val) 'space)
+         (let* ((p (cdr val))
+                (cols (lambda (v) (cond ((numberp v) v)
+                                        ((and (consp v) (numberp (car v)) (null (cdr v)))
+                                         (/ (car v) (float (max 1 (frame-char-width)))))
+                                        (t nil))))
+                (wd (funcall cols (plist-get p :width)))
+                (al (funcall cols (plist-get p :align-to)))
+                (rel (plist-get p :relative-width)))
+           (max 0 (round (cond (wd wd)
+                               ;; HPOS from the text area's left edge: a line prefix counts
+                               (al (- al (save-excursion (goto-char pos) (current-column))
+                                      (eemacs--prefix-width pos)))
+                               ((numberp rel) rel)
+                               (t 1))))))
+        ((consp (car val)) (cl-some (lambda (v) (eemacs--space-of v pos)) val))))
+
+(defun eemacs--prefix-width (pos)
+  "Columns the line prefix of POS's line takes (string prefixes only)."
+  (save-excursion
+    (goto-char pos)
+    (let ((pf (or (get-char-property (line-beginning-position) 'line-prefix)
+                  (and (boundp 'line-prefix) line-prefix))))
+      (if (stringp pf) (string-width pf) 0))))
+
+(defun eemacs--prefix-text (pfx pos)
+  "A `line-prefix' / `wrap-prefix' value as (TEXT FACE), or nil."
+  (cond ((and (stringp pfx) (> (length pfx) 0))
+         (let ((sp (eemacs--space-of (get-text-property 0 'display pfx) pos)))
+           (list (if sp (make-string sp ?\s) (substring-no-properties pfx)) (get-text-property 0 'face pfx))))
+        ((consp pfx)
+         (let ((sp (eemacs--space-of pfx pos)))
+           (and sp (> sp 0) (list (make-string sp ?\s) nil))))))
+
 (defun eemacs--window-display-1 (w start lines end)
   (ignore w)
   (progn
@@ -202,6 +245,14 @@ equal-hash naming the picture.  Lists and vectors of specs are searched."
                   ;; a fold of whole lines extends the window's text below
                   (setq end (save-excursion (goto-char q) (forward-line lines) (point)))
                   (setq p q))))))
+        ;; line-prefix (org-indent-mode, adaptive prefixes): before each line,
+        ;; ahead of the line's own before-strings
+        (let ((p start) (dflt (and (boundp 'line-prefix) line-prefix)))
+          (while (< p end)
+            (unless (invisible-p p)
+              (let ((pf (eemacs--prefix-text (or (get-char-property p 'line-prefix) dflt) p)))
+                (when pf (push (list p p (car pf) (cadr pf)) out))))
+            (setq p (save-excursion (goto-char p) (forward-line 1) (if (eobp) end (point))))))
         ;; display strings
         (let ((p start))
           (while (and p (< p end))
@@ -223,6 +274,12 @@ equal-hash naming the picture.  Lists and vectors of specs are searched."
                 (let ((q (next-single-char-property-change p 'display nil end)))
                   (unless (invisible-p p)
                     (push (list p q "" nil (eemacs--margin-of d)) out))
+                  (setq p q)))
+               ;; a stretch of space (:width / :align-to): columns of blank
+               ((and d (eemacs--space-of d p))
+                (let ((q (next-single-char-property-change p 'display nil end)))
+                  (unless (invisible-p p)
+                    (push (list p q (make-string (eemacs--space-of d p) ?\s) nil) out))
                   (setq p q)))
                (t (setq p (next-single-char-property-change p 'display nil end)))))))
         ;; overlay strings: after-strings of overlays ending at a position come

@@ -891,6 +891,20 @@ int main(int argc, char** argv) {
                 std::printf("  red pixels: %d (expect ~7200)\n", red);
                 if (red < 6000 || red > 8500) ++bad;
                 (void)mayag::imageio::write_png(out + "/images.png", px, fb.width(), fb.height());
+                // stretches of space and line prefixes (org-indent, tabulated
+                // columns): the text after them lands where Emacs puts it
+                (void)e.eval("(progn (switch-to-buffer (get-buffer-create \"*space*\")) (erase-buffer)"
+                             " (insert \"ab\" (propertize \" \" 'display '(space :align-to 12)) \"cd\\nnext\\n\")"
+                             " (setq-local line-prefix \"    \") (goto-char 1))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 10; ++i) app.tick();
+                const auto* sw = eemacs::gui::find_window(app.model().tree, app.model().selected);
+                const auto* sdm = sw ? sw->vp.display.get() : nullptr;
+                // 'c' is buffer column 3; align-to 12 counts from the text area edge, prefix included
+                const int ccol = sdm ? sdm->display_col(0, 3) : -1, ncol = sdm ? sdm->display_col(1, 0) : -1;
+                std::printf("  space/prefix: 'cd' at display column %d (expect 12), 'next' at %d (expect 4)\n", ccol, ncol);
+                if (ccol != 12 || ncol != 4) ++bad;
             }
             if (which == "live-margins") {
                 // flymake's own indicator (a before-string displayed in the margin),
