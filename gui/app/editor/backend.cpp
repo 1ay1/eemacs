@@ -174,6 +174,7 @@ struct Build {
         if (!prev || prev->vp.decorations.size() != v->overlays.size() || !v->overlays.empty())
             w.vp.decorations = Overlays(v->overlays);
         w.vp.display = v->display;   // folds, display strings, overlay strings
+        if (w.vp.hover != v->hover) { w.vp.hover = v->hover; w.vp.hovered = -1; }
         w.lisp_mode_line = v->mode_line;       // customized formats: Lisp's own lines
         w.lisp_header_line = v->header_line;
         w.lisp_tab_line = v->tab_line;

@@ -666,6 +666,15 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     v.header_line = format_line(nth(fl, 1));
                     v.tab_line = format_line(nth(fl, 2));
                 }
+                for (el::Value h = nth(r, 8); el::consp(h); h = el::XCDR(h)) {
+                    const el::Value hv = el::XCAR(h);
+                    const el::Value mf = nth(hv, 2);
+                    core::WindowView::HoverRegion hr{.beg = mi.pos(num(nth(hv, 0), 1)), .end = mi.pos(num(nth(hv, 1), 1)),
+                                                    .highlight = !el::nilp(mf), .help = str(nth(hv, 3))};
+                    static const el::Value q_highlight = el::intern("highlight");
+                    if (!el::nilp(mf) && !(mf == q_highlight)) hr.face = style_id(mf, true);   // highlight: the theme's wash
+                    v.hover.push_back(std::move(hr));
+                }
                 s->windows.push_back(std::move(v));
             }
             if (const el::Value mb = nth(st, 4); el::consp(mb)) {

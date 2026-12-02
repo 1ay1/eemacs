@@ -87,6 +87,12 @@ std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h) {
         t.footer = std::move(card.footer);
         return t;
     }
+    // a help-echo under the pointer (dired, help buttons, links): Lisp's text
+    if (w->vp.hovered >= 0 && w->vp.hovered < static_cast<int>(w->vp.hover.size()))
+        if (const auto& hr = w->vp.hover[static_cast<std::size_t>(w->vp.hovered)]; !hr.help.empty()) {
+            Tooltip t{.title = hr.help, .max_width = 420};
+            return t;
+        }
     for (const Diagnostic& d : w->vp.diagnostics)
         if (overlaps(d.range, h.word)) {
             Tooltip t{.title = d.message, .max_width = 420};
@@ -103,7 +109,39 @@ std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h) {
     return std::nullopt;
 }
 
+namespace {
+/// Lisp's mouse-face: the region under the pointer is highlighted, in every
+/// window (child frames too). Pure model work; Lisp isn't asked.
+void track_mouse_face(Model& m, mayag::Vec2 at) {
+    const auto one = [&](Window& w) {
+        int idx = -1;
+        if (!w.vp.hover.empty()) {
+            const auto it = m.text_rects.find(std::to_underlying(w.id));
+            if (it != m.text_rects.end() && it->second.ready()) {
+                const mayag::Rect r{it->second.position.target(), it->second.extent.target()};
+                if (r.contains(at)) {
+                    const mayag::Vec2 local{at.x - r.origin.x, at.y - r.origin.y};
+                    const Pos p = TextArea::pos_at(*w.vp.text, w.vp.pos, m.look, local, w.vp.display.get());
+                    const float col_f = (local.x - TextArea::kTextX) / m.look.cell_w;
+                    const bool on_text = col_f >= 0 && col_f < static_cast<float>(col_count(w.vp.text->line(p.line)));
+                    for (std::size_t i = 0; on_text && i < w.vp.hover.size(); ++i) {
+                        const auto& h = w.vp.hover[i];
+                        const bool after_beg = p.line > h.beg.line || (p.line == h.beg.line && p.col >= h.beg.col);
+                        const bool before_end = p.line < h.end.line || (p.line == h.end.line && p.col < h.end.col);
+                        if (after_beg && before_end) { idx = static_cast<int>(i); break; }
+                    }
+                }
+            }
+        }
+        w.vp.hovered = idx;
+    };
+    for_each_window(m.tree, one);
+    for (auto& cf : m.child_frames) one(cf.window);
+}
+} // namespace
+
 Cmd update(Model& m, const Moved& mv) {
+    track_mouse_face(m, mv.at);
     // cards only over plain code, never on top of a menu, prompt or popup
     const auto delay = hover_delay(m);
     if (!delay || m.minibuffer || m.open_menu || !std::holds_alternative<overlay::None>(m.overlay) ||

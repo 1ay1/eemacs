@@ -221,6 +221,37 @@ the child's root window (drawn like any window: its buffer, point, faces)."
                 out))))
     (nreverse out)))
 
+(defun eemacs--window-hover (w)
+  "Hover regions in window W's visible part: (BEG END MOUSE-FACE HELP) for
+text with a `mouse-face' or a string `help-echo' (as char properties, so
+overlays count).  MOUSE-FACE is the face value (`highlight' by default);
+HELP a string or nil.  Cached like `eemacs--window-display'."
+  (with-current-buffer (window-buffer w)
+    (let* ((start (window-start w))
+           (end (save-excursion (goto-char start) (forward-line (+ 4 (window-body-height w))) (point)))
+           (key (list (current-buffer) (buffer-modified-tick) start end))
+           (cached (window-parameter w 'eemacs--hover))
+           (ovs (overlays-in start end)))
+      (if (and (equal (car cached) key)
+               (not (cl-some (lambda (o) (or (overlay-get o 'mouse-face) (overlay-get o 'help-echo))) ovs)))
+          (cdr cached)
+        (let ((p start) out)
+          (while (< p end)
+            (let* ((mf (get-char-property p 'mouse-face))
+                   (he (get-char-property p 'help-echo))
+                   (q (min (next-single-char-property-change p 'mouse-face nil end)
+                           (next-single-char-property-change p 'help-echo nil end))))
+              (when (or mf (stringp he))
+                ;; one region per run of the same mouse-face (as redisplay highlights)
+                (if (and out (eq (nth 2 (car out)) mf) (equal (nth 3 (car out)) (and (stringp he) he))
+                         (= (nth 1 (car out)) p))
+                    (setcar (cdr (car out)) q)
+                  (push (list p q mf (and (stringp he) (substring-no-properties he))) out)))
+              (setq p (if (> q p) q (1+ p)))))
+          (setq out (nreverse out))
+          (set-window-parameter w 'eemacs--hover (cons key out))
+          out)))))
+
 (defun eemacs--frame-state ()
   "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
@@ -254,7 +285,8 @@ FIND: `eemacs--find-state' in the selected window."
                             (and (region-active-p) (mark t)))
                           (eemacs--window-overlays w)
                           (eemacs--window-display w)
-                          (eemacs--format-lines w))))
+                          (eemacs--format-lines w)
+                          (eemacs--window-hover w))))
                 ;; child frames' windows are drawn like any window, over the frame
                 (append ws (mapcar (lambda (c) (nth 5 c)) children)))))
     (list (eemacs--window-id sel)

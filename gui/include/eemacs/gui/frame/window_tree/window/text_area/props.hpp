@@ -17,6 +17,7 @@
 
 #include <eemacs/core/line_scroll.hpp>
 #include <eemacs/core/overlay.hpp>
+#include <eemacs/core/engine_view.hpp>
 
 #include "../../../../core/geometry.hpp"
 #include "../../../../core/text.hpp"
@@ -66,6 +67,10 @@ struct Viewport {
     std::vector<FringeAt>       fringe;
     /// Folds, display strings, overlay strings (Lisp's; null: none).
     std::shared_ptr<const eemacs::core::DisplayMap> display;
+    /// mouse-face / help-echo regions (Lisp's), and the one under the
+    /// pointer (-1: none). Hovering is decided here, never by Lisp.
+    std::vector<eemacs::core::WindowView::HoverRegion> hover;
+    int                                                hovered = -1;
 };
 
 /// Per-window display options (the minor modes that change pixels).

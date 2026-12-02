@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe") {
+        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         (void)e.eval(eemacs::app::faces_setup_lisp());
@@ -527,6 +527,43 @@ int main(int argc, char** argv) {
                 std::printf("  after hide+delete: %zu child frames, %s frames\n", e.snapshot()->child_frames.size(),
                             e.eval("(length (frame-list))").c_str());
                 if (e.eval("(length (frame-list))") != "1") ++bad;
+            }
+            if (which == "live-hover") {
+                // dired: file names carry mouse-face and help-echo; hovering one
+                // highlights it (no Lisp per move) and shows its help card
+                (void)e.eval("(progn (delete-other-windows) (dired \"" + std::filesystem::absolute(project_root).string() + "\")"
+                             " (goto-char (point-min)) (search-forward \"CMakeLists.txt\") (goto-char (match-beginning 0)))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 30; ++i) app.tick();
+                const auto& mm = app.model();
+                const auto* w = eemacs::gui::find_window(mm.tree, mm.selected);
+                std::printf("  hover regions: %zu\n", w ? w->vp.hover.size() : 0);
+                if (!w || w->vp.hover.size() < 5) ++bad;
+                // the pointer over CMakeLists.txt (point's line and column)
+                const auto it = w ? mm.text_rects.find(std::to_underlying(w->id)) : mm.text_rects.end();
+                if (w && it != mm.text_rects.end()) {
+                    const mayag::Rect r{it->second.position.target(), it->second.extent.target()};
+                    const int row = w->vp.point.line - w->vp.pos.top;
+                    const mayag::Vec2 at{r.origin.x + eemacs::gui::TextArea::kTextX + (static_cast<float>(w->vp.point.col) + 2.5f) * mm.look.cell_w,
+                                         r.origin.y + (static_cast<float>(row) + 0.5f) * mm.look.line_h};
+                    app.send(eemacs::app::Moved{at});
+                    for (int i = 0; i < 90; ++i) app.tick();
+                    const auto* w2 = eemacs::gui::find_window(app.model().tree, app.model().selected);
+                    const auto* hr = w2 && w2->vp.hovered >= 0 ? &w2->vp.hover[static_cast<std::size_t>(w2->vp.hovered)] : nullptr;
+                    const bool card = app.model().hover.has_value() || app.model().hover_pending.has_value();
+                    std::printf("  hovering CMakeLists.txt: region %s, help \"%s\", card %s\n", hr ? "lit" : "none",
+                                hr ? hr->help.c_str() : "", card ? "yes" : "no");
+                    if (!hr || !hr->highlight || hr->help.empty() || !card) ++bad;
+                    const auto& fb = app.window().framebuffer();
+                    (void)mayag::imageio::write_png(out + "/hover.png", fb.to_rgba8(), fb.width(), fb.height());
+                    app.send(eemacs::app::Moved{{r.origin.x + 4, r.origin.y + r.size.y - 4}});   // off the text
+                    const auto* w3 = eemacs::gui::find_window(app.model().tree, app.model().selected);
+                    std::printf("  moved off: %s\n", w3 && w3->vp.hovered < 0 ? "cleared" : "still lit");
+                    if (!w3 || w3->vp.hovered >= 0) ++bad;
+                } else {
+                    ++bad;
+                }
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

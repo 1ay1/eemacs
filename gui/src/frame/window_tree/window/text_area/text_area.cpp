@@ -281,6 +281,29 @@ Node TextArea::view(const Ctx& c) const {
                               absolute(lcol_x(li, a), row_y(li) + 2)).build());
         }
 
+    // Lisp's mouse-face under the pointer: a wash behind its text (its own
+    // background when the mouse-face names one)
+    if (vp.hovered >= 0 && vp.hovered < static_cast<int>(vp.hover.size())) {
+        const auto& hr = vp.hover[static_cast<std::size_t>(vp.hovered)];
+        const auto* styles = t.faces ? &t.faces->styles : nullptr;
+        const bool own_bg = hr.face && styles && hr.face < styles->size() && (*styles)[hr.face].has_bg;
+        if (hr.highlight)
+            for (int li = std::max(first, hr.beg.line); li < last && li <= hr.end.line; ++li) {
+                if (!shown(li)) continue;
+                const int a = li == hr.beg.line ? hr.beg.col : 0;
+                const int b = li == hr.end.line ? hr.end.col : col_count(t.line(li));
+                if (b <= a) continue;
+                auto box_ = box() | size(lcol_x(li, b) - lcol_x(li, a), lh) | radius(corner(3)) | absolute(lcol_x(li, a), row_y(li));
+                if (own_bg) {
+                    const auto x = (*styles)[hr.face].bg;
+                    layers.push_back((std::move(box_) | bg(mayag::rgb8(static_cast<std::uint8_t>(x >> 16), static_cast<std::uint8_t>(x >> 8),
+                                                                        static_cast<std::uint8_t>(x)))).build());
+                } else {
+                    layers.push_back((std::move(box_) | bg(face::bg_selected)).build());
+                }
+            }
+    }
+
     // text: each row is memoized on its content stamp, so a frame rebuilds
     // only rows whose line changed; a hit comes back laid out, and the
     // painter replays its recorded instances (no glyph placement)

@@ -101,6 +101,17 @@ struct WindowView {
     /// Set when Lisp's mode line / header line are customized (not the
     /// stock format): draw them instead of the native status bar / crumbs.
     std::optional<FormatLine> mode_line, header_line, tab_line;
+    /// Text with `mouse-face' or a `help-echo' string in the visible part:
+    /// the frontend highlights the one under the pointer (with `face`, a
+    /// FaceSet::styles id; 0 = the theme's hover wash) and shows `help`.
+    struct HoverRegion {
+        TextPos       beg{}, end{};
+        std::uint16_t face = 0;
+        bool          highlight = false;   // has a mouse-face
+        std::string   help;
+        friend bool operator==(const HoverRegion&, const HoverRegion&) = default;
+    };
+    std::vector<HoverRegion> hover;
 };
 
 /// The window tree: a window, or windows side by side / stacked.

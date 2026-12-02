@@ -167,6 +167,8 @@ struct App {
         for_each_window(m.tree, [&](const Window& w) {
             c.track(m.text_rects[std::to_underlying(w.id)], encode(target::TextArea{w.id}));
         });
+        for (const auto& cf : m.child_frames)
+            c.track(m.text_rects[std::to_underlying(cf.window.id)], encode(target::TextArea{cf.window.id}));
         return frame(m).view(c);
     }
     /// mayag's chrome palette follows the eemacs theme (window clear colour,
