@@ -496,6 +496,28 @@ int main(int argc, char** argv) {
                 if (laid_out != 1) ++bad;
                 const auto& fb = app.window().framebuffer();
                 (void)mayag::imageio::write_png(out + "/childframe.png", fb.to_rgba8(), fb.width(), fb.height());
+                // a click inside it, through the GUI's dispatch: the binding at that
+                // character runs, and the selected window stays the parent's
+                (void)e.eval("(progn (defvar eemacs--test-picked nil) (with-current-buffer \" *posframe-test*\""
+                             " (put-text-property 1 7 'keymap (let ((m (make-sparse-keymap))) (define-key m [mouse-1]"
+                             "   (lambda (ev) (interactive \"e\") (setq eemacs--test-picked (with-current-buffer (window-buffer (posn-window (event-start ev))) (buffer-substring-no-properties 1 7))))) m)))"
+                             " (modify-frame-parameters eemacs--test-child '((no-accept-focus . t))))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                {
+                    auto& mm = const_cast<eemacs::app::Model&>(app.model());
+                    const auto cid = e.snapshot()->child_frames.empty() ? 0 : e.snapshot()->child_frames[0].window;
+                    const auto node = eemacs::gui::encode(eemacs::gui::target::TextArea{eemacs::gui::WindowId{static_cast<std::uint16_t>(cid)}});
+                    const mayag::Vec2 at{eemacs::gui::TextArea::kTextX + 2.5f * mm.look.cell_w, mm.look.line_h * 0.5f};
+                    const std::string before = e.eval("(buffer-name (window-buffer (selected-window)))");
+                    (void)eemacs::app::engine_press(mm, node, at, mayag::MouseButton::left, {});
+                    (void)eemacs::app::engine_click(mm, node, at, 1, mayag::MouseButton::left);
+                    e.wait_idle();
+                    const std::string picked = e.eval("eemacs--test-picked");
+                    const std::string after = e.eval("(buffer-name (window-buffer (selected-window)))");
+                    std::printf("  click in the child frame: picked %s, selected stays %s -> %s\n", picked.c_str(), before.c_str(), after.c_str());
+                    if (picked != "\"printf\"" || after != before) ++bad;
+                }
                 // hidden, then deleted: gone from the picture
                 (void)e.eval("(make-frame-invisible eemacs--test-child)");
                 e.wait_idle();

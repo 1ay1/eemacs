@@ -55,7 +55,7 @@ Node Frame::view(const Ctx& c) const {
 
     // Child frames: over the windows' area at Lisp's cell position, below
     // the frame's own popups. A child frame takes no input focus here: its
-    // contents are drawn, clicks pass through to the window under it.
+    // contents are drawn; clicks in it go to its window, as in Emacs.
     int z_ = 10;
     for (const auto& cf : child_frames) {
         Window w = cf.window;
@@ -74,7 +74,7 @@ Node Frame::view(const Ctx& c) const {
         o.offset = 0;
         o.shift = {static_cast<float>(cf.left) * cw, static_cast<float>(cf.top) * lh};
         o.dismiss = mayag::Dismiss::never;
-        o.passthrough = true;
+        o.passthrough = false;   // clicks inside reach its window (Lisp decides what they do)
         o.content = (h(node(std::move(body))) | bind(*theme) | fg(face::fg_default)).build();
         c.overlay(std::move(o));
     }

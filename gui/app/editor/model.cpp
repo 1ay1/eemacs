@@ -203,7 +203,12 @@ const Buffer* buffer_named(const Model& m, std::string_view name) {
     return nullptr;
 }
 
-Window* window(Model& m, WindowId id) { return find_window(m.tree, id); }
+Window* window(Model& m, WindowId id) {
+    if (Window* w = find_window(m.tree, id)) return w;
+    for (auto& cf : m.child_frames)   // a child frame's window (posframe, corfu)
+        if (cf.window.id == id) return &cf.window;
+    return nullptr;
+}
 Window* selected_window(Model& m) { return window(m, m.selected); }
 
 void show(Window& w, const Buffer& b) {

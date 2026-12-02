@@ -787,6 +787,19 @@ void test_engine() {
               "(t t nil 20 3 2 nil t (7 . 3) t nil 1)");
         // a top-level terminal frame still can't be made (no second terminal)
         CHECK(e.eval("(condition-case nil (progn (make-frame) 'made) (error 'refused))") == "refused");
+        // a click in a no-focus child frame runs the binding there, and the
+        // selected window stays the parent's (corfu's candidate clicks)
+        CHECK(e.eval("(let* ((p (selected-frame)) (before (selected-window)) (picked nil)"
+                     "       (buf (get-buffer-create \" *cand*\"))"
+                     "       (f (make-frame `((parent-frame . ,p) (minibuffer . nil) (no-accept-focus . t) (width . 20) (height . 2)))))"
+                     "  (with-current-buffer buf (erase-buffer)"
+                     "    (insert (propertize \"alpha\" 'keymap (let ((m (make-sparse-keymap))) (define-key m [mouse-1] (lambda (ev) (interactive \"e\") (setq picked (list 'alpha (posn-point (event-start ev)))))) m))"
+                     "            \"\\nbeta\"))"
+                     "  (set-window-buffer (frame-root-window f) buf)"
+                     "  (let ((id (eemacs--window-id (frame-root-window f))))"
+                     "    (eemacs-click id 0 2) (eemacs-click-follow id 0 2))"
+                     "  (prog1 (list picked (eq (selected-window) before)) (delete-frame f) (kill-buffer buf)))") ==
+              "((alpha 3) t)");
     }
     {
         std::printf("engine: a keystroke on a 100k-line buffer, end to end (queue, command, mirror, snapshot)\n");

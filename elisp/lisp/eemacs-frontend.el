@@ -324,11 +324,18 @@ query-replace asks at each match (`eemacs--replacing')."
              eemacs--window-ids)
     nil))
 
+(defun eemacs--no-focus-p (w)
+  "Is W in a child frame that doesn't take focus (posframe, corfu)?"
+  (let ((f (window-frame w)))
+    (and (frame-parent f) (frame-parameter f 'no-accept-focus))))
+
 (defun eemacs-click (id line col &optional drag)
   "A click in window ID at LINE and COL (0-based): select it, move point.
-With DRAG, extend the region from where the press set the mark."
+With DRAG, extend the region from where the press set the mark.  In a
+child frame that doesn't accept focus, the press does neither (the
+release runs what the click is bound to there)."
   (let ((w (eemacs--window id)))
-    (when w
+    (when (and w (not (eemacs--no-focus-p w)))
       (unless (window-minibuffer-p (selected-window)) (select-window w))
       (with-selected-window w
         (let ((target (save-excursion
@@ -354,8 +361,10 @@ Emacs does with `mouse-1-click-follows-link' (mouse-1 on a link acts as
 mouse-2).  Returns non-nil if something ran."
   (let ((w (eemacs--window id)) (button (or button 'mouse-1)))
     (when w
-      ;; a click selects its window (the command may select another one)
-      (unless (window-minibuffer-p (selected-window)) (select-window w))
+      ;; a click selects its window (the command may select another one);
+      ;; a no-focus child frame's click runs its binding and leaves focus be
+      (let ((child (eemacs--no-focus-p w)))
+      (unless (or child (window-minibuffer-p (selected-window))) (select-window w))
       (progn
         (let* ((pos (with-current-buffer (window-buffer w)
                       (save-excursion (goto-char (point-min)) (forward-line line) (move-to-column col) (point))))
@@ -372,7 +381,7 @@ mouse-2).  Returns non-nil if something ran."
                      (or link (not (memq cmd '(mouse-set-point mouse-drag-region ignore)))))
             (let ((last-input-event ev) (last-command-event ev) (this-command cmd))
               (call-interactively cmd nil (vector ev)))
-            t))))))
+            t)))))))
 
 (defun eemacs-middle-click (id line col)
   "The middle button in window ID: yank there (at point when
