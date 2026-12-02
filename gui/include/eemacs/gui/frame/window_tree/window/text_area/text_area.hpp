@@ -17,6 +17,7 @@
 // point to a buffer position. The cursor box is `target::Cursor{window}`,
 // which popups at point (corfu, eldoc) anchor to.
 
+#include <eemacs/core/display.hpp>
 #include "../../../../core/look.hpp"
 #include "../../../../core/widget.hpp"
 #include "gutter/gutter.hpp"
@@ -37,8 +38,10 @@ struct TextArea {
     static constexpr float kTextX = 6.0f;   // left padding inside the text column
 
     /// Buffer position under a point local to the text column.
+    /// With Lisp's display map, folded lines take no row and display /
+    /// overlay strings shift the columns after them.
     [[nodiscard]] static Pos pos_at(const Text& t, const eemacs::core::LineScroll& s, const Look& l,
-                                    mayag::Vec2 local) noexcept;
+                                    mayag::Vec2 local, const eemacs::core::DisplayMap* dm = nullptr) noexcept;
     /// Scroll a code view by `dy` pixels (positive: towards the end of the file).
     static void scroll(Viewport& vp, float dy, const Look& l) noexcept;
     /// Put `line` about a third of the way down the view (search, problems).

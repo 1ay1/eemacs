@@ -11,6 +11,8 @@
 #include "../../../../../core/widget.hpp"
 #include "../props.hpp"
 
+#include <eemacs/core/display.hpp>
+
 namespace eemacs::gui {
 
 struct Gutter {
@@ -25,6 +27,7 @@ struct Gutter {
     std::vector<FringeAt>           fringe;
     const std::vector<Diagnostic>*  diagnostics = nullptr;
     bool     active = true;
+    const eemacs::core::DisplayMap* display = nullptr;   // folded lines take no row
 
     [[nodiscard]] float px_width() const noexcept;
     [[nodiscard]] Node view(const Ctx& c) const;

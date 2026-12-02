@@ -202,6 +202,11 @@ void a11y_summary(const mayag::Node& root) {
 } // namespace
 
 int main(int argc, char** argv) {
+#if EEMACS_HAVE_ELISP
+    // Lisp stops before main returns: static destructors must never run under
+    // the Lisp thread (statics it initialized are destroyed before atexit hooks)
+    struct StopLisp { ~StopLisp() { eemacs::elisp::shutdown_engine(); } } stop_lisp;
+#endif
     const std::string out = argc > 1 ? argv[1] : "snap";
     const float w = argc > 2 ? static_cast<float>(std::atof(argv[2])) : 1440.0f;
     const float h = argc > 3 ? static_cast<float>(std::atof(argv[3])) : 900.0f;
@@ -383,6 +388,23 @@ int main(int argc, char** argv) {
                         for (const auto& sp : b.doc.syntax(li)) styled += sp.face != 0;
                 std::printf("  runs drawn with a package face: %zu (dired + *faces*)\n", styled);
                 if (styled < 10) ++bad;
+                // org folding and overlay strings, in the left window
+                const auto org = std::filesystem::absolute(std::filesystem::path(out) / "notes.org");
+                std::ofstream(org) << "* Project\n** Done item\nhidden body line 1\nhidden body line 2\n** Open item\nvisible text\n* Ideas\nmore\n";
+                (void)e.eval("(progn (find-file \"" + org.string() + "\") (org-mode) (goto-char 1) (search-forward \"Done item\")"
+                             " (org-cycle) (goto-char (point-max)) (insert \"call(1, 2);\")"
+                             " (let ((o (make-overlay (- (point) 5) (- (point) 5)))) (overlay-put o 'before-string (propertize \"y: \" 'face 'shadow)))"
+                             " (let ((o (make-overlay (point) (point)))) (overlay-put o 'after-string (propertize \"  // inlay after\" 'face 'font-lock-comment-face)))"
+                             " (goto-char 1))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 60; ++i) app.tick();
+                const auto* sw = e.snapshot()->selected_window();
+                const int folded = sw && sw->display ? sw->display->hidden_in(0, 100) : 0;
+                std::printf("  org: %d lines folded by org-cycle\n", folded);
+                if (folded != 2) ++bad;
+                const auto& fb = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/org.png", fb.to_rgba8(), fb.width(), fb.height());
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

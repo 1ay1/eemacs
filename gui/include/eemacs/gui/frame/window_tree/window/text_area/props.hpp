@@ -64,6 +64,8 @@ struct Viewport {
     Overlays                    decorations;
     std::vector<Diagnostic>     diagnostics;
     std::vector<FringeAt>       fringe;
+    /// Folds, display strings, overlay strings (Lisp's; null: none).
+    std::shared_ptr<const eemacs::core::DisplayMap> display;
 };
 
 /// Per-window display options (the minor modes that change pixels).

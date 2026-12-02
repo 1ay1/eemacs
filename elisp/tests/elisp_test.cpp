@@ -45,6 +45,7 @@ std::filesystem::path write_init(const char* name, const char* text) {
 } // namespace
 
 int main() {
+    struct StopLisp { ~StopLisp() { eemacs::elisp::shutdown_engine(); } } stop_lisp;
     using namespace eemacs::core;
     eemacs::elisp::install();
     {

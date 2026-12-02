@@ -29,6 +29,7 @@
 #include "runtime/runtime.hpp"
 
 #include "mirror.hpp"
+#include <eemacs/core/display.hpp>
 
 namespace eemacs::elisp {
 
@@ -396,6 +397,12 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
 
     // ── snapshots ──
     int visible_lines = 80;   // the frame's height in lines (resize)
+    struct DisplayCache {
+        std::vector<core::DisplayEdit>          edits;
+        core::Document                          doc;
+        std::shared_ptr<const core::DisplayMap> map;
+    };
+    std::unordered_map<int, DisplayCache> display_cache;   // by window id
 
     /// What a face draws as. Font-lock's faces (and treesit's, which are
     /// the same) map onto core's syntax classes; other faces are plain text
@@ -606,6 +613,20 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                                  : K::search;
                     const auto a = mi.pos(num(nth(ov, 0), 1)), z = mi.pos(num(nth(ov, 1), 1));
                     v.overlays.push_back({a.line, a.col, z.line, z.col, kind});
+                }
+                if (el::consp(nth(r, 6))) {
+                    std::vector<core::DisplayEdit> edits;
+                    for (el::Value d = nth(r, 6); el::consp(d); d = el::XCDR(d)) {
+                        const el::Value dv = el::XCAR(d);
+                        edits.push_back({.beg = mi.pos(num(nth(dv, 0), 1)), .end = mi.pos(num(nth(dv, 1), 1)),
+                                         .text = str(nth(dv, 2)), .face = style_id(nth(dv, 3))});
+                    }
+                    // the same edits over the same text: the same map (rows stay cached)
+                    auto& prev = display_cache[v.id];
+                    if (prev.map && prev.edits == edits && prev.doc.same(mi.doc)) v.display = prev.map;
+                    else prev = {edits, mi.doc, v.display = core::DisplayMap::build(edits, mi.doc)};
+                } else {
+                    display_cache.erase(v.id);
                 }
                 s->windows.push_back(std::move(v));
             }

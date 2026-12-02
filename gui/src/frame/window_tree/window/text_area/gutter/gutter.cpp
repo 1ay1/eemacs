@@ -39,10 +39,14 @@ Node Gutter::view(const Ctx&) const {
     const Look& l = look;
     const float gw = px_width();
     const float numw = gw - kNumX - kTrail;
-    const auto row_y = [&](int line) { return static_cast<float>(line - first) * l.line_h - frac; };
+    const auto row_y = [&](int line) {
+        const int hid = display ? display->hidden_in(first, line) : 0;
+        return static_cast<float>(line - first - hid) * l.line_h - frac;
+    };
 
     std::vector<Node> layers;
     for (int li = first; li < last && li < total_lines; ++li) {
+        if (display && display->hidden(li)) continue;
         const float y = row_y(li);
         // VCS bar / breakpoint
         for (const auto& f : fringe) {

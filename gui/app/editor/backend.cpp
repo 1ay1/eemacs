@@ -173,6 +173,7 @@ struct Build {
         // isearch matches, the paren, problems: Lisp's overlays, drawn by core's index
         if (!prev || prev->vp.decorations.size() != v->overlays.size() || !v->overlays.empty())
             w.vp.decorations = Overlays(v->overlays);
+        w.vp.display = v->display;   // folds, display strings, overlay strings
         // flymake's problems (eglot's when a server runs): underlines, gutter dots,
         // the message at the line's end, ticks on the scroll bar, mode-line counts
         w.vp.diagnostics.clear();
@@ -453,7 +454,7 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
     if (const auto* ta = std::get_if<target::TextArea>(&*t)) {
         Window* w = window(m, ta->window);
         if (!w) return true;
-        const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local);
+        const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get());
         switch (button) {
             case mayag::MouseButton::left:
                 // ⌘-click (a Mac) or Ctrl-click: go to the definition, as every editor does
@@ -479,7 +480,7 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
     if (const auto* gu = std::get_if<target::Gutter>(&*t)) {   // a line number: select the line
         Window* w = window(m, gu->window);
         if (!w || button != mayag::MouseButton::left) return false;
-        const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local);
+        const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get());
         m.grab = grab::Select{gu->window, Pos{pos.line, 0}, true};
         g_engine->post(click_form(gu->window, pos, "eemacs-select-word-or-line", "3"));
         return true;
@@ -499,7 +500,7 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
         Window* w = window(m, ta->window);
         if (!w || button != mayag::MouseButton::left) return true;
         if (count >= 2) {
-            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local);
+            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get());
             g_engine->post(click_form(ta->window, pos, "eemacs-select-word-or-line", count == 2 ? "2" : "3"));
         }
         return true;   // a single click already moved point on press
@@ -581,7 +582,7 @@ bool engine_drag(Model& m, mayag::Vec2 local) {
     const float vh = TextArea::view_height(w->vp);
     if (local.y < 0) TextArea::scroll(w->vp, -m.look.line_h, m.look);
     else if (local.y > vh) TextArea::scroll(w->vp, m.look.line_h, m.look);
-    Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local);
+    Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get());
     if (s->anchor.col == 0 && s->lines) pos = Pos{pos.line + (pos.line >= s->anchor.line ? 1 : 0), 0};   // whole lines
     g_engine->post(click_form(s->window, pos, "eemacs-click", "t"));
     return true;

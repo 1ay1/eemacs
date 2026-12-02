@@ -75,6 +75,11 @@ bool start_backend(const std::vector<std::string>& args) {
 } // namespace
 
 int main(int argc, char** argv) {
+#if EEMACS_HAVE_ELISP
+    // Lisp stops before main returns: static destructors must never run under
+    // the Lisp thread (statics it initialized are destroyed before atexit hooks)
+    struct StopLisp { ~StopLisp() { eemacs::elisp::shutdown_engine(); } } stop_lisp;
+#endif
     // A first launch asks "new to Emacs / know Emacs"; the answer and every
     // setting are kept in ~/.config/eemacs/custom.el (Customize's format),
     // and ~/.config/eemacs/init.el — your own Lisp — loads after it and wins.

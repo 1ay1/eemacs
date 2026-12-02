@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+#include "display.hpp"
 #include "document.hpp"
 #include "edit.hpp"
 #include "overlay.hpp"
@@ -76,6 +77,9 @@ struct WindowView {
     /// What Lisp draws over the text here: isearch matches, the matching
     /// paren, flymake's problems (the visible part only).
     std::vector<Overlay>   overlays;
+    /// What the window shows differently from the text: folds, display
+    /// strings, overlay strings (null: nothing).
+    std::shared_ptr<const DisplayMap> display;
 };
 
 /// The window tree: a window, or windows side by side / stacked.

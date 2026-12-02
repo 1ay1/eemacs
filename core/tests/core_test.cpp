@@ -26,6 +26,7 @@
 #include <eemacs/core/document.hpp>
 #include <eemacs/core/overlay.hpp>
 #include <eemacs/core/line_scroll.hpp>
+#include <eemacs/core/display.hpp>
 
 namespace {
 
@@ -453,7 +454,31 @@ void test_fuzzy() {
 
 } // namespace
 
+void test_display_map() {
+    std::printf("display: folds, display strings, before/after strings\n");
+    const auto doc = Document::from("int f(int x) {\n  a;\n  b;\n}\nend", Lang::plain);
+    const std::vector<DisplayEdit> edits{
+        {.beg = {0, 13}, .end = {3, 0}, .text = "..."},          // fold the body: line 0 continues with "...}"
+        {.beg = {0, 6}, .end = {0, 6}, .text = "x: ", .face = 3}, // an inlay hint before `int x`
+        {.beg = {4, 0}, .end = {4, 3}, .text = "END!"},           // a display string
+        {.beg = {4, 3}, .end = {4, 3}, .text = " <- ghost"},      // an after-string at eol
+    };
+    const auto m = DisplayMap::build(edits, doc);
+    CHECK(!m->hidden(0) && m->hidden(1) && m->hidden(2) && m->hidden(3) && !m->hidden(4));
+    CHECK(m->next_shown(1) == 4 && m->next_shown(4) == 4);
+    const auto e0 = m->edits(0);
+    CHECK(e0.size() == 2 && e0[0].beg == 6 && e0[0].text == "x: " && e0[0].face == 3 && e0[1].beg == 13 &&
+          e0[1].end == 14 && e0[1].text == "...}");
+    // columns: before the hint unchanged; after it shifted by 3; inside the fold at its start
+    CHECK(m->display_col(0, 4) == 4 && m->display_col(0, 6) == 9 && m->display_col(0, 13) == 16);
+    CHECK(m->buffer_col(0, 9) == 6 && m->buffer_col(0, 7) == 6 && m->buffer_col(0, 2) == 2);
+    CHECK(m->display_col(4, 3) == 13 && m->display_col(4, 1) == 0);   // "END!" replaces 3 cols, the ghost text after
+    CHECK(m->line_hash(4) != 0 && m->line_hash(1) == 0);
+    CHECK(DisplayMap::build({}, doc)->empty());
+}
+
 int main() {
+    test_display_map();
     test_table();
     test_keys();
     test_search();

@@ -684,6 +684,33 @@ void test_engine() {
         clean();
     }
     {
+        std::printf("engine: invisible text, display strings and overlay strings reach the window\n");
+        (void)e.eval("(progn (switch-to-buffer (get-buffer-create \"*disp*\")) (erase-buffer)"
+                     " (insert \"* Heading\\nbody one\\nbody two\\n* Next\\nint f(int x);\\nSECRET tail\\n\")"
+                     " (add-to-invisibility-spec '(fold . t))"
+                     " (let ((o (make-overlay 10 28))) (overlay-put o 'invisible 'fold))"          // lines 1-2 folded
+                     " (let ((o (make-overlay 42 42))) (overlay-put o 'before-string (propertize \"x: \" 'face 'shadow)))"
+                     " (put-text-property 50 56 'display \"******\")"
+                     " (goto-char 1))");
+        CHECK(e.wait_idle(10));
+        const auto s = e.snapshot();
+        const auto* w = s->selected_window();
+        CHECK(w && w->display);
+        if (w && w->display) {
+            const auto& d = *w->display;
+            CHECK(!d.hidden(0) && d.hidden(1) && d.hidden(2) && !d.hidden(3));
+            const auto e0 = d.edits(0);
+            CHECK(e0.size() == 1 && e0[0].text.starts_with("..."));      // the fold's ellipsis on the heading
+            const auto e4 = d.edits(4);
+            CHECK(e4.size() == 1 && e4[0].text == "x: " && e4[0].beg == 6 && e4[0].beg == e4[0].end);
+            const auto e5 = d.edits(5);
+            CHECK(e5.size() == 1 && e5[0].text == "******" && e5[0].beg == 0 && e5[0].end == 6);
+            CHECK(d.display_col(4, 7) == 10);
+        }
+        (void)e.eval("(kill-buffer \"*disp*\")");
+        clean();
+    }
+    {
         std::printf("engine: a keystroke on a 100k-line buffer, end to end (queue, command, mirror, snapshot)\n");
         const auto big = dir / "big.txt";
         {

@@ -42,7 +42,7 @@ namespace {
         if (!r.contains(at)) return;
         const mayag::Vec2 local{at.x - r.origin.x, at.y - r.origin.y};
         const Text& t = *w.vp.text;
-        const Pos p = TextArea::pos_at(t, w.vp.pos, m.look, local);
+        const Pos p = TextArea::pos_at(t, w.vp.pos, m.look, local, w.vp.display.get());
         // past the end of the line is empty space, not the last word
         const float col_f = (local.x - TextArea::kTextX) / m.look.cell_w;
         if (col_f < 0 || col_f >= static_cast<float>(col_count(t.line(p.line)))) return;

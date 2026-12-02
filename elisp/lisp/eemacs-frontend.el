@@ -89,6 +89,60 @@ is fontified this is one property scan."
                   (let ((n (next-single-property-change p 'fontified nil end)))
                     (setq p (if (and n (> n p)) n (1+ p)))))))))))))
 
+(defun eemacs--window-display (w)
+  "What window W shows differently from its buffer's text, in its visible
+part: a list of (BEG END TEXT FACE).  Invisible text (with an ellipsis
+when `buffer-invisibility-spec' asks) is (BEG END \"\" or \"...\"),
+a `display' string replaces its text, and overlay before/after-strings
+are (POS POS STRING).  Display specs that aren't strings (images, space)
+leave the text as it is for now."
+  (with-current-buffer (window-buffer w)
+    (let* ((start (save-excursion (goto-char (window-start w)) (line-beginning-position)))
+           (lines (+ 4 (window-body-height w)))
+           (end (save-excursion (goto-char start) (forward-line lines) (point)))
+           out)
+      (save-restriction
+        (widen)
+        ;; invisible text: a fold reaches past `end' as far as it goes
+        (let ((p start))
+          (while (and p (< p end))
+            (let ((inv (invisible-p p)))
+              (if (not inv)
+                  (setq p (next-single-char-property-change p 'invisible nil end))
+                (let ((q p))
+                  (while (and (< q (point-max)) (invisible-p q))
+                    (setq q (next-single-char-property-change q 'invisible)))
+                  (push (list p q (if (eq inv t) "" "...") nil) out)
+                  ;; a fold of whole lines extends the window's text below
+                  (setq end (save-excursion (goto-char q) (forward-line lines) (point)))
+                  (setq p q))))))
+        ;; display strings
+        (let ((p start))
+          (while (and p (< p end))
+            (let ((d (get-char-property p 'display)))
+              (if (not (stringp d))
+                  (setq p (next-single-char-property-change p 'display nil end))
+                (let ((q (next-single-char-property-change p 'display nil end)))
+                  (unless (invisible-p p)
+                    (push (list p q (substring-no-properties d) (get-text-property 0 'face d)) out))
+                  (setq p q))))))
+        ;; overlay strings: after-strings of overlays ending at a position come
+        ;; before the before-strings of overlays starting there
+        (let (ins)
+          (dolist (o (overlays-in start end))
+            (let ((a (overlay-get o 'after-string)) (b (overlay-get o 'before-string)))
+              (when (and (stringp a) (> (length a) 0) (<= start (overlay-end o) end))
+                (push (list (overlay-end o) 0 a) ins))
+              (when (and (stringp b) (> (length b) 0) (<= start (overlay-start o) end))
+                (push (list (overlay-start o) 1 b) ins))))
+          (setq ins (sort ins (lambda (x y) (if (= (car x) (car y)) (< (cadr x) (cadr y)) (< (car x) (car y))))))
+          (dolist (i ins)
+            (let ((s (nth 2 i)))
+              (push (list (car i) (car i) (substring-no-properties (replace-regexp-in-string "\n.*" "" s))
+                          (get-text-property 0 'face s))
+                    out)))))
+      (nreverse out))))
+
 (defun eemacs--frame-state ()
   "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
@@ -119,7 +173,8 @@ FIND: `eemacs--find-state' in the selected window."
                     (list (eemacs--window-id w) b (window-point w) (window-start w)
                           (with-current-buffer b
                             (and (region-active-p) (mark t)))
-                          (eemacs--window-overlays w))))
+                          (eemacs--window-overlays w)
+                          (eemacs--window-display w))))
                 ws)))
     (list (eemacs--window-id sel)
           (eemacs--layout (car (window-tree)))
