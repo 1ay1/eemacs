@@ -100,7 +100,24 @@ leave the text as it is for now."
     (let* ((start (save-excursion (goto-char (window-start w)) (line-beginning-position)))
            (lines (+ 4 (window-body-height w)))
            (end (save-excursion (goto-char start) (forward-line lines) (point)))
-           out)
+           ;; text properties change only with the modified tick; overlays
+           ;; don't touch it, so any overlay that could matter recomputes
+           (key (list (current-buffer) (buffer-modified-tick) start lines buffer-invisibility-spec))
+           (cached (window-parameter w 'eemacs--display))
+           (ovs (overlays-in start end)))
+      (if (and (equal (car cached) key)
+               (not (cl-some (lambda (o) (or (overlay-get o 'invisible) (overlay-get o 'display)
+                                             (overlay-get o 'before-string) (overlay-get o 'after-string)))
+                             ovs)))
+          (cdr cached)
+        (let ((r (eemacs--window-display-1 w start lines end)))
+          (set-window-parameter w 'eemacs--display (cons key r))
+          r)))))
+
+(defun eemacs--window-display-1 (w start lines end)
+  (ignore w)
+  (progn
+    (let* (out)
       (save-restriction
         (widen)
         ;; invisible text: a fold reaches past `end' as far as it goes
@@ -305,6 +322,38 @@ With DRAG, extend the region from where the press set the mark."
                      (goto-char target))
             (deactivate-mark)
             (goto-char target)))))))
+
+(defun eemacs--posn (w pos line col)
+  "A mouse position in window W's text at POS, shaped as Emacs makes them."
+  (list w pos '(0 . 0) 0 nil pos (cons col line) nil '(0 . 0) '(0 . 0)))
+
+(defun eemacs-click-follow (id line col &optional button)
+  "A click released in window ID at LINE and COL: if the text there is a
+link (`mouse-on-link-p': buttons, help cross-references, dired, org
+links), run what the keymaps at that position bind to the click, as
+Emacs does with `mouse-1-click-follows-link' (mouse-1 on a link acts as
+mouse-2).  Returns non-nil if something ran."
+  (let ((w (eemacs--window id)) (button (or button 'mouse-1)))
+    (when w
+      ;; a click selects its window (the command may select another one)
+      (unless (window-minibuffer-p (selected-window)) (select-window w))
+      (progn
+        (let* ((pos (with-current-buffer (window-buffer w)
+                      (save-excursion (goto-char (point-min)) (forward-line line) (move-to-column col) (point))))
+               (posn (eemacs--posn w pos line col))
+               (link (and (eq button 'mouse-1) mouse-1-click-follows-link (mouse-on-link-p posn)))
+               (ev (cond ((or (stringp link) (vectorp link))
+                          ;; `follow-link' names the event to send instead
+                          (let ((k (aref link 0))) (if (symbolp k) (list k posn) k)))
+                         (link (list 'mouse-2 posn))
+                         (t (list button posn))))
+               (cmd (and (consp ev) (key-binding (vector (car ev)) nil nil posn))))
+          (when (and cmd (commandp cmd)
+                     ;; a plain mouse-1 only moves point (done on press)
+                     (or link (not (memq cmd '(mouse-set-point mouse-drag-region ignore)))))
+            (let ((last-input-event ev) (last-command-event ev) (this-command cmd))
+              (call-interactively cmd nil (vector ev)))
+            t))))))
 
 (defun eemacs-middle-click (id line col)
   "The middle button in window ID: yank there (at point when

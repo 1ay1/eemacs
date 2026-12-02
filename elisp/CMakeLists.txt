@@ -15,4 +15,6 @@ set_source_files_properties(src/engine.cpp PROPERTIES OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/lisp/eemacs-init.el;${CMAKE_CURRENT_SOURCE_DIR}/lisp/eemacs-frontend.el;${CMAKE_CURRENT_SOURCE_DIR}/lisp/eemacs-complete.el;${CMAKE_CURRENT_SOURCE_DIR}/lisp/eemacs-code.el;${CMAKE_CURRENT_SOURCE_DIR}/lisp/eemacs-keys.el")
 
 eemacs_test(eemacs-elisp-tests tests/elisp_test.cpp LIBS eemacs_elisp elispp::lisp TIMEOUT 60)
+# its latency budgets are measured on a quiet machine: never alongside the GUI scenes
+set_tests_properties(eemacs-elisp-tests PROPERTIES RUN_SERIAL TRUE)
 target_include_directories(eemacs-elisp-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

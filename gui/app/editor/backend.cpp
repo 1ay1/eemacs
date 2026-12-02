@@ -506,6 +506,11 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
         if (count >= 2) {
             const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get());
             g_engine->post(click_form(ta->window, pos, "eemacs-select-word-or-line", count == 2 ? "2" : "3"));
+        } else {
+            // a click, not a drag: on a link (a button, a help reference, a dired
+            // file, an org link) Lisp's keymaps there decide what it does
+            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get());
+            g_engine->post(click_form(ta->window, pos, "eemacs-click-follow"));
         }
         return true;   // a single click already moved point on press
     }

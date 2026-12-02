@@ -750,6 +750,31 @@ void test_engine() {
         clean();
     }
     {
+        std::printf("engine: a click on a link runs what its keymaps bind (button, help reference, dired file)\n");
+        auto click_at = [&](std::string_view find) {
+            // window id, line and column of FIND in the selected window's buffer
+            const auto r = e.eval(std::string("(save-excursion (goto-char (point-min)) (search-forward \"") + std::string(find) +
+                                  "\") (goto-char (match-beginning 0)) (format \"%d %d %d\" (eemacs--window-id (selected-window))"
+                                  " (1- (line-number-at-pos)) (current-column)))");
+            (void)e.post("(eemacs-click-follow " + r.substr(1, r.size() - 2) + ")");
+            return e.wait_idle(10);
+        };
+        (void)e.eval("(progn (defvar eemacs--test-pressed nil) (switch-to-buffer (get-buffer-create \"*btn*\")) (erase-buffer)"
+                     " (insert \"plain \") (insert-button \"PRESS\" 'action (lambda (b) (setq eemacs--test-pressed t))) (goto-char 1))");
+        CHECK(click_at("plain") && e.eval("eemacs--test-pressed") == "nil");   // plain text: nothing
+        CHECK(click_at("PRESS") && e.eval("eemacs--test-pressed") == "t");
+        // *Help*: a cross-reference opens its target
+        (void)e.eval("(progn (describe-function 'car) (select-window (get-buffer-window \"*Help*\")) (delete-other-windows))");
+        CHECK(e.wait_idle(10));
+        CHECK(click_at("cdr") && e.eval("(and (string-match-p \"cdr\" (buffer-string)) (eq major-mode 'help-mode))") == "t");
+        // dired: a file name opens the file
+        (void)e.eval("(progn (dired \"" + dir.string() + "\") (delete-other-windows))");
+        CHECK(e.wait_idle(10));
+        CHECK(click_at("colours.c") && e.eval("(buffer-name)") == "\"colours.c\"");
+        (void)e.eval("(progn (kill-buffer \"*btn*\") (kill-buffer) (set-buffer-modified-p nil))");
+        clean();
+    }
+    {
         std::printf("engine: a keystroke on a 100k-line buffer, end to end (queue, command, mirror, snapshot)\n");
         const auto big = dir / "big.txt";
         {
