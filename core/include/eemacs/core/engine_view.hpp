@@ -112,6 +112,18 @@ struct WindowView {
         friend bool operator==(const HoverRegion&, const HoverRegion&) = default;
     };
     std::vector<HoverRegion> hover;
+    /// What Lisp puts in the window's margins and fringes (flymake's
+    /// indicator, diff-hl, git-gutter): per line, a side, and either margin
+    /// text or a fringe bitmap's name, with a FaceSet::styles face.
+    struct Mark {
+        int           line = 0;
+        bool          right = false;
+        bool          fringe = false;
+        std::string   text;   // margin text, or the bitmap symbol's name
+        std::uint16_t face = 0;
+        friend bool operator==(const Mark&, const Mark&) = default;
+    };
+    std::vector<Mark> marks;
 };
 
 /// The window tree: a window, or windows side by side / stacked.

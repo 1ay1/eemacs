@@ -304,6 +304,12 @@ Node TextArea::view(const Ctx& c) const {
             }
     }
 
+    // Lisp's right-margin / right-fringe marks, at the text column's right edge
+    for (const auto& mk : vp.marks) {
+        if (!mk.right || mk.line < first || mk.line >= last || !shown(mk.line)) continue;
+        layers.push_back((h(mark_node(mk, t.faces.get(), l, 14, lh)) | absolute(vp_w - 16, row_y(mk.line))).build());
+    }
+
     // text: each row is memoized on its content stamp, so a frame rebuilds
     // only rows whose line changed; a hit comes back laid out, and the
     // painter replays its recorded instances (no glyph placement)
@@ -385,6 +391,7 @@ Node TextArea::view(const Ctx& c) const {
         .window = window, .look = l, .total_lines = n, .current_line = point.line,
         .first = first, .last = last, .frac = frac, .height_px = vp_h, .numbers = display.numbers,
         .fringe = vp.fringe, .diagnostics = &vp.diagnostics, .active = selected, .display = dm,
+        .marks = &vp.marks, .faces = t.faces.get(),
     };
     std::vector<Node> cols;
     cols.push_back(g.view(c));

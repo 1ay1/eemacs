@@ -114,6 +114,25 @@ leave the text as it is for now."
           (set-window-parameter w 'eemacs--display (cons key r))
           r)))))
 
+(defun eemacs--margin-of (val)
+  "If display spec VAL puts something in a margin or fringe, (SIDE KIND
+PAYLOAD FACE): SIDE `left'/`right', KIND `margin' (PAYLOAD a string) or
+`fringe' (PAYLOAD a bitmap symbol).  Handles lists and vectors of specs
+and (when COND . SPEC), as redisplay does."
+  (cond ((vectorp val) (cl-some #'eemacs--margin-of (append val nil)))
+        ((not (consp val)) nil)
+        ((eq (car val) 'when)
+         (and (ignore-errors (eval (cadr val) t)) (eemacs--margin-of (cddr val))))
+        ((memq (car val) '(left-fringe right-fringe))
+         (list (if (eq (car val) 'left-fringe) 'left 'right) 'fringe (nth 1 val) (nth 2 val)))
+        ((and (consp (car val)) (eq (caar val) 'margin))
+         (let ((side (cadr (car val))) (s (cadr val)))
+           (and (memq side '(left-margin right-margin)) (stringp s)
+                (list (if (eq side 'left-margin) 'left 'right) 'margin (substring-no-properties s)
+                      (get-text-property 0 'face s)))))
+        ;; a list of specs
+        ((consp (car val)) (cl-some #'eemacs--margin-of val))))
+
 (defun eemacs--window-display-1 (w start lines end)
   (ignore w)
   (progn
@@ -137,12 +156,19 @@ leave the text as it is for now."
         (let ((p start))
           (while (and p (< p end))
             (let ((d (get-char-property p 'display)))
-              (if (not (stringp d))
-                  (setq p (next-single-char-property-change p 'display nil end))
+              (cond
+               ((stringp d)
                 (let ((q (next-single-char-property-change p 'display nil end)))
                   (unless (invisible-p p)
                     (push (list p q (substring-no-properties d) (get-text-property 0 'face d)) out))
-                  (setq p q))))))
+                  (setq p q)))
+               ;; a margin or fringe spec on buffer text: shown there instead of the text
+               ((and d (eemacs--margin-of d))
+                (let ((q (next-single-char-property-change p 'display nil end)))
+                  (unless (invisible-p p)
+                    (push (list p q "" nil (eemacs--margin-of d)) out))
+                  (setq p q)))
+               (t (setq p (next-single-char-property-change p 'display nil end)))))))
         ;; overlay strings: after-strings of overlays ending at a position come
         ;; before the before-strings of overlays starting there
         (let (ins)
@@ -154,9 +180,13 @@ leave the text as it is for now."
                 (push (list (overlay-start o) 1 b) ins))))
           (setq ins (sort ins (lambda (x y) (if (= (car x) (car y)) (< (cadr x) (cadr y)) (< (car x) (car y))))))
           (dolist (i ins)
-            (let ((s (nth 2 i)))
-              (push (list (car i) (car i) (substring-no-properties (replace-regexp-in-string "\n.*" "" s))
-                          (get-text-property 0 'face s))
+            (let* ((s (nth 2 i))
+                   (m (eemacs--margin-of (get-text-property 0 'display s))))
+              ;; flymake / diff-hl / git-gutter: a string shown in a margin or
+              ;; fringe, not in the text
+              (push (if m (list (car i) (car i) "" nil m)
+                      (list (car i) (car i) (substring-no-properties (replace-regexp-in-string "\n.*" "" s))
+                            (get-text-property 0 'face s)))
                     out)))))
       (nreverse out))))
 

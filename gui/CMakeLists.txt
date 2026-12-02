@@ -73,6 +73,9 @@ if(TARGET eemacs_elisp)
     # the user's completion UI wins: fido draws the minibuffer, the native list steps aside
     add_test(NAME eemacs-gui-yield COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/yield-snap 1440 900 live-yield)
     set_tests_properties(eemacs-gui-yield PROPERTIES TIMEOUT 90)
+    # Lisp's margins and fringes: flymake's indicator, a diff-hl bar, a right-margin mark
+    add_test(NAME eemacs-gui-margins COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/margins-snap 1440 900 live-margins)
+    set_tests_properties(eemacs-gui-margins PROPERTIES TIMEOUT 90)
 endif()
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)

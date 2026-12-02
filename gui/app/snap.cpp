@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom" || which == "live-yield") {
+        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom" || which == "live-yield" || which == "live-margins") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         (void)e.eval(eemacs::app::faces_setup_lisp());
@@ -742,6 +742,38 @@ int main(int argc, char** argv) {
                 if (!native) ++bad;
                 (void)e.keys("C-g C-g");
                 e.wait_idle();
+            }
+            if (which == "live-margins") {
+                // flymake's own indicator (a before-string displayed in the margin),
+                // a diff-hl-style fringe bar, and a right-margin mark on buffer text
+                (void)e.eval("(progn (require 'flymake) (delete-other-windows) (switch-to-buffer (get-buffer-create \"*marks*\")) (erase-buffer)"
+                             " (insert \"int ok = 1;\\nint bad = ;\\nint added = 2;\\nint note = 3;\\n\") (c-mode) (flymake-mode 1)"
+                             " (flymake--highlight-line (flymake-make-diagnostic (current-buffer) 13 24 :error \"expected expression\"))"
+                             " (let ((o (make-overlay 25 25))) (overlay-put o 'before-string (propertize \"+\" 'display '(left-fringe vertical-bar diff-added))))"
+                             " (put-text-property 41 42 'display '((margin right-margin) \"⚑\"))"
+                             " (goto-char 1))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 30; ++i) app.tick();
+                const auto snap = e.snapshot();
+                const auto* sw = snap->selected_window();
+                const auto* sb = sw ? snap->buffer(sw->buffer) : nullptr;
+                std::string marks;
+                if (sw)
+                    for (const auto& mk : sw->marks)
+                        marks += std::to_string(mk.line) + (mk.right ? "R" : "L") + (mk.fringe ? "f:" : "m:") + mk.text + " ";
+                std::printf("  marks: %s\n", marks.c_str());
+                // the text itself carries no inlined "!" any more
+                bool inlined = false;
+                if (sw && sw->display)
+                    for (int li = 0; li < 4; ++li)
+                        for (const auto& ed : sw->display->edits(li)) inlined |= ed.text == "!" || ed.text == "+";
+                std::printf("  line 1 shows: \"%s\"%s\n", sb ? std::string(sb->doc.line(1)).c_str() : "?", inlined ? " (with an inlined indicator!)" : "");
+                if (marks.find("1Lm:\u203c") == std::string::npos || marks.find("2Lf:vertical-bar") == std::string::npos ||
+                    marks.find("3Rm:\u2691") == std::string::npos || inlined)
+                    ++bad;
+                const auto& fb = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/margins.png", fb.to_rgba8(), fb.width(), fb.height());
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

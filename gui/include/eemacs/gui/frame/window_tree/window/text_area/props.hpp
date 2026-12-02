@@ -71,6 +71,8 @@ struct Viewport {
     /// pointer (-1: none). Hovering is decided here, never by Lisp.
     std::vector<eemacs::core::WindowView::HoverRegion> hover;
     int                                                hovered = -1;
+    /// Lisp's margin text and fringe bitmaps (flymake, diff-hl, git-gutter).
+    std::vector<eemacs::core::WindowView::Mark>        marks;
 };
 
 /// Per-window display options (the minor modes that change pixels).

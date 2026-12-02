@@ -653,6 +653,19 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     std::vector<core::DisplayEdit> edits;
                     for (el::Value d = nth(r, 6); el::consp(d); d = el::XCDR(d)) {
                         const el::Value dv = el::XCAR(d);
+                        if (const el::Value mk = nth(dv, 4); el::consp(mk)) {   // a margin / fringe mark
+                            const auto beg = mi.pos(num(nth(dv, 0), 1));
+                            const el::Value side = nth(mk, 0), kind = nth(mk, 1), pay = nth(mk, 2);
+                            v.marks.push_back({.line = beg.line,
+                                               .right = el::symbolp(side) && el::symbol_name(side) == "right",
+                                               .fringe = el::symbolp(kind) && el::symbol_name(kind) == "fringe",
+                                               .text = el::stringp(pay) ? str(pay)
+                                                       : el::symbolp(pay) && !el::nilp(pay) ? std::string(el::symbol_name(pay)) : "",
+                                               .face = style_id(nth(mk, 3), true)});
+                            if (num(nth(dv, 1), 1) > num(nth(dv, 0), 1))   // the text it's on isn't shown
+                                edits.push_back({.beg = beg, .end = mi.pos(num(nth(dv, 1), 1)), .text = ""});
+                            continue;
+                        }
                         edits.push_back({.beg = mi.pos(num(nth(dv, 0), 1)), .end = mi.pos(num(nth(dv, 1), 1)),
                                          .text = str(nth(dv, 2)), .face = style_id(nth(dv, 3))});
                     }

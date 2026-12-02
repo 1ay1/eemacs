@@ -15,6 +15,11 @@
 
 namespace eemacs::gui {
 
+/// A Lisp margin / fringe mark as drawn (the gutter's left column; the text
+/// area's right edge for right-side ones).
+[[nodiscard]] Node mark_node(const eemacs::core::WindowView::Mark& mk, const eemacs::core::FaceSet* faces, const Look& l,
+                             float w, float ht);
+
 struct Gutter {
     WindowId window{};
     Look     look{};
@@ -28,6 +33,10 @@ struct Gutter {
     const std::vector<Diagnostic>*  diagnostics = nullptr;
     bool     active = true;
     const eemacs::core::DisplayMap* display = nullptr;   // folded lines take no row
+    /// Lisp's left margin / fringe marks, drawn in the marker column (a line
+    /// with one shows it instead of the native problem dot).
+    const std::vector<eemacs::core::WindowView::Mark>* marks = nullptr;
+    const eemacs::core::FaceSet*                       faces = nullptr;
 
     [[nodiscard]] float px_width() const noexcept;
     [[nodiscard]] Node view(const Ctx& c) const;
