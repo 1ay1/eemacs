@@ -91,7 +91,7 @@ Node EchoArea::view(const Ctx& c) const {
             seg(ModeSeg::major_mode,
                 (text_owned(s.buffer.major_mode) | font(l.ui_small) | semibold | fg(face::fg_accent)).build(),
                 "Language of this file");
-        if (s.buffer.modified)
+        if (s.buffer.modified && !s.page)
             seg(ModeSeg::state,
                 (h(box() | size(7, 7) | radius(3.5f) | bg(face::fg_warning),
                    text<"Unsaved"> | font(l.ui_small) | fg(face::fg_dim)) | gap(5) | align(mayag::Align::center)).build(),

@@ -5,6 +5,7 @@
 // diff against a buffer reruns only when its document changed.
 
 #include <eemacs/core/git.hpp>
+#include <eemacs/core/project.hpp>
 
 #include "editor/model.hpp"
 
@@ -23,5 +24,9 @@ void apply_change_bars(Model& m, Window& w, const std::string& file);
 /// Scan the project folder again (files added, removed, renamed outside),
 /// keeping which folders were open; then refresh git. On focus.
 void rescan_project(Model& m);
+
+/// Take a scan made elsewhere (a worker, on focus): the new tree, keeping
+/// which folders were open, and its git status. Ignored if the project moved.
+void adopt_scan(Model& m, std::shared_ptr<const eemacs::core::Project> project, eemacs::core::GitStatus git);
 
 } // namespace eemacs::app

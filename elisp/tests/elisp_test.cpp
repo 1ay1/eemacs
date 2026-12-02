@@ -82,6 +82,7 @@ int main() {
         CHECK(v && lisp_unquote(v->lisp) == "nord" && v->line == 10);
         CHECK(!at(Setting::indent_guides));   // never ran
         CHECK(!r.error);
+        if (r.error) std::printf("  init.el error: %s\n", init_error_message(*r.error, false).c_str());
         CHECK(!r.messages.empty() && r.messages.back() == "hello from init");
         std::filesystem::remove_all(dir);
     }

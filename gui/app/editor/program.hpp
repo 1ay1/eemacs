@@ -80,11 +80,29 @@ struct App {
     /// yank asks interprogram-paste-function, which will answer with it.
     static Cmd update(Model& m, const Focused& f) {
         if (!on_engine(m) || !f.focused) return {};
-        // back from another app: files may have changed (git, a build, an editor)
-        rescan_project(m);
-        if (g_project) m.branch = g_project->branch();
+        if (g_project) m.branch = g_project->branch();   // one small file read
         if (m.snapshot) apply_snapshot(m, m.snapshot);
-        return mayag::ReadClipboard<Msg>{[](std::string s) -> Msg { return ClipboardIs{std::move(s)}; }};
+        Cmd clip = mayag::ReadClipboard<Msg>{[](std::string s) -> Msg { return ClipboardIs{std::move(s)}; }};
+        if (!g_project) return clip;
+        // back from another app: files may have changed (git, a build, an
+        // editor). Walking the tree and `git status` take tens of ms: a worker
+        // does them, and the newest scan wins if focus flickers.
+        return Cmd::batch(std::move(clip),
+                          Cmd::task(mayag::TaskKey{"rescan"},
+                                    [](mayag::Sink<Msg> out, std::string root) {
+                                        auto git = eemacs::core::git_status(root);
+                                        out.send(Rescanned{mayag::Shared<eemacs::core::Project>::make(eemacs::core::Project::scan(root)),
+                                                           std::move(git)});
+                                    },
+                                    g_project->root().string()));
+    }
+    static Cmd update(Model& m, Rescanned r) {
+        // keep the shared scan alive for as long as g_project points into it
+        const auto& p = r.project.get();
+        adopt_scan(m, std::shared_ptr<const eemacs::core::Project>(std::make_shared<mayag::Shared<eemacs::core::Project>>(r.project), &p),
+                   std::move(r.git));
+        if (m.snapshot) apply_snapshot(m, m.snapshot);   // change bars against the new HEAD
+        return {};
     }
     static Cmd update(Model&, const ClipboardIs& c) {
         if (g_engine) {

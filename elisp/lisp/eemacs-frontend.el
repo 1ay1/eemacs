@@ -7,6 +7,25 @@
 ;; which windows show what, where point is, and the echo/minibuffer lines.
 
 (require 'cl-lib)
+(require 'seq)
+(require 'subr-x)
+
+(defvar eemacs--state-errors nil
+  "Frame-state parts that signalled, each reported once in *Messages*.")
+
+(defmacro eemacs--part (part &rest body)
+  "BODY, or nil if it signals: one broken PART of the frame state (a menu,
+the Settings page, a package's display spec) must never cost the whole
+picture.  The error is logged once per PART and message."
+  (declare (indent 1))
+  `(condition-case err (progn ,@body)
+     (error (eemacs--state-error ',part err) nil)))
+
+(defun eemacs--state-error (part err)
+  (let ((key (cons part (error-message-string err))))
+    (unless (member key eemacs--state-errors)
+      (push key eemacs--state-errors)
+      (message "eemacs: %s failed: %s" part (cdr key)))))
 
 (defvar eemacs--window-ids (make-hash-table :test 'eq)
   "Window object -> the small integer id the frontends know it by.")
@@ -133,6 +152,27 @@ and (when COND . SPEC), as redisplay does."
         ;; a list of specs
         ((consp (car val)) (cl-some #'eemacs--margin-of val))))
 
+(defun eemacs--image-of (val)
+  "If display spec VAL shows an image, its description for the frontend:
+(KEY TYPE FILE DATA WIDTH HEIGHT MAX-WIDTH MAX-HEIGHT SCALE), KEY an
+equal-hash naming the picture.  Lists and vectors of specs are searched."
+  (cond ((vectorp val) (cl-some #'eemacs--image-of (append val nil)))
+        ((not (consp val)) nil)
+        ((eq (car val) 'image)
+         (let* ((p (cdr val))
+                (file (plist-get p :file))
+                (file (and (stringp file) (or (ignore-errors (image-search-load-path file)) (expand-file-name file))))
+                (data (plist-get p :data))
+                (num (lambda (k) (let ((v (plist-get p k))) (if (numberp v) v (if (consp v) (car v) 0))))))
+           (when (or (stringp data) (stringp file))
+             (list (sxhash-equal (list file (and (stringp data) (length data)) (and (stringp data) (substring data 0 (min 256 (length data))))
+                                       (plist-get p :width) (plist-get p :height) (plist-get p :scale)))
+                   (symbol-name (or (plist-get p :type) 'nil))
+                   file (and (stringp data) data)
+                   (funcall num :width) (funcall num :height) (funcall num :max-width) (funcall num :max-height)
+                   (let ((s (plist-get p :scale))) (if (numberp s) (float s) 1.0))))))
+        ((consp (car val)) (cl-some #'eemacs--image-of val))))
+
 (defun eemacs--window-display-1 (w start lines end)
   (ignore w)
   (progn
@@ -162,6 +202,12 @@ and (when COND . SPEC), as redisplay does."
                   (unless (invisible-p p)
                     (push (list p q (substring-no-properties d) (get-text-property 0 'face d)) out))
                   (setq p q)))
+               ;; an image (insert-image, put-image, svg.el): drawn in place of its text
+               ((and d (eemacs--image-of d))
+                (let ((q (next-single-char-property-change p 'display nil end)))
+                  (unless (invisible-p p)
+                    (push (list p q "" nil nil (eemacs--image-of d)) out))
+                  (setq p q)))
                ;; a margin or fringe spec on buffer text: shown there instead of the text
                ((and d (eemacs--margin-of d))
                 (let ((q (next-single-char-property-change p 'display nil end)))
@@ -181,12 +227,14 @@ and (when COND . SPEC), as redisplay does."
           (setq ins (sort ins (lambda (x y) (if (= (car x) (car y)) (< (cadr x) (cadr y)) (< (car x) (car y))))))
           (dolist (i ins)
             (let* ((s (nth 2 i))
-                   (m (eemacs--margin-of (get-text-property 0 'display s))))
+                   (m (eemacs--margin-of (get-text-property 0 'display s)))
+                   (img (and (not m) (eemacs--image-of (get-text-property 0 'display s)))))
               ;; flymake / diff-hl / git-gutter: a string shown in a margin or
-              ;; fringe, not in the text
-              (push (if m (list (car i) (car i) "" nil m)
-                      (list (car i) (car i) (substring-no-properties (replace-regexp-in-string "\n.*" "" s))
-                            (get-text-property 0 'face s)))
+              ;; fringe, not in the text; an image string (put-image): the image
+              (push (cond (m (list (car i) (car i) "" nil m))
+                          (img (list (car i) (car i) "" nil nil img))
+                          (t (list (car i) (car i) (substring-no-properties (replace-regexp-in-string "\n.*" "" s))
+                                   (get-text-property 0 'face s))))
                     out)))))
       (nreverse out))))
 
@@ -205,6 +253,8 @@ frontend's own line stands in (the stock mode line, no header line)."
                   (t (with-demoted-errors "mode line: %S" (format-mode-line ml nil w))))
             (and hl (with-demoted-errors "header line: %S" (format-mode-line hl 'header-line w)))
             (and tab-line-format
+                 ;; tab-line-mode's own format: the frontend's native tabs stand in
+                 (not (equal tab-line-format '(:eval (tab-line-format))))
                  (with-demoted-errors "tab line: %S" (format-mode-line tab-line-format 'tab-line w)))))))
 
 (defun eemacs--window-by-id (id)
@@ -490,8 +540,8 @@ file being edited, then the modes active in it, then the common ones."
   "(TICK PAGE-OR-NIL): the page only when it changed since last reported."
   (if (= eemacs--custom-reported eemacs--custom-tick)
       (list eemacs--custom-tick nil)
-    (setq eemacs--custom-page (eemacs--custom-compute)
-          eemacs--custom-reported eemacs--custom-tick)
+    (setq eemacs--custom-reported eemacs--custom-tick
+          eemacs--custom-page (eemacs--custom-compute))
     (list eemacs--custom-tick eemacs--custom-page)))
 
 (defun eemacs-custom-page (&optional group)
@@ -574,10 +624,10 @@ FIND: `eemacs--find-state' in the selected window."
                     (list (eemacs--window-id w) b (window-point w) (window-start w)
                           (with-current-buffer b
                             (and (region-active-p) (mark t)))
-                          (eemacs--window-overlays w)
-                          (eemacs--window-display w)
-                          (eemacs--format-lines w)
-                          (eemacs--window-hover w))))
+                          (eemacs--part overlays (eemacs--window-overlays w))
+                          (eemacs--part display (eemacs--window-display w))
+                          (eemacs--part format-lines (eemacs--format-lines w))
+                          (eemacs--part hover (eemacs--window-hover w)))))
                 ;; child frames' windows are drawn like any window, over the frame
                 (append ws (mapcar (lambda (c) (nth 5 c)) children)))))
     (list (eemacs--window-id sel)
@@ -588,7 +638,8 @@ FIND: `eemacs--find-state' in the selected window."
                       (list b (buffer-name) (or buffer-file-name "")
                             (and (buffer-modified-p) t) (and buffer-read-only t)
                             (eemacs--mode-name)
-                            (and (fboundp 'eemacs--buffer-diagnostics) (eemacs--buffer-diagnostics))
+                            (and (fboundp 'eemacs--buffer-diagnostics)
+                                 (eemacs--part diagnostics (eemacs--buffer-diagnostics)))
                             (and (fboundp 'eglot-managed-p) (eglot-managed-p) t)
                             (and font-lock-mode t))))
                   (nreverse bufs))
@@ -597,18 +648,19 @@ FIND: `eemacs--find-state' in the selected window."
                  (list (or (minibuffer-prompt) "")
                        (minibuffer-contents-no-properties)
                        (max 0 (- (point) (minibuffer-prompt-end)))
-                       (and (fboundp 'eemacs-complete--state) (eemacs-complete--state))
-                       (eemacs--minibuffer-lines))))
+                       (and (fboundp 'eemacs-complete--state) (eemacs--part completions (eemacs-complete--state)))
+                       (eemacs--part minibuffer-lines (eemacs--minibuffer-lines)))))
           (mapcar (lambda (b) (list (buffer-name b) (and (buffer-modified-p b) t)))
                   (eemacs--file-buffers))
           (cons eemacs--clipboard-seq eemacs--clipboard-out)
-          (eemacs--recent)
+          (eemacs--part recent (eemacs--recent))
           ;; workspace tabs (tab-bar): names and which is current
-          (let ((i 0) (cur (or (ignore-errors (tab-bar--current-tab-index)) 0)) out)
-            (dolist (tb (funcall tab-bar-tabs-function))
-              (push (list (alist-get 'name tb) (= i cur)) out)
-              (setq i (1+ i)))
-            (nreverse out))
+          (eemacs--part workspaces
+            (let ((i 0) (cur (or (ignore-errors (tab-bar--current-tab-index)) 0)) out)
+              (dolist (tb (funcall tab-bar-tabs-function))
+                (push (list (alist-get 'name tb) (= i cur)) out)
+                (setq i (1+ i)))
+              (nreverse out)))
           ;; every buffer a user would switch to (no hidden " *" ones)
           (let (out)
             (dolist (b (buffer-list))
@@ -618,12 +670,12 @@ FIND: `eemacs--find-state' in the selected window."
             (nreverse out))
           ;; the completion popup, in the selected window's buffer
           (and (fboundp 'eemacs-popup--state)
-               (with-current-buffer (window-buffer sel) (eemacs-popup--state)))
-          (eemacs--find-state sel)
+               (eemacs--part popup (with-current-buffer (window-buffer sel) (eemacs-popup--state))))
+          (eemacs--part find (eemacs--find-state sel))
           ;; child frames: (ID LEFT TOP WIDTH HEIGHT BORDER)
           (mapcar (lambda (c) (list (nth 0 c) (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c) (nth 6 c))) children)
-          (eemacs--menu-state)
-          (eemacs--custom-state))))
+          (eemacs--part menus (eemacs--menu-state))
+          (or (eemacs--part settings-page (eemacs--custom-state)) (list eemacs--custom-tick nil)))))
 
 (defun eemacs--find-state (w)
   "For a find bar: nil, or (QUERY CURRENT TOTAL FAILING REPLACE).
@@ -784,6 +836,7 @@ nil (the file's own crumb), jump to a definition in it (imenu)."
       (with-current-buffer b
         (insert (or (cdr (assoc name eemacs--page-text)) ""))
         (special-mode)
+        (set-buffer-modified-p nil)   ; a page, not unsaved work
         (setq buffer-undo-list t)))
     (switch-to-buffer b)))
 
@@ -797,7 +850,7 @@ get *scratch*, as Emacs gives them)."
   (setq recentf-save-file (expand-file-name "recent" config-dir)
         recentf-max-saved-items 30
         recentf-auto-cleanup 'never)
-  (recentf-mode 1)
+  (let ((inhibit-message t)) (recentf-mode 1))   ; no "Loading .../recent...done"
   ;; a file changed on disk (a git checkout, a formatter, another editor)
   ;; comes back into its unmodified buffer, as every modern editor does
   (setq auto-revert-verbose nil
@@ -806,7 +859,12 @@ get *scratch*, as Emacs gives them)."
   (when (fboundp 'eemacs-search-project)
     (global-set-key (kbd "s-F") #'eemacs-search-project))
   (when (and welcome (null (eemacs--file-buffers)))
-    (eemacs-welcome)))
+    (eemacs-welcome))
+  ;; a package custom.el/init.el turned on loads with "Loading X...done";
+  ;; GNU's startup message covers it, here it just goes (errors stay)
+  (let ((cur (current-message)))
+    (when (and cur (string-match-p "\\`Loading .*\\(done\\|\\.\\.\\.\\)\\'" cur))
+      (message nil))))
 
 (defun eemacs--recent ()
   "Recent files for the start page, newest first (open ones too)."

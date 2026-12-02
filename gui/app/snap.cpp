@@ -7,6 +7,7 @@
 // layout audit and a summary of the accessibility tree — a text view of
 // what is on screen, for review and CI.
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,7 +17,7 @@
 #include <string>
 #include <string_view>
 
-#include "editor/program.hpp"
+#include "editor/start.hpp"
 
 #if EEMACS_HAVE_ELISP
 #include <eemacs/elisp/engine.hpp>
@@ -213,6 +214,100 @@ int main(int argc, char** argv) {
     const std::string_view which = argc > 4 ? argv[4] : "all";
     std::filesystem::create_directories(out);
 #if EEMACS_HAVE_ELISP
+    // startup [--config DIR] [--keys KEYS] [--type TEXT] [ARGS...]: exactly what
+    // `eemacs-gui ARGS` starts (start_backend), on a copy of DIR's config (a
+    // user's custom.el / init.el; none: a first launch), then KEYS and TEXT
+    if (which == "startup") {
+        std::string config, keys, text, probe, expect;
+        std::vector<std::string> args;
+        for (int i = 5; i < argc; ++i) {
+            const std::string_view a = argv[i];
+            if (a == "--config" && i + 1 < argc) config = argv[++i];
+            else if (a == "--keys" && i + 1 < argc) keys = argv[++i];
+            else if (a == "--type" && i + 1 < argc) text = argv[++i];
+            else if (a == "--eval" && i + 1 < argc) probe = argv[++i];
+            else if (a == "--expect" && i + 1 < argc) expect = argv[++i];
+            else args.emplace_back(a);
+        }
+        const auto copy = std::filesystem::absolute(std::filesystem::path(out) / "config");
+        std::filesystem::remove_all(copy);
+        std::filesystem::create_directories(copy);
+        if (!config.empty())
+            std::filesystem::copy(config, copy, std::filesystem::copy_options::recursive);
+        eemacs::app::g_config_path = copy.string();
+        eemacs::app::g_first_run = true;
+        if (!eemacs::app::start_backend(args)) { std::printf("startup: skipped, no Emacs Lisp\n"); return 0; }
+        auto& e = eemacs::elisp::engine();
+        mayag::AppConfig cfg;
+        cfg.size = {w, h};
+        cfg.fonts = eemacs::app::fonts();
+        cfg.theme = eemacs::gui::themes::eemacs_mocha.chrome;
+        return mayag::run_headless<eemacs::app::App>(std::move(cfg), [&](auto& app) {
+            const auto settle = [&] {
+                e.wait_idle();
+                for (int i = 0; i < 3; ++i) app.tick();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 30; ++i) app.tick();
+            };
+            settle();
+            const auto shot = [&](const std::string& name) {
+                const auto& fb = app.window().framebuffer();
+                const std::string path = out + "/" + name + ".png";
+                (void)mayag::imageio::write_png(path, fb.to_rgba8(), fb.width(), fb.height());
+                const auto issues = mayag::layout::audit(app.tree());
+                std::printf("%-9s %s  layout issues: %zu\n", name.c_str(), path.c_str(), issues.size());
+                if (!issues.empty()) std::printf("%s", mayag::layout::format_issues(issues, 20).c_str());
+            };
+            shot("startup");
+            if (!keys.empty() || !text.empty()) {
+                if (!keys.empty()) (void)e.wait_for(e.keys(keys));
+                if (!text.empty()) (void)e.wait_for(e.type(text));
+                settle();
+                shot("startup-keys");
+            }
+            const auto s = e.snapshot();
+            std::printf("model: %s, windows:", app.model().snapshot ? "engine" : "BENCH");
+            eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& x) {
+                std::printf(" [%s]", x.buffer.name.c_str());
+            });
+            std::printf("\n");
+            if (s) {
+                std::printf("snapshot seq=%llu selected=%d layout=%d windows:", static_cast<unsigned long long>(s->seq), s->selected,
+                            static_cast<int>(s->layout.kind));
+                for (const auto& v : s->windows) std::printf(" %d->%llu", v.id, static_cast<unsigned long long>(v.buffer));
+                std::printf(" buffers:");
+                for (const auto& b : s->buffers) std::printf(" [%s]", b.name.c_str());
+                std::printf("\n");
+                if (!s->echo.empty()) std::printf("echo: %s\n", s->echo.c_str());
+            }
+            if (!probe.empty()) {
+                std::printf("eval: %s\n", e.eval("(format \"%S\" " + probe + ")").c_str());
+            }
+            // --expect: the frame draws that buffer, and every part of Lisp's
+            // frame state was computed (a broken part blanks nothing, but is a bug)
+            int bad = 0;
+            if (!expect.empty()) {
+                bool shown = false;
+                eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& x) {
+                    shown = shown || x.buffer.name == expect;
+                });
+                if (!shown) { std::printf("  FAIL the frame doesn't show %s\n", expect.c_str()); ++bad; }
+                const auto errs = e.eval("eemacs--state-errors");
+                if (errs != "nil") { std::printf("  FAIL frame-state errors: %s\n", errs.c_str()); ++bad; }
+                if (s && s->echo.find("rror") != std::string::npos) { std::printf("  FAIL echo: %s\n", s->echo.c_str()); ++bad; }
+                // back from another app: the project and git are re-read on a
+                // worker; the frame that handles focus must not wait for them
+                const auto t0 = std::chrono::steady_clock::now();
+                app.send(eemacs::app::Focused{true});
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                for (int i = 0; i < 30; ++i) app.tick();
+                std::printf("  focus: %.2f ms on the UI thread\n", ms);
+                if (ms > 8.0) { std::printf("  FAIL focus blocked the frame\n"); ++bad; }
+                if (!eemacs::app::g_project || eemacs::app::g_project->tree().empty()) { std::printf("  FAIL project lost after rescan\n"); ++bad; }
+            }
+            return bad;
+        });
+    }
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
@@ -425,9 +520,12 @@ int main(int argc, char** argv) {
                     ++bad;
                 const auto& fb2 = app.window().framebuffer();
                 (void)mayag::imageio::write_png(out + "/mode-line.png", fb2.to_rgba8(), fb2.width(), fb2.height());
-                // GNU's tab-line-mode: Lisp's tab line replaces the native one, and
-                // clicking a tab runs tab-line's own [tab-line mouse-1] binding
-                (void)e.eval("(global-tab-line-mode 1)");
+                // GNU's tab-line-mode with a format of its own (a package's, a
+                // user's): Lisp's tab line replaces the native one, and clicking a
+                // tab runs tab-line's own [tab-line mouse-1] binding. (The stock
+                // format is drawn by the native file tabs instead.)
+                std::printf("  tab-line on: %s\n", e.eval("(progn (global-tab-line-mode 1) (dolist (b (buffer-list)) (with-current-buffer b"
+                             " (setq tab-line-format '(\"\" (:eval (tab-line-format)))))) tab-line-format)").c_str());
                 e.wait_idle();
                 app.send(eemacs::app::EngineFrame{});
                 for (int i = 0; i < 60; ++i) app.tick();
@@ -435,7 +533,11 @@ int main(int argc, char** argv) {
                 const bool has_tl = tsel && tsel->tab_line && !tsel->tab_line->none;
                 std::printf("  tab line: \"%s\" (%zu clickable)\n", has_tl ? tsel->tab_line->text.c_str() : "",
                             has_tl ? tsel->tab_line->clicks.size() : 0);
-                if (!has_tl || tsel->tab_line->text.find("notes.org") == std::string::npos) ++bad;
+                if (!has_tl || tsel->tab_line->text.find("notes.org") == std::string::npos) {
+                    ++bad;
+                    std::printf("  FAIL tab line; Lisp says %s\n",
+                                e.eval("(list eemacs--state-errors tab-line-format (nth 2 (eemacs--format-lines (selected-window))))").c_str());
+                }
                 // click the first tab that isn't the current buffer, through the GUI's dispatch
                 std::string before = e.eval("(buffer-name (window-buffer (selected-window)))");
                 bool clicked = false;

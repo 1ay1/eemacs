@@ -155,6 +155,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
     std::shared_ptr<const Snapshot> snap = std::make_shared<Snapshot>();
     enum class State : std::uint8_t { starting, running, failed, dead } state = State::starting;
     std::function<void()>           on_publish;
+    std::string                     last_state_error;   // the frame state's last failure, reported once
     int                             pipe_r = -1, pipe_w = -1;
 
     // ── Lisp-thread state ──
@@ -806,8 +807,14 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 styles_grew = false;
             }
             s->faces = faces;
-        } catch (const el::LispSignal&) {
-            // a broken frame state must not take the editor down: keep the last picture
+        } catch (const el::LispSignal& e) {
+            // a broken frame state must not take the editor down: keep the last
+            // picture, and say why (once per error) instead of failing silently
+            const std::string why = rt->prin1(el::cons(e.sym, e.data));
+            if (why != last_state_error) {
+                last_state_error = why;
+                std::fprintf(stderr, "eemacs: eemacs--frame-state failed: %s\n", why.c_str());
+            }
             return;
         }
         std::function<void()> wake;

@@ -6,7 +6,15 @@
 #include <span>
 
 #include <eemacs/core/changes.hpp>
+#include <eemacs/core/git.hpp>
 #include <eemacs/core/layout.hpp>
+#include <eemacs/core/project.hpp>
+
+// A Project owns every name its nodes view (a deque: they stay put when it
+// moves) and is never changed once scanned (a rescan builds a new one), so a
+// scan made on a worker may be shared with the UI thread.
+MAYAG_SENDABLE(eemacs::core::Project);
+MAYAG_FROZEN(eemacs::core::Project);
 
 namespace eemacs::app {
 
@@ -25,10 +33,12 @@ struct Quit      {};
 struct Pasted    { std::string text; };       // the clipboard's answer to Paste
 struct EngineFrame {};                        // the engine published a new snapshot
 struct Focused     { bool focused = true; };  // the window gained / lost focus
+/// The project folder and `git status`, read again off the UI thread (on focus).
+struct Rescanned   { mayag::Shared<eemacs::core::Project> project; eemacs::core::GitStatus git; };
 struct ClipboardIs { std::string text; };     // the OS clipboard, read on focus
 
 using Msg = std::variant<KeyMsg, Typed, Click, Press, Drag, Wheel, Enter, Dismissed, Resized, Moved, HoverFire, Quit, Pasted,
-                         EngineFrame, Focused, ClipboardIs>;
+                         EngineFrame, Focused, ClipboardIs, Rescanned>;
 using Cmd = mayag::Cmd<Msg, mayag::write_clipboard, mayag::read_clipboard>;
 
 [[nodiscard]] Cmd update(Model& m, const KeyMsg& k);

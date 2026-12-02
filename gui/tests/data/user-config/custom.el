@@ -1,0 +1,35 @@
+;;; custom.el --- a real user's Settings, as the Settings page saves them  -*- lexical-binding: t -*-
+;; The startup test (eemacs-gui-startup) launches eemacs on a copy of this,
+;; the way `eemacs-gui FILE` starts on ~/.config/eemacs: a non-default theme,
+;; relative numbers, packages switched on from custom.el, a saved workspace.
+
+(custom-set-variables
+ '(cursor-type 'box)
+ '(display-line-numbers-type 'relative)
+ '(eemacs-animations t)
+ '(eemacs-breadcrumbs t)
+ '(eemacs-code-font-size 14)
+ '(eemacs-corners 'soft)
+ '(eemacs-gui-current-tab 0)
+ '(eemacs-gui-tab-layouts '((window "*scratch*" t :tabs nil)))
+ '(eemacs-gui-tabs '("main"))
+ '(eemacs-gui-theme 'gruvbox-dark)
+ '(eemacs-indent-guides t)
+ '(eemacs-inline-problems t)
+ '(eemacs-profile 'beginner)
+ '(eemacs-project-panel t)
+ '(eemacs-project-panel-width 'medium)
+ '(eemacs-shadows t)
+ '(eemacs-status-bar 'auto)
+ '(eemacs-ui-font-size 13)
+ '(eldoc-idle-delay 0.45)
+ '(fill-column 80)
+ '(global-display-fill-column-indicator-mode t)
+ '(global-hl-line-mode t)
+ '(global-tab-line-mode t)
+ '(line-spacing 0.25)
+ '(menu-bar-mode t)
+ '(scroll-bar-mode 'right)
+ '(show-trailing-whitespace t)
+ '(tab-bar-show nil)
+ '(which-key-mode t))

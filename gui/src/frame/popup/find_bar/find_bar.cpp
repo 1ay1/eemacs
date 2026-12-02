@@ -30,8 +30,13 @@ Node FindBar::view(const Ctx& c) const {
             .build();
     };
 
+    // the count arrives once isearch's lazy count has run (after a short idle);
+    // until then a successful search shows nothing rather than "No results"
     std::string count;
-    if (!query.empty()) count = total == 0 ? std::string("No results") : std::to_string(current) + " of " + std::to_string(total);
+    if (!query.empty()) {
+        if (failing) count = "No results";
+        else if (total > 0) count = std::to_string(current) + " of " + std::to_string(total);
+    }
 
     std::vector<Node> rows;
     rows.push_back((h(node(icon(c, Icon::search, 14, Rgb_(face::fg_dim))),
