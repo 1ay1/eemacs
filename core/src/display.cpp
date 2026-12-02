@@ -4,6 +4,7 @@
 #include <eemacs/core/display.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 #include <eemacs/core/edit.hpp>
 
@@ -15,6 +16,19 @@ namespace {
 }
 } // namespace
 
+std::pair<float, float> image_display_size(const ImageSpec& s, float w, float h) noexcept {
+    if (w <= 0 || h <= 0) return {0, 0};
+    // :width / :height: one given scales the other with it
+    if (s.width > 0 && s.height > 0) w = static_cast<float>(s.width), h = static_cast<float>(s.height);
+    else if (s.width > 0) h = h * static_cast<float>(s.width) / w, w = static_cast<float>(s.width);
+    else if (s.height > 0) w = w * static_cast<float>(s.height) / h, h = static_cast<float>(s.height);
+    // :max-width / :max-height shrink it, keeping the aspect
+    if (s.max_width > 0 && w > static_cast<float>(s.max_width)) h = h * static_cast<float>(s.max_width) / w, w = static_cast<float>(s.max_width);
+    if (s.max_height > 0 && h > static_cast<float>(s.max_height)) w = w * static_cast<float>(s.max_height) / h, h = static_cast<float>(s.max_height);
+    const float k = s.scale > 0 ? s.scale : 1.0f;
+    return {std::max(1.0f, std::round(w * k)), std::max(1.0f, std::round(h * k))};
+}
+
 std::shared_ptr<const DisplayMap> DisplayMap::build(std::span<const DisplayEdit> edits, const Document& doc) {
     auto m = std::make_shared<DisplayMap>();
     const int n = doc.line_count();
@@ -24,7 +38,7 @@ std::shared_ptr<const DisplayMap> DisplayMap::build(std::span<const DisplayEdit>
         if (e.end.line == e.beg.line && e.end.col < e.beg.col) continue;
         const int la = e.beg.line, lb = e.end.line;
         const int eol_a = code_points(doc.line(la));
-        LineEdit le{.beg = std::clamp(e.beg.col, 0, eol_a), .text = e.text, .face = e.face};
+        LineEdit le{.beg = std::clamp(e.beg.col, 0, eol_a), .text = e.text, .face = e.face, .image = e.image};
         if (lb == la) {
             le.end = std::clamp(e.end.col, le.beg, eol_a);
         } else {
@@ -36,8 +50,8 @@ std::shared_ptr<const DisplayMap> DisplayMap::build(std::span<const DisplayEdit>
             const std::size_t cut = col_to_byte(tail, std::clamp(e.end.col, 0, code_points(tail)));
             le.text += tail.substr(cut);
         }
-        le.width = code_points(le.text);
-        if (le.beg == le.end && le.text.empty()) continue;
+        le.width = le.image ? 1 : code_points(le.text);   // an image: one glyph until a frontend sizes it
+        if (le.beg == le.end && le.text.empty() && !le.image) continue;
         flat.emplace_back(la, std::move(le));
     }
     // hidden ranges: sorted and merged
@@ -63,6 +77,39 @@ std::shared_ptr<const DisplayMap> DisplayMap::build(std::span<const DisplayEdit>
         v.push_back(std::move(e));
     }
     return m;
+}
+
+std::shared_ptr<const DisplayMap> DisplayMap::with_images(const std::function<ImageFit(int)>& fit, float cell_w,
+                                                          float line_h) const {
+    auto m = std::make_shared<DisplayMap>(*this);
+    m->extra_.clear();
+    const float cw = std::max(1.0f, cell_w), lh = std::max(1.0f, line_h);
+    for (auto& [l, v] : m->lines_) {
+        int extra = 0;
+        for (auto& e : v) {
+            if (!e.image) continue;
+            const ImageFit f = fit(e.image);
+            e.handle = f.handle;
+            e.px_w = f.w;
+            e.px_h = f.h;
+            e.width = std::max(1, static_cast<int>(std::ceil(f.w / cw - 0.01f)));
+            extra = std::max(extra, static_cast<int>(std::ceil(f.h / lh - 0.01f)) - 1);
+        }
+        if (extra > 0) m->extra_.emplace_back(l, extra);
+    }
+    return m;
+}
+
+int DisplayMap::extra_rows(int l) const noexcept {
+    const auto it = std::ranges::lower_bound(extra_, l, {}, &std::pair<int, int>::first);
+    return it != extra_.end() && it->first == l ? it->second : 0;
+}
+
+int DisplayMap::extra_in(int a, int b) const noexcept {
+    int n = 0;
+    for (auto it = std::ranges::lower_bound(extra_, a, {}, &std::pair<int, int>::first); it != extra_.end() && it->first < b; ++it)
+        if (!hidden(it->first)) n += it->second;
+    return n;
 }
 
 bool DisplayMap::hidden(int l) const noexcept {
@@ -128,6 +175,8 @@ std::uint64_t DisplayMap::line_hash(int l) const noexcept {
     for (const auto& e : *v) {
         h = mix(h, static_cast<std::uint64_t>(e.beg) << 32 | static_cast<std::uint32_t>(e.end));
         h = mix(h, e.face);
+        h = mix(h, static_cast<std::uint64_t>(e.handle) << 32 | static_cast<std::uint32_t>(e.width));
+        h = mix(h, static_cast<std::uint64_t>(e.px_h));
         for (const char c : e.text) h = mix(h, static_cast<unsigned char>(c));
     }
     return h | 1;

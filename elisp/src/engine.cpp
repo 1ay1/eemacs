@@ -91,6 +91,22 @@ constexpr std::int64_t k_alt = 0x0400000, k_super = 0x0800000, k_hyper = 0x10000
 [[nodiscard]] std::int64_t num(el::Value v, std::int64_t fallback = 0) {
     return el::fixnump(v) ? el::xfixnum(v) : fallback;
 }
+[[nodiscard]] el::Value nth(el::Value l, int n);
+/// (KEY TYPE FILE DATA W H MAXW MAXH SCALE) from eemacs--image-of.
+[[nodiscard]] eemacs::core::ImageSpec image_spec(el::Value im) {
+    eemacs::core::ImageSpec s;
+    s.key = static_cast<std::uint64_t>(num(nth(im, 0)));
+    s.type = str(nth(im, 1));
+    if (s.type == "nil") s.type.clear();
+    s.file = str(nth(im, 2));
+    if (const el::Value d = nth(im, 3); el::stringp(d)) s.data = std::make_shared<const std::string>(str(d));
+    s.width = static_cast<int>(num(nth(im, 4)));
+    s.height = static_cast<int>(num(nth(im, 5)));
+    s.max_width = static_cast<int>(num(nth(im, 6)));
+    s.max_height = static_cast<int>(num(nth(im, 7)));
+    if (const el::Value k = nth(im, 8); el::floatp(k)) s.scale = static_cast<float>(el::xfloat(k));
+    return s;
+}
 [[nodiscard]] el::Value nth(el::Value l, int n) {
     for (; n > 0 && el::consp(l); --n) l = el::XCDR(l);
     return el::consp(l) ? el::XCAR(l) : Qnil;
@@ -288,6 +304,38 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
     }
     int input_fd() override { return pipe_r; }
     void kill_emacs(int) override { throw KillEmacs{}; }
+
+    // ── images: the frontend measures, Lisp's image-size answers ──
+    std::mutex                       image_m;
+    core::EngineLink::ImageMeasure   image_measure;
+    float                            cell_w = 8, cell_h = 16;
+    bool text_frames_show_images() override {
+        std::lock_guard lk(image_m);
+        return static_cast<bool>(image_measure);
+    }
+    el::Value image_query(el::Value op, el::Value spec, el::Value frame, el::Value arg) override {
+        const std::string_view o = el::symbolp(op) ? el::symbol_name(op) : "";
+        if (o == "cache-size") return el::make_fixnum(0);
+        if (o != "size") return Qnil;   // mask-p, metadata, flush...: nothing to say
+        (void)frame;
+        core::EngineLink::ImageMeasure measure;
+        float cw, ch;
+        {
+            std::lock_guard lk(image_m);
+            measure = image_measure;
+            cw = cell_w, ch = cell_h;
+        }
+        if (!measure) return Qnil;
+        const el::Value im = el::funcall_lisp(el::intern("eemacs--image-of"), {spec});
+        if (!el::consp(im)) return Qnil;
+        const auto spec_ = image_spec(im);
+        const auto nat = measure(spec_);
+        if (!nat) el::xsignal1(el::intern("error"), el::make_string_auto("Invalid image"));
+        const auto [w, h] = core::image_display_size(spec_, nat->first, nat->second);
+        if (!el::nilp(arg))   // pixels
+            return el::cons(el::make_fixnum(static_cast<std::int64_t>(w)), el::make_fixnum(static_cast<std::int64_t>(h)));
+        return el::cons(el::make_float(w / cw), el::make_float(h / ch));
+    }
 
     std::optional<el::Value> read_event(double timeout_s) override {
         using clock = std::chrono::steady_clock;
@@ -667,8 +715,13 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                                 edits.push_back({.beg = beg, .end = mi.pos(num(nth(dv, 1), 1)), .text = ""});
                             continue;
                         }
-                        edits.push_back({.beg = mi.pos(num(nth(dv, 0), 1)), .end = mi.pos(num(nth(dv, 1), 1)),
-                                         .text = str(nth(dv, 2)), .face = style_id(nth(dv, 3))});
+                        core::DisplayEdit de{.beg = mi.pos(num(nth(dv, 0), 1)), .end = mi.pos(num(nth(dv, 1), 1)),
+                                             .text = str(nth(dv, 2)), .face = style_id(nth(dv, 3))};
+                        if (const el::Value im = nth(dv, 5); el::consp(im)) {   // an image
+                            v.images.push_back(image_spec(im));
+                            de.image = static_cast<int>(v.images.size());
+                        }
+                        edits.push_back(std::move(de));
                     }
                     // the same edits over the same text: the same map (rows stay cached)
                     auto& prev = display_cache[v.id];
@@ -1013,6 +1066,13 @@ void Engine::resize(int columns, int lines) {
     }));
 }
 
+void Engine::set_image_measure(core::EngineLink::ImageMeasure f, float cell_w, float cell_h) {
+    std::lock_guard lk(impl_->image_m);
+    impl_->image_measure = std::move(f);
+    impl_->cell_w = std::max(1.0f, cell_w);
+    impl_->cell_h = std::max(1.0f, cell_h);
+}
+
 void Engine::set_on_publish(std::function<void()> f) {
     std::lock_guard lk(impl_->m);
     impl_->on_publish = std::move(f);
@@ -1028,6 +1088,7 @@ struct Link final : core::EngineLink {
     void resize(int columns, int lines) override { e.resize(columns, lines); }
     void set_on_publish(std::function<void()> f) override { e.set_on_publish(std::move(f)); }
     void post(std::string lisp) override { (void)e.post(std::move(lisp)); }
+    void set_image_measure(ImageMeasure f, float cw, float ch) override { e.set_image_measure(std::move(f), cw, ch); }
 };
 } // namespace
 

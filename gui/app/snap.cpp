@@ -16,6 +16,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "editor/start.hpp"
 
@@ -311,7 +312,7 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom" || which == "live-yield" || which == "live-margins") {
+        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom" || which == "live-yield" || which == "live-margins" || which == "live-images") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         (void)e.eval(eemacs::app::faces_setup_lisp());
@@ -844,6 +845,52 @@ int main(int argc, char** argv) {
                 if (!native) ++bad;
                 (void)e.keys("C-g C-g");
                 e.wait_idle();
+            }
+            if (which == "live-images") {
+                // Lisp's images, drawn by mayag: an svg.el drawing (insert-image),
+                // Emacs's own splash.svg (create-image :max-width), a PNG with
+                // put-image; image-size answers in pixels and columns
+                const auto r = e.eval(
+                    "(progn (require 'svg) (delete-other-windows) (switch-to-buffer (get-buffer-create \"*images*\")) (erase-buffer)"
+                    " (insert \"red: \")"
+                    " (let ((s (svg-create 120 60))) (svg-rectangle s 0 0 120 60 :fill \"#ff0000\") (insert-image (svg-image s)))"
+                    " (insert \" after\\nsplash: \")"
+                    " (insert-image (create-image (expand-file-name \"images/splash.svg\" data-directory) nil nil :max-width 200))"
+                    " (insert \"\\nline three\\npng here\\nlast\\n\")"
+                    " (put-image (create-image (expand-file-name \"images/splash.png\" data-directory) nil nil :max-height 40)"
+                    "            (save-excursion (goto-char (point-min)) (forward-line 3) (point)))"
+                    " (goto-char (point-min))"
+                    " (list (display-images-p) (image-size (svg-image (let ((s (svg-create 120 60))) s)) t)"
+                    "       (image-size (create-image (expand-file-name \"images/splash.png\" data-directory)) t)))");
+                std::printf("  Lisp: %s\n", r.c_str());
+                if (r.find("(t (120 . 60)") == std::string::npos) ++bad;
+                // the first frame measures and asks for pixels; workers decode them
+                for (int round = 0; round < 40; ++round) {
+                    e.wait_idle();
+                    app.send(eemacs::app::EngineFrame{});
+                    for (int i = 0; i < 5; ++i) app.tick();
+                    bool all = !app.model().pictures.empty();
+                    for (const auto& [k, p] : app.model().pictures) all = all && (p.handle || p.failed);
+                    if (all) break;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                for (int i = 0; i < 30; ++i) app.tick();
+                int handles = 0, failed = 0;
+                for (const auto& [k, p] : app.model().pictures) handles += p.handle != 0, failed += p.failed;
+                const auto* w = eemacs::gui::find_window(app.model().tree, app.model().selected);
+                int tall = 0;
+                if (w && w->vp.display) tall = w->vp.display->extra_in(0, 10);
+                std::printf("  pictures: %d drawn, %d failed; tall lines add %d rows\n", handles, failed, tall);
+                if (handles != 3 || failed || tall < 4) ++bad;
+                // the red drawing is on screen at its size: ~120x60 pure red pixels
+                const auto& fb = app.window().framebuffer();
+                const auto px = fb.to_rgba8();
+                int red = 0;
+                for (std::size_t i = 0; i + 3 < px.size(); i += 4)
+                    red += px[i] > 240 && px[i + 1] < 16 && px[i + 2] < 16;
+                std::printf("  red pixels: %d (expect ~7200)\n", red);
+                if (red < 6000 || red > 8500) ++bad;
+                (void)mayag::imageio::write_png(out + "/images.png", px, fb.width(), fb.height());
             }
             if (which == "live-margins") {
                 // flymake's own indicator (a before-string displayed in the margin),

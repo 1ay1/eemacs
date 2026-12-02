@@ -57,6 +57,9 @@ class Engine {
     [[nodiscard]] core::InitResult run_init(const std::filesystem::path& file);
     /// Who to wake after each new snapshot (called on the Lisp thread).
     void set_on_publish(std::function<void()> f);
+    /// The frontend draws images: how it measures one, and its cell size
+    /// (see core::EngineLink::set_image_measure).
+    void set_image_measure(core::EngineLink::ImageMeasure f, float cell_w, float cell_h);
 
     /// Queue input. Returns the event's sequence number.
     std::uint64_t send(const Key& k);

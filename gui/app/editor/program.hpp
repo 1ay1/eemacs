@@ -3,6 +3,7 @@
 // One definition, used by the window app, the snapshot tool and the tests.
 
 #include "editor/backend.hpp"
+#include "editor/images.hpp"
 #include "editor/reduce.hpp"
 #include "editor/vcs.hpp"
 
@@ -69,12 +70,48 @@ struct App {
     static Cmd update(Model& m, const EngineFrame&) {
         if (g_engine) apply_snapshot(m, g_engine->snapshot());
         if (m.snapshot && !m.snapshot->alive) return Cmd::quit();   // kill-emacs
+        Cmd pics = decode_wanted(m);
         // a kill in Lisp: the OS clipboard gets it (once)
         if (m.snapshot && m.snapshot->clipboard_seq != m.clipboard_seq) {
             m.clipboard_seq = m.snapshot->clipboard_seq;
-            return mayag::WriteClipboard{m.snapshot->clipboard};
+            return Cmd::batch(std::move(pics), Cmd(mayag::WriteClipboard{m.snapshot->clipboard}));
         }
-        return {};
+        return pics;
+    }
+    /// Lisp's images: tell the engine how mayag measures them (image-size)
+    /// and the cell they're counted in; decode the ones a window now shows,
+    /// each on a worker (the frame never waits for pixels).
+    static Cmd decode_wanted(Model& m) {
+        if (g_engine && (m.image_cell_w != m.look.cell_w || m.image_line_h != m.look.line_h)) {
+            m.image_cell_w = m.look.cell_w;
+            m.image_line_h = m.look.line_h;
+            g_engine->set_image_measure(&measure_image, m.look.cell_w, m.look.line_h);
+        }
+        if (m.pictures_wanted.empty()) return {};
+        std::vector<Cmd> tasks;
+        for (auto& [spec, w, h] : m.pictures_wanted)
+            tasks.push_back(Cmd::task(
+                [](mayag::Sink<Msg> out, std::uint64_t key, std::string type, std::string file, std::string data, int w_, int h_) {
+                    eemacs::core::ImageSpec s{.key = key, .type = std::move(type), .file = std::move(file)};
+                    if (!data.empty()) s.data = std::make_shared<const std::string>(std::move(data));
+                    auto img = decode_image(s, w_, h_);
+                    Decoded d{.key = key, .w = w_, .h = h_, .pixels = std::nullopt};
+                    if (img.valid()) d.pixels = mayag::Shared<mayag::ImageData>::make(std::move(img));
+                    out.send(std::move(d));
+                },
+                spec.key, spec.type, spec.file, spec.data ? *spec.data : std::string(), w, h));
+        m.pictures_wanted.clear();
+        return Cmd::batch(std::move(tasks));
+    }
+    static Cmd update(Model& m, Decoded d) {
+        auto& p = m.pictures[{d.key, d.w, d.h}];
+        if (!d.pixels) {
+            p.failed = true;
+            return {};
+        }
+        p.handle = m.next_picture++;
+        if (m.snapshot) apply_snapshot(m, m.snapshot);   // windows pick the texture up
+        return mayag::upload(p.handle, std::move(*d.pixels));
     }
     /// The window gained focus: another app may have copied something; Lisp's
     /// yank asks interprogram-paste-function, which will answer with it.

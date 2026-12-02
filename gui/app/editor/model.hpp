@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <variant>
 #include <vector>
 
@@ -118,6 +119,14 @@ struct Model {
     std::map<std::string, std::shared_ptr<const std::optional<std::vector<std::string>>>, std::less<>> git_head;
     struct Bars { std::shared_ptr<const eemacs::core::Document> doc; std::vector<FringeAt> bars; };
     std::map<std::string, Bars, std::less<>> git_bars;
+    /// Lisp's images as textures (images.hpp), by (spec key, shown w, h):
+    /// handle 0 while a worker decodes it; `failed` if mayag can't show it.
+    struct Picture { std::uint32_t handle = 0; bool failed = false; };
+    std::map<std::tuple<std::uint64_t, int, int>, Picture> pictures;
+    /// Pictures apply_snapshot found missing, for the next update to decode.
+    std::vector<std::tuple<eemacs::core::ImageSpec, int, int>> pictures_wanted;
+    std::uint32_t            next_picture = 0x10000;
+    float                    image_cell_w = 0, image_line_h = 0;   // the cell the engine was told
     int                      snapshot_prev_modified = 0;   // file buffers modified at the last snapshot
     std::vector<Buffer>      buffers;
     WindowNode               tree;

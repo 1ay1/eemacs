@@ -76,6 +76,10 @@ if(TARGET eemacs_elisp)
     # Lisp's margins and fringes: flymake's indicator, a diff-hl bar, a right-margin mark
     add_test(NAME eemacs-gui-margins COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/margins-snap 1440 900 live-margins)
     set_tests_properties(eemacs-gui-margins PROPERTIES TIMEOUT 90)
+    # Lisp's images, drawn by mayag (no librsvg/cairo): svg.el, splash.svg, a
+    # PNG by put-image; image-size answers; tall lines grow; exact red pixels
+    add_test(NAME eemacs-gui-images COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/images-snap 1440 900 live-images)
+    set_tests_properties(eemacs-gui-images PROPERTIES TIMEOUT 90)
     # `eemacs-gui FILE` exactly as launched, on a real user's custom.el (theme,
     # relative numbers, tab-line, which-key...): the frame shows the file, every
     # part of the frame state computes, C++ fontifies without a regexp blow-up

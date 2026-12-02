@@ -98,6 +98,8 @@ struct WindowView {
     /// What the window shows differently from the text: folds, display
     /// strings, overlay strings (null: nothing).
     std::shared_ptr<const DisplayMap> display;
+    /// The images `display` shows (DisplayEdit::image is 1-based into these).
+    std::vector<ImageSpec> images;
     /// Set when Lisp's mode line / header line are customized (not the
     /// stock format): draw them instead of the native status bar / crumbs.
     std::optional<FormatLine> mode_line, header_line, tab_line;
@@ -311,6 +313,12 @@ struct EngineLink {
     /// Run a Lisp form between commands, as an input event would (a click,
     /// a menu item, a tab): queued in order with the keys, never waited for.
     virtual void post(std::string lisp) = 0;
+    /// A frontend that draws images says how big one is (its natural size in
+    /// pixels, nullopt: not an image it can show) and how big a character
+    /// cell is: Lisp's `image-size' then answers, and images are displayed.
+    /// Called on the engine's thread; must be cheap (read a header, not decode).
+    using ImageMeasure = std::function<std::optional<std::pair<float, float>>(const ImageSpec&)>;
+    virtual void set_image_measure(ImageMeasure, float /*cell_w*/, float /*cell_h*/) {}
 };
 
 } // namespace eemacs::core

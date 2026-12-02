@@ -36,10 +36,13 @@ struct Focused     { bool focused = true; };  // the window gained / lost focus
 /// The project folder and `git status`, read again off the UI thread (on focus).
 struct Rescanned   { mayag::Shared<eemacs::core::Project> project; eemacs::core::GitStatus git; };
 struct ClipboardIs { std::string text; };     // the OS clipboard, read on focus
+/// A Lisp image decoded on a worker (images.hpp), ready to upload; no
+/// pixels if mayag couldn't decode it.
+struct Decoded     { std::uint64_t key = 0; int w = 0, h = 0; std::optional<mayag::Shared<mayag::ImageData>> pixels; };
 
 using Msg = std::variant<KeyMsg, Typed, Click, Press, Drag, Wheel, Enter, Dismissed, Resized, Moved, HoverFire, Quit, Pasted,
-                         EngineFrame, Focused, ClipboardIs, Rescanned>;
-using Cmd = mayag::Cmd<Msg, mayag::write_clipboard, mayag::read_clipboard>;
+                         EngineFrame, Focused, ClipboardIs, Rescanned, Decoded>;
+using Cmd = mayag::Cmd<Msg, mayag::write_clipboard, mayag::read_clipboard, mayag::upload_image>;
 
 [[nodiscard]] Cmd update(Model& m, const KeyMsg& k);
 [[nodiscard]] Cmd update(Model& m, const Typed& t);

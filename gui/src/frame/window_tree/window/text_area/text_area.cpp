@@ -116,7 +116,10 @@ using Token = mayag::var::Token;
         for (const auto& e : dm->edits(li)) {
             const std::size_t eb = byte_of_col(s, e.beg), ee = byte_of_col(s, e.end);
             text_runs(at, eb);
-            shown_text(e);
+            if (e.image)   // the picture is its own layer (TextArea::view): keep its columns
+                runs.push_back((box() | size(static_cast<float>(e.width) * l.cell_w, l.line_h)).build());
+            else
+                shown_text(e);
             at = std::max(at, ee);
         }
     text_runs(at, s.size());
@@ -130,10 +133,14 @@ Pos TextArea::pos_at(const Text& t, const eemacs::core::LineScroll& s, const Loo
     if (t.line_count() == 0) return {};
     int li = std::clamp(s.line_at(local.y, l.line_h), 0, t.line_count() - 1);
     if (dm) {
-        // rows skip folded lines: walk the shown lines from the top
-        const int row = std::max(0, li - s.top);
+        // rows skip folded lines and span tall ones: walk the shown lines from the top
+        int row = std::max(0, li - s.top);
         li = dm->next_shown(std::clamp(s.top, 0, t.line_count() - 1));
-        for (int r = 0; r < row && li + 1 < t.line_count(); ++r) li = dm->next_shown(li + 1);
+        row -= dm->extra_rows(li);
+        while (row > 0 && li + 1 < t.line_count()) {
+            li = dm->next_shown(li + 1);
+            row -= 1 + dm->extra_rows(li);
+        }
         li = std::min(li, t.line_count() - 1);
     }
     int col = static_cast<int>(std::round((local.x - kTextX) / l.cell_w));
@@ -185,7 +192,8 @@ Node TextArea::view(const Ctx& c) const {
     // strings move the columns after them
     const auto* dm = vp.display.get();
     const auto row_y = [&](int line) {
-        const int hid = dm ? dm->hidden_in(first, line) : 0;
+        // folded lines take no row; a line with a tall image takes several
+        const int hid = dm ? dm->hidden_in(first, line) - dm->extra_in(first, line) : 0;
         return static_cast<float>(line - first - hid) * lh - frac;
     };
     const auto shown = [&](int line) { return !dm || !dm->hidden(line); };
@@ -276,7 +284,14 @@ Node TextArea::view(const Ctx& c) const {
             std::size_t e = s.size();
             while (e > 0 && (s[e - 1] == ' ' || s[e - 1] == '\t')) --e;
             if (e == s.size() || e == 0) continue;
-            const int a = col_count(s.substr(0, e)), b = col_count(s);
+            int a = col_count(s.substr(0, e));
+            const int b = col_count(s);
+            // whitespace shown as something else (an image, a display string)
+            // isn't trailing whitespace on screen, nor is what precedes it
+            if (dm)
+                for (const auto& ed : dm->edits(li))
+                    if (ed.end > a || (ed.beg == ed.end && ed.beg >= a && ed.width > 0)) a = std::max(a, ed.end);
+            if (a >= b) continue;
             layers.push_back((box() | size(static_cast<float>(b - a) * cw, lh - 4) | radius(corner(2)) | bg(face::trailing_ws) |
                               absolute(lcol_x(li, a), row_y(li) + 2)).build());
         }
@@ -327,6 +342,26 @@ Node TextArea::view(const Ctx& c) const {
         });
         layers.push_back((h(node(std::move(row))) | absolute(kTextX, row_y(li))).build());
     }
+
+    // images (insert-image, put-image, svg.el): drawn where their text was,
+    // over as many columns and rows as they need (decoded off the UI thread;
+    // until then, an empty frame of their size)
+    if (dm)
+        for (int li = first; li < last; ++li) {
+            if (!shown(li)) continue;
+            int shift = 0;
+            for (const auto& e : dm->edits(li)) {
+                const float x = kTextX + static_cast<float>(e.beg + shift) * cw;
+                shift += e.width - (e.end - e.beg);
+                if (!e.image) continue;
+                const float iw = e.px_w > 0 ? e.px_w : cw, ih = e.px_h > 0 ? e.px_h : lh;
+                if (e.handle)
+                    layers.push_back((image(e.handle) | size(iw, ih) | absolute(x, row_y(li))).build());
+                else
+                    layers.push_back((box() | size(iw, ih) | radius(corner(3)) | bg(face::fade(face::fg_default, 0.06f)) |
+                                      absolute(x, row_y(li))).build());
+            }
+        }
 
     // diagnostics: dashed underline + sideline message at the end of the line
     std::vector<int> sidelined;

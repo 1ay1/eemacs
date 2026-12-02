@@ -78,7 +78,7 @@ Node Gutter::view(const Ctx&) const {
     const float gw = px_width();
     const float numw = gw - kNumX - kTrail;
     const auto row_y = [&](int line) {
-        const int hid = display ? display->hidden_in(first, line) : 0;
+        const int hid = display ? display->hidden_in(first, line) - display->extra_in(first, line) : 0;
         return static_cast<float>(line - first - hid) * l.line_h - frac;
     };
 

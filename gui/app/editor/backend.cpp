@@ -10,6 +10,7 @@
 #include <eemacs/core/palette.hpp>
 
 #include "editor/commands.hpp"
+#include "editor/images.hpp"
 #include "editor/vcs.hpp"
 
 namespace eemacs::app {
@@ -74,6 +75,26 @@ using mayag::Key;
 }
 
 [[nodiscard]] Pos pos_of(eemacs::core::TextPos p) { return Pos{p.line, p.col}; }
+
+/// A window's display map with its images sized (measured from their
+/// headers) and their textures found; pictures not decoded yet are queued
+/// for update() to decode on a worker (drawn as an empty frame meanwhile).
+[[nodiscard]] std::shared_ptr<const eemacs::core::DisplayMap> with_pictures(Model& m, const eemacs::core::DisplayMap& dm,
+                                                                           const std::vector<eemacs::core::ImageSpec>& images) {
+    return dm.with_images(
+        [&](int i) -> eemacs::core::DisplayMap::ImageFit {
+            if (i < 1 || i > static_cast<int>(images.size())) return {};
+            const auto& spec = images[static_cast<std::size_t>(i - 1)];
+            const auto nat = measure_image(spec);
+            if (!nat) return {};
+            const auto [w, h] = eemacs::core::image_display_size(spec, nat->first, nat->second);
+            const auto key = std::tuple{spec.key, static_cast<int>(w), static_cast<int>(h)};
+            auto [it, fresh] = m.pictures.try_emplace(key);
+            if (fresh) m.pictures_wanted.emplace_back(spec, static_cast<int>(w), static_cast<int>(h));
+            return {.handle = it->second.handle, .w = w, .h = h};
+        },
+        m.look.cell_w, m.look.line_h);
+}
 
 [[nodiscard]] int modified_count(const eemacs::core::Snapshot& s) {
     int n = 0;
@@ -174,6 +195,7 @@ struct Build {
         if (!prev || prev->vp.decorations.size() != v->overlays.size() || !v->overlays.empty())
             w.vp.decorations = Overlays(v->overlays);
         w.vp.display = v->display;   // folds, display strings, overlay strings
+        if (v->display && !v->images.empty()) w.vp.display = with_pictures(m, *v->display, v->images);
         if (w.vp.hover != v->hover) { w.vp.hover = v->hover; w.vp.hovered = -1; }
         w.vp.marks = v->marks;
         w.lisp_mode_line = v->mode_line;       // customized formats: Lisp's own lines

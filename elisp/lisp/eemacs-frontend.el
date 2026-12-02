@@ -13,6 +13,16 @@
 (defvar eemacs--state-errors nil
   "Frame-state parts that signalled, each reported once in *Messages*.")
 
+(defun eemacs--images-p (&rest _)
+  "Does the frontend draw images (the GUI: mayag measures and decodes them)?"
+  (condition-case nil
+      (progn (image-size '(image :type svg :data "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>")) t)
+    (error nil)))
+;; GNU asks `display-graphic-p'; here the terminal frame shows images when
+;; the GUI draws it, so packages that check first (image-dired, svg-lib,
+;; dashboards) insert their pictures
+(advice-add 'display-images-p :before-until #'eemacs--images-p)
+
 (defmacro eemacs--part (part &rest body)
   "BODY, or nil if it signals: one broken PART of the frame state (a menu,
 the Settings page, a package's display spec) must never cost the whole
@@ -165,8 +175,8 @@ equal-hash naming the picture.  Lists and vectors of specs are searched."
                 (data (plist-get p :data))
                 (num (lambda (k) (let ((v (plist-get p k))) (if (numberp v) v (if (consp v) (car v) 0))))))
            (when (or (stringp data) (stringp file))
-             (list (sxhash-equal (list file (and (stringp data) (length data)) (and (stringp data) (substring data 0 (min 256 (length data))))
-                                       (plist-get p :width) (plist-get p :height) (plist-get p :scale)))
+             (list (sxhash-equal (list file data (plist-get p :width) (plist-get p :height) (plist-get p :max-width)
+                                       (plist-get p :max-height) (plist-get p :scale)))
                    (symbol-name (or (plist-get p :type) 'nil))
                    file (and (stringp data) data)
                    (funcall num :width) (funcall num :height) (funcall num :max-width) (funcall num :max-height)
