@@ -24,7 +24,10 @@ Node TabLine::view(const Ctx& c) const {
         w[static_cast<std::size_t>(k)] = std::min(kMax, kChrome + l.advance(c, tabs[static_cast<std::size_t>(k)].name, l.ui));
 
     // Keep the current tab, then grow the shown range outward while it fits.
+    // (current < 0: the window shows no file tab — Settings, *scratch* — so
+    // none is highlighted; the range starts from the first.)
     const int cur = std::clamp(current, 0, std::max(0, n - 1));
+    const bool any_current = current >= 0 && current < n;
     const float budget = avail - kMore;
     // the current tab is always shown; on a narrow pane it shrinks (its label ellipsizes)
     if (n > 0) w[static_cast<std::size_t>(cur)] = std::max(60.0f, std::min(w[static_cast<std::size_t>(cur)], budget));
@@ -41,7 +44,7 @@ Node TabLine::view(const Ctx& c) const {
     for (int k = lo; k < hi; ++k) {
         const auto i = static_cast<std::uint8_t>(k);
         const auto& tab = tabs[static_cast<std::size_t>(k)];
-        const bool is_cur = k == cur;
+        const bool is_cur = any_current && k == cur;
 
         // close affordance: × on the current tab; a dot on modified tabs that
         // turns into × when the tab is hovered (group_hovered).
