@@ -55,6 +55,9 @@ if(TARGET eemacs_elisp)
     # set-face-attribute restyle the window, checked at the pixels
     add_test(NAME eemacs-gui-theme COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/theme-snap 1440 900 live-theme)
     set_tests_properties(eemacs-gui-theme PROPERTIES TIMEOUT 90)
+    # packages' own faces (dired, propertize) reach the window
+    add_test(NAME eemacs-gui-faces COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/faces-snap 1440 900 live-faces)
+    set_tests_properties(eemacs-gui-faces PROPERTIES TIMEOUT 90)
 endif()
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)

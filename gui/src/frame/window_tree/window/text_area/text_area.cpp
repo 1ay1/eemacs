@@ -46,11 +46,28 @@ using Token = mayag::var::Token;
     return -1;   // blank line
 }
 
-/// One line, as a row of syntax-coloured runs.
+/// One line, as a row of coloured runs: by Lisp's face where a run names
+/// one (magit, org, dired, propertize ...), else by syntax class.
 [[nodiscard]] Node line_runs(const Text& t, int li, const Look& l, Token base) {
     const std::string_view s = t.line(li);
     const auto spans = t.syntax(li);
     std::vector<Node> runs;
+    const auto styled = [&](std::size_t a, std::size_t b, const eemacs::core::FaceStyle& fs, Token fallback) {
+        if (b <= a) return;
+        std::string seg;
+        for (char ch : s.substr(a, b - a)) seg += ch == '\t' ? std::string("    ") : std::string(1, ch);
+        auto run = text_owned(std::move(seg)) | font(l.code) | monospace | no_ligatures | clip_text;
+        auto rgb = [](std::uint32_t x) {
+            return mayag::rgb8(static_cast<std::uint8_t>(x >> 16), static_cast<std::uint8_t>(x >> 8), static_cast<std::uint8_t>(x));
+        };
+        run = fs.has_fg ? std::move(run) | fg(rgb(fs.fg)) : std::move(run) | fg(fallback);
+        if (fs.bold) run = std::move(run) | bold;
+        if (fs.italic) run = std::move(run) | italic;
+        if (fs.underline) run = std::move(run) | underline;
+        if (fs.strike) run = std::move(run) | strikethrough;
+        if (fs.has_bg) runs.push_back((h(node(std::move(run).build())) | bg(rgb(fs.bg))).build());
+        else runs.push_back(std::move(run).build());
+    };
     const auto push = [&](std::size_t a, std::size_t b, Token tok, bool italic_) {
         if (b <= a) return;
         std::string seg;
@@ -58,10 +75,13 @@ using Token = mayag::var::Token;
         auto run = text_owned(std::move(seg)) | font(l.code) | monospace | no_ligatures | clip_text | fg(tok);
         runs.push_back(italic_ ? (std::move(run) | italic).build() : std::move(run).build());
     };
+    const auto* styles = t.faces ? &t.faces->styles : nullptr;
     std::size_t at = 0;
     for (const auto& sp : spans) {
         if (sp.beg > at) push(at, sp.beg, base, false);
-        push(sp.beg, std::min<std::size_t>(sp.end, s.size()), token_of(sp.syntax), sp.syntax == Syn::comment);
+        const std::size_t e = std::min<std::size_t>(sp.end, s.size());
+        if (sp.face && styles && sp.face < styles->size()) styled(sp.beg, e, (*styles)[sp.face], token_of(sp.syntax));
+        else push(sp.beg, e, token_of(sp.syntax), sp.syntax == Syn::comment);
         at = std::max<std::size_t>(at, sp.end);
     }
     if (at < s.size()) push(at, s.size(), base, false);
@@ -210,6 +230,7 @@ Node TextArea::view(const Ctx& c) const {
         const auto stamp = t.stamp(li);
         const std::uint64_t key = mayag::MemoKey{}
                                       .add(t.doc.id()).add(stamp.id).add(stamp.version)
+                                      .add(t.faces ? t.faces->tick : 0)   // Lisp's faces changed: restyle
                                       .add(l.code).add(l.line_h).add(std::uint64_t{0x7e57'1234});
         Node row = mayag::memo(key, [&] {
             return (h(node(line_runs(t, li, l, face::fg_default))) | height(lh) | align(mayag::Align::center)).build();

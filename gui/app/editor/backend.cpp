@@ -152,7 +152,11 @@ struct Build {
                 w.buffer.dirs.push_back(p.parent_path().filename().string());
             }
         }
-        w.vp.text = Text::of(b->doc);
+        {
+            auto txt = std::make_shared<Text>(*Text::of(b->doc));
+            txt->faces = s.faces;   // faces Lisp named in the runs
+            w.vp.text = std::move(txt);
+        }
         if (is_page(b->name)) {   // the start page / Settings: drawn as a page (view() fills w.page)
             w.display.numbers = LineNumbers::off;
             w.display.fill_column.reset();

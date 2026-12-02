@@ -211,7 +211,7 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme") {
+        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         (void)e.eval(eemacs::app::faces_setup_lisp());
@@ -363,6 +363,26 @@ int main(int argc, char** argv) {
                 if (lisp_sees.find("nord") == std::string::npos) ++bad;
                 (void)e.eval("(eemacs-load-theme 'modus-vivendi)");
                 step("load-theme modus-vivendi", 0x000000, "modus-vivendi");
+            }
+            if (which == "live-faces") {
+                // Packages' own faces: dired's listing, and a propertized buffer
+                (void)e.eval("(progn (delete-other-windows) (dired \"" + std::filesystem::absolute(project_root).string() +
+                             "\") (split-window-right) (other-window 1)"
+                             " (switch-to-buffer (get-buffer-create \"*faces*\")) (erase-buffer)"
+                             " (insert (propertize \"Heading in bold red\" 'face '(:foreground \"#ff5f5f\" :weight bold :height 1.2)) \"\\n\\n\""
+                             " (propertize \"a link\" 'face 'link) \"  \" (propertize \"an error\" 'face 'error) \"  \""
+                             " (propertize \"success\" 'face 'success) \"\\n\" (propertize \" highlighted \" 'face '(:background \"#3a3a6a\"))"
+                             " \"  \" (propertize \"italic shadow\" 'face '(shadow italic)) \"  \" (propertize \"struck\" 'face '(:strike-through t))) (goto-char 1) (other-window 1))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 60; ++i) app.tick();
+                const auto snap = e.snapshot();
+                std::size_t styled = 0;
+                for (const auto& b : snap->buffers)
+                    for (int li = 0; li < std::min(40, b.doc.line_count()); ++li)
+                        for (const auto& sp : b.doc.syntax(li)) styled += sp.face != 0;
+                std::printf("  runs drawn with a package face: %zu (dired + *faces*)\n", styled);
+                if (styled < 10) ++bad;
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

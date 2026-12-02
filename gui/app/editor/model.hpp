@@ -99,6 +99,7 @@ struct Model {
     std::shared_ptr<const eemacs::core::FaceSet> faces;
     std::optional<EmacsTheme> lisp_theme;
     bool                     loading_settings = false;   // custom.el / init.el being applied
+    bool                     house_theme_posted = false; // the house theme was loaded in Lisp
     std::uint64_t            clipboard_seq = 0;   // the last kill copied to the OS clipboard
     std::optional<std::string> branch;          // the project's git branch (read at start)
     /// Settings that are about every window, kept here (windows come and go

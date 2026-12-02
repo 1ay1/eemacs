@@ -244,6 +244,14 @@ void apply_theme(Model& m, std::size_t index) {
 void apply_faces(Model& m, std::shared_ptr<const eemacs::core::FaceSet> faces) {
     if (!faces || faces == m.faces) return;
     m.faces = std::move(faces);
+    // Lisp's faces are Emacs's stock ones (no theme, and init.el didn't
+    // touch `default'): load the house theme there too, so every package's
+    // faces (links, dired, magit) are the theme's, not GNU's defaults.
+    if (m.faces->stock && g_engine && !m.house_theme_posted) {
+        m.house_theme_posted = true;
+        g_engine->post("(unless custom-enabled-themes (eemacs-load-theme '" +
+                       std::string(themes::all()[m.theme % themes::all().size()]->name) + "))");
+    }
     if (const auto* house = themes::house_for(*m.faces)) {
         for (std::size_t i = 0; i < themes::all().size(); ++i)
             if (themes::all()[i] == house) m.theme = i;   // the picker and Settings show it

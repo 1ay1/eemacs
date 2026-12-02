@@ -116,12 +116,23 @@ struct FaceColor {
     bool          has_fg = false, has_bg = false;   // false: unspecified
 };
 
+/// A face as text in a buffer draws: Lisp's realized attributes for one
+/// `face' property value (a face, a list of faces, an anonymous face).
+struct FaceStyle {
+    std::uint32_t fg = 0, bg = 0;
+    bool          has_fg = false, has_bg = false;
+    bool          bold = false, italic = false, underline = false, strike = false;
+    friend bool operator==(const FaceStyle&, const FaceStyle&) = default;
+};
+
 /// The faces a frontend draws with. `tick` changes with every new set.
 struct FaceSet {
     std::uint64_t          tick = 0;
     std::string            theme;           // the first of custom-enabled-themes; "" if none
     bool                   stock = false;   // no theme and an untouched default face
     std::vector<FaceColor> faces;
+    /// Styles of the face values buffers use, by SyntaxSpan::face (0 = none).
+    std::vector<FaceStyle> styles;
     [[nodiscard]] const FaceColor* find(std::string_view name) const noexcept {
         for (const auto& f : faces)
             if (f.face == name) return &f;

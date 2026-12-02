@@ -442,6 +442,55 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
 
     /// Lines [first, first + n) of `mi` take their runs from buffer `b`'s
     /// face properties. Unchanged lines cost a compare (Document::with_syntax).
+    // Face values that aren't font-lock's (magit, org, dired, propertize ...)
+    // draw with Lisp's realized attributes: each distinct style gets an id
+    // (SyntaxSpan::face) into FaceSet::styles. Values are cached by identity
+    // (rooted, so an address is never reused under the cache); styles are
+    // shared by value. A face change resets the table.
+    std::vector<core::FaceStyle>                    styles{1};   // [0]: no style
+    std::unordered_map<std::uint64_t, std::uint16_t> style_of_value;
+    el::Value                                       style_keys = Qnil;   // roots the cached values
+    bool                                            style_keys_rooted = false;
+    bool                                            styles_grew = false;
+    void reset_styles() {
+        styles.assign(1, core::FaceStyle{});
+        style_of_value.clear();
+        style_keys = Qnil;
+        styles_grew = true;
+    }
+    [[nodiscard]] std::uint16_t style_id(el::Value face) {
+        if (el::nilp(face)) return 0;
+        if (el::symbolp(face) && el::symbol_name(face).starts_with("font-lock-")) return 0;   // the theme's syntax colours
+        if (const auto it = style_of_value.find(face.bits); it != style_of_value.end()) return it->second;
+        if (!style_keys_rooted) { el::staticpro(&style_keys); style_keys_rooted = true; }
+        if (style_of_value.size() > 50000) { style_of_value.clear(); style_keys = Qnil; }
+        core::FaceStyle fs;
+        try {
+            static const el::Value fn = el::intern("eemacs--face-style");
+            const el::Value r = el::funcall_lisp(fn, {face});
+            if (const el::Value v = nth(r, 0); el::fixnump(v)) fs.fg = static_cast<std::uint32_t>(el::xfixnum(v)), fs.has_fg = true;
+            if (const el::Value v = nth(r, 1); el::fixnump(v)) fs.bg = static_cast<std::uint32_t>(el::xfixnum(v)), fs.has_bg = true;
+            fs.bold = !el::nilp(nth(r, 2));
+            fs.italic = !el::nilp(nth(r, 3));
+            fs.underline = !el::nilp(nth(r, 4));
+            fs.strike = !el::nilp(nth(r, 5));
+        } catch (const el::LispSignal&) {
+        }
+        std::uint16_t id = 0;
+        if (!(fs == core::FaceStyle{})) {
+            const auto same = std::find(styles.begin() + 1, styles.end(), fs);
+            if (same != styles.end()) id = static_cast<std::uint16_t>(same - styles.begin());
+            else if (styles.size() < 0xFFFF) {
+                id = static_cast<std::uint16_t>(styles.size());
+                styles.push_back(fs);
+                styles_grew = true;
+            }
+        }
+        style_of_value.emplace(face.bits, id);
+        style_keys = el::cons(face, style_keys);
+        return id;
+    }
+
     void sync_faces(el::BufferObj* b, Mirror& mi, int first, int n) {
         static const el::Value q_face = el::intern("face");
         const int last = std::min(mi.doc.line_count(), first + n);
@@ -459,14 +508,17 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             std::size_t byte = 0;
             std::int64_t col = ls;
             for (; it != runs.end() && it->start < le; ++it) {
-                const core::Syntax sy = syntax_of(el::textget(it->plist, q_face));
+                const el::Value fv = el::textget(it->plist, q_face);
+                const core::Syntax sy = syntax_of(fv);
+                const std::uint16_t fid = style_id(fv);
                 const std::int64_t a = std::max(it->start, ls), z = std::min(it->end, le);
                 while (col < a && byte < text.size()) { byte += utf8_len(text[byte]); ++col; }
                 const std::size_t ba = byte;
                 while (col < z && byte < text.size()) { byte += utf8_len(text[byte]); ++col; }
-                if (sy == core::Syntax::text || byte == ba) continue;
-                if (!out.empty() && out.back().syntax == sy && out.back().end == ba) out.back().end = static_cast<std::uint32_t>(byte);
-                else out.push_back({static_cast<std::uint32_t>(ba), static_cast<std::uint32_t>(byte), sy});
+                if ((sy == core::Syntax::text && fid == 0) || byte == ba) continue;
+                if (!out.empty() && out.back().syntax == sy && out.back().face == fid && out.back().end == ba)
+                    out.back().end = static_cast<std::uint32_t>(byte);
+                else out.push_back({static_cast<std::uint32_t>(ba), static_cast<std::uint32_t>(byte), sy, fid});
             }
         }
         mi.doc = mi.doc.with_syntax(first, std::move(spans));
@@ -496,12 +548,13 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             el::GcRoot keep(st);
             s->selected = static_cast<int>(num(nth(st, 0)));
             s->layout = layout_of(nth(st, 1));
-            // Font-locked buffers are coloured by Lisp: their mirrors stop
-            // lexing, and each window's visible lines take their runs from
-            // the buffer's `face' properties (fontified just now).
+            // Buffers are coloured by Lisp, as in Emacs (font-lock off: no
+            // colours): mirrors stop lexing, and each window's visible lines
+            // take their runs from the buffer's `face' properties (fontified
+            // just now). A face change first resets the style table.
+            if (faces_dirty) reset_styles();
             for (el::Value b = nth(st, 3); el::consp(b); b = el::XCDR(b)) {
                 const el::Value r = el::XCAR(b);
-                if (el::nilp(nth(r, 8))) continue;
                 Mirror& mi = mirror_of(nth(r, 0));
                 if (!mi.doc.external_syntax()) mi.doc = mi.doc.with_external_syntax();
                 mi.font_lock = true;
@@ -604,6 +657,13 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             if (faces_dirty) {
                 faces_dirty = false;
                 faces = read_faces();
+            }
+            if (styles_grew) {
+                // new styles extend the table; ids already drawn keep their meaning
+                auto fs = std::make_shared<core::FaceSet>(*faces);
+                fs->styles = styles;
+                faces = std::move(fs);
+                styles_grew = false;
             }
             s->faces = faces;
         } catch (const el::LispSignal&) {

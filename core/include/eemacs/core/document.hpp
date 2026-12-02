@@ -46,10 +46,13 @@ enum class Syntax : std::uint8_t {
     op, punct, preproc, property, builtin, heading,
 };
 
-/// One highlighted run: bytes [beg, end) of a line.
+/// One highlighted run: bytes [beg, end) of a line. A backend that colours
+/// with its own faces (Emacs) also names one: `face` indexes the frontend's
+/// face style table (0: draw by `syntax`).
 struct SyntaxSpan {
     std::uint32_t beg = 0, end = 0;
     Syntax        syntax = Syntax::text;
+    std::uint16_t face = 0;
     friend constexpr bool operator==(SyntaxSpan, SyntaxSpan) = default;
 };
 

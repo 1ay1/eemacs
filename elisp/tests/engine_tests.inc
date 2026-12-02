@@ -653,6 +653,37 @@ void test_engine() {
         clean();
     }
     {
+        std::printf("engine: any face draws as Lisp realizes it (propertize, magit/dired-style buffers)\n");
+        (void)e.eval("(eemacs--colour-display)");
+        (void)e.eval("(progn (switch-to-buffer (get-buffer-create \"*faces*\")) (erase-buffer)"
+                     " (insert (propertize \"Head\" 'face '(:foreground \"#ff0000\" :weight bold)) \" \""
+                     " (propertize \"link\" 'face 'link) \" \" (propertize \"err\" 'face '(error underline))"
+                     " \" \" (propertize \"hl\" 'face '(:background \"#123456\")) \" plain\") (goto-char 1))");
+        CHECK(e.wait_idle(10));
+        const auto s = e.snapshot();
+        const auto* b = shown(*s);
+        CHECK(b && s->faces);
+        auto style = [&](std::string_view word) -> const eemacs::core::FaceStyle* {
+            if (!b || !s->faces) return nullptr;
+            const auto text = b->doc.line(0);
+            for (const auto& sp : b->doc.syntax(0))
+                if (text.substr(sp.beg, sp.end - sp.beg) == word && sp.face && sp.face < s->faces->styles.size())
+                    return &s->faces->styles[sp.face];
+            return nullptr;
+        };
+        const auto* head = style("Head");
+        CHECK(head && head->has_fg && head->fg == 0xff0000 && head->bold);
+        const auto* link = style("link");
+        CHECK(link && link->has_fg && link->underline);
+        const auto* err = style("err");
+        CHECK(err && err->has_fg && err->underline);
+        const auto* hl = style("hl");
+        CHECK(hl && hl->has_bg && hl->bg == 0x123456 && !hl->has_fg);
+        CHECK(!style("plain"));
+        (void)e.eval("(kill-buffer \"*faces*\")");
+        clean();
+    }
+    {
         std::printf("engine: a keystroke on a 100k-line buffer, end to end (queue, command, mirror, snapshot)\n");
         const auto big = dir / "big.txt";
         {

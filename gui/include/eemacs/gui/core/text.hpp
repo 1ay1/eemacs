@@ -17,6 +17,7 @@
 #include <mayag/mayag.hpp>
 
 #include <eemacs/core/document.hpp>
+#include <eemacs/core/engine_view.hpp>
 
 #include "geometry.hpp"
 
@@ -31,6 +32,9 @@ using SynSpan = eemacs::core::SyntaxSpan;
 
 struct Text {
     eemacs::core::Document doc;
+    /// Lisp's faces for runs that name one (SynSpan::face); null when the
+    /// text is coloured by syntax class only.
+    std::shared_ptr<const eemacs::core::FaceSet> faces;
 
     [[nodiscard]] int line_count() const noexcept { return doc.line_count(); }
     [[nodiscard]] std::string_view line(int i) const noexcept { return doc.line(i); }
