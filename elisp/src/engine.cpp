@@ -32,6 +32,10 @@
 #include "mirror.hpp"
 #include <eemacs/core/display.hpp>
 
+namespace el {
+extern std::uint64_t timer_runs;   // host/process.cpp: timer functions run so far
+}
+
 namespace eemacs::elisp {
 
 namespace {
@@ -169,6 +173,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
     std::uint64_t                   next_seq = 0;      // last seq handed out
     std::uint64_t                   idle_seq = 0;      // events consumed, as of the last idle publish
     bool                            idle = false;      // Lisp waits for input with nothing queued
+    std::uint64_t                   timer_runs_seen = 0;   // el::timer_runs at the last check
     std::shared_ptr<const Snapshot> snap = std::make_shared<Snapshot>();
     enum class State : std::uint8_t { starting, running, failed, dead } state = State::starting;
     std::function<void()>           on_publish;
@@ -347,6 +352,9 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 std::unique_lock lk(m);
                 if (queue.empty()) {
                     lk.unlock();
+                    // a timer ran (which-key's popup, eldoc, show-paren): it may
+                    // have changed what the frame shows
+                    if (el::timer_runs != timer_runs_seen) { timer_runs_seen = el::timer_runs; dirty = true; }
                     publish(true);   // Emacs redisplays before it waits for input
                     // The frame is out: now is when a collection costs nothing
                     // the user sees. Only between commands, never mid-command.
@@ -621,10 +629,18 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         const std::string_view kind = el::symbolp(nth(l, 0)) ? el::symbol_name(nth(l, 0)) : "window";
         if (kind == "window") {
             out.window = static_cast<int>(num(nth(l, 1)));
+            out.cols = static_cast<int>(num(nth(l, 2)));
+            out.lines = static_cast<int>(num(nth(l, 3)));
             return out;
         }
         out.kind = kind == "stacked" ? Layout::Kind::stacked : Layout::Kind::side_by_side;
-        for (el::Value k = el::consp(l) ? el::XCDR(l) : Qnil; el::consp(k); k = el::XCDR(k))
+        el::Value k = el::consp(l) ? el::XCDR(l) : Qnil;
+        if (el::consp(k) && el::consp(el::XCAR(k)) && !el::symbolp(el::XCAR(el::XCAR(k)))) {   // (COLS . LINES)
+            out.cols = static_cast<int>(num(el::XCAR(el::XCAR(k))));
+            out.lines = static_cast<int>(num(el::XCDR(el::XCAR(k))));
+            k = el::XCDR(k);
+        }
+        for (; el::consp(k); k = el::XCDR(k))
             out.kids.push_back(layout_of(el::XCAR(k)));
         return out;
     }
@@ -694,6 +710,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                               .doc = mi.doc,
                               .lsp = !el::nilp(nth(r, 7))};
                 bv.special = !el::nilp(nth(r, 10));
+                bv.no_trailing = !el::nilp(nth(r, 11));
                 if (el::symbolp(nth(r, 9)) && !el::nilp(nth(r, 9))) {
                     const std::string_view n = el::symbol_name(nth(r, 9));
                     using N = BufferView::Numbers;

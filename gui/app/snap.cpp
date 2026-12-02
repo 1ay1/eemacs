@@ -215,11 +215,13 @@ int main(int argc, char** argv) {
     const std::string_view which = argc > 4 ? argv[4] : "all";
     std::filesystem::create_directories(out);
 #if EEMACS_HAVE_ELISP
-    // startup [--config DIR] [--keys KEYS] [--type TEXT] [ARGS...]: exactly what
+    // startup [--config DIR] [--keys KEYS] [--type TEXT] [--wait MS] [ARGS...]: exactly what
     // `eemacs-gui ARGS` starts (start_backend), on a copy of DIR's config (a
-    // user's custom.el / init.el; none: a first launch), then KEYS and TEXT
+    // user's custom.el / init.el; none: a first launch), then KEYS and TEXT,
+    // then MS of idle time for timers
     if (which == "startup") {
         std::string config, keys, text, probe, expect;
+        int wait_ms = 0;
         std::vector<std::string> args;
         for (int i = 5; i < argc; ++i) {
             const std::string_view a = argv[i];
@@ -227,6 +229,7 @@ int main(int argc, char** argv) {
             else if (a == "--keys" && i + 1 < argc) keys = argv[++i];
             else if (a == "--type" && i + 1 < argc) text = argv[++i];
             else if (a == "--eval" && i + 1 < argc) probe = argv[++i];
+            else if (a == "--wait" && i + 1 < argc) wait_ms = std::atoi(argv[++i]);
             else if (a == "--expect" && i + 1 < argc) expect = argv[++i];
             else args.emplace_back(a);
         }
@@ -264,6 +267,16 @@ int main(int argc, char** argv) {
                 if (!keys.empty()) (void)e.wait_for(e.keys(keys));
                 if (!text.empty()) (void)e.wait_for(e.type(text));
                 settle();
+                // idle timers (which-key, eldoc) fire while Lisp waits for the next key
+                if (wait_ms > 0) {
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms);
+                    while (std::chrono::steady_clock::now() < until) {
+                        app.send(eemacs::app::EngineFrame{});
+                        app.tick();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    }
+                    settle();
+                }
                 shot("startup-keys");
             }
             const auto s = e.snapshot();
@@ -1015,6 +1028,48 @@ int main(int argc, char** argv) {
                     if (banner == "nil" || banner == "0") ++bad;   // centred: well right of the edge
                     const auto& fb3 = app.window().framebuffer();
                     (void)mayag::imageio::write_png(out + "/dashboard.png", fb3.to_rgba8(), fb3.width(), fb3.height());
+                }
+                // which-key (built in): its idle timer fires while C-x waits for the
+                // next key, and its side window keeps the height Lisp gave it
+                (void)e.eval("(progn (setq which-key-idle-delay 0.05) (which-key-mode 1) (delete-other-windows)"
+                             " (switch-to-buffer \"pk.el\") (eemacs-set-profile 'emacs 'pc))");
+                e.wait_idle();
+                (void)e.keys("C-x");
+                bool popped = false;
+                for (int i = 0; i < 100 && !popped; ++i) {   // up to ~1 s
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    app.send(eemacs::app::EngineFrame{});
+                    app.tick();
+                    eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& x) {
+                        popped = popped || x.buffer.name == " *which-key*";
+                    });
+                }
+                for (int i = 0; i < 20; ++i) app.tick();
+                float wk_h = 0, root_h = 0;
+                eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& x) {
+                    const auto it = app.model().text_rects.find(std::to_underlying(x.id));
+                    if (it == app.model().text_rects.end()) return;
+                    (x.buffer.name == " *which-key*" ? wk_h : root_h) = it->second.extent.target().y;
+                });
+                std::printf("  which-key: popup %s, %.0f px under %.0f px of text\n", popped ? "shown" : "MISSING", wk_h, root_h);
+                if (!popped || wk_h <= 0 || wk_h > root_h * 0.6f) ++bad;   // its own height, not half the frame
+                const auto& fb4 = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/which-key.png", fb4.to_rgba8(), fb4.width(), fb4.height());
+                (void)e.keys("C-g");
+                // posframe: fit-frame-to-buffer sizes it in (text-pixels . N); the
+                // GUI floats it sized to its two lines
+                if (e.eval("(and (require 'posframe nil t) t)") == "t") {
+                    (void)e.eval("(progn (eemacs-set-profile 'beginner 'pc) (posframe-show \" *pf*\" :string \"hello from posframe\\nsecond line\" :position (point)))");
+                    e.wait_idle();
+                    app.send(eemacs::app::EngineFrame{});
+                    for (int i = 0; i < 20; ++i) app.tick();
+                    const auto size = e.eval("(let ((f (buffer-local-value 'posframe--frame (get-buffer \" *pf*\")))) (and (frame-live-p f) (cons (frame-parameter f 'width) (frame-parameter f 'height))))");
+                    const auto& kids = app.model().child_frames;
+                    std::printf("  posframe: size %s, %zu child frame(s) drawn\n", size.c_str(), kids.size());
+                    if (size != "(19 . 2)" || kids.empty()) ++bad;
+                    const auto& fb5 = app.window().framebuffer();
+                    (void)mayag::imageio::write_png(out + "/posframe.png", fb5.to_rgba8(), fb5.width(), fb5.height());
+                    (void)e.eval("(posframe-delete-all)");
                 }
                 const auto errs = e.eval("eemacs--state-errors");
                 if (errs != "nil") { std::printf("  FAIL frame-state errors: %s\n", errs.c_str()); ++bad; }

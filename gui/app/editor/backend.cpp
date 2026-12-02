@@ -106,7 +106,9 @@ using mayag::Key;
 /// screen (line numbers, guides as the settings left them), never a page.
 [[nodiscard]] Window like_any(const WindowNode& tree) {
     std::optional<Window> w;
-    for_each_window(tree, [&](const Window& x) { if (!w && !is_page(x.buffer.name) && !x.page) w = x; });
+    for_each_window(tree, [&](const Window& x) {
+        if (!w && !is_page(x.buffer.name) && !x.page && !x.buffer.name.starts_with(' ')) w = x;
+    });
     Window t = w ? *w : Window{};
     t.page.reset();
     t.tabs.reset();
@@ -128,9 +130,20 @@ struct Build {
         sp.id = SplitId{next_split++};
         sp.axis = l.kind == eemacs::core::Layout::Kind::side_by_side ? Axis::row : Axis::column;
         for (const auto& k : l.kids) sp.children.push_back(node(k));
-        // keep the proportions of a split that is still there
-        if (const auto* prev = split_in(old, sp.id); prev && prev->children.size() == sp.children.size())
-            sp.weights = prev->weights;
+        // Lisp's sizes (a which-key side window, shrink-window, balance-windows):
+        // its proportions, whenever they changed since Lisp last sent them; else
+        // keep the split's own (a divider dragged here)
+        std::vector<float> lisp;
+        for (const auto& k : l.kids) {
+            const int n = sp.axis == Axis::row ? k.cols : k.lines;
+            if (n > 0) lisp.push_back(static_cast<float>(n));
+        }
+        if (lisp.size() != l.kids.size()) lisp.clear();
+        const auto* prev = split_in(old, sp.id);
+        const bool same_shape = prev && prev->children.size() == sp.children.size();
+        if (!lisp.empty() && (!same_shape || prev->lisp_weights != lisp)) sp.weights = lisp;
+        else if (same_shape) sp.weights = prev->weights;
+        sp.lisp_weights = std::move(lisp);
         return WindowNode{std::move(sp)};
     }
 
@@ -182,7 +195,7 @@ struct Build {
             w.display.numbers = LineNumbers::off;
             w.display.fill_column.reset();
             w.display.indent_guides = false;
-        } else if (prev && is_page(prev->buffer.name)) {
+        } else if (prev && (is_page(prev->buffer.name) || prev->buffer.name.starts_with(' '))) {
             w.display = like.display;   // back to code: the code look
         }
         {
@@ -191,6 +204,7 @@ struct Build {
             using N = eemacs::core::BufferView::Numbers;
             w.lisp_numbers.reset();
             w.app_buffer = b->special;
+            w.no_trailing = b->no_trailing;
             if (b->numbers != N::frontend)
                 w.lisp_numbers = b->numbers == N::off ? LineNumbers::off
                                : b->numbers == N::relative ? LineNumbers::relative : LineNumbers::absolute;
@@ -353,6 +367,21 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
         const auto* b = v ? s.buffer(v->buffer) : nullptr;
         if (b && !is_page(b->name)) apply_change_bars(m, w, b->file);
         w.header_line = m.breadcrumbs && !is_page(w.buffer.name);   // a setting, not window state
+        // a utility window (which-key, transient, a package's " *popup*"): an
+        // internal buffer with no mode line. GNU gives it no tab line; here it
+        // gets no file tabs, crumbs, numbers or cursor either
+        const bool utility = b && b->name.starts_with(' ') && w.lisp_mode_line && w.lisp_mode_line->none;
+        if (utility) {
+            w.header_line = false;
+            w.tabs.reset();
+            w.lisp_numbers = LineNumbers::off;
+            w.display.fill_column.reset();
+            w.display.indent_guides = false;
+            w.display.hl_line = false;
+            w.display.scroll_bar = false;
+            w.display.cursor = false;
+            return;
+        }
         if (tabs.empty() || !m.file_tabs) {
             w.tabs.reset();
             return;

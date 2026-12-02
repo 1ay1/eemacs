@@ -40,6 +40,8 @@ struct Window {
     /// It shows an app drawn in text (special-mode: dashboard, magit, help):
     /// drawn without the editing chrome, unless its Lisp asks for numbers.
     bool app_buffer = false;
+    /// Its buffer's Lisp turned `show-trailing-whitespace' off.
+    bool no_trailing = false;
     std::shared_ptr<const eemacs::core::FaceSet> faces;
     std::optional<std::string> recording;
     /// A rendered page (the start page) shown instead of the text; it

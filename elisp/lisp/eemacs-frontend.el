@@ -52,11 +52,15 @@ picture.  The error is logged once per PART and message."
     (dolist (w dead) (remhash w eemacs--window-ids))))
 
 (defun eemacs--layout (tree)
-  "`window-tree' TREE as (window ID) / (side-by-side KIDS...) / (stacked KIDS...)."
+  "`window-tree' TREE as (window ID COLS LINES) / (side-by-side (COLS . LINES)
+KIDS...) / (stacked (COLS . LINES) KIDS...): sizes are total columns and
+lines, which the frontend keeps the proportions of."
   (if (windowp tree)
-      (list 'window (eemacs--window-id tree))
-    (cons (if (car tree) 'stacked 'side-by-side)
-          (mapcar #'eemacs--layout (cddr tree)))))
+      (list 'window (eemacs--window-id tree) (window-total-width tree) (window-total-height tree))
+    (let ((e (cadr tree)))
+      (cons (if (car tree) 'stacked 'side-by-side)
+            (cons (cons (- (nth 2 e) (nth 0 e)) (- (nth 3 e) (nth 1 e)))
+                  (mapcar #'eemacs--layout (cddr tree)))))))
 
 (defun eemacs--mode-name ()
   (let ((s (condition-case nil (format-mode-line mode-name 0) (error ""))))
@@ -770,7 +774,7 @@ propertized strings, as the window would show them."
 SELECTED: the id of the selected ordinary window (the one the minibuffer
 was entered from, while it's active).
 WINDOWS: (ID BUFFER POINT START MARK-OR-NIL OVERLAYS) per window, in window order.
-BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE DIAGNOSTICS LSP FONT-LOCK NUMBERS SPECIAL) per displayed buffer.
+BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE DIAGNOSTICS LSP FONT-LOCK NUMBERS SPECIAL NO-TRAILING) per displayed buffer.
 MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR COMPLETIONS) while it's active,
 COMPLETIONS being `eemacs-complete--state'.
 TABS: (NAME MODIFIED) per file buffer, in the order they were opened.
@@ -821,7 +825,10 @@ FIND: `eemacs--find-state' in the selected window."
                                    ('nil 'off) ((or 'relative 'visual) 'relative) (_ 'absolute)))
                             ;; an app in a buffer (dashboard, magit, help), not text
                             ;; to edit: no line numbers or editing guides of its own
-                            (and (derived-mode-p 'special-mode) t))))
+                            (and (derived-mode-p 'special-mode) t)
+                            ;; its Lisp turned trailing-whitespace marks off for it
+                            (and (local-variable-p 'show-trailing-whitespace)
+                                 (not show-trailing-whitespace) t))))
                   (nreverse bufs))
           (and mini
                (with-current-buffer (window-buffer mini)

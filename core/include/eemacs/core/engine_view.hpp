@@ -61,6 +61,8 @@ struct BufferView {
     /// A `special-mode' buffer: an app drawn in text (dashboard, magit, help),
     /// not text to edit, so no editing chrome (numbers, guides, fill column).
     bool          special = false;
+    /// Its Lisp set `show-trailing-whitespace' to nil (which-key, help).
+    bool          no_trailing = false;
 };
 
 /// The completion popup at point (corfu's shape): candidates from
@@ -144,6 +146,7 @@ struct Layout {
     enum class Kind : std::uint8_t { window, side_by_side, stacked };
     Kind                kind = Kind::window;
     int                 window = 0;
+    int                 cols = 0, lines = 0;   // Lisp's total size (0: unknown)
     std::vector<Layout> kids;
 };
 

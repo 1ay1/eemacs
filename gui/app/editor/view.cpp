@@ -124,6 +124,7 @@ Frame frame(const Model& m) {
             w.display.indent_guides = false;
         }
         if (w.lisp_numbers) w.display.numbers = *w.lisp_numbers;
+        if (w.no_trailing) w.display.trailing_whitespace = false;
         w.number = n++;
         w.recording = m.macro && w.selected ? std::optional<std::string>("Def") : std::nullopt;
         if (w.buffer.name == "Welcome") w.page = welcome_page(m);

@@ -32,6 +32,7 @@ struct Split {
     Axis                           axis = Axis::row;
     std::vector<WindowNode>        children;
     std::vector<float>             weights;   // one per child; missing ⇒ 1
+    std::vector<float>             lisp_weights;   // the sizes Lisp last gave its children (empty: none)
     std::shared_ptr<mayag::Tracked> extent = std::make_shared<mayag::Tracked>();
 };
 
