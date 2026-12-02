@@ -35,6 +35,13 @@ struct Frame {
     WindowTree             windows{};
     EchoArea               echo{};
     std::vector<Float>     floats;
+    /// Lisp's child frames (posframe, corfu ...): a bare window placed at a
+    /// cell offset from the windows' area, in stacking order.
+    struct ChildFrame {
+        Window window;
+        int    left = 0, top = 0, width = 0, height = 0, border = 1;
+    };
+    std::vector<ChildFrame> child_frames;
     bool                   plain = false;   // beginner wording (Look::plain) everywhere
     Look::Prefs            prefs{};         // the user's sizes, corners, caret (Settings › Appearance)
 

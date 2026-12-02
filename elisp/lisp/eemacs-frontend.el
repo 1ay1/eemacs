@@ -206,6 +206,21 @@ position names the window, the area and the string, as Emacs would."
             (call-interactively cmd nil (vector ev)))
           t)))))
 
+(defun eemacs--child-frames ()
+  "Visible child frames of the selected frame, drawn over it: a list of
+(ID LEFT TOP WIDTH HEIGHT WINDOW BORDER) in the parent's columns/lines, WINDOW
+the child's root window (drawn like any window: its buffer, point, faces)."
+  (let ((root (selected-frame)) out)
+    (while (frame-parent root) (setq root (frame-parent root)))
+    (dolist (f (frame-list))
+      (when (and (frame-parent f) (frame-live-p f) (eq (frame-visible-p f) t)
+                 (eq (frame-parent f) root))
+        (let ((pos (frame-position f)) (w (frame-root-window f)))
+          (push (list (eemacs--window-id w) (car pos) (cdr pos) (frame-width f) (frame-height f) w
+                      (let ((b (frame-parameter f 'child-frame-border-width))) (if (natnump b) b 1)))
+                out))))
+    (nreverse out)))
+
 (defun eemacs--frame-state ()
   "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
@@ -227,6 +242,7 @@ FIND: `eemacs--find-state' in the selected window."
                   (or (minibuffer-selected-window) (frame-first-window))
                 (selected-window)))
          (ws (window-list nil 'no-minibuf (frame-first-window)))
+         (children (eemacs--child-frames))
          (bufs nil)
          (wins (mapcar
                 (lambda (w)
@@ -239,7 +255,8 @@ FIND: `eemacs--find-state' in the selected window."
                           (eemacs--window-overlays w)
                           (eemacs--window-display w)
                           (eemacs--format-lines w))))
-                ws)))
+                ;; child frames' windows are drawn like any window, over the frame
+                (append ws (mapcar (lambda (c) (nth 5 c)) children)))))
     (list (eemacs--window-id sel)
           (eemacs--layout (car (window-tree)))
           wins
@@ -278,7 +295,9 @@ FIND: `eemacs--find-state' in the selected window."
           ;; the completion popup, in the selected window's buffer
           (and (fboundp 'eemacs-popup--state)
                (with-current-buffer (window-buffer sel) (eemacs-popup--state)))
-          (eemacs--find-state sel))))
+          (eemacs--find-state sel)
+          ;; child frames: (ID LEFT TOP WIDTH HEIGHT BORDER)
+          (mapcar (lambda (c) (list (nth 0 c) (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c) (nth 6 c))) children))))
 
 (defun eemacs--find-state (w)
   "For a find bar: nil, or (QUERY CURRENT TOTAL FAILING REPLACE).

@@ -713,6 +713,13 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                                                .total = static_cast<int>(num(nth(f, 2))), .failing = !el::nilp(nth(f, 3)),
                                                .replace = el::stringp(nth(f, 4)) ? std::optional<std::string>(str(nth(f, 4)))
                                                                                  : std::nullopt};
+            for (el::Value c = nth(st, 12); el::consp(c); c = el::XCDR(c)) {
+                const el::Value cv = el::XCAR(c);
+                s->child_frames.push_back({.window = static_cast<int>(num(nth(cv, 0))),
+                                           .left = static_cast<int>(num(nth(cv, 1))), .top = static_cast<int>(num(nth(cv, 2))),
+                                           .width = static_cast<int>(num(nth(cv, 3))), .height = static_cast<int>(num(nth(cv, 4))),
+                                           .border = static_cast<int>(num(nth(cv, 5), 1))});
+            }
             if (faces_dirty) {
                 faces_dirty = false;
                 faces = read_faces();

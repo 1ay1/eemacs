@@ -79,6 +79,7 @@ Frame frame(const Model& m) {
     if (m.sidebar) f.sidebar = sidebar_of(m);
 
     f.windows.root = m.tree;
+    for (const auto& cf : m.child_frames) f.child_frames.push_back({cf.window, cf.left, cf.top, cf.width, cf.height, cf.border});
     int n = 1;
     std::optional<FrameStatus> status;
     for_each_window(f.windows.root, [&](Window& w) {

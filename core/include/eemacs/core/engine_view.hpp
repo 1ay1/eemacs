@@ -205,6 +205,16 @@ struct Snapshot {
         std::optional<std::string> replace;
     };
     std::optional<Find>           find;
+    /// Child frames (posframe, corfu, ...): a window of `windows` drawn over
+    /// the frame at a cell position, in stacking order.
+    struct ChildFrame {
+        int window = 0;                 // a WindowView id
+        int left = 0, top = 0;          // cells, from the frame's text origin
+        int width = 0, height = 0;      // cells
+        int border = 1;
+        friend bool operator==(const ChildFrame&, const ChildFrame&) = default;
+    };
+    std::vector<ChildFrame>       child_frames;
     /// Lisp's faces, realized: shared across snapshots and replaced only
     /// when a face changes (load-theme, set-face-attribute ...).
     std::shared_ptr<const FaceSet> faces;

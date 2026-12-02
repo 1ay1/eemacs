@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces") {
+        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         (void)e.eval(eemacs::app::faces_setup_lisp());
@@ -459,6 +459,52 @@ int main(int argc, char** argv) {
                 const auto& fb3 = app.window().framebuffer();
                 (void)mayag::imageio::write_png(out + "/tab-line.png", fb3.to_rgba8(), fb3.width(), fb3.height());
                 (void)e.eval("(global-tab-line-mode -1)");
+            }
+            if (which == "live-childframe") {
+                // A posframe-style child frame, made the way posframe/corfu make
+                // them: its own buffer, a parent-frame, positioned in cells.
+                (void)e.eval("(progn (delete-other-windows) (find-file \"" + std::filesystem::absolute(std::filesystem::path(out) / "hello.c").string() + "\")"
+                             " (let* ((buf (get-buffer-create \" *posframe-test*\"))"
+                             "        (f (make-frame `((parent-frame . ,(selected-frame)) (minibuffer . nil) (width . 28) (height . 4)"
+                             "                         (left . 14) (top . 6) (visibility . nil) (no-accept-focus . t) (child-frame-border-width . 1)))))"
+                             "   (with-current-buffer buf (erase-buffer)"
+                             "     (insert (propertize \"printf\" 'face 'font-lock-function-name-face) \"  function\\n\""
+                             "             (propertize \"puts\" 'face 'font-lock-function-name-face) \"    function\\n\""
+                             "             (propertize \"putchar\" 'face '(:weight bold)) \" function\\n\""
+                             "             (propertize \"pthread_t\" 'face 'font-lock-type-face) \" type\") (goto-char 1))"
+                             "   (set-window-buffer (frame-root-window f) buf)"
+                             "   (set-frame-position f 18 5)"
+                             "   (make-frame-visible f)"
+                             "   (setq eemacs--test-child f)))");
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 60; ++i) app.tick();
+                const auto snap = e.snapshot();
+                std::printf("  child frames: %zu", snap->child_frames.size());
+                if (!snap->child_frames.empty()) {
+                    const auto& cf = snap->child_frames[0];
+                    const auto* cw = snap->window(cf.window);
+                    const auto* cb = cw ? snap->buffer(cw->buffer) : nullptr;
+                    std::printf(" at %d,%d %dx%d showing \"%s\"", cf.left, cf.top, cf.width, cf.height, cb ? cb->name.c_str() : "?");
+                    if (cf.left != 18 || cf.top != 5 || cf.width != 28 || !cb || cb->name != " *posframe-test*") ++bad;
+                }
+                std::printf("\n");
+                if (snap->child_frames.size() != 1) ++bad;
+                // the frame's own windows don't include it
+                std::size_t laid_out = 0;
+                eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window&) { ++laid_out; });
+                if (laid_out != 1) ++bad;
+                const auto& fb = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/childframe.png", fb.to_rgba8(), fb.width(), fb.height());
+                // hidden, then deleted: gone from the picture
+                (void)e.eval("(make-frame-invisible eemacs--test-child)");
+                e.wait_idle();
+                if (!e.snapshot()->child_frames.empty()) ++bad;
+                (void)e.eval("(delete-frame eemacs--test-child)");
+                e.wait_idle();
+                std::printf("  after hide+delete: %zu child frames, %s frames\n", e.snapshot()->child_frames.size(),
+                            e.eval("(length (frame-list))").c_str());
+                if (e.eval("(length (frame-list))") != "1") ++bad;
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

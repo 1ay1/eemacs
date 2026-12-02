@@ -58,6 +58,9 @@ if(TARGET eemacs_elisp)
     # packages' own faces (dired, propertize) reach the window
     add_test(NAME eemacs-gui-faces COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/faces-snap 1440 900 live-faces)
     set_tests_properties(eemacs-gui-faces PROPERTIES TIMEOUT 90)
+    # Lisp's child frames (as posframe / corfu make them) float over the windows
+    add_test(NAME eemacs-gui-childframe COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/childframe-snap 1440 900 live-childframe)
+    set_tests_properties(eemacs-gui-childframe PROPERTIES TIMEOUT 90)
 endif()
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)

@@ -77,6 +77,7 @@ struct Display {
     bool               trailing_whitespace = true;
     bool               scroll_bar = true;
     bool               sideline = true;   // inline diagnostic messages
+    bool               cursor = true;     // a hollow cursor when not selected (cursor-in-non-selected-windows)
 };
 
 } // namespace eemacs::gui

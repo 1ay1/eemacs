@@ -775,6 +775,20 @@ void test_engine() {
         clean();
     }
     {
+        std::printf("engine: child frames (make-frame with parent-frame) behave as Emacs 31's\n");
+        CHECK(e.eval("(let* ((p (selected-frame))"
+                     "       (f (make-frame `((parent-frame . ,p) (minibuffer . nil) (width . 20) (height . 3) (visibility . nil))))"
+                     "       (r (list (eq (frame-parent f) p) (frame-ancestor-p p f) (frame-visible-p f) (frame-width f) (frame-height f)"
+                     "                (length (frame-list)) (window-minibuffer-p (frame-root-window f)))))"
+                     "  (make-frame-visible f) (set-frame-position f 7 3)"
+                     "  (setq r (append r (list (frame-visible-p f) (frame-position f) (eq (frame-root-frame f) p))))"
+                     "  (delete-frame f)"
+                     "  (append r (list (frame-live-p f) (length (frame-list)))))") ==
+              "(t t nil 20 3 2 nil t (7 . 3) t nil 1)");
+        // a top-level terminal frame still can't be made (no second terminal)
+        CHECK(e.eval("(condition-case nil (progn (make-frame) 'made) (error 'refused))") == "refused");
+    }
+    {
         std::printf("engine: a keystroke on a 100k-line buffer, end to end (queue, command, mirror, snapshot)\n");
         const auto big = dir / "big.txt";
         {

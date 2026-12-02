@@ -267,6 +267,28 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     }
     Build b{m, s, m.tree, like_any(m.tree)};
     m.tree = b.node(s.layout);
+    // child frames: their windows are built like any window, but bare (no
+    // tab line, header, mode line, gutter, scroll bar), and float over the frame
+    m.child_frames.clear();
+    for (const auto& cf : s.child_frames) {
+        Window w = b.window(cf.window);
+        w.tabs.reset();
+        w.header_line = false;
+        w.mode_line = false;
+        w.lisp_mode_line.reset();
+        w.lisp_header_line.reset();
+        w.lisp_tab_line.reset();
+        w.display.numbers = LineNumbers::off;
+        w.display.scroll_bar = false;
+        w.display.hl_line = false;
+        w.display.fill_column.reset();
+        w.display.indent_guides = false;
+        w.display.sideline = false;
+        w.display.trailing_whitespace = false;
+        w.display.cursor = false;   // a child frame's cursor is hidden, as Emacs's tty child frames
+        w.selected = false;
+        m.child_frames.push_back({std::move(w), cf.left, cf.top, cf.width, cf.height, cf.border});
+    }
     m.selected = WindowId{static_cast<std::uint16_t>(s.selected)};
     m.minibuffer.reset();   // the engine's minibuffer is drawn from the snapshot
     // workspace tabs are Lisp's tab-bar; the frame's tab bar draws them

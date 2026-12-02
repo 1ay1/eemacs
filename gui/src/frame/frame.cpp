@@ -53,9 +53,34 @@ Node Frame::view(const Ctx& c) const {
         rows.push_back(ea.view(c));
     }
 
+    // Child frames: over the windows' area at Lisp's cell position, below
+    // the frame's own popups. A child frame takes no input focus here: its
+    // contents are drawn, clicks pass through to the window under it.
+    int z_ = 10;
+    for (const auto& cf : child_frames) {
+        Window w = cf.window;
+        const float cw = l.cell_w, lh = l.line_h;
+        const float bw = static_cast<float>(std::max(0, cf.border));
+        Node body = (h(node(w.view(c, l))) | size(static_cast<float>(cf.width) * cw + TextArea::kTextX * 2 + Gutter{.look = l, .numbers = LineNumbers::off}.px_width(),
+                                                     static_cast<float>(cf.height) * lh + 4) |
+                     clip | bg(face::bg_popup) | border(bw, face::line_strong) | radius(l.radius) |
+                     shadow(18, mayag::rgba<0x00000055>))
+                        .build();
+        mayag::Overlay o{};
+        o.id = encode(target::Popup{Layer::tooltip}) ^ (0xC417D000ULL + static_cast<std::uint64_t>(z_));
+        o.layer = z_++;
+        o.anchor_id = encode(target::FrameRoot{});
+        o.placement = mayag::Placement::over_start;
+        o.offset = 0;
+        o.shift = {static_cast<float>(cf.left) * cw, static_cast<float>(cf.top) * lh};
+        o.dismiss = mayag::Dismiss::never;
+        o.passthrough = true;
+        o.content = (h(node(std::move(body))) | bind(*theme) | fg(face::fg_default)).build();
+        c.overlay(std::move(o));
+    }
+
     // Floats: posted to mayag's overlay layer, each with the faces bound
     // (overlays are laid out apart from the tree, so they don't inherit vars).
-    int z_ = 10;
     for (const auto& f : floats) {
         Popup p = f.popup;
         std::visit([&](auto& w) { w.look = l; }, p);

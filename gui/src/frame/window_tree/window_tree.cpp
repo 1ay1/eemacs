@@ -65,7 +65,7 @@ auto* find_w(Node_& n, WindowId id) noexcept {
 Node WindowTree::view(const Ctx& c) const {
     using namespace mayag::dsl;
     using mayag::pct;
-    return (h(node(view_node(root, c, look))) | grow() | width(pct(100)) | min_size(0, 0)).build();
+    return (h(node(view_node(root, c, look))) | grow() | width(pct(100)) | min_size(0, 0) | on(target::FrameRoot{})).build();
 }
 
 void for_each_window(const WindowNode& n, const std::function<void(const Window&)>& f) { walk(n, f); }

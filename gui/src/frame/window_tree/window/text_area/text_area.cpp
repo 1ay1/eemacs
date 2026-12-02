@@ -342,7 +342,7 @@ Node TextArea::view(const Ctx& c) const {
                               size(cw, lh) | center | radius(corner(2)) | bg(face::cursor) | transition() |
                               absolute(x, y) | on(target::Cursor{window}))
                                  .build());
-        } else {
+        } else if (display.cursor) {
             layers.push_back((box() | size(cw, lh) | radius(corner(2)) | border(1.5f, face::fade(face::cursor, 0.7f)) |
                               transition() | absolute(x, y) | on(target::Cursor{window}))
                                  .build());
@@ -372,7 +372,7 @@ Node TextArea::view(const Ctx& c) const {
             .diagnostics = &vp.diagnostics, .decorations = &vp.decorations, .height_px = vp_h,
         }.view(c));
     return (h_list(std::move(cols)) | grow() | width(pct(100)) | min_size(0, 0) |
-            bg(selected ? face::bg_window : face::bg_window_dim))
+            bg(!display.cursor && !selected ? face::bg_popup : selected ? face::bg_window : face::bg_window_dim))
         .build();
 }
 
