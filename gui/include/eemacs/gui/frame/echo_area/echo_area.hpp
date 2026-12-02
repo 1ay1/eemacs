@@ -10,7 +10,10 @@
 // The right edge echoes the pending key sequence ("C-x-") as key caps.
 
 #include <cstdint>
+#include <memory>
 #include <optional>
+
+#include <eemacs/core/engine_view.hpp>
 #include <string>
 #include <variant>
 
@@ -32,6 +35,11 @@ struct Message {
 struct Prompt {
     Minibuffer                 minibuffer;
     std::optional<Completions> completions;
+    /// Another completion UI draws the minibuffer (vertico, icomplete, fido):
+    /// its lines as composed in Lisp, faces kept; drawn instead of the above.
+    std::vector<eemacs::core::FormatLine>        lisp_lines;
+    std::shared_ptr<const eemacs::core::FaceSet> faces;
+    int                                          cursor_line = 0, cursor_col = 0;
 };
 } // namespace echo
 

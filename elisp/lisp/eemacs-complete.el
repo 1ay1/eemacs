@@ -243,8 +243,17 @@ used: the source decides what matches (a search, a server's answers).")
 
 ;;; Setup
 
+(defun eemacs-complete--yield-p ()
+  "Is another completion UI on (vertico, icomplete/fido, ivy, helm, mct,
+selectrum)?  Then the native list steps aside and that UI draws the
+minibuffer itself."
+  (or (bound-and-true-p vertico-mode) (bound-and-true-p icomplete-mode) (bound-and-true-p fido-mode)
+      (bound-and-true-p ivy-mode) (bound-and-true-p helm-mode) (bound-and-true-p mct-mode)
+      (bound-and-true-p selectrum-mode)))
+
 (defun eemacs-complete--setup ()
   (when (and eemacs-complete-mode
+             (not (eemacs-complete--yield-p))
              (or eemacs-complete-dynamic
                  (and minibuffer-completion-table (not (eq minibuffer-completion-table t)))))
     (setq-local eemacs-complete--active t)

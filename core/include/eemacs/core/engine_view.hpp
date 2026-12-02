@@ -143,6 +143,11 @@ struct MinibufferView {
     std::string                category;   // "command" "file" "buffer" ...
     std::vector<CandidateView> rows;
     bool                       completing = false;
+    /// While another completion UI draws the minibuffer (vertico, icomplete,
+    /// fido): its lines as that UI composes them, faces kept, and where the
+    /// cursor is. Empty when the native list draws it.
+    std::vector<FormatLine>    lines;
+    int                        cursor_line = 0, cursor_col = 0;
 };
 
 /// A face's realized colours (0xRRGGBB), as Lisp's face table has them.

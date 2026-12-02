@@ -202,6 +202,8 @@
 (defun eemacs-popup--auto-open ()
   "After typing part of a word: open the popup by itself."
   (when (and eemacs-auto-complete (eq this-command 'self-insert-command)
+             ;; a completion UI the user chose draws its own popup
+             (not (bound-and-true-p corfu-mode)) (not (bound-and-true-p company-mode))
              (not (eemacs-popup--open-p)) (not (minibufferp))
              (derived-mode-p 'prog-mode)
              (memq (char-syntax (or (char-before) ?\s)) '(?w ?_)))

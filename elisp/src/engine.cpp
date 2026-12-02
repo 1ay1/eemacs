@@ -682,6 +682,12 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             if (const el::Value mb = nth(st, 4); el::consp(mb)) {
                 MinibufferView v{.prompt = str(nth(mb, 0)), .input = str(nth(mb, 1)),
                                  .cursor = static_cast<int>(num(nth(mb, 2)))};
+                if (const el::Value ls = nth(mb, 4); el::consp(ls)) {   // another completion UI's lines
+                    for (el::Value l = nth(ls, 0); el::consp(l); l = el::XCDR(l))
+                        if (auto fl = format_line(el::XCAR(l))) v.lines.push_back(std::move(*fl));
+                    v.cursor_line = static_cast<int>(num(nth(ls, 1)));
+                    v.cursor_col = static_cast<int>(num(nth(ls, 2)));
+                }
                 if (const el::Value c = nth(mb, 3); el::consp(c)) {
                     v.completing = true;
                     v.total = static_cast<int>(num(nth(c, 0)));

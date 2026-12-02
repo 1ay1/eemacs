@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom") {
+        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom" || which == "live-yield") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         (void)e.eval(eemacs::app::faces_setup_lisp());
@@ -708,6 +708,40 @@ int main(int argc, char** argv) {
                     ++bad;
                 }
                 eemacs::app::g_config_path.clear();
+            }
+            if (which == "live-yield") {
+                // the user's completion UI wins: with fido-vertical-mode (Emacs's own
+                // vertico-style UI) M-x draws fido's lines, not the native list
+                auto& mm = const_cast<eemacs::app::Model&>(app.model());
+                (void)e.eval("(progn (delete-other-windows) (fido-vertical-mode 1))");
+                (void)e.keys("M-x");
+                e.wait_for(e.type("buffer-l"));
+                e.wait_idle();
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 30; ++i) app.tick();
+                const auto snap = e.snapshot();
+                const auto* mb = snap->minibuffer ? &*snap->minibuffer : nullptr;
+                std::printf("  fido: %zu lines, native list %s, palette %s\n", mb ? mb->lines.size() : 0,
+                            mb && mb->completing ? "on" : "off", eemacs::app::engine_palette(mm) ? "shown" : "hidden");
+                for (std::size_t i = 0; mb && i < mb->lines.size() && i < 4; ++i) std::printf("    | %s\n", mb->lines[i].text.c_str());
+                if (!mb || mb->lines.size() < 2 || mb->completing || eemacs::app::engine_palette(mm) ||
+                    mb->lines[0].text.find("M-x buffer-l") == std::string::npos)
+                    ++bad;
+                const auto& fb = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/fido.png", fb.to_rgba8(), fb.width(), fb.height());
+                (void)e.keys("C-g C-g");
+                e.wait_idle();
+                // fido off (as in GNU, fido-vertical-mode -1 leaves fido-mode on): the native list is back
+                (void)e.eval("(progn (fido-mode -1) (icomplete-mode -1))");
+                (void)e.keys("M-x");
+                e.wait_for(e.type("buffer-l"));
+                e.wait_idle();
+                const auto snap2 = e.snapshot();
+                const bool native = snap2->minibuffer && snap2->minibuffer->completing && snap2->minibuffer->lines.empty();
+                std::printf("  fido off: native list %s\n", native ? "back" : "missing");
+                if (!native) ++bad;
+                (void)e.keys("C-g C-g");
+                e.wait_idle();
             }
             if (which == "live-toggle") {
                 // Emacs Mode on and off by every path a user has (menu, Settings

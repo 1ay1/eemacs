@@ -323,8 +323,16 @@ stock ones, as (KEY LABEL)."
 
 (defun eemacs--menu-bar-extras ()
   "Menu-bar menus beyond the stock ones (a major mode's, a minor mode's,
-`easy-menu-define' in init.el), as (KEY LABEL), in menu-bar order.
+`easy-menu-define' in init.el), as (KEY LABEL), in menu-bar order, for
+the ordinary selected window (the minibuffer's own menus never show).
 Cached on the active keymaps: `menu-bar-keymap' is too dear per keystroke."
+  (let ((w (if (minibufferp (window-buffer (selected-window)))
+               (or (minibuffer-selected-window) (frame-first-window))
+             (selected-window))))
+    (if (eq w (selected-window)) (eemacs--menu-bar-extras-1)
+      (with-selected-window w (eemacs--menu-bar-extras-1)))))
+
+(defun eemacs--menu-bar-extras-1 ()
   (let* ((g (lookup-key global-map [menu-bar]))
          (l (and (current-local-map) (lookup-key (current-local-map) [menu-bar])))
          (key (list (current-local-map) (current-minor-mode-maps)
@@ -469,6 +477,42 @@ file being edited, then the modes active in it, then the common ones."
           (t (customize-variable sym)))
     (eemacs-custom-page)))
 
+;;; The minibuffer as another completion UI draws it (vertico, icomplete,
+;;; fido...): the buffer text with its overlay strings composed in, split
+;;; into lines, faces kept.  Sent only while such a UI is showing.
+
+(defun eemacs--minibuffer-lines ()
+  "nil, or (LINES CURSOR-LINE CURSOR-COL) for the active minibuffer when
+overlay strings (a completion UI's candidates) are in it: LINES are
+propertized strings, as the window would show them."
+  (let ((mini (active-minibuffer-window)))
+    (when mini
+      (with-current-buffer (window-buffer mini)
+        (unless (bound-and-true-p eemacs-complete--active)
+          (let ((ins nil))
+            (dolist (o (overlays-in (point-min) (1+ (point-max))))
+              (let ((a (overlay-get o 'after-string)) (b (overlay-get o 'before-string)))
+                (when (and (stringp a) (> (length a) 0)) (push (list (min (overlay-end o) (point-max)) 1 a) ins))
+                (when (and (stringp b) (> (length b) 0)) (push (list (max (overlay-start o) (point-min)) 0 b) ins))))
+            (when ins
+              (setq ins (sort ins (lambda (x y) (if (= (car x) (car y)) (< (cadr x) (cadr y)) (< (car x) (car y))))))
+              (let ((parts nil) (p (point-min)) (cursor nil) (len 0))
+                (dolist (i ins)
+                  (let ((chunk (buffer-substring p (car i))))
+                    (push chunk parts) (setq len (+ len (length chunk)))
+                    (when (and (not cursor) (<= (point) (car i))) (setq cursor (- len (- (car i) (point)))))
+                    (push (nth 2 i) parts) (setq len (+ len (length (nth 2 i))))
+                    (setq p (car i))))
+                (let ((tail (buffer-substring p (point-max))))
+                  (unless cursor (setq cursor (+ len (- (point) p))))
+                  (push tail parts))
+                (let* ((all (apply #'concat (nreverse parts)))
+                       (before (substring all 0 (min cursor (length all))))
+                       (cl (cl-count ?\n before))
+                       (cc (- (length before) (1+ (or (cl-position ?\n before :from-end t) -1))))
+                       (lines (split-string all "\n")))
+                  (list (seq-take lines 30) cl cc))))))))))
+
 (defun eemacs--frame-state ()
   "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
@@ -523,7 +567,8 @@ FIND: `eemacs--find-state' in the selected window."
                  (list (or (minibuffer-prompt) "")
                        (minibuffer-contents-no-properties)
                        (max 0 (- (point) (minibuffer-prompt-end)))
-                       (and (fboundp 'eemacs-complete--state) (eemacs-complete--state)))))
+                       (and (fboundp 'eemacs-complete--state) (eemacs-complete--state))
+                       (eemacs--minibuffer-lines))))
           (mapcar (lambda (b) (list (buffer-name b) (and (buffer-modified-p b) t)))
                   (eemacs--file-buffers))
           (cons eemacs--clipboard-seq eemacs--clipboard-out)

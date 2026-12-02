@@ -70,6 +70,9 @@ if(TARGET eemacs_elisp)
     # Settings › Packages: Customize groups, set through the page, saved to custom.el
     add_test(NAME eemacs-gui-custom COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/custom-snap 1440 900 live-custom)
     set_tests_properties(eemacs-gui-custom PROPERTIES TIMEOUT 90)
+    # the user's completion UI wins: fido draws the minibuffer, the native list steps aside
+    add_test(NAME eemacs-gui-yield COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/yield-snap 1440 900 live-yield)
+    set_tests_properties(eemacs-gui-yield PROPERTIES TIMEOUT 90)
 endif()
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)

@@ -391,6 +391,13 @@ EchoState engine_echo(const Model& m) {
     if (s.minibuffer) {
         const auto& mb = *s.minibuffer;
         echo::Prompt p{.minibuffer = Minibuffer{.prompt = mb.prompt, .input = mb.input, .cursor = mb.cursor}};
+        if (!mb.lines.empty()) {   // vertico / icomplete / fido draw the minibuffer: theirs, as composed
+            p.lisp_lines = mb.lines;
+            p.faces = s.faces;
+            p.cursor_line = mb.cursor_line;
+            p.cursor_col = mb.cursor_col;
+            return p;
+        }
         if (mb.completing) {
             p.minibuffer.count = std::to_string(mb.total ? mb.selected + 1 : 0) + "/" + std::to_string(mb.total);
             if (beginner(m)) return echo::Idle{};   // beginners get the palette instead

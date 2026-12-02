@@ -180,7 +180,7 @@ This design exists for the two goals in VISION.md and nothing else:
 | D5 | **Fringes, margins, images, SVG** | change bars and icons come from Lisp; `svg.el` drawings display |
 | D6 | **Menus and toolbar from keymaps**; `context-menu-mode` | `easy-menu-define` in init.el adds a menu |
 | D7 | **Settings from Customize** | a package's `defcustom`s appear on the Settings page — *done* (`eemacs-gui-custom`: Packages tab; booleans and choices native, others open Customize) |
-| D8 | **Yielding**: each native widget detects its package replacement (vertico, corfu, posframe, doom-modeline, which-key) and steps aside | enabling vertico in init.el shows vertico's minibuffer, not the native palette |
+| D8 | **Yielding**: each native widget detects its package replacement (vertico, corfu, posframe, doom-modeline, which-key) and steps aside | enabling vertico in init.el shows vertico's minibuffer, not the native palette — *completion done* (`eemacs-gui-yield`, tested with fido-vertical-mode); mode line yields since D3 |
 
 The find bar committed in `aaf74e3` is native chrome over isearch state,
 which is the intended shape.
