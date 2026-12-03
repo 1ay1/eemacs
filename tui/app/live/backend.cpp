@@ -12,6 +12,7 @@
 #include <eemacs/core/git.hpp>
 #include <eemacs/core/line_scroll.hpp>
 #include <eemacs/core/mouse.hpp>
+#include <eemacs/core/palette.hpp>
 
 #include <thread>
 
@@ -203,6 +204,32 @@ struct Build {
     return std::nullopt;
 }
 
+std::optional<Palette> palette_of(const eemacs::core::Snapshot& s) {
+    if (!s.beginner || !s.minibuffer || !s.minibuffer->completing ||
+        eemacs::core::minibuffer_place(s) == P::child_frame)
+        return std::nullopt;
+    const auto& mb = *s.minibuffer;
+    // a terminal names keys the PC way; Lisp's eemacs-zed-mode has Zed's keys on
+    auto n = eemacs::core::naming(eemacs::core::Profile::beginner, false, false);
+    n.zed_keys = true;
+    const auto words = eemacs::core::palette_text_for(mb.category);
+    Palette p{.input = mb.input,
+              .cursor = mb.cursor,
+              .placeholder = words.placeholder.empty() ? eemacs::core::prompt_placeholder(mb.prompt)
+                                                       : std::string(words.placeholder),
+              .count = eemacs::core::result_count(mb.total),
+              .hint = std::string(words.hint),
+              .keys_hint = eemacs::core::palette_keys(words.action),
+              .list = Completions{.selected = std::max(0, mb.selected - mb.offset), .offset = 0, .rows = 9}};
+    for (auto& r : eemacs::core::palette_rows(mb, n))
+        p.list.candidates.push_back(Candidate{.text = std::move(r.text), .annotation = std::move(r.annotation),
+                                              .group = std::move(r.group), .matches = std::move(r.matches),
+                                              .keys = std::move(r.keys)});
+    p.list.rows = std::max(1, std::min<int>(9, static_cast<int>(p.list.candidates.size()) +
+                                                  (p.list.candidates.empty() ? 1 : 0)));
+    return p;
+}
+
 } // namespace
 
 void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap) {
@@ -232,7 +259,7 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
         }
         m.child_frames.push_back(std::move(c));
     }
-    m.echo = echo_of(s);
+    m.echo = palette_of(s) ? EchoState{echo::Idle{}} : echo_of(s);   // a beginner's palette floats instead
 }
 
 Frame frame(const Model& m) {
@@ -246,6 +273,12 @@ Frame frame(const Model& m) {
         if (m.snapshot->lisp_menu) mb.open = m.lisp_menu_title;
         f.menu_bar = std::move(mb);
     }
+    // a beginner chooses in the floating palette, as in the GUI (and Zed)
+    if (m.snapshot)
+        if (auto p = palette_of(*m.snapshot)) {
+            p->width = std::min(72, std::max(30, m.cols - 4));
+            f.layers.push_back({std::move(*p), anchor::TopCentre{f.menu_bar ? 2 : 1}});
+        }
     if (m.snapshot && m.snapshot->lisp_menu) {   // Lisp's menu, drawn natively
         std::vector<menu::Entry> entries;
         for (const auto& it : *m.snapshot->lisp_menu) {

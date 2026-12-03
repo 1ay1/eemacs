@@ -933,7 +933,9 @@ FIND: `eemacs--find-state' in the selected window."
           ;; inline blame of the cursor line: (ID LINE TEXT) or nil
           (and (boundp 'eemacs--blame) eemacs--blame)
           ;; signature help: (ID TEXT ACTIVE-BEG ACTIVE-END) or nil
-          (and (boundp 'eemacs--signature) eemacs--signature))))
+          (and (boundp 'eemacs--signature) eemacs--signature)
+          ;; the Beginner profile is on (Zed's keys, plain names)
+          (bound-and-true-p eemacs-zed-mode))))
 
 (defvar eemacs--hover-doc nil
   "The documentation `eemacs-hover' found: (WINDOW-ID LINE COL TEXT).")

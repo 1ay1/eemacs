@@ -348,6 +348,9 @@ struct Snapshot {
         int         active_beg = -1, active_end = -1;
     };
     std::optional<Signature>      signature;
+    /// Lisp is in the Beginner profile (`eemacs-zed-mode`): frontends draw
+    /// the palette, plain names and Zed keys. One answer for GUI and TUI.
+    bool                          beginner = false;
     bool                          alive = true;    // false once kill-emacs ran
 
     [[nodiscard]] const WindowView* window(int id) const noexcept {

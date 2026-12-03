@@ -96,9 +96,14 @@ Element Completions::render(int w) const {
             t.add(std::string_view(shown).substr(start, pos - start),
                   hit ? Face::completions_match : Face::default_);
         }
-        if (!c.annotation.empty() && ann_col < w - 4) {
+        const int keys_w = c.keys.empty() ? 0 : width_of(c.keys) + 2;
+        if (!c.annotation.empty() && ann_col < w - 4 - keys_w) {
             t.pad_to(ann_col);
-            t.add(ellipsize(c.annotation, w - ann_col - 2), Face::completions_annotation);
+            t.add(ellipsize(c.annotation, w - ann_col - 2 - keys_w), Face::completions_annotation);
+        }
+        if (keys_w > 0 && keys_w < w - ann_col) {
+            t.pad_to(w - 1 - keys_w);
+            t.add(c.keys, Face::echo_hint).add(" ");
         }
         t.pad_to(w - 1);
         t.add(bar ? "\u2590" : " ", Face::scroll_bar_thumb);

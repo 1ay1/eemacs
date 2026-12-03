@@ -918,6 +918,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                                                          .text = str(nth(sg, 1)),
                                                          .active_beg = static_cast<int>(num(nth(sg, 2), -1)),
                                                          .active_end = static_cast<int>(num(nth(sg, 3), -1))};
+            s->beginner = !el::nilp(nth(st, 19));
             for (el::Value c = nth(st, 12); el::consp(c); c = el::XCDR(c)) {
                 const el::Value cv = el::XCAR(c);
                 s->child_frames.push_back({.window = static_cast<int>(num(nth(cv, 0))),

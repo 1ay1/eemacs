@@ -380,56 +380,17 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
 }
 
 namespace {
-/// "buffer-menu-open" → "Buffer menu open": a symbol, readable.
-[[nodiscard]] std::string readable(std::string_view sym) {
-    std::string s(sym);
-    for (char& c : s)
-        if (c == '-') c = ' ';
-    if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = static_cast<char>(s[0] - 32);
-    return s;
-}
-
 [[nodiscard]] Completions completions_of(const Model& m, const eemacs::core::MinibufferView& mb) {
     Completions c;
     c.total = std::max(mb.total, 1);   // windowed: rows are the visible slice
     c.offset = mb.offset;
     c.selected = mb.selected;
     c.rows = 10;
-    // beginners never see Lisp: commands by their title, keys in the
-    // keyboard's notation (accepting still goes by the symbol, in Lisp)
-    const bool plain = beginner(m) && mb.category == "command";
-    for (const auto& r : mb.rows) {
-        Candidate cand{.text = r.text, .annotation = r.annotation, .matches = r.matches};
-        if (mb.category == "search") {
-            // "file:line:col:text" -> under a FILE heading: the line's text, "line N" beside it
-            const auto c1 = r.text.find(':'), c2 = c1 == std::string::npos ? c1 : r.text.find(':', c1 + 1);
-            if (c2 != std::string::npos) {
-                std::size_t body = c2 + 1;
-                if (const auto c3 = r.text.find(':', body);
-                    c3 != std::string::npos && c3 > body &&
-                    std::all_of(r.text.begin() + static_cast<std::ptrdiff_t>(body), r.text.begin() + static_cast<std::ptrdiff_t>(c3),
-                                [](char ch) { return ch >= '0' && ch <= '9'; }))
-                    body = c3 + 1;
-                while (body < r.text.size() && (r.text[body] == ' ' || r.text[body] == '\t')) ++body;
-                cand.group = r.text.substr(0, c1);
-                cand.annotation = (beginner(m) ? "line " : "") + r.text.substr(c1 + 1, c2 - c1 - 1);
-                cand.text = r.text.substr(body);
-                const int skip = col_count(std::string_view(r.text).substr(0, body));
-                cand.matches.clear();
-                for (const int i : r.matches)
-                    if (i >= skip) cand.matches.push_back(i - skip);
-            }
-        }
-        if (plain) {
-            const auto known = eemacs::core::command_named(r.text);
-            cand.text = known ? std::string(label_for(m, *known)) : readable(r.text);
-            if (known) cand.annotation = std::string(eemacs::core::info(*known).summary);
-            cand.matches = eemacs::core::orderless(cand.text, mb.input).value_or(std::vector<int>{});
-        }
-        if (!r.keys.empty()) cand.keys = beginner(m) ? pretty_keys(r.keys, key_style(m)) : r.keys;
-        c.candidates.push_back(std::move(cand));
-    }
-    if (mb.total == 0) c.candidates.clear();
+    // beginners never see Lisp (core::palette_rows, shared with the TUI)
+    for (auto& r : eemacs::core::palette_rows(mb, naming(m)))
+        c.candidates.push_back(Candidate{.text = std::move(r.text), .annotation = std::move(r.annotation),
+                                         .keys = r.keys.empty() ? std::nullopt : std::optional(std::move(r.keys)),
+                                         .group = std::move(r.group), .matches = std::move(r.matches)});
     return c;
 }
 } // namespace
@@ -466,27 +427,16 @@ EchoState engine_echo(const Model& m) {
 std::optional<Palette> engine_palette(const Model& m) {
     if (!m.snapshot || !m.snapshot->minibuffer || !m.snapshot->minibuffer->completing || !beginner(m)) return std::nullopt;
     const auto& mb = *m.snapshot->minibuffer;
-    // the field says what's being chosen, in a beginner's words (the same
-    // core wording the TUI palette uses); anything else keeps its prompt
-    using eemacs::core::PaletteFor;
-    const auto words = [&]() -> std::optional<eemacs::core::PaletteText> {
-        if (mb.category == "command") return eemacs::core::palette_text(PaletteFor::command);
-        if (mb.category == "project-file") return eemacs::core::palette_text(PaletteFor::file);
-        if (mb.category == "buffer") return eemacs::core::palette_text(PaletteFor::buffer);
-        if (mb.category == "theme") return eemacs::core::palette_text(PaletteFor::theme);
-        if (mb.category == "file") return eemacs::core::PaletteText{"Open a file \u2014 type a path", "", "open"};
-        if (mb.category == "search")
-            return eemacs::core::PaletteText{"Search every file in the project", "", "go to"};
-        return std::nullopt;
-    }();
-    std::string placeholder = words ? std::string(words->placeholder) : mb.prompt;
-    while (!placeholder.empty() && (placeholder.back() == ' ' || placeholder.back() == ':')) placeholder.pop_back();
+    // the field says what's being chosen, in a beginner's words (core's,
+    // shared with the TUI); anything else keeps its prompt
+    const auto words = eemacs::core::palette_text_for(mb.category);
     return Palette{.input = mb.input,
                    .cursor = mb.cursor,
-                   .placeholder = std::move(placeholder),
+                   .placeholder = words.placeholder.empty() ? eemacs::core::prompt_placeholder(mb.prompt)
+                                                            : std::string(words.placeholder),
                    .count = eemacs::core::result_count(mb.total),
-                   .hint = words ? std::string(words->hint) : std::string(),
-                   .action = words ? std::string(words->action) : std::string("choose"),
+                   .hint = std::string(words.hint),
+                   .action = std::string(words.action),
                    .list = completions_of(m, mb)};
 }
 

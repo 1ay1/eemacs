@@ -21,6 +21,7 @@ struct Candidate {
     std::string                annotation;   // marginalia column
     std::optional<std::string> group;        // group title (shown when it changes)
     std::vector<int>           matches;      // matched code-point indices (orderless)
+    std::string                keys;         // a binding, right-aligned ("Ctrl+S"), or ""
 };
 
 struct Completions : widget {

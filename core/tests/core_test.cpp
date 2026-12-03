@@ -15,6 +15,7 @@
 #include <eemacs/core/hover.hpp>
 #include <eemacs/core/problems.hpp>
 #include <eemacs/core/palette.hpp>
+#include <eemacs/core/engine_view.hpp>
 #include <eemacs/core/clipboard.hpp>
 #include <eemacs/core/tree_menu.hpp>
 #include <eemacs/core/tabs.hpp>
@@ -788,6 +789,26 @@ int main() {
         CHECK(result_count(0).empty() && result_count(1) == "1 result" && result_count(12) == "12 results");
         CHECK(palette_keys(PaletteFor::file).find("Enter open") != std::string::npos);
         CHECK(palette_keys(PaletteFor::command).find("Enter run") != std::string::npos);
+        CHECK(palette_text_for("project-file").action == "open" && palette_text_for("odd").placeholder.empty());
+        CHECK(prompt_placeholder("Find file: ") == "Find file");
+        // the engine's rows as both frontends' palettes list them
+        MinibufferView mb;
+        mb.category = "command";
+        mb.total = 2;
+        mb.rows = {{.text = "split-window-right", .annotation = "doc", .keys = "C-x 3", .matches = {}},
+                   {.text = "buffer-menu-open", .annotation = "", .keys = "", .matches = {}}};
+        auto zed = naming(Profile::beginner, false, false);
+        zed.zed_keys = true;
+        const auto rows = palette_rows(mb, zed);
+        CHECK(rows.size() == 2 && rows[0].text == "Split Right" && rows[0].keys == "Ctrl+X, 3");
+        CHECK(rows[1].text == "Buffer menu open");
+        CHECK(palette_rows(mb, naming(Profile::emacs, false, false))[0].text == "split-window-right");
+        mb.category = "search";
+        mb.total = 1;
+        mb.rows = {{.text = "src/a.cpp:12:4:  int add()", .annotation = "", .keys = "", .matches = {21, 22, 23}}};
+        const auto hit = palette_rows(mb, zed);
+        CHECK(hit[0].group == "src/a.cpp" && hit[0].text == "int add()" && hit[0].annotation == "line 12");
+        CHECK((hit[0].matches == std::vector<int>{4, 5, 6}));
     }
     {
         std::printf("clipboard: region text, paths, messages\n");
