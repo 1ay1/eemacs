@@ -20,6 +20,8 @@ int main(int argc, char** argv) {
     // the Lisp thread (statics it initialized are destroyed before atexit hooks)
     struct StopLisp { ~StopLisp() { eemacs::elisp::shutdown_engine(); } } stop_lisp;
 #endif
+    // `--batch-eval FORM`: a headless Lisp child (the package installer's)
+    if (const auto rc = eemacs::app::run_batch(argc, argv)) return *rc;
     // A first launch asks "new to Emacs / know Emacs"; the answer and every
     // setting are kept in ~/.config/eemacs/custom.el (Customize's format),
     // and ~/.config/eemacs/init.el — your own Lisp — loads after it and wins.

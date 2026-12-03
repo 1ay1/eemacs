@@ -11,6 +11,8 @@
 ;; question (there is no one to answer it yet) or reach for the network.
 
 (defvar eemacs--watched nil "Symbols whose settings eemacs offers.")
+(require 'cl-lib)
+(require 'subr-x)
 (defvar eemacs--sets nil "(SYMBOL VALUE-AS-LISP LINE) for each set, newest first.")
 (defvar eemacs--line 0 "Line of the top-level init.el form being evaluated.")
 
@@ -49,8 +51,18 @@ themes): it is recorded and enabled by name for the frontend to apply."
 (defun eemacs--no-question (&rest _)
   (error "init.el asked a question while starting up, and eemacs cannot answer one yet"))
 
+(defvar eemacs--install-queue nil
+  "Packages init.el asked to install while starting up, oldest first.")
+
 (defun eemacs--no-network (&rest args)
-  (message "eemacs: packages are not installed from init.el yet (skipped %S)" (car args))
+  "While init.el runs: a `package-install' of a missing package is queued
+for `eemacs-install-queued' (after startup, in another process); the
+rest of the network (refreshing archives, upgrades) waits for it too."
+  (let ((pkg (car args)))
+    (when (and (symbolp pkg) pkg
+               (not (and (fboundp 'package-installed-p) (package-installed-p pkg))))
+      (unless (memq pkg eemacs--install-queue)
+        (setq eemacs--install-queue (append eemacs--install-queue (list pkg))))))
   nil)
 
 (defconst eemacs--questions
@@ -96,7 +108,7 @@ Stops at the first error, returning (LINE . MESSAGE); nil if all ran."
 Returns a string: one \"SYMBOL\\x1fLINE\\x1fVALUE\" record per line for
 each symbol's last set, then, if the file stopped early, a last record
 \"\\x1eLINE\\x1fMESSAGE\"."
-  (setq eemacs--sets nil eemacs--line 0)
+  (setq eemacs--sets nil eemacs--line 0 eemacs--init-file file)
   (dolist (s eemacs--watched) (remove-variable-watcher s #'eemacs--watch))
   (setq eemacs--watched symbols)
   (dolist (s symbols) (add-variable-watcher s #'eemacs--watch))
@@ -120,6 +132,77 @@ each symbol's last set, then, if the file stopped early, a last record
         (setq out (concat out "\x1e" (number-to-string (car failure)) "\x1f"
                           (replace-regexp-in-string "\n" " " (cdr failure)) "\n")))
       out)))
+
+;;; Installing what init.el asked for.  GNU's package-install downloads
+;;; while startup waits; here startup never waits: the packages install in
+;;; a child process (this program with --batch-eval, set by the frontend in
+;;; `eemacs--installer'), then they are activated and init.el runs again so
+;;; their `use-package' blocks take effect, as on the next launch in GNU.
+
+(defvar eemacs--installer nil
+  "(PROGRAM ARGS...) that evaluates the Lisp form given after ARGS in a
+fresh process, or nil if this host can't start one.")
+(defvar eemacs--init-file nil "The init.el last run by `eemacs-run-init'.")
+(defvar eemacs--install-process nil)
+
+(defun eemacs--install-form (pkgs)
+  "The child's work: install PKGS into this `package-user-dir'."
+  `(progn
+     (require 'package)
+     (setq package-user-dir ,package-user-dir
+           package-archives ',package-archives
+           package-check-signature ',(bound-and-true-p package-check-signature))
+     (package-initialize)
+     (package-refresh-contents)
+     (let (failed)
+       (dolist (p ',pkgs)
+         (condition-case err (package-install p)
+           (error (push (format "%s: %s" p (error-message-string err)) failed))))
+       (when failed (error "%s" (mapconcat #'identity (nreverse failed) "; "))))))
+
+(defun eemacs-install-queued ()
+  "Install the packages init.el asked for while starting up, without
+holding up the editor; then load them and run init.el again."
+  (interactive)
+  (let ((pkgs eemacs--install-queue))
+    (cond
+     ((null pkgs) nil)
+     ((process-live-p eemacs--install-process) nil)
+     ((null eemacs--installer)
+      (message "eemacs: can't install %s here (no installer)" (mapconcat #'symbol-name pkgs ", ")))
+     (t
+      (setq eemacs--install-queue nil)
+      (message "Installing %s…" (mapconcat #'symbol-name pkgs ", "))
+      (let ((out (generate-new-buffer " *eemacs-install*")))
+        (setq eemacs--install-process
+              (make-process
+               :name "eemacs-install" :buffer out :noquery t :connection-type 'pipe
+               :command (append eemacs--installer
+                                (list (let ((print-length nil) (print-level nil))
+                                        (prin1-to-string (eemacs--install-form pkgs)))))
+               :sentinel (lambda (proc _event)
+                           (unless (process-live-p proc)
+                             (eemacs--installed pkgs (process-exit-status proc)
+                                                (with-current-buffer (process-buffer proc) (buffer-string)))
+                             (kill-buffer (process-buffer proc)))))))))))
+
+(defun eemacs--installed (pkgs status output)
+  "The installer for PKGS ended with STATUS: activate what it installed and
+run init.el again, or say why it failed."
+  (package-initialize)   ; reads package-user-dir again: the new packages activate
+  (let ((missing (cl-remove-if #'package-installed-p pkgs)))
+    (if (and (= status 0) (null missing))
+        (let ((failure (and eemacs--init-file (file-readable-p eemacs--init-file)
+                            (let ((user-init-file eemacs--init-file))
+                              (eemacs--guard t)
+                              (unwind-protect (eemacs--eval-file eemacs--init-file)
+                                (eemacs--guard nil))))))
+          (if failure
+              (message "Installed %s; init.el line %d: %s" (mapconcat #'symbol-name pkgs ", ")
+                       (car failure) (cdr failure))
+            (message "Installed %s" (mapconcat #'symbol-name pkgs ", "))))
+      (message "Couldn't install %s: %s" (mapconcat #'symbol-name (or missing pkgs) ", ")
+               (string-trim (or (car (last (split-string output "\n" t))) ""))))))
 
 (provide 'eemacs-init)
 ;;; eemacs-init.el ends here

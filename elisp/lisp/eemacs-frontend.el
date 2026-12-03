@@ -1085,6 +1085,8 @@ friends show themselves from there)."
            (eemacs-welcome))))
   (eemacs--run-startup-hook 'emacs-startup-hook)
   (eemacs--run-startup-hook 'window-setup-hook)
+  ;; packages init.el asked for: installed now, in another process
+  (when (fboundp 'eemacs-install-queued) (eemacs-install-queued))
   ;; a package custom.el/init.el turned on loads with "Loading X...done";
   ;; GNU's startup message covers it, here it just goes (errors stay)
   (let ((cur (current-message)))

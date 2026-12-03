@@ -88,6 +88,10 @@ if(TARGET eemacs_elisp)
     # /tmp/eemacs-pkgs): full-width minibuffer rows, corfu's popup under point
     add_test(NAME eemacs-gui-packages COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/packages-snap 1440 900 live-packages)
     set_tests_properties(eemacs-gui-packages PROPERTIES TIMEOUT 60)
+    # init.el's use-package :ensure installs after startup in a child process,
+    # then its :config runs (needs GNU ELPA; skips offline)
+    add_test(NAME eemacs-gui-install COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/install-snap 1440 900 live-install)
+    set_tests_properties(eemacs-gui-install PROPERTIES TIMEOUT 90)
     # `eemacs-gui FILE` exactly as launched, on a real user's custom.el (theme,
     # relative numbers, tab-line, which-key...): the frame shows the file, every
     # part of the frame state computes, C++ fontifies without a regexp blow-up

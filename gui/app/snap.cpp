@@ -209,6 +209,8 @@ int main(int argc, char** argv) {
     // the Lisp thread (statics it initialized are destroyed before atexit hooks)
     struct StopLisp { ~StopLisp() { eemacs::elisp::shutdown_engine(); } } stop_lisp;
 #endif
+    // the package installer's child, as eemacs-gui is
+    if (const auto rc = eemacs::app::run_batch(argc, argv)) return *rc;
     const std::string out = argc > 1 ? argv[1] : "snap";
     const float w = argc > 2 ? static_cast<float>(std::atof(argv[2])) : 1440.0f;
     const float h = argc > 3 ? static_cast<float>(std::atof(argv[3])) : 900.0f;
@@ -336,7 +338,7 @@ int main(int argc, char** argv) {
     // live*: the real engine (elispp) behind the frame: a file opened with
     // C-x C-f, edited, the window split — all by Lisp, drawn by mayag
     if (which == "live" || which == "live-mx" || which == "live-find" || which == "live-welcome" || which == "live-toggle" ||
-        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom" || which == "live-yield" || which == "live-margins" || which == "live-images" || which == "live-magit" || which == "live-packages") {
+        which == "live-git" || which == "live-search" || which == "live-code" || which == "live-mc" || which == "live-theme" || which == "live-faces" || which == "live-childframe" || which == "live-hover" || which == "live-menu" || which == "live-custom" || which == "live-yield" || which == "live-margins" || which == "live-images" || which == "live-magit" || which == "live-install" || which == "live-packages") {
         auto& e = eemacs::elisp::engine();
         if (!e.ok()) { std::printf("live: skipped, no Emacs Lisp for elispp\n"); return 0; }
         (void)e.eval(eemacs::app::faces_setup_lisp());
@@ -929,6 +931,40 @@ int main(int argc, char** argv) {
                 const int ccol = sdm ? sdm->display_col(0, 3) : -1, ncol = sdm ? sdm->display_col(1, 0) : -1;
                 std::printf("  space/prefix: 'cd' at display column %d (expect 12), 'next' at %d (expect 4)\n", ccol, ncol);
                 if (ccol != 12 || ncol != 4) ++bad;
+            }
+            if (which == "live-install") {
+                // init.el's (use-package X :ensure t) for a missing package: startup
+                // doesn't wait; X installs in a child process (this program,
+                // --batch-eval), activates, and init.el runs again so :config runs.
+                // Needs GNU ELPA; skipped offline.
+                if (std::system("timeout 5 curl -sfI https://elpa.gnu.org/packages/ >/dev/null 2>&1") != 0) {
+                    std::printf("live-install: skipped, GNU ELPA unreachable\n");
+                    return 0;
+                }
+                const auto pdir = std::filesystem::absolute(std::filesystem::path(out) / "elpa").string();
+                std::filesystem::remove_all(pdir);
+                const auto init = std::filesystem::absolute(std::filesystem::path(out) / "init.el");
+                {
+                    std::ofstream f(init);
+                    f << "(require 'package)\n(setq package-user-dir \"" << pdir
+                      << "\" package-archives '((\"gnu\" . \"https://elpa.gnu.org/packages/\")))\n(package-initialize)\n"
+                         "(use-package diminish :ensure t :config (setq eemacs--test-installed (featurep 'diminish)))\n";
+                }
+                (void)e.eval("(setq eemacs--installer " + eemacs::app::installer_lisp() + ")");
+                bool ok = false;
+                (void)e.eval("(eemacs-run-init \"" + init.string() + "\" nil)", &ok);
+                const auto t0 = std::chrono::steady_clock::now();
+                (void)e.eval("(eemacs-install-queued)");
+                const auto queued_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                std::string got = "nil";
+                for (int i = 0; i < 600 && got != "t"; ++i) {   // up to ~60 s
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    got = e.eval("(bound-and-true-p eemacs--test-installed)");
+                }
+                const auto echo = e.eval("(current-message)");
+                std::printf("  install: started in %.1f ms, :config ran %s, echo %s\n", queued_ms, got.c_str(), echo.c_str());
+                if (queued_ms > 50 || got != "t") ++bad;   // never waits; X loads and configures
+                std::filesystem::remove_all(pdir);
             }
             if (which == "live-magit") {
                 // the real magit (from ~/.emacs.d/elpa, skipped if absent) on a tiny
