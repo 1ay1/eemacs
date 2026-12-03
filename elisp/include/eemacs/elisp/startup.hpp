@@ -95,6 +95,7 @@ struct Started {
     if (!e.ok()) return std::nullopt;
     Started out;
     (void)e.eval(core::cmd_keys_lisp());
+    (void)e.eval(core::command_titles_lisp());
     if (!o.faces_lisp.empty()) (void)e.eval(o.faces_lisp);
     {
         std::string list = "(list";

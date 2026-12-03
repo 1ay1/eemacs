@@ -10,7 +10,8 @@
 ;;   Ctrl+Z undo   Ctrl+Shift+Z / Ctrl+Y redo
 ;;   Ctrl+X / C / V cut, copy, paste (the whole line when nothing is selected)
 ;;   Ctrl+A select all   Ctrl+L select line   Ctrl+/ comment   Ctrl+Shift+K delete line
-;;   Alt+Up/Down move line   Alt+Shift+Up/Down duplicate line
+;;   Alt+Up/Down move line   Alt+Shift+Up/Down or Ctrl+Shift+D duplicate line
+;;   Ctrl+B show / hide the project panel
 ;;   Ctrl+Enter / Ctrl+Shift+Enter new line below / above
 ;;   Tab / Shift+Tab indent / outdent   Ctrl+Backspace delete word
 ;;   Ctrl+Tab / Ctrl+PageDown next tab   Ctrl+\ split   Ctrl+Space complete
@@ -282,6 +283,7 @@
     ("\\" eemacs-split-right) ("SPC" completion-at-point) ("." eemacs-quick-fix)
     ("S-i" eemacs-format) ("S-m" flymake-show-buffer-diagnostics) ("S-g" eemacs-git)
     ("t" tab-new) ("S-w" tab-close) ("," eemacs--settings)
+    ("b" eemacs-toggle-panel) ("S-d" eemacs-duplicate-line-down t)
     ("<home>" beginning-of-buffer t) ("<end>" end-of-buffer t)
     ("<left>" left-word t) ("<right>" right-word t)))
 

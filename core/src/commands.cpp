@@ -11,6 +11,14 @@ namespace eemacs::core {
 
 namespace {
 
+// the Beginner command that does a table command's job anywhere: Format
+// Document formats without a language server too (eemacs-keys.el)
+constexpr std::pair<std::string_view, std::string_view> kWrappers[] = {
+    {"eglot-format-buffer", "eemacs-format"}, {"eglot-rename", "eemacs-rename"},
+    {"eglot-code-actions", "eemacs-quick-fix"}, {"project-find-file", "eemacs-quick-open"},
+    {"save-buffer", "eemacs-save"}, {"kill-buffer", "eemacs-close"},
+};
+
 // id, Lisp symbol, Emacs keys, docstring, | title, plain summary, category, Mac accelerator
 constexpr auto kCommands = std::to_array<CommandInfo>({
     {Command::find_file, "find-file", "C-x C-f", "Edit file FILENAME",
@@ -65,7 +73,7 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "File Tabs", "Show open files as tabs above each view", Category::view, ""},
     {Command::toggle_header_line, "breadcrumb-mode", "", "Toggle the breadcrumb header line",
      "Breadcrumbs", "Show where you are: folder \u203A file \u203A function", Category::view, ""},
-    {Command::toggle_sidebar, "treemacs", "", "Toggle the project file tree",
+    {Command::toggle_sidebar, "eemacs-toggle-panel", "", "Toggle the project file tree",
      "Project Panel", "Show or hide your project's files on the left", Category::view, "b"},
     {Command::toggle_indent_guides, "indent-bars-mode", "", "Toggle indentation guides",
      "Indent Guides", "Draw lines that show nesting", Category::view, ""},
@@ -250,6 +258,28 @@ std::string cmd_keys_lisp() {
     return out;
 }
 
+std::string command_titles_lisp() {
+    const auto q = [](std::string_view s) {
+        std::string r = "\"";
+        for (const char c : s) {
+            if (c == '\\' || c == '"') r += '\\';
+            r += c;
+        }
+        return r + "\"";
+    };
+    std::string out = "(setq eemacs-command-titles '(";
+    for (const auto& ci : commands()) {
+        if (ci.name.empty() || ci.title.empty()) continue;
+        std::string title(ci.title);
+        if (title.ends_with("\u2026")) title.resize(title.size() - 3);   // "Open File…" matches "open file"
+        std::string_view sym = ci.name;   // what a beginner's palette runs
+        for (const auto& [table, wrapper] : kWrappers)
+            if (sym == table) sym = wrapper;
+        out += "(" + std::string(sym) + " " + q(title) + " . " + q(ci.summary) + ")";
+    }
+    return out + "))";
+}
+
 std::optional<Command> accelerator(const Naming& n, char key, bool shift) noexcept {
     if (!n.beginner() || !n.cmd_keys) return std::nullopt;
     for (const auto& ci : kCommands) {
@@ -316,6 +346,8 @@ std::vector<CommandMatch> search_commands(const Naming& n, std::string_view inpu
 }
 
 std::optional<Command> command_named(std::string_view text) noexcept {
+    for (const auto& [table, wrapper] : kWrappers)
+        if (text == wrapper) text = table;
     for (const auto& c : kCommands)
         if (c.name == text || c.title == text) return c.id;
     return std::nullopt;

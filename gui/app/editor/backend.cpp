@@ -274,6 +274,9 @@ std::optional<eemacs::core::Key> emacs_key(const mayag::KeyEvent& k) {
 
 void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap) {
     if (!snap) return;
+    // Ctrl+B ran in Lisp: the project panel is the frame's, a Setting
+    if (m.snapshot && (snap->panel_toggles - m.snapshot->panel_toggles) % 2 != 0)
+        m.sidebar = !m.sidebar;   // persist_settings saves it with the next input
     m.snapshot = snap;
     const auto& s = *snap;
     apply_faces(m, s.faces);   // Lisp's faces are the frame's colours

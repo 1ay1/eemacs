@@ -321,6 +321,9 @@ struct Snapshot {
     /// Lisp's faces, realized: shared across snapshots and replaced only
     /// when a face changes (load-theme, set-face-attribute ...).
     std::shared_ptr<const FaceSet> faces;
+    /// Lisp asked for the frame's project panel to flip (Ctrl+B,
+    /// `eemacs-toggle-panel`) this many times: the frontend flips it when it moves.
+    int                           panel_toggles = 0;
     bool                          alive = true;    // false once kill-emacs ran
 
     [[nodiscard]] const WindowView* window(int id) const noexcept {

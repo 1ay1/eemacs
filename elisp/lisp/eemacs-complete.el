@@ -140,6 +140,8 @@ used: the source decides what matches (a search, a server's answers).")
     ;; hidden files and ./ ../ last, as everyone expects
     (when (eq eemacs-complete--category 'file)
       (setq cands (delete "./" (delete "../" cands))))
+    (when (and (eq eemacs-complete--category 'command) eemacs-beginner)
+      (setq cands (eemacs-complete--plain-first cands (substring input base))))
     (setq eemacs-complete--all (vconcat cands)
           eemacs-complete--total (length cands)
           eemacs-complete--base base
@@ -150,6 +152,32 @@ used: the source decides what matches (a search, a server's answers).")
                                                     (eq eemacs-complete--category 'file))))
                                      0 -1)
           eemacs-complete--offset 0)))
+
+(defvar eemacs-command-titles nil
+  "((SYMBOL TITLE . SUMMARY) ...): commands a beginner knows by a plain name
+(\"Format Document\" for `eglot-format-buffer'), set by the frontend from
+its command table.")
+
+(defun eemacs-complete--plain-match (words entry)
+  "Whether every word of WORDS is in ENTRY's title or summary: 0 for the
+title alone, 1 with the summary, nil when one is in neither."
+  (let ((title (downcase (cadr entry))) (all (downcase (concat (cadr entry) " " (cddr entry)))))
+    (cond ((cl-every (lambda (w) (string-search w title)) words) 0)
+          ((cl-every (lambda (w) (string-search w all)) words) 1))))
+
+(defun eemacs-complete--plain-first (cands input)
+  "CANDS with the commands whose plain name matches INPUT first, for a
+beginner's palette: \"format\" finds Format Document before
+`format-find-file'.  Commands only their name matches stay in the list."
+  (let ((words (split-string (downcase input) "[ -]+" t)))
+    (if (not words) cands
+      (let (hits)
+        (dolist (e eemacs-command-titles)
+          (when (and (fboundp (car e)) (commandp (car e)))
+            (when-let* ((rank (eemacs-complete--plain-match words e)))
+              (push (cons rank (symbol-name (car e))) hits))))
+        (setq hits (delete-dups (mapcar #'cdr (sort (nreverse hits) (lambda (a b) (< (car a) (car b)))))))
+        (append hits (cl-remove-if (lambda (c) (member c hits)) cands))))))
 
 (defun eemacs-complete--post-command ()
   (when (and eemacs-complete--active
@@ -277,7 +305,13 @@ minibuffer itself."
   (pcase eemacs-complete--category
     ('command
      (let* ((sym (intern-soft cand))
-            (key (and sym (where-is-internal sym nil t)))
+            ;; the keys where the command would run: the window the palette
+            ;; came from (the minibuffer filters the editor's keys out)
+            (key (and sym (let ((w (minibuffer-selected-window)))
+                            (if (window-live-p w)
+                                (with-selected-window w
+                                  (with-current-buffer (window-buffer w) (where-is-internal sym nil t)))
+                              (where-is-internal sym nil t)))))
             (doc (and sym (fboundp sym)
                       (let ((d (ignore-errors (documentation sym t))))
                         (and d (car (split-string d "\n")))))))

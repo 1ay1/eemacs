@@ -921,7 +921,18 @@ FIND: `eemacs--find-state' in the selected window."
           ;; child frames: (ID LEFT TOP WIDTH HEIGHT BORDER ANCHOR)
           (mapcar (lambda (c) (list (nth 0 c) (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c) (nth 6 c) (nth 7 c))) children)
           (eemacs--part menus (eemacs--menu-state))
-          (or (eemacs--part settings-page (eemacs--custom-state)) (list eemacs--custom-tick nil)))))
+          (or (eemacs--part settings-page (eemacs--custom-state)) (list eemacs--custom-tick nil))
+          ;; chrome the frame owns, asked for by a key: (PANEL-TOGGLES)
+          (list eemacs--panel-toggles))))
+
+(defvar eemacs--panel-toggles 0
+  "How often `eemacs-toggle-panel' ran: the frontend flips its project
+panel when this moves (the panel is the frame's chrome, a Setting).")
+
+(defun eemacs-toggle-panel ()
+  "Show or hide the project panel (Zed's Ctrl+B)."
+  (interactive)
+  (cl-incf eemacs--panel-toggles))
 
 (defun eemacs--find-state (w)
   "For a find bar: nil, or (QUERY CURRENT TOTAL FAILING REPLACE).

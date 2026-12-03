@@ -900,6 +900,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 }
             }
             s->custom = custom_page;
+            if (const el::Value ch = nth(st, 15); el::consp(ch)) s->panel_toggles = static_cast<int>(num(nth(ch, 0)));
             for (el::Value c = nth(st, 12); el::consp(c); c = el::XCDR(c)) {
                 const el::Value cv = el::XCAR(c);
                 s->child_frames.push_back({.window = static_cast<int>(num(nth(cv, 0))),

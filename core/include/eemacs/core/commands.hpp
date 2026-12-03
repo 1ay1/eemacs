@@ -52,6 +52,9 @@ struct CommandInfo {
 /// `global-map` where that command exists (what GNU Emacs's ns-win.el does
 /// on a Mac). An engine-backed frontend evaluates it once.
 [[nodiscard]] std::string cmd_keys_lisp();
+/// Lisp setting `eemacs-command-titles` to ((SYMBOL TITLE . SUMMARY) ...):
+/// the palette matches and ranks a beginner's commands by their plain names.
+[[nodiscard]] std::string command_titles_lisp();
 
 // ── who the UI is talking to ─────────────────────────────────────────────
 
