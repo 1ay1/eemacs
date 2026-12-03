@@ -4,6 +4,7 @@
 
 #include "demo/reduce.hpp"
 
+#include <eemacs/core/frame_plan.hpp>
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/settings.hpp>
 #include <eemacs/core/settings_store.hpp>
@@ -112,7 +113,7 @@ void set(Model& m, Setting s, int v) {
 
 } // namespace
 
-bool is_page(std::string_view buffer) noexcept { return buffer == "Welcome" || buffer == "Settings"; }
+bool is_page(std::string_view buffer) noexcept { return eemacs::core::is_page(buffer); }
 
 std::vector<Setting> offered_settings() {
     return eemacs::core::offered_settings(eemacs::core::Frontend::tui);

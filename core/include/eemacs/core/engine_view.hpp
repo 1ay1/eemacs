@@ -34,6 +34,21 @@ struct Key {
     [[nodiscard]] static std::optional<Key> parse(std::string_view kbd);
 };
 
+/// Keys every toolkit reports by name; each frontend maps its own enum to
+/// these, and Emacs's spelling of them lives in one table (key_name).
+enum class NamedKey : std::uint8_t {
+    ret, tab, backtab, backspace, del, insert, escape, left, right, up, down, home, end, page_up, page_down,
+    f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12,
+};
+/// Emacs's name for it: "return" "prior" "next" "f1"... (backtab: "backtab").
+[[nodiscard]] std::string_view key_name(NamedKey k) noexcept;
+
+/// What the engine gets for a key press: a named key with its modifiers, or
+/// a character with modifiers. nullopt when the press is text (no Ctrl, Meta
+/// or Super: it arrives as typed text instead) or a bare modifier (ch 0).
+struct KeyMods { bool ctrl = false, meta = false, shift = false, super = false; };
+[[nodiscard]] std::optional<Key> make_key(std::optional<NamedKey> named, char32_t ch, KeyMods mods);
+
 /// A problem flymake knows about (from eglot or any backend).
 struct DiagnosticView {
     enum class Severity : std::uint8_t { note, warning, error };

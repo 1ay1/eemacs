@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <map>
 
+#include <eemacs/core/frame_plan.hpp>
 #include <eemacs/core/palette.hpp>
 
 #include "editor/commands.hpp"
@@ -48,30 +49,29 @@ using mayag::Key;
     }
 }
 
-/// A function key's Emacs name ("return", "prior"); empty if it isn't one.
-[[nodiscard]] std::string_view key_symbol(Key k) {
+/// The toolkit's function key as core names it; nullopt if it isn't one.
+[[nodiscard]] std::optional<eemacs::core::NamedKey> named_key(Key k) {
+    using N = eemacs::core::NamedKey;
     switch (k) {
-        case Key::enter:     return "return";
-        case Key::tab:       return "tab";
-        case Key::backspace: return "backspace";
-        case Key::del:       return "delete";
-        case Key::insert:    return "insert";
-        case Key::escape:    return "escape";
-        case Key::left:      return "left";
-        case Key::right:     return "right";
-        case Key::up:        return "up";
-        case Key::down:      return "down";
-        case Key::home:      return "home";
-        case Key::end:       return "end";
-        case Key::page_up:   return "prior";
-        case Key::page_down: return "next";
+        case Key::enter:     return N::ret;
+        case Key::tab:       return N::tab;
+        case Key::backspace: return N::backspace;
+        case Key::del:       return N::del;
+        case Key::insert:    return N::insert;
+        case Key::escape:    return N::escape;
+        case Key::left:      return N::left;
+        case Key::right:     return N::right;
+        case Key::up:        return N::up;
+        case Key::down:      return N::down;
+        case Key::home:      return N::home;
+        case Key::end:       return N::end;
+        case Key::page_up:   return N::page_up;
+        case Key::page_down: return N::page_down;
         default: break;
     }
-    if (k >= Key::f1 && k <= Key::f12) {
-        static constexpr std::string_view f[] = {"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"};
-        return f[std::to_underlying(k) - std::to_underlying(Key::f1)];
-    }
-    return {};
+    if (k >= Key::f1 && k <= Key::f12)
+        return static_cast<N>(std::to_underlying(N::f1) + (std::to_underlying(k) - std::to_underlying(Key::f1)));
+    return std::nullopt;
 }
 
 [[nodiscard]] Pos pos_of(eemacs::core::TextPos p) { return Pos{p.line, p.col}; }
@@ -130,22 +130,13 @@ struct Build {
         sp.id = SplitId{next_split++};
         sp.axis = l.kind == eemacs::core::Layout::Kind::side_by_side ? Axis::row : Axis::column;
         for (const auto& k : l.kids) sp.children.push_back(node(k));
-        // Lisp's sizes (a which-key side window, shrink-window, balance-windows):
-        // its proportions, whenever they changed since Lisp last sent them; else
-        // keep the split's own (a divider dragged here)
-        std::vector<float> lisp;
-        for (const auto& k : l.kids) {
-            const int n = sp.axis == Axis::row ? k.cols : k.lines;
-            // stacked: Lisp's lines count its mode line, not the frontend's own
-            // tab line and breadcrumbs (about two rows more per window), so a
-            // 4-line *Warnings* keeps a text area
-            if (n > 0) lisp.push_back(static_cast<float>(n) + (sp.axis == Axis::row ? 0.0f : 2.0f));
-        }
-        if (lisp.size() != l.kids.size()) lisp.clear();
+        // Lisp's proportions until a divider is dragged (core decides; two rows
+        // of native chrome per stacked window: tab line + breadcrumbs)
+        auto lisp = eemacs::core::lisp_split_weights(l, 2.0f);
         const auto* prev = split_in(old, sp.id);
         const bool same_shape = prev && prev->children.size() == sp.children.size();
-        if (!lisp.empty() && (!same_shape || prev->lisp_weights != lisp)) sp.weights = lisp;
-        else if (same_shape) sp.weights = prev->weights;
+        sp.weights = eemacs::core::choose_split_weights(lisp, same_shape ? &prev->lisp_weights : nullptr,
+                                                        same_shape ? &prev->weights : nullptr);
         sp.lisp_weights = std::move(lisp);
         return WindowNode{std::move(sp)};
     }
@@ -170,31 +161,20 @@ struct Build {
         const auto* b = v ? s.buffer(v->buffer) : nullptr;
         if (!v || !b) return w;
         const bool same_buffer = prev && prev->buffer.name == b->name;
+        const auto plan = eemacs::core::plan_window(*v, b, g_project ? g_project->root() : std::filesystem::path());
         w.buffer = BufferInfo{};   // only what Lisp and the disk say (problems and symbols: M4)
         w.buffer.name = b->name;
         w.buffer.modified = b->modified;
         w.buffer.readonly = b->read_only;
         w.buffer.major_mode = b->mode;
-        if (!b->file.empty()) {
-            // the breadcrumb: folders from the project root down (outside it: the parent folder)
-            const std::filesystem::path p(b->file);
-            std::error_code ec;
-            const auto rel = g_project ? std::filesystem::relative(p.parent_path(), g_project->root(), ec)
-                                       : std::filesystem::path();
-            if (g_project && !ec && !rel.empty() && !rel.native().starts_with("..")) {
-                if (rel != ".")
-                    for (const auto& part : rel) w.buffer.dirs.push_back(part.string());
-                w.buffer.vc_branch = m.branch;
-            } else if (p.has_parent_path() && p.parent_path().has_filename()) {
-                w.buffer.dirs.push_back(p.parent_path().filename().string());
-            }
-        }
+        w.buffer.dirs = plan.dirs;
+        if (plan.in_project) w.buffer.vc_branch = m.branch;
         {
             auto txt = std::make_shared<Text>(*Text::of(b->doc));
             txt->faces = s.faces;   // faces Lisp named in the runs
             w.vp.text = std::move(txt);
         }
-        if (is_page(b->name)) {   // the start page / Settings: drawn as a page (view() fills w.page)
+        if (plan.page) {   // the start page / Settings: drawn as a page (view() fills w.page)
             w.display.numbers = LineNumbers::off;
             w.display.fill_column.reset();
             w.display.indent_guides = false;
@@ -205,19 +185,18 @@ struct Build {
             // the buffer's Lisp chose (dashboard off, a mode hook on): it wins when
             // drawn, as in GNU; display.numbers stays the frontend's own setting
             using N = eemacs::core::BufferView::Numbers;
+            using C = eemacs::core::BufferView::Cursor;
+            w.app_buffer = plan.app;
+            w.utility = plan.utility;
+            w.no_trailing = !plan.trailing;
+            w.caret.reset();
+            if (plan.cursor != C::frontend)
+                w.caret = plan.cursor == C::none ? Look::Caret::none : plan.cursor == C::bar ? Look::Caret::bar
+                        : plan.cursor == C::underline ? Look::Caret::underline : Look::Caret::block;
             w.lisp_numbers.reset();
-            w.app_buffer = b->special;
-            w.no_trailing = b->no_trailing;
-            {
-                using C = eemacs::core::BufferView::Cursor;
-                w.caret.reset();
-                if (b->cursor != C::frontend)
-                    w.caret = b->cursor == C::none ? Look::Caret::none : b->cursor == C::bar ? Look::Caret::bar
-                            : b->cursor == C::underline ? Look::Caret::underline : Look::Caret::block;
-            }
-            if (b->numbers != N::frontend)
-                w.lisp_numbers = b->numbers == N::off ? LineNumbers::off
-                               : b->numbers == N::relative ? LineNumbers::relative : LineNumbers::absolute;
+            if (plan.numbers)
+                w.lisp_numbers = *plan.numbers == N::off ? LineNumbers::off
+                               : *plan.numbers == N::relative ? LineNumbers::relative : LineNumbers::absolute;
         }
         w.page.reset();
         const Pos point = pos_of(v->point);
@@ -300,20 +279,9 @@ bool frame_owns_keys(const Model& m, const mayag::KeyEvent* k) noexcept {
 }
 
 std::optional<eemacs::core::Key> emacs_key(const mayag::KeyEvent& k) {
-    eemacs::core::Key out;
-    out.ctrl = k.mods.ctrl;
-    out.meta = k.mods.alt;
-    out.super = k.mods.super;
-    if (const auto sym = key_symbol(k.key); !sym.empty()) {
-        out.name = std::string(sym);
-        out.shift = k.mods.shift;
-        return out;
-    }
-    const char32_t c = key_char(k.key, k.mods.shift);
-    if (c == 0) return std::nullopt;                                          // a bare modifier
-    if (!k.mods.ctrl && !k.mods.alt && !k.mods.super) return std::nullopt;   // its text comes as text
-    out.ch = c;
-    return out;
+    const auto named = named_key(k.key);
+    return eemacs::core::make_key(named, named ? 0 : key_char(k.key, k.mods.shift),
+                                  {.ctrl = k.mods.ctrl, .meta = k.mods.alt, .shift = k.mods.shift, .super = k.mods.super});
 }
 
 void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap) {
@@ -385,8 +353,7 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
         // a utility window (which-key, transient, a package's " *popup*"): an
         // internal buffer with no mode line. GNU gives it no tab line; here it
         // gets no file tabs, crumbs, numbers or cursor either
-        const bool utility = b && b->name.starts_with(' ') && w.lisp_mode_line && w.lisp_mode_line->none;
-        if (utility) {
+        if (w.utility) {
             w.header_line = false;
             w.tabs.reset();
             w.lisp_numbers = LineNumbers::off;
@@ -470,7 +437,9 @@ EchoState engine_echo(const Model& m) {
     if (s.minibuffer) {
         const auto& mb = *s.minibuffer;
         // vertico-posframe & co. show it in a child frame and scroll it away here
-        if (mb.shown_in != 0) return echo::Idle{};
+        using P = eemacs::core::MinibufferPlace;
+        if (const auto place = eemacs::core::minibuffer_place(s); place == P::child_frame || place == P::hidden)
+            return echo::Idle{};
         echo::Prompt p{.minibuffer = Minibuffer{.prompt = mb.prompt, .input = mb.input, .cursor = mb.cursor}};
         if (!mb.lines.empty()) {   // vertico / icomplete / fido draw the minibuffer: theirs, as composed
             p.lisp_lines = mb.lines;

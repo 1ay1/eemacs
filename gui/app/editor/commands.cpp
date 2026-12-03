@@ -4,6 +4,7 @@
 #include "editor/reduce.hpp"   // tab layouts are saved with the settings
 
 #include <eemacs/core/config.hpp>
+#include <eemacs/core/frame_plan.hpp>
 #include <eemacs/core/fuzzy.hpp>
 #include <eemacs/core/problems.hpp>
 #include <eemacs/core/settings.hpp>
@@ -272,7 +273,7 @@ Page welcome_page(const Model& m) {
     return p;
 }
 
-bool is_page(std::string_view buffer) noexcept { return buffer == "Welcome" || buffer == "Settings"; }
+bool is_page(std::string_view buffer) noexcept { return eemacs::core::is_page(buffer); }
 
 std::vector<std::string> unsaved_files(const Model& m) {
     std::vector<std::string> out;

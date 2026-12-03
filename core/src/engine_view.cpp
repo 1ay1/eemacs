@@ -6,6 +6,34 @@
 
 namespace eemacs::core {
 
+std::string_view key_name(NamedKey k) noexcept {
+    static constexpr std::string_view names[] = {
+        "return", "tab", "backtab", "backspace", "delete", "insert", "escape", "left", "right", "up", "down",
+        "home", "end", "prior", "next",
+        "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+    };
+    const auto i = static_cast<std::size_t>(k);
+    return i < std::size(names) ? names[i] : std::string_view{};
+}
+
+std::optional<Key> make_key(std::optional<NamedKey> named, char32_t ch, KeyMods mods) {
+    Key out;
+    out.ctrl = mods.ctrl;
+    out.meta = mods.meta;
+    out.super = mods.super;
+    if (named) {
+        // S-TAB is Emacs's <backtab>
+        if (*named == NamedKey::backtab) { out.name = "backtab"; return out; }
+        out.name = std::string(key_name(*named));
+        out.shift = mods.shift;
+        return out;
+    }
+    if (ch == 0) return std::nullopt;                                   // a bare modifier
+    if (!mods.ctrl && !mods.meta && !mods.super) return std::nullopt;   // its text comes as text
+    out.ch = ch;
+    return out;
+}
+
 std::optional<Key> Key::parse(std::string_view s) {
     Key k;
     while (s.size() > 2 && s[1] == '-') {

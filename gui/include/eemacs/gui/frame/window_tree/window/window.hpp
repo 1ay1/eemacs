@@ -46,6 +46,8 @@ struct Window {
     /// It shows an app drawn in text (special-mode: dashboard, magit, help):
     /// drawn without the editing chrome, unless its Lisp asks for numbers.
     bool app_buffer = false;
+    /// A bare utility window (which-key, transient): core::WindowPlan::utility.
+    bool utility = false;
     /// Its buffer's Lisp turned `show-trailing-whitespace' off.
     bool no_trailing = false;
     /// Its buffer's `cursor-type' when Lisp set one there (evil: a bar in
