@@ -11,7 +11,7 @@
 ;;   Ctrl+X / C / V cut, copy, paste (the whole line when nothing is selected)
 ;;   Ctrl+A select all   Ctrl+L select line   Ctrl+/ comment   Ctrl+Shift+K delete line
 ;;   Alt+Up/Down move line   Alt+Shift+Up/Down or Ctrl+Shift+D duplicate line
-;;   Ctrl+B show / hide the project panel
+;;   Ctrl+B show / hide the project panel   Ctrl+` show / hide the terminal
 ;;   Ctrl+Enter / Ctrl+Shift+Enter new line below / above
 ;;   Tab / Shift+Tab indent / outdent   Ctrl+Backspace delete word
 ;;   Ctrl+Tab / Ctrl+PageDown next tab   Ctrl+\ split   Ctrl+Space complete
@@ -283,11 +283,88 @@
     ("\\" eemacs-split-right) ("SPC" completion-at-point) ("." eemacs-quick-fix)
     ("S-i" eemacs-format) ("S-m" flymake-show-buffer-diagnostics) ("S-g" eemacs-git)
     ("t" tab-new) ("S-w" tab-close) ("," eemacs--settings)
-    ("b" eemacs-toggle-panel) ("S-d" eemacs-duplicate-line-down t)
+    ("b" eemacs-toggle-panel) ("S-d" eemacs-duplicate-line-down t) ("`" eemacs-terminal t)
     ("<home>" beginning-of-buffer t) ("<end>" end-of-buffer t)
     ("<left>" left-word t) ("<right>" right-word t)))
 
 (defun eemacs--settings () "Settings." (interactive) (eemacs-show-page "Settings"))
+
+;;; The terminal panel (Zed's Ctrl+`): a real shell (term.el's ansi-term, a
+;;; pty) in a pane along the bottom of the frame, started in the project.
+
+(defcustom eemacs-terminal-shell nil
+  "The terminal panel's shell; nil means $SHELL (or /bin/sh)."
+  :type '(choice (const :tag "Your login shell" nil) string) :group 'eemacs)
+
+(defun eemacs--terminal-buffer () (get-buffer "*Terminal*"))
+
+(defun eemacs-terminal ()
+  "Show the terminal panel, or hide it when it's what you're in."
+  (interactive)
+  (require 'term)
+  (let* ((b (eemacs--terminal-buffer))
+         (w (and b (get-buffer-window b))))
+    (cond
+     ((and w (eq w (selected-window))) (delete-window w))   ; in it: hide it
+     (w (select-window w))
+     (t
+      (let* ((root (or (and (fboundp 'project-current) (project-current)
+                            (project-root (project-current)))
+                       default-directory))
+             (live (and b (get-buffer-process b) b))
+             (b (or live (get-buffer-create "*Terminal*")))
+             (w (display-buffer b '((display-buffer-in-side-window)
+                                    (side . bottom) (slot . 0)
+                                    (window-height . 0.3)
+                                    (preserve-size . (nil . t))))))
+        (when w
+          (select-window w)
+          ;; the shell starts in the panel, so it's told the panel's size
+          ;; (ansi-term reads the selected window's)
+          (unless live
+            (let ((default-directory root)
+                  (shell (or eemacs-terminal-shell (getenv "SHELL") "/bin/sh")))
+              ;; ansi-term's work, in this buffer and window: the shell is told
+              ;; the panel's size (term-ansi-make-term reads the selected window)
+              (with-current-buffer b (let ((inhibit-read-only t)) (erase-buffer)))
+              (term-ansi-make-term "*Terminal*" shell)
+              (with-current-buffer b
+                (term-mode)
+                (term-char-mode)
+                (let (term-escape-char) (term-set-escape-char ?\C-x)))
+              (set-window-buffer w b)))))))))
+
+;; the shell's keys go to the shell, but the editor's own panel key closes it
+(with-eval-after-load 'term
+  (dolist (m (list term-raw-map term-mode-map))
+    (define-key m (kbd "C-`") #'eemacs-terminal)
+    (define-key m (kbd "s-`") #'eemacs-terminal))
+  ;; modern shells (fish, zsh plugins) ask the terminal what it can do with
+  ;; DCS strings (ESC P ... ESC \\); term.el doesn't know them and prints them.
+  ;; Drop them, across output chunks, as a terminal that doesn't answer does.
+  (defvar-local eemacs--dcs-pending nil)
+  (advice-add 'term-emulate-terminal :filter-args
+              (lambda (args)
+                (let* ((proc (car args))
+                       (buf (process-buffer proc))
+                       (s (concat (and (buffer-live-p buf) (buffer-local-value 'eemacs--dcs-pending buf))
+                                  (cadr args)))
+                       (pending nil))
+                  (setq s (replace-regexp-in-string "\eP[^\e]*\e\\\\" "" s t t))
+                  (when (string-match "\eP[^\e]*\\'" s)   ; cut off mid-string: keep for next time
+                    (setq pending (match-string 0 s) s (substring s 0 (match-beginning 0))))
+                  ;; Primary Device Attributes (ESC [ c / ESC [ 0 c): every terminal
+                  ;; answers, and fish 4 waits for the answer before its prompt;
+                  ;; term.el doesn't answer, so say "a VT100 with advanced video"
+                  (while (string-match "\e\\[0?c" s)
+                    (setq s (replace-match "" t t s))
+                    (when (process-live-p proc) (process-send-string proc "\e[?1;2c")))
+                  (when (buffer-live-p buf)
+                    (with-current-buffer buf (setq eemacs--dcs-pending pending)))
+                  (list proc s)))
+              '((name . eemacs-strip-dcs)))
+  ;; a terminal is a program, not a file: nothing to undo
+  (add-hook 'term-mode-hook (lambda () (setq buffer-undo-list t))))
 
 (defun eemacs--zed-map (mod)
   "A keymap with `eemacs--zed-keys' on modifier MOD (\"C-\" or \"s-\")."

@@ -864,7 +864,10 @@ FIND: `eemacs--find-state' in the selected window."
           (mapcar (lambda (b)
                     (with-current-buffer b
                       (list b (buffer-name) (or buffer-file-name "")
-                            (and (buffer-modified-p) t) (and buffer-read-only t)
+                            ;; "unsaved" is about something that can be saved: a file,
+                            ;; or a buffer that says how (not a terminal or a log)
+                            (and (buffer-modified-p) (or buffer-file-name write-contents-functions) t)
+                            (and buffer-read-only t)
                             (eemacs--mode-name)
                             (and (fboundp 'eemacs--buffer-diagnostics)
                                  (eemacs--part diagnostics (eemacs--buffer-diagnostics)))
@@ -874,9 +877,11 @@ FIND: `eemacs--find-state' in the selected window."
                             (and (local-variable-p 'display-line-numbers)
                                  (pcase display-line-numbers
                                    ('nil 'off) ((or 'relative 'visual) 'relative) (_ 'absolute)))
-                            ;; an app in a buffer (dashboard, magit, help), not text
-                            ;; to edit: no line numbers or editing guides of its own
-                            (and (derived-mode-p 'special-mode) t)
+                            ;; an app in a buffer (dashboard, magit, help, a terminal),
+                            ;; not text to edit: no line numbers or editing guides
+                            (and (derived-mode-p 'special-mode 'term-mode 'vterm-mode 'eat-mode
+                                                 'eshell-mode 'comint-mode)
+                                 t)
                             ;; its Lisp turned trailing-whitespace marks off for it
                             (and (local-variable-p 'show-trailing-whitespace)
                                  (not show-trailing-whitespace) t)
