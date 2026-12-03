@@ -30,6 +30,7 @@
 
 #if EEMACS_HAVE_ELISP
 #include <eemacs/elisp/startup.hpp>
+#include <eemacs/elisp/scenes.hpp>
 #endif
 
 namespace {
@@ -279,6 +280,78 @@ int startup(int argc, char** argv) {
     return bad ? 1 : 0;
 }
 
+/// OUT W H live-packages | live-magit: the shared real-package scenes
+/// (elisp/scenes.hpp), the same steps and assertions as the GUI's.
+struct TuiSceneHost final : eemacs::elisp::scenes::SceneHost {
+    live::Model& m;
+    int w, h;
+    std::filesystem::path dir;
+    std::string last;
+    TuiSceneHost(live::Model& m_, int w_, int h_, std::filesystem::path d) : m(m_), w(w_), h(h_), dir(std::move(d)) {}
+    std::string render_once() {
+        live::apply_snapshot(m, eemacs::elisp::engine().snapshot());
+        using namespace maya::dsl;
+        const auto root = (box()(live::frame(m).build()) | width(w) | height(h)).build();
+        return maya::render_to_string(root, w);
+    }
+    void pump(int frames) override {
+        (void)render_once();   // hit rects
+        live::sync_frame_size(m, w, h);
+        for (int i = 0; i < std::max(1, std::min(frames, 2)); ++i) last = render_once();
+    }
+    std::vector<eemacs::elisp::scenes::DrawnWindow> windows() override {
+        using DW = eemacs::elisp::scenes::DrawnWindow;
+        std::vector<DW> out;
+        for_each_window(m.tree, [&](const Window& x) {
+            DW d{.buffer = x.buffer.name, .selected = x.selected};
+            if (const auto r = maya::hit_rect(encode(target::TextArea{x.id}))) d.text_rows = r->h;
+            if (x.lisp_mode_line) d.mode_line_text = x.lisp_mode_line->text;
+            d.app_buffer = x.app_buffer;
+            d.utility = x.utility;
+            using C = Display::Caret;
+            const auto c = x.caret.value_or(C::block);
+            d.caret = c == C::bar ? DW::Caret::bar : c == C::underline ? DW::Caret::underline
+                    : c == C::none ? DW::Caret::none : DW::Caret::block;
+            out.push_back(std::move(d));
+        });
+        return out;
+    }
+    std::vector<eemacs::elisp::scenes::DrawnChild> children() override {
+        std::vector<eemacs::elisp::scenes::DrawnChild> out;
+        for (const auto& cf : m.child_frames)
+            out.push_back({std::to_underlying(cf.anchor), cf.dx, cf.dy, cf.lines.has_value()});
+        return out;
+    }
+    int selected_id() override {
+        int id = 0;
+        for_each_window(m.tree, [&](const Window& x) { if (x.selected) id = std::to_underlying(x.id); });
+        return id;
+    }
+    void shot(const std::string& name) override { write_file(dir / (name + ".txt"), last); }
+};
+
+int live_scene(int argc, char** argv) {
+    const std::filesystem::path out = argv[1];
+    const int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
+    const std::string_view which = argv[4];
+    std::filesystem::create_directories(out);
+    auto started = eemacs::elisp::start({.force_emacs = true, .faces_lisp = eemacs::elisp::faces_setup_lisp(), .welcome = false});
+    if (!started) { std::printf("%.*s: skipped, no Emacs Lisp\n", static_cast<int>(which.size()), which.data()); return 0; }
+    live::g_project = std::move(started->project);
+    live::g_engine = &eemacs::elisp::engine().link();
+    auto& e = eemacs::elisp::engine();
+    (void)e.eval("(eemacs-set-profile 'emacs 'pc)");
+    e.wait_idle();
+    live::Model m;
+    TuiSceneHost host(m, w, h, std::filesystem::absolute(out));
+    host.pump(2);
+    const std::string o = std::filesystem::absolute(out).string();
+    const int bad = which == "live-magit" ? eemacs::elisp::scenes::scene_magit(e, host, o)
+                                          : eemacs::elisp::scenes::scene_packages(e, host, o);
+    std::printf("%.*s: %d failure(s)\n", static_cast<int>(which.size()), which.data(), bad);
+    return bad ? 1 : 0;
+}
+
 } // namespace
 #endif
 
@@ -287,6 +360,8 @@ int main(int argc, char** argv) {
     eemacs::elisp::LispScope lisp;
     if (auto rc = eemacs::elisp::run_batch(argc, argv)) return *rc;
     if (argc > 4 && std::string_view(argv[4]) == "startup") return startup(argc, argv);
+    if (argc > 4 && (std::string_view(argv[4]) == "live-packages" || std::string_view(argv[4]) == "live-magit"))
+        return live_scene(argc, argv);
 #endif
     const int w = argc > 1 ? std::atoi(argv[1]) : 120;
     const int h = argc > 2 ? std::atoi(argv[2]) : 36;

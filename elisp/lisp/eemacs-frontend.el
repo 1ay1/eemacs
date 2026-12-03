@@ -164,13 +164,14 @@ leave the text as it is for now."
           r)))))
 
 (defun eemacs--display-when (cond)
-  "Whether a display spec's (when COND . SPEC) holds.  The frontend draws
-a graphical frame (images, pixel stretches), so COND sees one, as GNU's
-redisplay on a GUI frame would: dashboard asks `display-graphic-p' to
-pick between its image and text banner layouts."
-  (ignore-errors
-    (cl-letf (((symbol-function 'display-graphic-p) (lambda (&optional _) t)))
-      (eval cond t))))
+  "Whether a display spec's (when COND . SPEC) holds.  COND sees a graphic
+frame exactly when this frontend draws one (the GUI measures and draws
+images; the terminal doesn't), as GNU's redisplay would on that frame:
+dashboard asks `display-graphic-p' to pick its image or text banner."
+  (let ((graphic (eemacs--images-p)))
+    (ignore-errors
+      (cl-letf (((symbol-function 'display-graphic-p) (lambda (&optional _) graphic)))
+        (eval cond t)))))
 
 (defun eemacs--margin-of (val)
   "If display spec VAL puts something in a margin or fringe, (SIDE KIND
@@ -315,7 +316,7 @@ and a face with :extend at the end fills to the edge."
 (defun eemacs--window-display-1 (w start lines end)
   (ignore w)
   (progn
-    (let* (out)
+    (let* (out (imgs (eemacs--images-p)))   ; a terminal shows an image's text instead
       (save-restriction
         (widen)
         ;; invisible text: a fold reaches past `end' as far as it goes
@@ -350,7 +351,7 @@ and a face with :extend at the end fills to the edge."
                     (push (list p q (substring-no-properties d) (get-text-property 0 'face d)) out))
                   (setq p q)))
                ;; an image (insert-image, put-image, svg.el): drawn in place of its text
-               ((and d (eemacs--image-of d))
+               ((and d imgs (eemacs--image-of d))
                 (let ((q (next-single-char-property-change p 'display nil end)))
                   (unless (invisible-p p)
                     (push (list p q "" nil nil (eemacs--image-of d)) out))
@@ -385,7 +386,7 @@ and a face with :extend at the end fills to the edge."
           (dolist (i ins)
             (let* ((s (nth 2 i))
                    (m (eemacs--margin-of (get-text-property 0 'display s)))
-                   (img (and (not m) (eemacs--image-of (get-text-property 0 'display s)))))
+                   (img (and (not m) imgs (eemacs--image-of (get-text-property 0 'display s)))))
               ;; flymake / diff-hl / git-gutter: a string shown in a margin or
               ;; fringe, not in the text; an image string (put-image): the image
               (push (cond (m (list (car i) (car i) "" nil m))

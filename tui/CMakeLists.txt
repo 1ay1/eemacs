@@ -36,6 +36,11 @@ if(TARGET eemacs_elisp)
              --emacs-init ${PROJECT_SOURCE_DIR}/gui/tests/data/emacs-user/emacs.d/init.el
              --expect-eval "(and (equal eemacs-test-gnu-init '(t t)) user-init-file t)")
     set_tests_properties(eemacs-tui-startup eemacs-tui-gnu-init PROPERTIES TIMEOUT 90)
+    # the shared real-package scenes (elisp/scenes.hpp), as eemacs-gui-packages / -magit
+    add_test(NAME eemacs-tui-packages COMMAND eemacs-tui-snap ${CMAKE_CURRENT_BINARY_DIR}/packages-snap 140 40 live-packages)
+    set_tests_properties(eemacs-tui-packages PROPERTIES TIMEOUT 60)
+    add_test(NAME eemacs-tui-magit COMMAND eemacs-tui-snap ${CMAKE_CURRENT_BINARY_DIR}/magit-snap 140 40 live-magit)
+    set_tests_properties(eemacs-tui-magit PROPERTIES TIMEOUT 90)
 endif()
 
 eemacs_test(eemacs-tui-tests tests/tui_test.cpp LIBS eemacs_tui_app TIMEOUT 30)

@@ -22,6 +22,7 @@
 
 #if EEMACS_HAVE_ELISP
 #include <eemacs/elisp/engine.hpp>
+#include <eemacs/elisp/scenes.hpp>
 #endif
 
 namespace {
@@ -994,231 +995,51 @@ int main(int argc, char** argv) {
                 if (queued_ms > 50 || got != "t") ++bad;   // never waits; X loads and configures
                 std::filesystem::remove_all(pdir);
             }
-            if (which == "live-magit") {
-                // the real magit (from ~/.emacs.d/elpa, skipped if absent) on a tiny
-                // repo: its status buffer draws with its faces; collapsed sections
-                // hide whole lines, and the headings after them keep their faces
-                const auto repo = std::filesystem::absolute(std::filesystem::path(out) / "mrepo");
-                std::filesystem::remove_all(repo);
-                std::filesystem::create_directories(repo);
-                for (const char* f : {"a.txt", "b.txt", "c.txt"}) std::ofstream(repo / f) << "one\ntwo\nthree\n";
-                const std::string sh = "cd '" + repo.string() + "' && git init -q && git config user.name t && git config user.email t@t && git add . && git commit -qm init"
-                                       " && printf 'changed\\n' >> a.txt && printf 'changed\\n' >> b.txt && printf 'changed\\n' >> c.txt";
-                if (std::system(sh.c_str()) != 0) { std::printf("live-magit: skipped, no git\n"); return 0; }
-                const auto has = e.eval("(progn (package-initialize) (if (require 'magit nil t) \"yes\" \"no\"))");
-                if (has != "\"yes\"") { std::printf("live-magit: skipped, magit not installed\n"); return 0; }
-                (void)e.eval("(progn (delete-other-windows) (magit-status-setup-buffer \"" + repo.string() + "/\")"
-                             " (goto-char (point-min)) (magit-section-show-level-2-all) (goto-char (point-min)))");
-                e.wait_idle();
-                app.send(eemacs::app::EngineFrame{});
-                for (int i = 0; i < 30; ++i) app.tick();
-                const auto snap = e.snapshot();
-                const auto* sw = snap->selected_window();
-                const auto* sb = sw ? snap->buffer(sw->buffer) : nullptr;
-                int headings = 0, styled = 0;
-                if (sb && sw)
-                    for (int li = 0; li < sb->doc.line_count() && li < 40; ++li) {
-                        if (sw->display && sw->display->hidden(li)) continue;
-                        const auto line = sb->doc.line(li);
-                        if (!line.starts_with("modified")) continue;
-                        ++headings;
-                        for (const auto& sp : sb->doc.syntax(li)) if (sp.face) { ++styled; break; }
+            if (which == "live-magit" || which == "live-packages") {
+                // shared with the TUI: elisp/scenes.hpp, through this adapter
+                struct GuiSceneHost final : eemacs::elisp::scenes::SceneHost {
+                    decltype(app)& a;
+                    std::string dir;
+                    GuiSceneHost(decltype(app)& a_, std::string d) : a(a_), dir(std::move(d)) {}
+                    void pump(int frames) override {
+                        a.send(eemacs::app::EngineFrame{});
+                        for (int i = 0; i < frames; ++i) a.tick();
                     }
-                std::printf("  magit: %s, %d file headings shown, %d with magit's face, frame-state errors %s\n",
-                            sb ? sb->name.c_str() : "?", headings, styled, e.eval("eemacs--state-errors").c_str());
-                if (headings != 3 || styled != 3 || e.eval("eemacs--state-errors") != "nil") ++bad;
-                const auto& fbm = app.window().framebuffer();
-                (void)mayag::imageio::write_png(out + "/magit.png", fbm.to_rgba8(), fbm.width(), fbm.height());
-                // transient (magit's key menus): `?' opens magit-dispatch in a bottom
-                // side window (display-buffer-in-side-window splits the root window)
-                (void)e.eval("(eemacs-set-profile 'emacs 'pc)");
-                (void)e.wait_for(e.keys("?"));
-                app.send(eemacs::app::EngineFrame{});
-                for (int i = 0; i < 20; ++i) app.tick();
-                bool menu = false;
-                eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& x) {
-                    menu = menu || x.buffer.name == " *transient*";
-                });
-                const auto techo = e.eval("(current-message)");
-                std::printf("  transient: menu %s, echo %s\n", menu ? "shown" : "MISSING", techo.c_str());
-                if (!menu || techo.find("not a live window") != std::string::npos) ++bad;
-                const auto& fbt = app.window().framebuffer();
-                (void)mayag::imageio::write_png(out + "/transient.png", fbt.to_rgba8(), fbt.width(), fbt.height());
-                (void)e.keys("C-g");
-                // commit: stage the file, `c c' opens COMMIT_EDITMSG through
-                // with-editor (git runs, calls back into this Emacs), type, C-c C-c
-                const auto settle_for = [&](int ms, const std::string& until) {
-                    for (int i = 0; i < ms / 20; ++i) {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                        app.send(eemacs::app::EngineFrame{});
-                        app.tick();
-                        if (!until.empty() && e.eval(until) == "t") return true;
+                    std::vector<eemacs::elisp::scenes::DrawnWindow> windows() override {
+                        using DW = eemacs::elisp::scenes::DrawnWindow;
+                        std::vector<DW> out;
+                        const auto& mm = a.model();
+                        eemacs::gui::for_each_window(mm.tree, [&](const eemacs::gui::Window& x) {
+                            DW d{.buffer = x.buffer.name, .selected = x.id == mm.selected};
+                            const auto it = mm.text_rects.find(std::to_underlying(x.id));
+                            if (it != mm.text_rects.end() && mm.look.line_h > 0)
+                                d.text_rows = static_cast<int>(it->second.extent.target().y / mm.look.line_h);
+                            if (x.lisp_mode_line) d.mode_line_text = x.lisp_mode_line->text;
+                            d.app_buffer = x.app_buffer;
+                            d.utility = x.utility;
+                            using C = eemacs::gui::Look::Caret;
+                            const auto c = x.caret.value_or(C::block);
+                            d.caret = c == C::bar ? DW::Caret::bar : c == C::underline ? DW::Caret::underline
+                                    : c == C::none ? DW::Caret::none : DW::Caret::block;
+                            out.push_back(std::move(d));
+                        });
+                        return out;
                     }
-                    return until.empty();
+                    std::vector<eemacs::elisp::scenes::DrawnChild> children() override {
+                        std::vector<eemacs::elisp::scenes::DrawnChild> out;
+                        for (const auto& cf : a.model().child_frames)
+                            out.push_back({cf.anchor, cf.dx, cf.dy, cf.window.lisp_lines.has_value()});
+                        return out;
+                    }
+                    int selected_id() override { return std::to_underlying(a.model().selected); }
+                    void shot(const std::string& name) override {
+                        const auto& fb = a.window().framebuffer();
+                        (void)mayag::imageio::write_png(dir + "/" + name + ".png", fb.to_rgba8(), fb.width(), fb.height());
+                    }
                 };
-                (void)e.eval("(let ((b (magit-get-mode-buffer 'magit-status-mode))) (delete-other-windows) (switch-to-buffer b) (magit-refresh) (goto-char (point-min)) (re-search-forward \"^modified\" nil t) (beginning-of-line))");
-                (void)e.wait_for(e.keys("s"));
-                (void)e.wait_for(e.keys("c c"));
-                const bool editor = settle_for(5000, "(and (get-buffer \"COMMIT_EDITMSG\") (eq (window-buffer (selected-window)) (get-buffer \"COMMIT_EDITMSG\")) t)");
-                (void)e.wait_for(e.type("From the test"));
-                (void)e.wait_for(e.keys("C-c C-c"));
-                const bool committed = settle_for(5000, "(and (equal (magit-git-string \"log\" \"-1\" \"--format=%s\") \"From the test\") t)");
-                std::printf("  commit: editor %s, committed %s\n", editor ? "opened" : "MISSING", committed ? "yes" : "NO");
-                if (!editor || !committed) ++bad;
-                // discard: `k' asks (y-or-n-p) while the magit window stays the one
-                // the frame shows selected (minibuffer-selected-window), `y' discards
-                std::ofstream(repo / "a.txt", std::ios::app) << "scratch\n";
-                (void)e.eval("(let ((b (magit-get-mode-buffer 'magit-status-mode))) (delete-other-windows) (switch-to-buffer b) (magit-refresh) (goto-char (point-min)) (re-search-forward \"^modified\" nil t) (beginning-of-line))");
-                (void)e.wait_for(e.keys("k"));
-                settle_for(200, "");
-                const auto asked = e.eval("(list (and (active-minibuffer-window) t) (buffer-name (window-buffer (minibuffer-selected-window))))");
-                const bool sel_ok = app.model().snapshot && app.model().snapshot->selected_window() &&
-                                    app.model().snapshot->buffer(app.model().snapshot->selected_window()->buffer)->name.starts_with("magit:");
-                (void)e.wait_for(e.keys("y"));
-                const bool discarded = settle_for(3000, "(and (not (member \"a.txt\" (magit-unstaged-files))) t)");
-                std::printf("  discard: asked %s, magit window selected %d, discarded %d\n", asked.c_str(), sel_ok, discarded);
-                if (asked.find("(t \"magit:") != 0 || !sel_ok || !discarded) ++bad;
-            }
-            if (which == "live-packages") {
-                // real third-party UIs (from $EEMACS_PACKAGES, default
-                // /tmp/eemacs-pkgs; skipped if absent): vertico + marginalia in the
-                // minibuffer, corfu's child-frame popup at point
-                const char* env = std::getenv("EEMACS_PACKAGES");
-                const std::string dir = env ? env : "/tmp/eemacs-pkgs";
-                const auto has = e.eval("(progn (setq package-user-dir \"" + dir + "\") (package-initialize)"
-                                        " (if (and (require 'vertico nil t) (require 'marginalia nil t) (require 'corfu nil t)) \"yes\" \"no\"))");
-                if (has != "\"yes\"") { std::printf("live-packages: skipped, vertico/marginalia/corfu not in %s\n", dir.c_str()); return 0; }
-                (void)e.eval("(progn (vertico-mode 1) (marginalia-mode 1) (setq corfu-auto t corfu-auto-delay 0 corfu-auto-prefix 2)"
-                             " (global-corfu-mode 1) (delete-other-windows) (switch-to-buffer (get-buffer-create \"pk.el\"))"
-                             " (emacs-lisp-mode) (erase-buffer) (insert \"(defun f ()\\n  \"))");
-                // corfu: typing a prefix pops its child frame up under point
-                e.wait_for(e.type("(with-cur"));
-                e.wait_idle();
-                app.send(eemacs::app::EngineFrame{});
-                for (int i = 0; i < 20; ++i) app.tick();
-                const auto& mm = app.model();
-                const auto lisp_pt = e.eval("(posn-col-row (posn-at-point))");
-                const bool popup = !mm.child_frames.empty();
-                const auto* cf = popup ? &mm.child_frames.front() : nullptr;
-                std::printf("  corfu: point at %s, popup %s (anchor %d, %d,%d)\n", lisp_pt.c_str(), popup ? "shown" : "MISSING",
-                            cf ? cf->anchor : -1, cf ? cf->dx : -1, cf ? cf->dy : -1);
-                // under point: the line below, starting at or left of point's column
-                if (!cf || cf->anchor != std::to_underlying(mm.selected) || cf->dy != 2 || cf->dx > 11) ++bad;
-                const auto& fb1 = app.window().framebuffer();
-                (void)mayag::imageio::write_png(out + "/corfu.png", fb1.to_rgba8(), fb1.width(), fb1.height());
-                (void)e.eval("(corfu-quit)");
-                // vertico + marginalia: annotations aligned to the frame's width
-                e.wait_for(e.keys("M-x"));
-                e.wait_for(e.type("split"));
-                e.wait_idle();
-                app.send(eemacs::app::EngineFrame{});
-                for (int i = 0; i < 20; ++i) app.tick();
-                const auto r = e.eval("(let ((l (car (eemacs--minibuffer-lines)))) (list (length l) (frame-width) (cl-count-if (lambda (s) (= (string-width s) (frame-width))) l)))");
-                std::printf("  vertico: (lines frame-width full-width-lines) %s\n", r.c_str());
-                // every candidate row spans the frame (aligned annotations, extended highlight)
-                int lines = 0, width = 0, full = 0;
-                if (std::sscanf(r.c_str(), "(%d %d %d)", &lines, &width, &full) != 3 || lines < 5 || width < 100 || full < lines - 2) ++bad;
-                const auto& fb2 = app.window().framebuffer();
-                (void)mayag::imageio::write_png(out + "/vertico.png", fb2.to_rgba8(), fb2.width(), fb2.height());
-                (void)e.keys("C-g");
-                // dashboard + doom-modeline, through GNU's startup order: after-init-hook
-                // builds it, emacs-startup-hook shows it; its banner centres on the
-                // text area; a special-mode app buffer: no line numbers
-                if (e.eval("(and (require 'dashboard nil t) (require 'doom-modeline nil t) t)") == "t") {
-                    (void)e.eval("(progn (eemacs--before-init nil) (doom-modeline-mode 1) (dashboard-setup-startup-hook)"
-                                 " (eemacs--after-init) (eemacs-start \"" + out + "\" nil))");
-                    e.wait_idle();
-                    app.send(eemacs::app::EngineFrame{});
-                    for (int i = 0; i < 20; ++i) app.tick();
-                    const auto& mm = app.model();
-                    const auto* dw = eemacs::gui::find_window(mm.tree, mm.selected);
-                    const auto banner = e.eval("(with-current-buffer \"*dashboard*\" (goto-char 1) (forward-line 2)"
-                                               " (eemacs--space-of (get-text-property 0 'display (get-text-property (point) 'line-prefix)) (point)))");
-                    std::printf("  dashboard: shown %d, own mode line %d, app buffer %d, banner indent %s\n",
-                                dw && dw->buffer.name == "*dashboard*", dw && dw->lisp_mode_line.has_value(),
-                                dw && dw->app_buffer, banner.c_str());
-                    if (!dw || dw->buffer.name != "*dashboard*" || !dw->lisp_mode_line || !dw->app_buffer) ++bad;
-                    if (banner == "nil" || banner == "0") ++bad;   // centred: well right of the edge
-                    const auto& fb3 = app.window().framebuffer();
-                    (void)mayag::imageio::write_png(out + "/dashboard.png", fb3.to_rgba8(), fb3.width(), fb3.height());
-                }
-                // which-key (built in): its idle timer fires while C-x waits for the
-                // next key, and its side window keeps the height Lisp gave it
-                (void)e.eval("(progn (setq which-key-idle-delay 0.05) (which-key-mode 1) (delete-other-windows)"
-                             " (switch-to-buffer \"pk.el\") (eemacs-set-profile 'emacs 'pc))");
-                e.wait_idle();
-                (void)e.keys("C-x");
-                bool popped = false;
-                for (int i = 0; i < 100 && !popped; ++i) {   // up to ~1 s
-                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-                    app.send(eemacs::app::EngineFrame{});
-                    app.tick();
-                    eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& x) {
-                        popped = popped || x.buffer.name == " *which-key*";
-                    });
-                }
-                for (int i = 0; i < 20; ++i) app.tick();
-                float wk_h = 0, root_h = 0;
-                eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& x) {
-                    const auto it = app.model().text_rects.find(std::to_underlying(x.id));
-                    if (it == app.model().text_rects.end()) return;
-                    (x.buffer.name == " *which-key*" ? wk_h : root_h) = it->second.extent.target().y;
-                });
-                std::printf("  which-key: popup %s, %.0f px under %.0f px of text\n", popped ? "shown" : "MISSING", wk_h, root_h);
-                if (!popped || wk_h <= 0 || wk_h > root_h * 0.6f) ++bad;   // its own height, not half the frame
-                const auto& fb4 = app.window().framebuffer();
-                (void)mayag::imageio::write_png(out + "/which-key.png", fb4.to_rgba8(), fb4.width(), fb4.height());
-                (void)e.keys("C-g");
-                // posframe: fit-frame-to-buffer sizes it in (text-pixels . N); the
-                // GUI floats it sized to its two lines
-                if (e.eval("(and (require 'posframe nil t) t)") == "t") {
-                    (void)e.eval("(progn (eemacs-set-profile 'beginner 'pc) (posframe-show \" *pf*\" :string \"hello from posframe\\nsecond line\" :position (point)))");
-                    e.wait_idle();
-                    app.send(eemacs::app::EngineFrame{});
-                    for (int i = 0; i < 20; ++i) app.tick();
-                    const auto size = e.eval("(let ((f (buffer-local-value 'posframe--frame (get-buffer \" *pf*\")))) (and (frame-live-p f) (cons (frame-parameter f 'width) (frame-parameter f 'height))))");
-                    const auto& kids = app.model().child_frames;
-                    std::printf("  posframe: size %s, %zu child frame(s) drawn\n", size.c_str(), kids.size());
-                    if (size != "(19 . 2)" || kids.empty()) ++bad;
-                    const auto& fb5 = app.window().framebuffer();
-                    (void)mayag::imageio::write_png(out + "/posframe.png", fb5.to_rgba8(), fb5.width(), fb5.height());
-                    (void)e.eval("(posframe-delete-all)");
-                }
-                // evil: a bar cursor in insert state (the buffer's own cursor-type) and
-                // its <I> tag in the mode line it edits in place
-                if (e.eval("(and (require 'evil nil t) t)") == "t") {
-                    (void)e.eval("(progn (when (bound-and-true-p doom-modeline-mode) (doom-modeline-mode -1)) (setq-default mode-line-format eemacs--stock-mode-line) (eemacs-set-profile 'emacs 'pc) (delete-other-windows) (switch-to-buffer \"pk.el\") (kill-local-variable 'mode-line-format) (evil-local-mode 1) (evil-insert-state))");
-                    e.wait_idle();
-                    app.send(eemacs::app::EngineFrame{});
-                    for (int i = 0; i < 10; ++i) app.tick();
-                    const auto& em = app.model();
-                    const auto* ew = eemacs::gui::find_window(em.tree, em.selected);
-                    const bool bar = ew && ew->caret == eemacs::gui::Look::Caret::bar;
-                    const bool tag = ew && ew->lisp_mode_line && ew->lisp_mode_line->text.find("<I>") != std::string::npos;
-                    std::printf("  evil: bar cursor %d, <I> in the mode line %d\n", bar, tag);
-                    if (!bar || !tag) ++bad;
-                    (void)e.eval("(progn (evil-local-mode -1) (kill-local-variable 'cursor-type))");
-                }
-                // vertico-posframe: the minibuffer in a child frame, not the echo area
-                if (e.eval("(and (require 'vertico-posframe nil t) t)") == "t") {
-                    (void)e.eval("(vertico-posframe-mode 1)");
-                    (void)e.keys("M-x");
-                    e.wait_for(e.type("split"));
-                    e.wait_idle();
-                    app.send(eemacs::app::EngineFrame{});
-                    for (int i = 0; i < 20; ++i) app.tick();
-                    const auto mb = e.snapshot()->minibuffer;
-                    bool drawn = false;
-                    for (const auto& cf : app.model().child_frames) drawn = drawn || cf.window.lisp_lines.has_value();
-                    std::printf("  vertico-posframe: shown in %d, drawn in a child frame %d\n", mb ? mb->shown_in : 0, drawn);
-                    if (!mb || mb->shown_in <= 0 || !drawn) ++bad;
-                    const auto& fb6 = app.window().framebuffer();
-                    (void)mayag::imageio::write_png(out + "/vertico-posframe.png", fb6.to_rgba8(), fb6.width(), fb6.height());
-                    (void)e.keys("C-g");
-                    (void)e.eval("(vertico-posframe-mode -1)");
-                }
-                const auto errs = e.eval("eemacs--state-errors");
-                if (errs != "nil") { std::printf("  FAIL frame-state errors: %s\n", errs.c_str()); ++bad; }
+                GuiSceneHost host(app, out);
+                bad += which == "live-magit" ? eemacs::elisp::scenes::scene_magit(e, host, out)
+                                             : eemacs::elisp::scenes::scene_packages(e, host, out);
             }
             if (which == "live-margins") {
                 // flymake's own indicator (a before-string displayed in the margin),
