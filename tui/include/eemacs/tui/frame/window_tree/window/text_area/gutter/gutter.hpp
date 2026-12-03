@@ -29,7 +29,7 @@ struct Gutter : widget {
     int                   rows = 0;
     int                   total_lines = 0;
     int                   current_line = 0;
-    LineNumbers           numbers = LineNumbers::relative;
+    LineNumbers           numbers = LineNumbers::absolute;
     std::vector<FringeAt> fringe;           // any order
     bool                  active = true;
     Interaction           ix{};

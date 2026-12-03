@@ -239,7 +239,10 @@ int main(int argc, char** argv) {
             else if (a == "--emacs-init" && i + 1 < argc) eemacs::app::g_emacs_init = std::filesystem::absolute(argv[++i]);
             else if (a == "--expect-eval" && i + 1 < argc) expect_eval = argv[++i];
             else if (a == "--expect" && i + 1 < argc) expect = argv[++i];
-            else args.emplace_back(a);
+            // the app's own flags (main.cpp): a setup for this launch, never a file
+            else if (a == "--beginner") eemacs::app::g_start_beginner = true, eemacs::app::g_first_run = false;
+            else if (a == "--emacs") eemacs::app::g_start_emacs = true, eemacs::app::g_first_run = false;
+            else if (!a.starts_with("--")) args.emplace_back(a);
         }
         const auto copy = std::filesystem::absolute(std::filesystem::path(out) / "config");
         std::filesystem::remove_all(copy);
@@ -247,7 +250,7 @@ int main(int argc, char** argv) {
         if (!config.empty())
             std::filesystem::copy(config, copy, std::filesystem::copy_options::recursive);
         eemacs::app::g_config_path = copy.string();
-        eemacs::app::g_first_run = true;
+        eemacs::app::g_first_run = !eemacs::app::g_start_beginner && !eemacs::app::g_start_emacs;
         if (!eemacs::app::start_backend(args)) { std::printf("startup: skipped, no Emacs Lisp\n"); return 0; }
         auto& e = eemacs::elisp::engine();
         mayag::AppConfig cfg;

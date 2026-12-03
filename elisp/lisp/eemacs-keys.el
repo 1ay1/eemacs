@@ -567,7 +567,10 @@ modes' electric keys carry `delete-selection', as self-insert does."
   '((make-backup-files . nil) (create-lockfiles . nil) (use-short-answers . t)
     (scroll-conservatively . 101) (shift-select-mode . t)
     (save-interprogram-paste-before-kill . t) (isearch-wrap-pause . no) (isearch-lazy-count . t)
-    (lazy-highlight-initial-delay . 0))
+    (lazy-highlight-initial-delay . 0)
+    ;; the frontends mark a problem's line in the gutter: flymake's own
+    ;; margin glyph (‼) beside it would be a second marker
+    (flymake-indicator-type . nil))
   "Variables the way other editors behave (no foo~ or .#foo files, y/n answers,
 no recentering jumps while scrolling).")
 
@@ -577,7 +580,9 @@ no recentering jumps while scrolling).")
   (if eemacs-zed-mode
       (progn
         (setq eemacs--zed-saved
-              (append (mapcar (lambda (s) (cons (car s) (default-value (car s)))) eemacs--zed-settings)
+              (append (mapcar (lambda (s) (cons (car s) (if (default-boundp (car s)) (default-value (car s))
+                                                          'eemacs--unbound)))
+                              eemacs--zed-settings)
                       (list (cons 'delete-selection-mode delete-selection-mode)
                             (cons 'electric-pair-mode electric-pair-mode)
                             (cons 'transient-mark-mode transient-mark-mode))))
@@ -598,6 +603,8 @@ no recentering jumps while scrolling).")
       (pcase (car s)
         ((or 'delete-selection-mode 'electric-pair-mode 'transient-mark-mode)
          (funcall (car s) (if (cdr s) 1 -1)))
+        ;; a library loaded later defaults it again (defcustom): unbind it
+        ((guard (eq (cdr s) 'eemacs--unbound)) (makunbound (car s)))
         (_ (set-default (car s) (cdr s)))))
     (setq eemacs--zed-saved nil)))
 

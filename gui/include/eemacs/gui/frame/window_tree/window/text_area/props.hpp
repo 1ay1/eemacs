@@ -81,7 +81,7 @@ struct Viewport {
 
 /// Per-window display options (the minor modes that change pixels).
 struct Display {
-    LineNumbers        numbers = LineNumbers::relative;
+    LineNumbers        numbers = LineNumbers::absolute;
     bool               hl_line = true;
     std::optional<int> fill_column = 80;
     bool               indent_guides = true;

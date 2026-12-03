@@ -28,7 +28,7 @@ struct Gutter {
     int      first = 0, last = 0;   // visible rows [first, last)
     float    frac = 0;              // pixels of line `first` scrolled above the view
     float    height_px = 0;         // the text viewport's height
-    LineNumbers                     numbers = LineNumbers::relative;
+    LineNumbers                     numbers = LineNumbers::absolute;
     std::vector<FringeAt>           fringe;
     const std::vector<Diagnostic>*  diagnostics = nullptr;
     bool     active = true;

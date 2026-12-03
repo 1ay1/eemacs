@@ -64,9 +64,14 @@ lines, which the frontend keeps the proportions of."
 
 (defun eemacs--mode-name ()
   (let ((s (condition-case nil (format-mode-line mode-name 0) (error ""))))
-    (if (equal s "")
-        (capitalize (replace-regexp-in-string "-mode\\'" "" (symbol-name major-mode)))
-      s)))
+    (cond ((equal s "")
+           (capitalize (replace-regexp-in-string "-mode\\'" "" (symbol-name major-mode))))
+          ;; cc-mode appends its minor states ("C++//l", "C/*la"): a
+          ;; newcomer sees the language, as Zed shows it
+          ((and (bound-and-true-p eemacs-beginner) (bound-and-true-p c-buffer-is-cc-mode)
+                (string-match "\\`[^/]+" s))
+           (match-string 0 s))
+          (t s))))
 
 (defconst eemacs--overlay-kinds
   '((isearch . current_match) (lazy-highlight . search) (match . search) (highlight . search)
@@ -598,16 +603,28 @@ stock ones, as (KEY LABEL)."
   "Menu-bar keys the frontends draw themselves (Emacs's stock menus).")
 (defvar eemacs--menu-bar-cache nil)
 
+(defconst eemacs--beginner-menu-labels
+  '(("Flymake") ("Eglot" . "Code") ("Yasnippet" . "Snippets") ("YASnippet" . "Snippets")
+    ("Abbrev") ("Outline") ("Hide/Show") ("Hs"))
+  "Beginner mode's names for menus that name Emacs's machinery: nil hides
+the menu (flymake's problems are in Go and View already).")
+
 (defun eemacs--menu-bar-extras ()
   "Menu-bar menus beyond the stock ones (a major mode's, a minor mode's,
 `easy-menu-define' in init.el), as (KEY LABEL), in menu-bar order, for
 the ordinary selected window (the minibuffer's own menus never show).
 Cached on the active keymaps: `menu-bar-keymap' is too dear per keystroke."
-  (let ((w (if (minibufferp (window-buffer (selected-window)))
-               (or (minibuffer-selected-window) (frame-first-window))
-             (selected-window))))
-    (if (eq w (selected-window)) (eemacs--menu-bar-extras-1)
-      (with-selected-window w (eemacs--menu-bar-extras-1)))))
+  (let* ((w (if (minibufferp (window-buffer (selected-window)))
+                (or (minibuffer-selected-window) (frame-first-window))
+              (selected-window)))
+         (all (if (eq w (selected-window)) (eemacs--menu-bar-extras-1)
+                (with-selected-window w (eemacs--menu-bar-extras-1)))))
+    (if (not (bound-and-true-p eemacs-beginner)) all
+      (delq nil (mapcar (lambda (it)
+                          (let ((rename (assoc (cadr it) eemacs--beginner-menu-labels)))
+                            (cond ((not rename) it)
+                                  ((cdr rename) (list (car it) (cdr rename))))))
+                        all)))))
 
 (defun eemacs--menu-bar-extras-1 ()
   (let* ((g (lookup-key global-map [menu-bar]))

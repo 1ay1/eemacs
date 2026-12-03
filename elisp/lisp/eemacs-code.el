@@ -33,11 +33,22 @@
         (car contact)))))
 
 (defun eemacs--maybe-eglot ()
+  ;; not `eglot-ensure': it waits for the next command in the buffer, so a
+  ;; file opened from the shell or a click showed no problems until a key
   (when (and eemacs-auto-eglot (not (file-remote-p default-directory))
              (derived-mode-p 'prog-mode) (eemacs--eglot-program))
-    (condition-case err
-        (let ((inhibit-message t)) (eglot-ensure))
-      (error (message "eglot: %s" (error-message-string err))))))
+    (let ((b (current-buffer)))
+      (run-at-time 0 nil
+                   (lambda ()
+                     (when (and (buffer-live-p b) (not (buffer-local-value 'eglot--managed-mode b)))
+                       (with-current-buffer b
+                         (condition-case err
+                             (let ((inhibit-message t))
+                               (if (eglot-current-server)
+                                   (eglot--maybe-activate-editing-mode)   ; the project's server: join it
+                                 (apply #'eglot (eglot--guess-contact))))
+                           (error (message "Couldn't start the language server: %s"
+                                           (error-message-string err)))))))))))
 
 (add-hook 'find-file-hook #'eemacs--maybe-eglot)
 
@@ -67,14 +78,23 @@
           ((string-match-p "warn" name) 'warning)
           (t 'note))))
 
+(defun eemacs--diagnostic-sentence (text)
+  "TEXT's first line as a newcomer reads it: without eglot's \"clang
+[code]: \" (the Problems list keeps the source and code), capitalized."
+  (let ((s (car (split-string (or text "") "\n"))))
+    (when (string-match "\\`[[:alnum:]_.-]+\\(?: \\[[^]\n]*\\]\\)?: " s)
+      (setq s (substring s (match-end 0))))
+    (if (string-empty-p s) s (concat (upcase (substring s 0 1)) (substring s 1)))))
+
 (defun eemacs--buffer-diagnostics ()
   "(BEG END SEVERITY TEXT) for every flymake diagnostic in the buffer."
   (when (and (bound-and-true-p flymake-mode) (fboundp 'flymake-diagnostics))
-    (let (out)
+    (let ((plain (bound-and-true-p eemacs-beginner)) out)
       (dolist (d (flymake-diagnostics))
         (push (list (flymake-diagnostic-beg d) (flymake-diagnostic-end d)
                     (eemacs--diagnostic-severity (flymake-diagnostic-type d))
-                    (car (split-string (or (flymake-diagnostic-text d) "") "\n")))
+                    (if plain (eemacs--diagnostic-sentence (flymake-diagnostic-text d))
+                      (car (split-string (or (flymake-diagnostic-text d) "") "\n"))))
               out))
       out)))
 
