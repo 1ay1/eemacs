@@ -34,6 +34,12 @@ configuration never fight:
 ```
 
 Load order is defaults → custom.el → init.el, so code you wrote always wins.
+
+Already use Emacs? In Emacs Mode with no `~/.config/eemacs/init.el`, eemacs
+loads your GNU Emacs config the way GNU does: `~/.emacs`, `~/.emacs.el`,
+`~/.emacs.d/init.el` or `~/.config/emacs/init.el`, with its `early-init.el`
+first and the packages in its `elpa/` activated. Create an eemacs init.el to
+keep the two apart; `--no-config` loads neither.
 custom.el also remembers your open workspace tabs and each one's panes
 (`eemacs-gui-tabs`, `eemacs-gui-tab-layouts`, and the `eemacs-tui-` pair), so
 they come back next launch.
