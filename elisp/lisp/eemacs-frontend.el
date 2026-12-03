@@ -567,7 +567,10 @@ KIND `item', `submenu' or `separator'; CHECK nil, `on', `off', `radio-on',
                         (sub (or (keymapp def) (and (symbolp def) (boundp def) (keymapp (symbol-value def)))))
                         (keys (or (let ((k (plist-get props :keys))) (and (stringp k) k))
                                   (and (symbolp def) (not sub) (commandp def)
-                                       (let ((k (where-is-internal def nil t))) (and k (key-description k))))
+                                       (let ((k (if (fboundp 'eemacs-complete--key-for)
+                                                    (eemacs-complete--key-for def)
+                                                  (where-is-internal def nil t))))
+                                         (and k (key-description k))))
                                   "")))
                    (push (list (if sub 'submenu 'item) (substring-no-properties label) keys (and enabled t) check
                                (if (and sub (symbolp def) (not (keymapp def))) (symbol-value def) def))

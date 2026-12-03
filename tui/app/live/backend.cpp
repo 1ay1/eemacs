@@ -65,6 +65,16 @@ using P = eemacs::core::MinibufferPlace;
     return p;
 }
 
+/// The menu bar's menus: Emacs's stock ones (as `emacs -nw` shows them),
+/// then those Lisp adds (a mode's, a package's) before Help. Lisp opens each.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> menu_bar_menus(const eemacs::core::Snapshot& s) {
+    std::vector<std::pair<std::string, std::string>> out{
+        {"file", "File"}, {"edit", "Edit"}, {"options", "Options"}, {"buffer", "Buffers"}, {"tools", "Tools"}};
+    for (const auto& e : s.menu_bar_extras) out.push_back(e);
+    out.emplace_back("help-menu", "Help");
+    return out;
+}
+
 /// Snapshot → widget tree: the GUI's Build, for terminal widgets.
 struct Build {
     Model&                        m;
@@ -306,9 +316,20 @@ Frame frame(const Model& m) {
     f.windows.root = m.tree;
     f.echo.state = m.echo;
     f.child_frames = m.child_frames;
-    if (m.snapshot && !m.snapshot->menu_bar_extras.empty()) {   // Lisp's menu-bar titles
+    // beginners: one plain status bar for the frame ("No problems · Ln 4, Col 2 ·
+    // main · C++"), as the GUI and Zed have it; a package's own mode line
+    // (doom-modeline, a customized mode-line-format) still draws its own
+    if (m.snapshot && m.snapshot->beginner)
+        for_each_window(f.windows.root, [&](Window& w) {
+            w.buffer.major_mode = eemacs::core::friendly_mode(w.buffer.major_mode);
+            w.buffer.minor_modes.clear();
+            if (w.lisp_mode_line || !w.mode_line) return;
+            w.mode_line = false;
+            if (w.selected) f.echo.status = FrameStatus{.window = w.id, .buffer = w.buffer, .point = w.vp.point};
+        });
+    if (m.snapshot) {   // Emacs's menu bar, its menus drawn natively
         MenuBar mb;
-        for (const auto& [k, t] : m.snapshot->menu_bar_extras) mb.titles.push_back(t);
+        for (const auto& [k, t] : menu_bar_menus(*m.snapshot)) mb.titles.push_back(t);
         if (m.snapshot->lisp_menu) mb.open = m.lisp_menu_title;
         f.menu_bar = std::move(mb);
     }
@@ -456,8 +477,8 @@ void send_mouse(Model& m, const maya::MouseEvent& e) {
         if (m.snapshot->lisp_menu && m.lisp_menu_title == mt->menu) {
             g_engine->post(mouse::menu_close());
             m.lisp_menu_title.reset();
-        } else if (i < m.snapshot->menu_bar_extras.size()) {
-            g_engine->post(mouse::menu_bar_open(m.snapshot->menu_bar_extras[i].first));
+        } else if (const auto menus = menu_bar_menus(*m.snapshot); i < menus.size()) {
+            g_engine->post(mouse::menu_bar_open(menus[i].first));
             m.lisp_menu_title = mt->menu;
             m.menu_sel.reset();
         }

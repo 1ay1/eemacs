@@ -318,20 +318,29 @@ minibuffer itself."
 
 ;;; What the frontends draw
 
+(defvar eemacs-command-wrappers nil
+  "((EMACS-COMMAND . BEGINNER-COMMAND) ...): the command a beginner's key
+runs in place of Emacs's (`eemacs-cut' for `kill-region'), set by the
+frontend from its command table.")
+
 (defun eemacs-complete--key-for (sym)
   "The key to show for command SYM.  Emacs's choice (`where-is-internal'
 prefers ASCII sequences, so C-x C-f); with Zed's keys on, a single chord
-wins instead (Ctrl+Shift+F, not M-s p), as Zed's palette shows."
+wins instead (Ctrl+Shift+F, not M-s p), as Zed's palette shows, and a
+command a beginner reaches through a wrapper shows the wrapper's key."
   (if (not (bound-and-true-p eemacs-zed-mode))
       (where-is-internal sym nil t)
-    (let ((keys (cl-remove-if (lambda (k) (let ((e (aref k 0)))   ; menu-bar, remap, mouse
-                                            (or (consp e)
-                                                (and (symbolp e)
-                                                     (or (memq e '(menu-bar tool-bar tab-bar remap header-line mode-line))
-                                                         (string-match-p "mouse\\|wheel" (symbol-name e)))))))
-                              (where-is-internal sym nil nil))))
+    (let* ((wrapper (cdr (assq sym eemacs-command-wrappers)))
+           (keys (cl-remove-if (lambda (k) (let ((e (aref k 0)))   ; menu-bar, remap, mouse
+                                             (or (consp e)
+                                                 (and (symbolp e)
+                                                      (or (memq e '(menu-bar tool-bar tab-bar remap header-line mode-line))
+                                                          (string-match-p "mouse\\|wheel" (symbol-name e)))))))
+                               (append (and wrapper (where-is-internal wrapper nil nil))
+                                       (where-is-internal sym nil nil)))))
       (or (cl-find-if (lambda (k) (= (length k) 1)) keys)
-          (where-is-internal sym nil t)))))
+          (where-is-internal sym nil t)
+          (and wrapper (where-is-internal wrapper nil t))))))
 
 (defun eemacs-complete--annotate (cand)
   "Marginalia for CAND: a command's key and docstring, a buffer's mode/file."

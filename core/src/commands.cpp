@@ -279,7 +279,12 @@ std::string command_titles_lisp() {
             if (sym == table) sym = wrapper;
         out += "(" + std::string(sym) + " " + q(title) + " . " + q(ci.summary) + ")";
     }
-    return out + "))";
+    out += "))";
+    // the Emacs command each beginner command stands in for: a menu's Cut
+    // (kill-region) shows the key of what a beginner presses (eemacs-cut)
+    out += " (setq eemacs-command-wrappers '(";
+    for (const auto& [table, wrapper] : kWrappers) out += "(" + std::string(table) + " . " + std::string(wrapper) + ")";
+    return "(progn " + out + ")))";
 }
 
 std::string command_lisp(Command c) {
