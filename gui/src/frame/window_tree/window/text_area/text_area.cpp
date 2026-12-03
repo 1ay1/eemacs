@@ -351,6 +351,13 @@ Node TextArea::view(const Ctx& c) const {
         Node row = mayag::memo(key, [&] {
             return (h(node(line_runs(t, li, l, face::fg_default, dm))) | height(lh) | align(mayag::Align::center)).build();
         });
+        // Lisp's right margin (magit-log's author/date columns) is its own
+        // area: the text stops short of it, as in GNU
+        if (vp.right_margin > 0) {
+            const float text_w = std::max(0.0f, vp_w - static_cast<float>(vp.right_margin) * cw - 4 - tx);
+            layers.push_back((h(node(std::move(row))) | max_size(text_w, lh) | clip | absolute(tx, row_y(li))).build());
+            continue;
+        }
         layers.push_back((h(node(std::move(row))) | absolute(tx, row_y(li))).build());
     }
 

@@ -1001,6 +1001,22 @@ int main(int argc, char** argv) {
                 if (headings != 3 || styled != 3 || e.eval("eemacs--state-errors") != "nil") ++bad;
                 const auto& fbm = app.window().framebuffer();
                 (void)mayag::imageio::write_png(out + "/magit.png", fbm.to_rgba8(), fbm.width(), fbm.height());
+                // transient (magit's key menus): `?' opens magit-dispatch in a bottom
+                // side window (display-buffer-in-side-window splits the root window)
+                (void)e.eval("(eemacs-set-profile 'emacs 'pc)");
+                (void)e.wait_for(e.keys("?"));
+                app.send(eemacs::app::EngineFrame{});
+                for (int i = 0; i < 20; ++i) app.tick();
+                bool menu = false;
+                eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& x) {
+                    menu = menu || x.buffer.name == " *transient*";
+                });
+                const auto techo = e.eval("(current-message)");
+                std::printf("  transient: menu %s, echo %s\n", menu ? "shown" : "MISSING", techo.c_str());
+                if (!menu || techo.find("not a live window") != std::string::npos) ++bad;
+                const auto& fbt = app.window().framebuffer();
+                (void)mayag::imageio::write_png(out + "/transient.png", fbt.to_rgba8(), fbt.width(), fbt.height());
+                (void)e.keys("C-g");
             }
             if (which == "live-packages") {
                 // real third-party UIs (from $EEMACS_PACKAGES, default

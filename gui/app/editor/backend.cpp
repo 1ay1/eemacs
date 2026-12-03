@@ -136,7 +136,10 @@ struct Build {
         std::vector<float> lisp;
         for (const auto& k : l.kids) {
             const int n = sp.axis == Axis::row ? k.cols : k.lines;
-            if (n > 0) lisp.push_back(static_cast<float>(n));
+            // stacked: Lisp's lines count its mode line, not the frontend's own
+            // tab line and breadcrumbs (about two rows more per window), so a
+            // 4-line *Warnings* keeps a text area
+            if (n > 0) lisp.push_back(static_cast<float>(n) + (sp.axis == Axis::row ? 0.0f : 2.0f));
         }
         if (lisp.size() != l.kids.size()) lisp.clear();
         const auto* prev = split_in(old, sp.id);
