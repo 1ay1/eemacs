@@ -654,7 +654,10 @@ modes' electric keys carry `delete-selection', as self-insert does."
     ;; "string-literal / M-x eglot-code-actions: ..." under the code is Lisp
     (eldoc-display-functions . nil)
     ;; a quick fix is the gutter's bulb, not a "M-x ..." hint
-    (eglot-code-action-indications . (margin)))
+    (eglot-code-action-indications . (margin))
+    ;; Quick Open is fuzzy, as Zed's: "g12h" finds sub/g12.h, best first
+    ;; (Emacs 31's scored flex style), for file names only
+    (completion-category-overrides . ((project-file (styles flex basic)) (file (styles basic partial-completion flex)))))
   "Variables the way other editors behave (no foo~ or .#foo files, y/n answers,
 no recentering jumps while scrolling).")
 
