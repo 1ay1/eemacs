@@ -97,3 +97,15 @@ endif()
 if(EEMACS_GUI)
     add_subdirectory(gui)
 endif()
+
+# ── install: `cmake --install build --prefix ~/.local` ─────────────────────────────────
+# One command, `eemacs`, as Zed has `zed`; eemacs-tui beside it for -nw; the
+# app in the desktop's launcher.
+include(GNUInstallDirs)
+if(TARGET eemacs-tui)
+    install(TARGETS eemacs-tui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+if(TARGET eemacs-gui)
+    install(TARGETS eemacs-gui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES packaging/eemacs.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+endif()

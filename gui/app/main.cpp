@@ -1,20 +1,26 @@
-// eemacs-gui — the eemacs editor window, on the GPU.
+// eemacs — the editor, as one command (launch.hpp): a window on the GPU, or
+// the terminal editor with -nw / without a display.
 //
-//   eemacs-gui [FOLDER | FILE...]   open a project / files
-//   eemacs-gui --bench              the widget bench: every widget on sample
-//                                   buffers, no Lisp (for widget work)
+//   eemacs [FOLDER | FILE...]   open a project / files
+//   eemacs -nw [...]            the same in this terminal (eemacs-tui)
+//   eemacs --bench              the widget bench: every widget on sample
+//                               buffers, no Lisp (for widget work)
 //
 // elispp is the backend of everything (VISION.md): every buffer, window and
 // key is Lisp's, so C-x C-f opens real files, C-x C-s writes them, and
 // init.el's bindings are the editor's. The window is redisplay and input.
 
 #include "editor/start.hpp"
+#include "launch.hpp"
 
 #include <cstdio>
 #include <string>
 #include <vector>
 
 int main(int argc, char** argv) {
+    // before Lisp's thread exists: these exec or fork
+    if (const auto rc = eemacs::app::launch::dispatch(argc, argv)) return *rc;
+    if (const auto rc = eemacs::app::launch::detach(argc, argv)) return *rc;
 #if EEMACS_HAVE_ELISP
     // Lisp stops before main returns: static destructors must never run under
     // the Lisp thread (statics it initialized are destroyed before atexit hooks)
@@ -48,7 +54,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,
                      "eemacs: no Emacs Lisp to run. eemacs runs Emacs's own Lisp (elispp) and needs an\n"
                      "Emacs install's lisp/ tree: install Emacs, or point ELISPP_EMACS_DIR at one\n"
-                     "(e.g. /usr/share/emacs/31.1). `eemacs-gui --bench` shows the widgets without it.\n");
+                     "(e.g. /usr/share/emacs/31.1). `eemacs --bench` shows the widgets without it.\n");
         return 1;
     }
     mayag::AppConfig cfg;
@@ -56,5 +62,6 @@ int main(int argc, char** argv) {
     cfg.size  = {1440, 900};
     cfg.theme = eemacs::gui::themes::eemacs_mocha.chrome;
     cfg.fonts = eemacs::app::fonts();
+    eemacs::app::launch::started();
     return mayag::run<eemacs::app::App>(std::move(cfg));
 }

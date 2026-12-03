@@ -35,7 +35,9 @@ target_link_libraries(eemacs_gui_app PUBLIC eemacs::gui eemacs::core)
 eemacs_warnings(eemacs_gui_app)
 eemacs_gui_pch(eemacs_gui_app)
 
-add_executable(eemacs-gui app/main.cpp)
+add_executable(eemacs-gui app/main.cpp app/launch.cpp)
+# the command people type, as `zed`: `eemacs`, which runs eemacs-tui with -nw
+set_target_properties(eemacs-gui PROPERTIES OUTPUT_NAME eemacs)
 add_executable(eemacs-gui-snap app/snap.cpp)
 foreach(app IN ITEMS eemacs-gui eemacs-gui-snap)
     target_link_libraries(${app} PRIVATE eemacs_gui_app)

@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=eemacs
+GenericName=Text Editor
+Comment=A fast, friendly code editor with Emacs underneath
+Exec=eemacs %F
+Icon=accessories-text-editor
+Terminal=false
+StartupWMClass=eemacs
+Categories=Development;TextEditor;IDE;
+Keywords=editor;code;text;emacs;zed;ide;
+MimeType=text/plain;text/x-c;text/x-c++;text/x-python;text/x-shellscript;text/markdown;text/x-lisp;application/json;application/x-yaml;inode/directory;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=eemacs

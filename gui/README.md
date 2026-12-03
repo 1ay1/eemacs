@@ -8,14 +8,15 @@ Vulkan/Wayland (software headless).
 include/ src/   eemacs::gui   the widgets (one small TU each); no engine, no app state
 app/editor/     eemacs::app   the editor window: model, view, input routing;
                               backend.{hpp,cpp} is its link to elispp (VISION.md)
-app/main.cpp    eemacs-gui    the app; app/snap.cpp: headless frames
+app/main.cpp    eemacs        the app (app/launch.cpp: one command, -nw, detach); app/snap.cpp: headless frames
 ```
 
 Built from the top-level project (`cmake -S . -B build -G Ninja && ninja -C build`):
 
 ```sh
-build/bin/eemacs-gui ~/code/project          # open a folder (or FILE...)
-build/bin/eemacs-gui --bench                 # the widget bench: every widget on sample buffers, no Lisp
+build/bin/eemacs ~/code/project              # open a folder (or FILE...); -nw for this terminal
+build/bin/eemacs --bench                     # the widget bench: every widget on sample buffers, no Lisp
+cmake --install build --prefix ~/.local      # `eemacs` on PATH and in the app launcher
 build/bin/eemacs-gui-snap out 1440 900 live  # the real engine, rendered headlessly (+ live-mx, live-find)
 build/bin/eemacs-gui-snap out 1440 900 all   # every bench scene → out/*.png + layout audit + a11y
 build/bin/eemacs-gui-tests                   # gestures, pixels, layout audit, contrast, the engine link
