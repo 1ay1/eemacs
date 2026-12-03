@@ -19,7 +19,10 @@ struct App {
     using Sub   = jaal::Sub<Msg>;
 
     static Cmd init(Model& m) {
-        if (g_engine) apply_snapshot(m, g_engine->snapshot());
+        if (g_engine) {
+            refresh_vc(m);
+            apply_snapshot(m, g_engine->snapshot());
+        }
         return {};
     }
 
@@ -48,7 +51,11 @@ struct App {
         sync_frame_size(m, m.cols, m.lines);
         return {};
     }
-    static Cmd update(Model&, const Key& k) { send_key(k.ev); return {}; }
+    static Cmd update(Model& m, const Key& k) {
+        if (frame_owns_keys(m)) frame_key(m, k.ev);
+        else send_key(k.ev);
+        return {};
+    }
     static Cmd update(Model& m, const Mouse& e) { send_mouse(m, e.ev); return {}; }
     static Cmd update(Model&, const Paste& p) {
         if (g_engine && !p.text.empty()) g_engine->type(p.text);

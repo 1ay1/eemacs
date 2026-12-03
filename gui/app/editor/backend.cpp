@@ -9,6 +9,7 @@
 
 #include <eemacs/core/frame_plan.hpp>
 #include <eemacs/core/palette.hpp>
+#include <eemacs/core/mouse.hpp>
 #include <eemacs/core/faces_setup.hpp>
 
 #include "editor/commands.hpp"
@@ -504,17 +505,12 @@ void send_frame_size(const Model& m) {
 namespace {
 
 [[nodiscard]] std::string lisp_str(std::string_view v) {
-    std::string s = "\"";
-    for (const char c : v) {
-        if (c == '"' || c == '\\') s += '\\';
-        s += c;
-    }
-    return s + "\"";
+    return eemacs::core::mouse::lisp_str(v);
 }
 
-[[nodiscard]] std::string click_form(WindowId id, Pos p, const char* fn, std::string_view extra = {}) {
-    return "(" + std::string(fn) + " " + std::to_string(std::to_underlying(id)) + " " + std::to_string(p.line) + " " +
-           std::to_string(p.col) + (extra.empty() ? "" : " ") + std::string(extra) + ")";
+[[nodiscard]] eemacs::core::mouse::Button btn(mayag::MouseButton b) noexcept {
+    using B = eemacs::core::mouse::Button;
+    return b == mayag::MouseButton::right ? B::right : b == mayag::MouseButton::middle ? B::middle : B::left;
 }
 
 /// The tab under a tab target: (window, index) → buffer name.
@@ -538,29 +534,31 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
             case mayag::MouseButton::left:
                 // ⌘-click (a Mac) or Ctrl-click: go to the definition, as every editor does
                 if (m.keymap == mayag::Keymap::mac ? mods.super : mods.ctrl) {
-                    g_engine->post(click_form(ta->window, pos, "eemacs-definition-at"));
+                    g_engine->post(eemacs::core::mouse::definition_at(std::to_underlying(ta->window), pos.line, pos.col));
                     return true;
                 }
                 if (mods.alt && beginner(m)) {   // Alt+click: another cursor (Option on a Mac)
-                    g_engine->post(click_form(ta->window, pos, "eemacs-mc-add-at"));
+                    g_engine->post(eemacs::core::mouse::cursor_add_at(std::to_underlying(ta->window), pos.line, pos.col));
                     return true;
                 }
                 m.grab = grab::Select{ta->window, pos};
-                g_engine->post(click_form(ta->window, pos, "eemacs-click"));
+                g_engine->post(eemacs::core::mouse::press(std::to_underlying(ta->window), pos.line, pos.col,
+                                                          eemacs::core::mouse::Button::left, false));
                 return true;
             case mayag::MouseButton::middle:   // X11's paste-at-click (mouse-yank-at-point: at point)
-                g_engine->post(click_form(ta->window, pos, "eemacs-middle-click"));
+                g_engine->post(eemacs::core::mouse::press(std::to_underlying(ta->window), pos.line, pos.col,
+                                                          eemacs::core::mouse::Button::middle, false));
                 return true;
             default:
                 // right: with context-menu-mode Lisp builds the menu (context-menu-functions);
                 // otherwise the frame's own context menu, whose items run Lisp commands
-                if (m.snapshot && m.snapshot->context_menu_mode) {
-                    m.lisp_menu_title.reset();   // at the pointer
-                    g_engine->post(click_form(ta->window, pos, "eemacs-context-menu"));
-                    return true;
-                }
-                g_engine->post(click_form(ta->window, pos, "eemacs-click"));
-                return false;
+            {
+                const bool cmm = m.snapshot && m.snapshot->context_menu_mode;
+                if (cmm) m.lisp_menu_title.reset();   // at the pointer
+                g_engine->post(eemacs::core::mouse::press(std::to_underlying(ta->window), pos.line, pos.col,
+                                                          eemacs::core::mouse::Button::right, cmm));
+                return cmm;
+            }
         }
     }
     if (const auto* gu = std::get_if<target::Gutter>(&*t)) {   // a line number: select the line
@@ -568,7 +566,7 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
         if (!w || button != mayag::MouseButton::left) return false;
         const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get(), w->vp.left_margin);
         m.grab = grab::Select{gu->window, Pos{pos.line, 0}, true};
-        g_engine->post(click_form(gu->window, pos, "eemacs-select-word-or-line", "3"));
+        g_engine->post(eemacs::core::mouse::select_line(std::to_underlying(gu->window), pos.line));
         return true;
     }
     if (const auto* sb = std::get_if<target::ScrollBar>(&*t)) {   // jump the view there; Lisp follows
@@ -585,32 +583,27 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
     if (const auto* ta = std::get_if<target::TextArea>(&*t)) {
         Window* w = window(m, ta->window);
         if (!w || button != mayag::MouseButton::left) return true;
-        if (count >= 2) {
-            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get(), w->vp.left_margin);
-            g_engine->post(click_form(ta->window, pos, "eemacs-select-word-or-line", count == 2 ? "2" : "3"));
-        } else {
-            // a click, not a drag: on a link (a button, a help reference, a dired
-            // file, an org link) Lisp's keymaps there decide what it does
-            const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get(), w->vp.left_margin);
-            g_engine->post(click_form(ta->window, pos, "eemacs-click-follow"));
-        }
+        // 2: a word, 3: a line; 1, not a drag: on a link (a button, a help
+        // reference, a dired file, an org link) Lisp's keymaps decide
+        const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get(), w->vp.left_margin);
+        g_engine->post(eemacs::core::mouse::click(std::to_underlying(ta->window), pos.line, pos.col, count));
         return true;   // a single click already moved point on press
     }
     if (const auto* cd = std::get_if<target::Candidate>(&*t)) {
-        g_engine->post(std::string(count >= 2 ? "(eemacs-complete-accept " : "(eemacs-complete-select ") +
-                       std::to_string(cd->index) + ")");
+        g_engine->post(eemacs::core::mouse::candidate(cd->index, count >= 2));
         return true;
     }
     if (const auto* pi = std::get_if<target::PopupItem>(&*t); pi && m.snapshot && m.snapshot->popup) {
         // the completion popup: a click inserts that candidate
-        g_engine->post("(eemacs-popup-insert " + std::to_string(m.snapshot->popup->offset + pi->index) + ")");
+        g_engine->post(eemacs::core::mouse::popup_insert(m.snapshot->popup->offset + pi->index));
         return true;
     }
     if (const auto* fp = std::get_if<target::FormatLinePart>(&*t)) {
         // Lisp's mode/header line: its local-map's [mode-line mouse-N] binding runs
-        const char* b = button == mayag::MouseButton::right ? "mouse-3" : button == mayag::MouseButton::middle ? "mouse-2" : "mouse-1";
-        g_engine->post("(eemacs-format-line-click " + std::to_string(std::to_underlying(fp->window)) +
-                       (fp->header == 2 ? " 'tab-line " : fp->header == 1 ? " 'header-line " : " 'mode-line ") + std::to_string(fp->charpos) + " '" + b + ")");
+        using L = eemacs::core::mouse::Line;
+        g_engine->post(eemacs::core::mouse::format_line(std::to_underlying(fp->window),
+                                                        fp->header == 2 ? L::tab : fp->header == 1 ? L::header : L::mode,
+                                                        static_cast<int>(fp->charpos), btn(button)));
         return true;
     }
     if (const auto* seg = std::get_if<target::ModeLineSeg>(&*t)) {
@@ -623,34 +616,28 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
             case ModeSeg::encoding:    name = "encoding"; break;
             default: return false;   // position (line numbers), problems: the frame's
         }
-        g_engine->post("(eemacs-mode-line-click " + std::to_string(std::to_underlying(seg->window)) + " '" + name + ")");
+        g_engine->post(eemacs::core::mouse::mode_line_segment(std::to_underlying(seg->window), name));
         return true;
     }
     if (const auto* cr = std::get_if<target::HeaderCrumb>(&*t)) {
         const Window* w = find_window(m.tree, cr->window);
         if (!w) return true;
-        std::string dir = "nil";
-        if (cr->index < w->buffer.dirs.size() && g_project) {
-            auto p = g_project->root();
-            for (std::size_t i = 0; i <= cr->index; ++i) p /= w->buffer.dirs[i];
-            dir = lisp_str(p.string() + "/");
-        }
-        g_engine->post("(eemacs-crumb-click " + std::to_string(std::to_underlying(cr->window)) + " " + dir + ")");
+        g_engine->post(eemacs::core::mouse::crumb(
+            std::to_underlying(cr->window),
+            eemacs::core::mouse::crumb_dir(g_project ? g_project->root().string() : std::string(), w->buffer.dirs, cr->index)));
         return true;
     }
     if (const auto* wt = std::get_if<target::Tab>(&*t)) {   // a workspace tab: tab-bar in Lisp
-        g_engine->post(std::string("(eemacs-workspace '") + (button == mayag::MouseButton::middle ? "close " : "select ") +
-                       std::to_string(wt->index) + ")");
+        g_engine->post(eemacs::core::mouse::workspace(wt->index, button == mayag::MouseButton::middle));
         return true;
     }
     if (const auto* wc = std::get_if<target::TabClose>(&*t)) {
-        g_engine->post("(eemacs-workspace 'close " + std::to_string(wc->index) + ")");
+        g_engine->post(eemacs::core::mouse::workspace(wc->index, true));
         return true;
     }
     const auto tab = [&](WindowId wid, int index, bool close) {
         if (const auto* name = tab_name(m, wid, index))
-            g_engine->post("(eemacs-tab " + std::to_string(std::to_underlying(wid)) + " " + lisp_str(*name) +
-                           (close ? " t)" : ")"));
+            g_engine->post(eemacs::core::mouse::tab(std::to_underlying(wid), *name, close));
         return true;
     };
     if (const auto* bt = std::get_if<target::BufferTab>(&*t))
@@ -668,8 +655,7 @@ bool engine_drag(Model& m, mayag::Vec2 local) {
         const auto bar = ScrollBar{.look = m.look, .total_lines = w->vp.text->line_count(),
                                    .height_px = TextArea::view_height(w->vp)};
         w->vp.pos = eemacs::core::LineScroll::at_progress(bar.progress_for(local.y), bar.total_lines, m.look.line_h);
-        g_engine->post("(eemacs-scroll-to " + std::to_string(std::to_underlying(th->window)) + " " +
-                       std::to_string(w->vp.pos.top) + ")");
+        g_engine->post(eemacs::core::mouse::scroll_to(std::to_underlying(th->window), w->vp.pos.top));
         return true;
     }
     const auto* s = std::get_if<grab::Select>(&m.grab);
@@ -682,7 +668,7 @@ bool engine_drag(Model& m, mayag::Vec2 local) {
     else if (local.y > vh) TextArea::scroll(w->vp, m.look.line_h, m.look);
     Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, w->vp.display.get(), w->vp.left_margin);
     if (s->anchor.col == 0 && s->lines) pos = Pos{pos.line + (pos.line >= s->anchor.line ? 1 : 0), 0};   // whole lines
-    g_engine->post(click_form(s->window, pos, "eemacs-click", "t"));
+    g_engine->post(eemacs::core::mouse::drag(std::to_underlying(s->window), pos.line, pos.col));
     return true;
 }
 
@@ -691,7 +677,7 @@ bool engine_command(Model& m, eemacs::core::Command c) {
     using C = eemacs::core::Command;
     switch (c) {
         // workspace tabs are Lisp's tab-bar (each keeps its own windows)
-        case C::new_tab:          g_engine->post("(eemacs-workspace 'new)"); return true;
+        case C::new_tab:          g_engine->post(eemacs::core::mouse::workspace_new()); return true;
         case C::close_tab:        g_engine->post("(call-interactively 'tab-close)"); return true;
         case C::next_tab:         g_engine->post("(call-interactively 'tab-next)"); return true;
         case C::prev_tab:         g_engine->post("(call-interactively 'tab-previous)"); return true;
@@ -729,7 +715,7 @@ bool engine_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta) {
     const auto t = decode(node);
     if (!t) return false;
     if (std::holds_alternative<target::Candidate>(*t) || std::holds_alternative<target::Minibuffer>(*t)) {
-        if (delta.y != 0) g_engine->post(delta.y > 0 ? "(eemacs-complete-previous)" : "(eemacs-complete-next)");
+        if (delta.y != 0) g_engine->post(eemacs::core::mouse::completion_wheel(delta.y < 0));
         return true;
     }
     const auto* ta = std::get_if<target::TextArea>(&*t);
@@ -742,8 +728,7 @@ bool engine_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta) {
     }
     TextArea::scroll(w->vp, -delta.y, m.look);
     // Lisp's window-start follows, so C-v and redisplay agree with the view
-    g_engine->post("(eemacs-scroll-to " + std::to_string(std::to_underlying(ta->window)) + " " +
-                   std::to_string(w->vp.pos.top) + ")");
+    g_engine->post(eemacs::core::mouse::scroll_to(std::to_underlying(ta->window), w->vp.pos.top));
     return true;
 }
 

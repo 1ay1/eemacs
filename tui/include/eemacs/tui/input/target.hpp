@@ -34,6 +34,7 @@ namespace eemacs::tui {
 
 enum class MenuId : std::uint8_t {};
 inline constexpr MenuId kContextMenu{0xFF};
+inline constexpr MenuId kLispMenu{0xFC};      // a menu Lisp built (menu bar / context-menu-mode)
 inline constexpr MenuId kTreeMenu{0xFE};      // right-click on a project-panel row
 inline constexpr MenuId kChangeMenu{0xFD};    // right-click on a gutter change mark
 
@@ -77,6 +78,7 @@ struct WhichKeyEntry   { std::uint16_t index; };
 struct TransientSuffix { std::uint16_t index; };
 struct Tooltip         {};
 struct Palette         {};   // the command palette's panel (a press outside it closes it)
+struct FormatLinePart  { WindowId window; std::uint8_t line; };   // Lisp's line: 0 mode, 1 header, 2 tab
 } // namespace target
 
 using Target = std::variant<
@@ -86,7 +88,7 @@ using Target = std::variant<
     target::Divider, target::Split, target::EchoArea, target::Minibuffer, target::Candidate,
     target::PopupItem, target::WhichKeyEntry, target::TransientSuffix, target::Tooltip,
     target::SidebarRow, target::PageAction, target::PageRecent, target::PageSetting, target::ChooserOption,
-    target::Palette, target::SidebarFilter, target::PageTab>;
+    target::Palette, target::SidebarFilter, target::PageTab, target::FormatLinePart>;
 
 // ── the isomorphism ───────────────────────────────────────────────────────
 

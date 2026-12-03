@@ -1,6 +1,7 @@
 // eemacs::app — keyboard (KeyEvent for keys and chords, TextEvent for typed text).
 
 #include "editor/reduce.hpp"
+#include <eemacs/core/mouse.hpp>
 #include "editor/backend.hpp"
 
 namespace eemacs::app {
@@ -183,24 +184,13 @@ Cmd update(Model& m, const KeyMsg& key) {
     }
     if (m.open_menu) return menu_key(m, k);
     if (m.snapshot && m.snapshot->lisp_menu) {   // Lisp's menu (context-menu-mode): arrows, Enter, Escape
-        const auto& items = *m.snapshot->lisp_menu;
-        const int n = static_cast<int>(items.size());
-        const auto step = [&](int d) {
-            int i = m.menu_sel.value_or(d > 0 ? -1 : n);
-            for (int tries = 0; tries < n; ++tries) {
-                i = (i + d + n) % n;
-                if (items[static_cast<std::size_t>(i)].kind != eemacs::core::Snapshot::MenuItemView::Kind::separator &&
-                    items[static_cast<std::size_t>(i)].enabled) break;
-            }
-            m.menu_sel = i;
-        };
-        if (plain(k, Key::escape) || ctrl(k, Key::g)) { m.menu_sel.reset(); if (g_engine) g_engine->post("(eemacs-menu-close)"); }
-        else if (plain(k, Key::down)) step(+1);
-        else if (plain(k, Key::up)) step(-1);
-        else if ((plain(k, Key::enter) || plain(k, Key::right)) && m.menu_sel && g_engine) {
-            g_engine->post("(eemacs-menu-choose " + std::to_string(*m.menu_sel) + ")");
-            m.menu_sel.reset();
-        }
+        using MK = eemacs::core::mouse::MenuKey;
+        const MK mk = plain(k, Key::escape) || ctrl(k, Key::g) ? MK::close
+                    : plain(k, Key::down) ? MK::down : plain(k, Key::up) ? MK::up
+                    : plain(k, Key::enter) || plain(k, Key::right) ? MK::choose : MK::other;
+        auto r = eemacs::core::mouse::lisp_menu_key(*m.snapshot->lisp_menu, m.menu_sel, mk);
+        m.menu_sel = r.selected;
+        if (!r.post.empty() && g_engine) g_engine->post(r.post);
         return {};
     }
     if (m.keys.empty() && tree_filter_key(m, k)) return {};   // typing into the project panel's filter

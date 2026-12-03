@@ -20,6 +20,7 @@
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/edit.hpp>
 #include <eemacs/core/engine_view.hpp>
+#include <eemacs/core/change_bars.hpp>
 #include <eemacs/core/git.hpp>
 #include <eemacs/core/problems.hpp>
 #include <eemacs/core/settings.hpp>
@@ -117,9 +118,7 @@ struct Model {
     /// git (vcs.hpp): status of the project, HEAD texts and change bars by
     /// file (relative path), recomputed when the buffer's document changes.
     std::shared_ptr<const eemacs::core::GitStatus> git;
-    std::map<std::string, std::shared_ptr<const std::optional<std::vector<std::string>>>, std::less<>> git_head;
-    struct Bars { std::shared_ptr<const eemacs::core::Document> doc; std::vector<FringeAt> bars; };
-    std::map<std::string, Bars, std::less<>> git_bars;
+    eemacs::core::ChangeBars bars;   // HEAD texts and diffs by file (core, shared with the terminal)
     /// Lisp's images as textures (images.hpp), by (spec key, shown w, h):
     /// handle 0 while a worker decodes it; `failed` if mayag can't show it.
     struct Picture { std::uint32_t handle = 0; bool failed = false; };

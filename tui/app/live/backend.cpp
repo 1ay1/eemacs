@@ -9,7 +9,11 @@
 #include <maya/core/hit.hpp>
 
 #include <eemacs/core/frame_plan.hpp>
+#include <eemacs/core/git.hpp>
 #include <eemacs/core/line_scroll.hpp>
+#include <eemacs/core/mouse.hpp>
+
+#include <thread>
 
 namespace live {
 
@@ -124,6 +128,17 @@ struct Build {
             (sev == Severity::error ? n.errors : sev == Severity::warning ? n.warnings : n.notes)++;
         }
         if (b->lsp) w.buffer.minor_modes = {"Eglot"};
+        // git: the branch (in the project) and the change bars, as the GUI does
+        w.vp.fringe.clear();
+        if (m.vc) {
+            std::lock_guard lk(m.vc->mu);
+            if (plan.in_project) w.buffer.vc_branch = m.vc->branch;
+            if (!plan.page && !b->file.empty())
+                for (const auto& c : m.vc->bars.of(b->file, w.vp.text->doc))
+                    w.vp.fringe.push_back({c.line, c.kind == eemacs::core::ChangeKind::added      ? FringeMark::added
+                                                 : c.kind == eemacs::core::ChangeKind::modified ? FringeMark::modified
+                                                                                                : FringeMark::removed});
+        }
         return w;
     }
 };
@@ -225,7 +240,74 @@ Frame frame(const Model& m) {
     f.windows.root = m.tree;
     f.echo.state = m.echo;
     f.child_frames = m.child_frames;
+    if (m.snapshot && !m.snapshot->menu_bar_extras.empty()) {   // Lisp's menu-bar titles
+        MenuBar mb;
+        for (const auto& [k, t] : m.snapshot->menu_bar_extras) mb.titles.push_back(t);
+        if (m.snapshot->lisp_menu) mb.open = m.lisp_menu_title;
+        f.menu_bar = std::move(mb);
+    }
+    if (m.snapshot && m.snapshot->lisp_menu) {   // Lisp's menu, drawn natively
+        std::vector<menu::Entry> entries;
+        for (const auto& it : *m.snapshot->lisp_menu) {
+            using MI = eemacs::core::Snapshot::MenuItemView;
+            if (it.kind == MI::Kind::separator) { entries.push_back(menu::Separator{}); continue; }
+            const auto check = it.check == MI::Check::on ? menu::Check::on : it.check == MI::Check::off ? menu::Check::off
+                             : it.check == MI::Check::radio_on ? menu::Check::radio_on
+                             : it.check == MI::Check::radio_off ? menu::Check::radio_off : menu::Check::none;
+            entries.push_back(menu::Item{.label = it.label, .keys = it.keys, .enabled = it.enabled, .check = check,
+                                         .submenu = it.kind == MI::Kind::submenu});
+        }
+        Menu menu{.id = kLispMenu, .entries = std::move(entries), .selected = m.menu_sel};
+        if (m.lisp_menu_title && f.menu_bar)
+            f.layers.push_back({std::move(menu), anchor::Below{target::MenuTitle{*m.lisp_menu_title}}});
+        else
+            f.layers.push_back({std::move(menu), anchor::AtCell{m.menu_at.value_or(Cell{2, 1})}});
+    }
     return f;
+}
+
+bool frame_owns_keys(const Model& m) noexcept { return m.snapshot && m.snapshot->lisp_menu; }
+
+void frame_key(Model& m, const maya::KeyEvent& k) {
+    if (!m.snapshot || !m.snapshot->lisp_menu) return;
+    using MK = eemacs::core::mouse::MenuKey;
+    MK mk = MK::other;
+    if (const auto* sk = std::get_if<maya::SpecialKey>(&k.key)) {
+        using S = maya::SpecialKey;
+        mk = *sk == S::Escape ? MK::close : *sk == S::Down ? MK::down : *sk == S::Up ? MK::up
+           : *sk == S::Enter || *sk == S::Right ? MK::choose : MK::other;
+    } else {
+        const char32_t c = std::get<maya::CharKey>(k.key).codepoint;
+        if (c == 0x07 || (k.mods.ctrl && c == U'g')) mk = MK::close;
+        else if (c == 0x0e || (k.mods.ctrl && c == U'n')) mk = MK::down;
+        else if (c == 0x10 || (k.mods.ctrl && c == U'p')) mk = MK::up;
+        else if (c == U'\r' || c == U'\n') mk = MK::choose;
+    }
+    auto r = eemacs::core::mouse::lisp_menu_key(*m.snapshot->lisp_menu, m.menu_sel, mk);
+    m.menu_sel = r.selected;
+    if (!r.post.empty() && g_engine) {
+        g_engine->post(r.post);
+        m.lisp_menu_title.reset();
+    }
+}
+
+void refresh_vc(Model& m, bool async) {
+    if (!g_project || !m.vc) return;
+    auto vc = m.vc;
+    auto root = g_project->root();
+    auto project = g_project;
+    auto work = [vc, root, project] {
+        auto status = std::make_shared<const eemacs::core::GitStatus>(eemacs::core::git_status(root));
+        auto branch = project->branch();
+        std::lock_guard lk(vc->mu);
+        vc->bars.reset(root, std::move(status));
+        vc->branch = std::move(branch);
+    };
+    if (!async) { work(); return; }
+    std::thread([work, e = g_engine] {
+        work();
+        if (e) e->post("nil");   // a snapshot: the frame picks the marks up
+    }).detach();
 }
 
 void send_key(const maya::KeyEvent& k) {
@@ -244,25 +326,115 @@ void send_key(const maya::KeyEvent& k) {
     else if (c >= 0x20) g_engine->type(utf8(c));   // plain text
 }
 
-void send_mouse(const Model& m, const maya::MouseEvent& e) {
+namespace {
+
+/// The byte of `text` under display column `x` (UTF-8, wide chars).
+[[nodiscard]] std::uint32_t byte_at_display(std::string_view text, int x) {
+    const int cp = col_at_display(text, 0, x);
+    std::size_t b = 0;
+    for (int i = 0; i < cp && b < text.size(); ++i) {
+        ++b;
+        while (b < text.size() && (static_cast<unsigned char>(text[b]) & 0xC0) == 0x80) ++b;
+    }
+    return static_cast<std::uint32_t>(b);
+}
+
+[[nodiscard]] eemacs::core::mouse::Button button_of(maya::MouseButton b) noexcept {
+    using B = eemacs::core::mouse::Button;
+    return b == maya::MouseButton::Right ? B::right : b == maya::MouseButton::Middle ? B::middle : B::left;
+}
+
+} // namespace
+
+void send_mouse(Model& m, const maya::MouseEvent& e) {
+    namespace mouse = eemacs::core::mouse;
     if (!g_engine || !m.snapshot) return;
     const int x = e.x.value - 1, y = e.y.value - 1;   // SGR is 1-based
+    const bool press = e.kind == maya::MouseEventKind::Press;
+    const bool wheel = e.button == maya::MouseButton::ScrollUp || e.button == maya::MouseButton::ScrollDown;
+    // a drag / release belongs to the window the press was in, wherever the pointer went
+    if (!press && m.press.down && !wheel) {
+        const Window* w = find_window(m.tree, wid(m.press.window));
+        const auto rect = maya::hit_rect(encode(target::TextArea{wid(m.press.window)}));
+        if (!w || !rect) { m.press.down = false; return; }
+        const Cell c{std::clamp(x - rect->x, 0, std::max(0, rect->w - 1)), std::clamp(y - rect->y, 0, std::max(0, rect->h - 1))};
+        const Pos p = TextArea::pos_at(*w->vp.text, w->vp.top, w->vp.hscroll, c);
+        if (e.kind == maya::MouseEventKind::Move) {
+            if (x != m.press.x || y != m.press.y) {
+                m.press.dragged = true;
+                g_engine->post(mouse::drag(m.press.window, p.line, p.col));
+            }
+            return;
+        }
+        m.press.down = false;   // release: a click (not a drag) follows a link, or selects
+        if (!m.press.dragged) g_engine->post(mouse::click(m.press.window, p.line, p.col, m.press.count));
+        return;
+    }
     const auto hit = maya::hit_test(x, y);
     const auto t = hit ? decode(*hit) : std::nullopt;
-    const auto* ta = t ? std::get_if<target::TextArea>(&*t) : nullptr;
+    if (!t || !press) return;
+    if (const auto* mi = std::get_if<target::MenuItem>(&*t); mi && mi->menu == kLispMenu) {
+        g_engine->post(mouse::menu_choose(mi->item));
+        m.menu_sel.reset();
+        m.lisp_menu_title.reset();
+        return;
+    }
+    if (const auto* mt = std::get_if<target::MenuTitle>(&*t)) {
+        const auto i = static_cast<std::size_t>(std::to_underlying(mt->menu));
+        if (m.snapshot->lisp_menu && m.lisp_menu_title == mt->menu) {
+            g_engine->post(mouse::menu_close());
+            m.lisp_menu_title.reset();
+        } else if (i < m.snapshot->menu_bar_extras.size()) {
+            g_engine->post(mouse::menu_bar_open(m.snapshot->menu_bar_extras[i].first));
+            m.lisp_menu_title = mt->menu;
+            m.menu_sel.reset();
+        }
+        return;
+    }
+    if (m.snapshot->lisp_menu) {   // a press outside the open menu closes it
+        g_engine->post(mouse::menu_close());
+        m.lisp_menu_title.reset();
+        m.menu_sel.reset();
+        return;
+    }
+    if (const auto* fp = std::get_if<target::FormatLinePart>(&*t)) {
+        const Window* w = find_window(m.tree, fp->window);
+        const auto rect = maya::hit_rect(*hit);
+        if (!w || !rect || wheel) return;
+        const auto& line = fp->line == 2 ? w->lisp_tab_line : fp->line == 1 ? w->lisp_header_line : w->lisp_mode_line;
+        if (!line) return;
+        const auto* c = mouse::click_at(*line, byte_at_display(line->text, x - rect->x));
+        if (!c) return;
+        using L = mouse::Line;
+        g_engine->post(mouse::format_line(std::to_underlying(fp->window),
+                                          fp->line == 2 ? L::tab : fp->line == 1 ? L::header : L::mode, c->charpos,
+                                          button_of(e.button)));
+        return;
+    }
+    const auto* ta = std::get_if<target::TextArea>(&*t);
     if (!ta) return;
     const Window* w = find_window(m.tree, ta->window);
     const auto rect = maya::hit_rect(*hit);
     if (!w || !rect) return;
-    const std::string id = std::to_string(std::to_underlying(ta->window));
-    if (e.kind == maya::MouseEventKind::Press &&
-        (e.button == maya::MouseButton::ScrollUp || e.button == maya::MouseButton::ScrollDown)) {
-        const int top = std::max(0, w->vp.top + (e.button == maya::MouseButton::ScrollUp ? -3 : 3));
-        g_engine->post("(eemacs-scroll-to " + id + " " + std::to_string(top) + ")");
-    } else if (e.kind == maya::MouseEventKind::Press && e.button == maya::MouseButton::Left) {
-        const Pos p = TextArea::pos_at(*w->vp.text, w->vp.top, w->vp.hscroll, Cell{x - rect->x, y - rect->y});
-        g_engine->post("(eemacs-click " + id + " " + std::to_string(p.line) + " " + std::to_string(p.col) + ")");
+    const int id = std::to_underlying(ta->window);
+    if (wheel) {
+        g_engine->post(mouse::scroll_to(id, w->vp.top + (e.button == maya::MouseButton::ScrollUp ? -mouse::kWheelLines
+                                                                                                 : mouse::kWheelLines)));
+        return;
     }
+    const Pos p = TextArea::pos_at(*w->vp.text, w->vp.top, w->vp.hscroll, Cell{x - rect->x, y - rect->y});
+    if (e.button == maya::MouseButton::Left) {
+        // double / triple click: the same cell within the double-click time
+        const auto now = std::chrono::steady_clock::now();
+        const bool again = m.press.window == id && m.press.x == x && m.press.y == y &&
+                           now - m.press.at < std::chrono::milliseconds(400);
+        m.press = Model::Press{.window = id, .x = x, .y = y, .count = again ? std::min(3, m.press.count + 1) : 1,
+                               .at = now, .dragged = false, .down = true};
+        if (m.press.count == 1) g_engine->post(mouse::press(id, p.line, p.col, mouse::Button::left, false));
+        return;
+    }
+    if (e.button == maya::MouseButton::Right) m.menu_at = Cell{x, y};
+    g_engine->post(mouse::press(id, p.line, p.col, button_of(e.button), m.snapshot->context_menu_mode));
 }
 
 void sync_frame_size(const Model& m, int cols, int lines) {

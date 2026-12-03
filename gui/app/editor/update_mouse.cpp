@@ -4,6 +4,7 @@
 
 #include "editor/backend.hpp"
 #include "editor/reduce.hpp"
+#include <eemacs/core/mouse.hpp>
 
 namespace eemacs::app {
 
@@ -114,10 +115,10 @@ Cmd update(Model& m, const Press& p) {
                 m.open_menu.reset();
                 m.menu_sel.reset();
                 if (m.lisp_menu_title == x.menu && m.snapshot->lisp_menu) {
-                    g_engine->post("(eemacs-menu-close)");
+                    g_engine->post(eemacs::core::mouse::menu_close());
                     m.lisp_menu_title.reset();
                 } else if (i < m.snapshot->menu_bar_extras.size()) {
-                    g_engine->post("(eemacs-menu-bar-open '" + m.snapshot->menu_bar_extras[i].first + ")");
+                    g_engine->post(eemacs::core::mouse::menu_bar_open(m.snapshot->menu_bar_extras[i].first));
                     m.lisp_menu_title = x.menu;
                 }
                 return;
@@ -208,7 +209,7 @@ Cmd update(Model& m, const Click& c) {
         },
         [&](const target::MenuItem& x) -> Cmd {
             if (x.menu == kLispMenu) {   // Lisp's menu: it runs (or opens the submenu)
-                if (g_engine) g_engine->post("(eemacs-menu-choose " + std::to_string(x.item) + ")");
+                if (g_engine) g_engine->post(eemacs::core::mouse::menu_choose(x.item));
                 m.menu_sel.reset();
                 return {};
             }
@@ -429,7 +430,7 @@ Cmd update(Model& m, const Dismissed& d) {
         case Layer::menu:
             m.open_menu.reset();
             m.menu_sel.reset();
-            if (m.snapshot && m.snapshot->lisp_menu && g_engine) g_engine->post("(eemacs-menu-close)");
+            if (m.snapshot && m.snapshot->lisp_menu && g_engine) g_engine->post(eemacs::core::mouse::menu_close());
             break;
         case Layer::palette:      m.minibuffer.reset(); break;
         case Layer::which_key:    m.keys.clear(); [[fallthrough]];
