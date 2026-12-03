@@ -717,6 +717,37 @@ int main(int argc, char** argv) {
                     const auto* w3 = eemacs::gui::find_window(app.model().tree, app.model().selected);
                     std::printf("  moved off: %s\n", w3 && w3->vp.hovered < 0 ? "cleared" : "still lit");
                     if (!w3 || w3->vp.hovered >= 0) ++bad;
+                    // code: resting on a function call shows eldoc's answer (here
+                    // Emacs Lisp's signature; a language server's hover in C++)
+                    (void)e.eval("(progn (switch-to-buffer (get-buffer-create \"hover.el\")) (erase-buffer)"
+                                 " (insert \"(defun my-add (a b)\\n  \\\"Add A and B.\\\"\\n  (+ a b))\\n(my-add 1 2)\\n\")"
+                                 " (emacs-lisp-mode) (eval-buffer) (goto-char 1))");
+                    e.wait_idle();
+                    app.send(eemacs::app::EngineFrame{});
+                    for (int i = 0; i < 30; ++i) app.tick();
+                    const auto* wc = eemacs::gui::find_window(app.model().tree, app.model().selected);
+                    const auto it2 = wc ? app.model().text_rects.find(std::to_underlying(wc->id)) : app.model().text_rects.end();
+                    bool doc_card = false;
+                    if (wc && it2 != app.model().text_rects.end()) {
+                        const mayag::Rect r2{it2->second.position.target(), it2->second.extent.target()};
+                        // "my-add" on line 4 (0-based 3), column 2
+                        const mayag::Vec2 at2{r2.origin.x + eemacs::gui::TextArea::text_x(wc->vp, app.model().look) + 3.5f * app.model().look.cell_w,
+                                              r2.origin.y + 3.5f * app.model().look.line_h};
+                        app.send(eemacs::app::Moved{at2});
+                        app.send(eemacs::app::HoverFire{app.model().hover_seq});
+                        e.wait_idle();
+                        app.send(eemacs::app::EngineFrame{});
+                        for (int i = 0; i < 30; ++i) app.tick();
+                        if (app.model().hover)
+                            if (const auto c = eemacs::app::hover_card(app.model(), *app.model().hover)) {
+                                const std::string title = c->title.value_or("");
+                                std::printf("  doc card: \"%s\" / \"%s\"\n", title.c_str(), c->body.empty() ? "" : c->body.front().c_str());
+                                doc_card = title == "my-add (a b)" && !c->body.empty() && c->body.front() == "Add A and B.";
+                            }
+                    }
+                    if (!doc_card) { std::printf("  FAIL no documentation card on my-add\n"); ++bad; }
+                    const auto& fb2 = app.window().framebuffer();
+                    (void)mayag::imageio::write_png(out + "/hover-doc.png", fb2.to_rgba8(), fb2.width(), fb2.height());
                 } else {
                     ++bad;
                 }

@@ -4,6 +4,7 @@
 // another word, typing, clicking or scrolling dismisses it.
 
 #include "editor/reduce.hpp"
+#include "editor/backend.hpp"
 
 #include <eemacs/core/changes.hpp>
 #include <eemacs/core/hover.hpp>
@@ -17,9 +18,9 @@ namespace {
     return before(a.beg, b.end) && before(b.beg, a.end);
 }
 
-[[nodiscard]] bool word_char(char ch) noexcept {
+[[nodiscard]] bool word_char(char ch) noexcept {   // as word_at (text.cpp): my-add, café
     const auto u = static_cast<unsigned char>(ch);
-    return std::isalnum(u) || ch == '_';
+    return std::isalnum(u) || ch == '_' || ch == '-' || u >= 0x80;
 }
 
 /// The word under window point `at`, if the pointer is over a code pane's text.
@@ -101,6 +102,26 @@ std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h) {
             t.footer = std::string(eemacs::core::hover_footer(true, easy));
             return t;
         }
+    if (on_engine(m)) {   // the engine: eldoc's answer (the language server's hover, docstrings)
+        const auto& doc = m.snapshot ? m.snapshot->hover_doc : std::nullopt;
+        if (!doc || doc->window != std::to_underlying(h.window) || doc->line != h.word.beg.line + 1 ||
+            doc->col != h.word.beg.col || doc->text.empty())
+            return std::nullopt;
+        // first line (a signature) as the title; the rest as paragraphs, markdown fences dropped
+        std::vector<std::string> lines;
+        for (std::size_t a = 0; a <= doc->text.size();) {
+            const auto e = std::min(doc->text.find('\n', a), doc->text.size());
+            std::string l = doc->text.substr(a, e - a);
+            if (!l.starts_with("```") && !(lines.empty() && l.empty()) && lines.size() < 14) lines.push_back(std::move(l));
+            a = e + 1;
+        }
+        if (lines.empty()) return std::nullopt;
+        Tooltip t{.title = lines.front(), .max_width = 520};
+        while (lines.size() > 1 && lines[1].empty()) lines.erase(lines.begin() + 1);
+        t.body.assign(lines.begin() + 1, lines.end());
+        t.footer = std::string(eemacs::core::hover_footer(false, easy));
+        return t;
+    }
     if (const auto d = eemacs::core::symbol_doc(word_text(m, h), eemacs::core::Frontend::gui)) {
         Tooltip t{.title = std::string(d->signature), .body = {std::string(d->body)}, .max_width = 420};
         t.footer = std::string(eemacs::core::hover_footer(false, easy));
@@ -157,7 +178,9 @@ Cmd update(Model& m, const Moved& mv) {
     if (same(m.hover) || same(m.hover_pending)) return {};   // still resting on the same word
     m.hover.reset();
     m.hover_pending = under;
-    if (!under || !hover_card(m, *under)) { m.hover_pending.reset(); return {}; }
+    // with the engine any word may have documentation: Lisp is asked when the delay ends
+    if (!under || (!on_engine(m) && !hover_card(m, *under))) { m.hover_pending.reset(); return {}; }
+    if (on_engine(m) && !under->gutter && word_text(m, *under).empty()) { m.hover_pending.reset(); return {}; }
     const std::uint32_t seq = ++m.hover_seq;
     return Cmd::after(jaal::key("hover"), *delay,
                       Msg{HoverFire{seq}});
@@ -167,6 +190,11 @@ Cmd update(Model& m, const HoverFire& h) {
     if (h.seq != m.hover_seq || !m.hover_pending) return {};   // the pointer moved on
     m.hover = m.hover_pending;
     m.hover_pending.reset();
+    // ask Lisp what the word is (the card shows once the answer is in a snapshot)
+    if (on_engine(m) && g_engine && !m.hover->gutter)
+        g_engine->post("(eemacs-hover " + std::to_string(std::to_underlying(m.hover->window)) + " " +
+                       std::to_string(m.hover->word.beg.line + 1) + " " + std::to_string(m.hover->word.beg.col) +
+                       ")");
     return {};
 }
 

@@ -324,6 +324,13 @@ struct Snapshot {
     /// Lisp asked for the frame's project panel to flip (Ctrl+B,
     /// `eemacs-toggle-panel`) this many times: the frontend flips it when it moves.
     int                           panel_toggles = 0;
+    /// Documentation for a spot the pointer rests on (eemacs-hover, eldoc's
+    /// sources: the language server's hover, docstrings), once it's known.
+    struct HoverDoc {
+        int         window = 0, line = 0, col = 0;   // line 1-based, col 0-based
+        std::string text;
+    };
+    std::optional<HoverDoc>       hover_doc;
     bool                          alive = true;    // false once kill-emacs ran
 
     [[nodiscard]] const WindowView* window(int id) const noexcept {
