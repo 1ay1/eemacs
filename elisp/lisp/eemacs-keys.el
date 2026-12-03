@@ -572,7 +572,12 @@ modes' electric keys carry `delete-selection', as self-insert does."
     (lazy-highlight-initial-delay . 0)
     ;; the frontends mark a problem's line in the gutter: flymake's own
     ;; margin glyph (‼) beside it would be a second marker
-    (flymake-indicator-type . nil))
+    (flymake-indicator-type . nil)
+    ;; documentation is the hover card's (and Ctrl+K Ctrl+I's); eldoc writing
+    ;; "string-literal / M-x eglot-code-actions: ..." under the code is Lisp
+    (eldoc-display-functions . nil)
+    ;; a quick fix is the gutter's bulb, not a "M-x ..." hint
+    (eglot-code-action-indications . (margin)))
   "Variables the way other editors behave (no foo~ or .#foo files, y/n answers,
 no recentering jumps while scrolling).")
 

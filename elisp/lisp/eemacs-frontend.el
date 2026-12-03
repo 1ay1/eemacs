@@ -925,7 +925,9 @@ FIND: `eemacs--find-state' in the selected window."
           ;; chrome the frame owns, asked for by a key: (PANEL-TOGGLES)
           (list eemacs--panel-toggles)
           ;; the hover card's documentation: (ID LINE COL TEXT) or nil
-          eemacs--hover-doc)))
+          eemacs--hover-doc
+          ;; inline blame of the cursor line: (ID LINE TEXT) or nil
+          (and (boundp 'eemacs--blame) eemacs--blame))))
 
 (defvar eemacs--hover-doc nil
   "The documentation `eemacs-hover' found: (WINDOW-ID LINE COL TEXT).")

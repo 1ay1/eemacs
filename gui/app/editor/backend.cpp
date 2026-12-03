@@ -213,6 +213,9 @@ struct Build {
         if (v->display && !v->images.empty()) w.vp.display = with_pictures(m, *v->display, v->images);
         if (w.vp.hover != v->hover) { w.vp.hover = v->hover; w.vp.hovered = -1; }
         w.vp.marks = v->marks;
+        w.vp.line_note.reset();
+        if (s.blame && s.blame->window == v->id && !plan.page)
+            w.vp.line_note = Viewport::LineNote{s.blame->line - 1, s.blame->text};
         w.vp.left_margin = v->left_margin;
         w.vp.right_margin = v->right_margin;
         w.lisp_mode_line = v->mode_line;       // customized formats: Lisp's own lines

@@ -399,6 +399,18 @@ Node TextArea::view(const Ctx& c) const {
                           align(mayag::Align::center) | max_size(vp_w - x - 8, lh) | absolute(x, row_y(li) + 2))
                              .build());
     }
+    // inline blame: muted, after the cursor line's text, unless a problem's message is there
+    if (vp.line_note && vp.line_note->line >= first && vp.line_note->line < last &&
+        !std::ranges::contains(sidelined, vp.line_note->line)) {
+        const int li = vp.line_note->line;
+        const float x = lcol_x(li, col_count(t.line(li))) + 4 * cw;
+        if (x < vp_w - 80)
+            layers.push_back((h(text_owned(vp.line_note->text) | font(l.ui_small) | fg(face::fade(face::fg_default, 0.30f)) |
+                                ellipsis | shrink() | min_size(0, 0)) |
+                              align(mayag::Align::center) | height(lh) | max_size(std::min(vp_w - x - 8, 60 * cw), lh) | clip |
+                              absolute(x, row_y(li)))
+                                 .build());
+    }
 
     // cursor
     if (point.line >= first && point.line < last) {

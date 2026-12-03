@@ -331,6 +331,12 @@ struct Snapshot {
         std::string text;
     };
     std::optional<HoverDoc>       hover_doc;
+    /// Who last changed the cursor's line (inline blame), drawn at its end.
+    struct LineNote {
+        int         window = 0, line = 0;   // line 1-based
+        std::string text;
+    };
+    std::optional<LineNote>       blame;
     bool                          alive = true;    // false once kill-emacs ran
 
     [[nodiscard]] const WindowView* window(int id) const noexcept {

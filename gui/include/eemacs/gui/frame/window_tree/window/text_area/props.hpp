@@ -64,6 +64,10 @@ struct Viewport {
     std::optional<Pos>          mark{};       // set ⇒ region active
     Overlays                    decorations;
     std::vector<Diagnostic>     diagnostics;
+    /// A quiet note at the end of one line (inline git blame); a problem's
+    /// message on that line wins the space.
+    struct LineNote { int line = 0; std::string text; };
+    std::optional<LineNote>     line_note;
     std::vector<FringeAt>       fringe;
     /// Folds, display strings, overlay strings (Lisp's; null: none).
     std::shared_ptr<const eemacs::core::DisplayMap> display;

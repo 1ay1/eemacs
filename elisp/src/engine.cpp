@@ -906,6 +906,10 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                                                         .line = static_cast<int>(num(nth(hd, 1))),
                                                         .col = static_cast<int>(num(nth(hd, 2))),
                                                         .text = str(nth(hd, 3))};
+            if (const el::Value bl = nth(st, 17); el::consp(bl))
+                s->blame = core::Snapshot::LineNote{.window = static_cast<int>(num(nth(bl, 0))),
+                                                    .line = static_cast<int>(num(nth(bl, 1))),
+                                                    .text = str(nth(bl, 2))};
             for (el::Value c = nth(st, 12); el::consp(c); c = el::XCDR(c)) {
                 const el::Value cv = el::XCAR(c);
                 s->child_frames.push_back({.window = static_cast<int>(num(nth(cv, 0))),
