@@ -2,6 +2,7 @@
 
 #include <mayag/widget/icons.hpp>
 
+#include <eemacs/gui/core/matched.hpp>
 #include <eemacs/gui/core/sheet.hpp>
 
 namespace eemacs::gui {
@@ -10,6 +11,14 @@ Node Tooltip::view(const Ctx& c) const {
     using namespace mayag::dsl;
     using Rgb_ = mayag::Color<mayag::Srgb>;
     const Look& l = look;
+    if (signature) {   // signature help: the call's parameters, the one being typed lit
+        std::vector<int> lit;
+        for (int i = std::max(0, active_beg); i < active_end; ++i) lit.push_back(i);
+        return (h(node(matched_text(*signature, lit, l.code - 0.5f, face::fg_dim, face::fg_accent, true))) |
+                pad(5, 10) | max_size(max_width, 60) | clip | radius(l.radius) | sheet::popup |
+                role(mayag::a11y::Role::dialog) | label(*signature))
+            .build();
+    }
     std::vector<Node> rows;
 
     if (kind != Kind::doc) {

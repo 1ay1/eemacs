@@ -103,6 +103,12 @@ Node Frame::view(const Ctx& c) const {
                 o.placement = mayag::Placement::below_start;
                 o.offset = 3;
             },
+            [&](const anchor::AbovePoint& a) {
+                o.anchor_id = encode(target::Cursor{a.window});
+                o.placement = mayag::Placement::above_start;
+                o.offset = 3;
+                o.passthrough = true;   // a hint: typing and clicks go on under it
+            },
             [&](const anchor::OverWindow& a) {
                 o.anchor_id = encode(target::TextArea{a.window});
                 o.placement = mayag::Placement::over_end;

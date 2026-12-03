@@ -295,7 +295,10 @@ int main(int argc, char** argv) {
                 };
                 if (!keys.empty()) timed("keys", e.keys(keys));
                 pause();
-                if (!text.empty()) timed("type", e.type(text));
+                if (!text.empty()) {
+                    timed("type", e.type(text));
+                    if (then_keys.empty()) pause();   // async answers (a server's signature help) arrive
+                }
                 if (!then_keys.empty()) {
                     timed("then", e.keys(then_keys));
                     pause();

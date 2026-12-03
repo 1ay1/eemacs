@@ -350,6 +350,79 @@ hunk only, as it is in the buffer (save the file to stage the rest of it)."
               (message (if eemacs-beginner "Staged this change for the next commit" "Staged hunk"))
             (message "Couldn't stage this change: %s" (string-trim (cadr out)))))))))
 
+;;; Signature help: inside a call, the function's parameters above the
+;;; cursor with the one being typed highlighted (Zed's, VS Code's).  The
+;;; sources are eldoc's signature functions: the language server's
+;;; signatureHelp, Emacs Lisp's arglists.
+
+(defcustom eemacs-signature-help t
+  "Show a function's parameters above the cursor while typing its arguments."
+  :type 'boolean :group 'eemacs-code)
+
+(defvar eemacs--signature nil
+  "What the frontends draw: (WINDOW-ID TEXT ACTIVE-BEG ACTIVE-END), the
+active parameter's character range in TEXT (nil: none), or nil.")
+(defvar eemacs--signature-key nil)
+(defvar eemacs--signature-seq 0)
+
+(defun eemacs--signature-active (s)
+  "The range of S whose face marks the parameter being typed."
+  (let ((p 0) beg end)
+    (while (and (< p (length s)) (not end))
+      (let* ((f (get-text-property p 'face s)) (fs (if (listp f) f (list f)))
+             (next (or (next-single-property-change p 'face s) (length s))))
+        (when (memq 'eldoc-highlight-function-argument fs) (setq beg p end next))
+        (setq p next)))
+    (and beg (list beg end))))
+
+(defun eemacs--signature-sources ()
+  (seq-filter #'functionp
+              (list (and (fboundp 'eglot-managed-p) (eglot-managed-p) #'eglot-signature-eldoc-function)
+                    (and (derived-mode-p 'emacs-lisp-mode 'lisp-interaction-mode) #'elisp-eldoc-funcall))))
+
+(defun eemacs--signature-update ()
+  "On idle: ask for the signature of the call point is in."
+  (let* ((w (selected-window)) (b (window-buffer w)))
+    (with-current-buffer b
+      (let* ((open (and eemacs-signature-help (not (minibufferp)) buffer-file-name
+                        (nth 1 (syntax-ppss))))
+             (sources (and open (eq (char-after open) ?\() (eemacs--signature-sources)))
+             (key (and sources (list w b open (point) (buffer-chars-modified-tick)))))
+        (cond
+         ((not sources) (setq eemacs--signature nil eemacs--signature-key nil))
+         ((equal key eemacs--signature-key))
+         (t
+          (setq eemacs--signature-key key)
+          ;; the server must see what was just typed (eglot sends changes on idle)
+          (when (fboundp 'eglot--signal-textDocument/didChange)
+            (ignore-errors (eglot--signal-textDocument/didChange)))
+          (let ((seq (cl-incf eemacs--signature-seq)) (id (eemacs--window-id w)))
+            (dolist (f sources)
+              (ignore-errors
+                (let ((r (funcall f (lambda (doc &rest plist)
+                                      (when (and (= seq eemacs--signature-seq) (stringp doc) (not (string-empty-p doc)))
+                                        (let* ((echo (plist-get plist :echo))
+                                               (s (car (split-string (if (stringp echo) echo doc) "\n")))
+                                               (thing (plist-get plist :thing))
+                                               (s (if (and thing (string-prefix-p "(" s))
+                                                      (concat (format "%s " thing) (substring s 1 -1))
+                                                    s))
+                                               (act (eemacs--signature-active s)))
+                                          (setq eemacs--signature
+                                                (list id (substring-no-properties s) (car act) (cadr act)))))))))
+                  (when (stringp r) nil)))))))))))
+
+(defvar eemacs--signature-timer (run-with-idle-timer 0.15 t #'eemacs--signature-update))
+
+(defun eemacs--signature-after-command ()
+  "Typing `(' or `,' asks at once (the trigger characters); moving out of the
+call or closing it drops the card at once."
+  (when eemacs-signature-help
+    (cond ((memq last-command-event '(?\( ?,)) (eemacs--signature-update))
+          ((and eemacs--signature (not (nth 1 (syntax-ppss))))
+           (setq eemacs--signature nil eemacs--signature-key nil)))))
+(add-hook 'post-command-hook #'eemacs--signature-after-command)
+
 ;;; Diagnostics for the frontends
 
 (defun eemacs--diagnostic-severity (type)

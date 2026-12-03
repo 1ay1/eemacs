@@ -25,6 +25,10 @@ struct Tooltip {
     float                      max_width = 380;
     Kind                       kind = Kind::doc;
     std::string                footer;   // a quiet last line: "From flymake", a hint
+    /// Signature help instead: one code line, [active_beg, active_end) (code
+    /// points) the parameter being typed, drawn bold in the accent colour.
+    std::optional<std::string> signature;
+    int                        active_beg = -1, active_end = -1;
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

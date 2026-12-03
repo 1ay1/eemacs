@@ -337,6 +337,14 @@ struct Snapshot {
         std::string text;
     };
     std::optional<LineNote>       blame;
+    /// Signature help at the selected window's cursor: the call's parameters,
+    /// [active_beg, active_end) the one being typed (code points; -1: none).
+    struct Signature {
+        int         window = 0;
+        std::string text;
+        int         active_beg = -1, active_end = -1;
+    };
+    std::optional<Signature>      signature;
     bool                          alive = true;    // false once kill-emacs ran
 
     [[nodiscard]] const WindowView* window(int id) const noexcept {

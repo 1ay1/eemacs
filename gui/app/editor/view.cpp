@@ -150,6 +150,13 @@ Frame frame(const Model& m) {
         f.floats.push_back({palette_of(m), anchor::Docked{}});
     if (auto p = engine_palette(m)) f.floats.push_back({std::move(*p), anchor::Docked{}});
     if (auto pop = engine_popup(m)) f.floats.push_back({std::move(*pop), anchor::AtPoint{m.selected}});
+    // signature help: above the cursor (a completion popup goes below)
+    if (m.snapshot && m.snapshot->signature && !m.minibuffer && std::holds_alternative<overlay::None>(m.overlay) &&
+        m.snapshot->signature->window == std::to_underlying(m.selected) && !m.snapshot->signature->text.empty()) {
+        const auto& sg = *m.snapshot->signature;
+        f.floats.push_back({Tooltip{.max_width = 640, .signature = sg.text, .active_beg = sg.active_beg, .active_end = sg.active_end},
+                            anchor::AbovePoint{m.selected}});
+    }
     if (auto fb = engine_find_bar(m)) f.floats.push_back({std::move(*fb), anchor::OverWindow{m.selected}});
     // a menu Lisp built (context-menu-mode): drawn natively, items from Lisp
     if (m.snapshot && m.snapshot->lisp_menu) {

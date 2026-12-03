@@ -36,11 +36,12 @@ namespace anchor {
 struct Below   { Target target; };
 struct At      { std::optional<mayag::Vec2> point; };   // nullopt: at the pointer
 struct AtPoint { WindowId window; };
+struct AbovePoint { WindowId window; };   // signature help: over the cursor's line (completion goes below)
 struct Docked  {};
 struct OverWindow { WindowId window; };   // over the top-right corner of a window's text
 } // namespace anchor
 
-using Anchor = std::variant<anchor::Below, anchor::At, anchor::AtPoint, anchor::Docked, anchor::OverWindow>;
+using Anchor = std::variant<anchor::Below, anchor::At, anchor::AtPoint, anchor::AbovePoint, anchor::Docked, anchor::OverWindow>;
 
 struct Float {
     Popup  popup;

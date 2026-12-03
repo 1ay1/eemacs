@@ -910,6 +910,11 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 s->blame = core::Snapshot::LineNote{.window = static_cast<int>(num(nth(bl, 0))),
                                                     .line = static_cast<int>(num(nth(bl, 1))),
                                                     .text = str(nth(bl, 2))};
+            if (const el::Value sg = nth(st, 18); el::consp(sg))
+                s->signature = core::Snapshot::Signature{.window = static_cast<int>(num(nth(sg, 0))),
+                                                         .text = str(nth(sg, 1)),
+                                                         .active_beg = static_cast<int>(num(nth(sg, 2), -1)),
+                                                         .active_end = static_cast<int>(num(nth(sg, 3), -1))};
             for (el::Value c = nth(st, 12); el::consp(c); c = el::XCDR(c)) {
                 const el::Value cv = el::XCAR(c);
                 s->child_frames.push_back({.window = static_cast<int>(num(nth(cv, 0))),

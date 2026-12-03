@@ -931,7 +931,9 @@ FIND: `eemacs--find-state' in the selected window."
           ;; the hover card's documentation: (ID LINE COL TEXT) or nil
           eemacs--hover-doc
           ;; inline blame of the cursor line: (ID LINE TEXT) or nil
-          (and (boundp 'eemacs--blame) eemacs--blame))))
+          (and (boundp 'eemacs--blame) eemacs--blame)
+          ;; signature help: (ID TEXT ACTIVE-BEG ACTIVE-END) or nil
+          (and (boundp 'eemacs--signature) eemacs--signature))))
 
 (defvar eemacs--hover-doc nil
   "The documentation `eemacs-hover' found: (WINDOW-ID LINE COL TEXT).")
