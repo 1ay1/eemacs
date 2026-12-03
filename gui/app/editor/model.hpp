@@ -106,7 +106,8 @@ struct Model {
     struct ChildFrameView { Window window; int left = 0, top = 0, width = 0, height = 0, border = 1, anchor = 0, dx = 0, dy = 0; };
     std::vector<ChildFrameView> child_frames;
     std::optional<MenuId> lisp_menu_title;
-    std::set<std::string>  custom_pending;   // Customize options changed from Settings, to save   // the Lisp menu-bar title its open menu hangs from
+    std::set<std::string>  custom_pending;   // Customize options changed from Settings, to save
+    std::uint64_t          custom_pending_tick = 0;   // the page's tick when they changed
     std::uint64_t            clipboard_seq = 0;   // the last kill copied to the OS clipboard
     std::optional<std::string> branch;          // the project's git branch (read at start)
     /// Settings that are about every window, kept here (windows come and go

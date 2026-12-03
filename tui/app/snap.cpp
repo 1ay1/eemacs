@@ -20,6 +20,17 @@
 #include <maya/core/hit.hpp>
 
 #include "demo/reduce.hpp"
+#include "live/live.hpp"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#include <vector>
+
+#if EEMACS_HAVE_ELISP
+#include <eemacs/elisp/startup.hpp>
+#endif
 
 namespace {
 
@@ -169,7 +180,114 @@ void render(Model& m, int w, int h, bool ansi, std::string_view name) {
 
 } // namespace
 
+#if EEMACS_HAVE_ELISP
+namespace {
+
+/// The live frame as text, laid out twice (hit rects first), the engine told
+/// the frame size, and redrawn once Lisp settled at that size.
+std::string live_grid(live::Model& m, int w, int h) {
+    auto& e = eemacs::elisp::engine();
+    const auto draw = [&] {
+        live::apply_snapshot(m, e.snapshot());
+        const auto root = [&] {
+            using namespace maya::dsl;
+            return (box()(live::frame(m).build()) | width(w) | height(h)).build();
+        };
+        (void)maya::render_to_string(root(), w);   // hit rects
+        live::sync_frame_size(m, w, h);
+        e.wait_idle();
+        live::apply_snapshot(m, e.snapshot());
+        (void)maya::render_to_string(root(), w);
+        return maya::render_to_string(root(), w);
+    };
+    (void)draw();
+    return draw();
+}
+
+void write_file(const std::filesystem::path& p, const std::string& s) {
+    std::ofstream(p) << s << '\n';
+}
+
+/// OUT W H startup [--config DIR] [--emacs-init FILE] [--keys K] [--type T] [--then K]
+///                 [--wait MS] [--eval FORM] [--expect BUF] [--expect-eval FORM] [ARGS...]:
+/// exactly what `eemacs-tui ARGS` starts, on a copy of DIR's config.
+int startup(int argc, char** argv) {
+    const std::filesystem::path out = argv[1];
+    const int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
+    std::string config, keys, text, then_keys, probe, expect, expect_eval;
+    std::filesystem::path emacs_init;
+    int wait_ms = 0;
+    bool force_emacs = false, force_beginner = false;
+    std::vector<std::string> args;
+    for (int i = 5; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        const bool more = i + 1 < argc;
+        if (a == "--config" && more) config = argv[++i];
+        else if (a == "--keys" && more) keys = argv[++i];
+        else if (a == "--type" && more) text = argv[++i];
+        else if (a == "--then" && more) then_keys = argv[++i];
+        else if (a == "--eval" && more) probe = argv[++i];
+        else if (a == "--wait" && more) wait_ms = std::atoi(argv[++i]);
+        else if (a == "--emacs-init" && more) emacs_init = std::filesystem::absolute(argv[++i]);
+        else if (a == "--expect-eval" && more) expect_eval = argv[++i];
+        else if (a == "--expect" && more) expect = argv[++i];
+        else if (a == "--emacs") force_emacs = true;
+        else if (a == "--beginner") force_beginner = true;
+        else if (a == "--no-config") config.clear(), emacs_init.clear();
+        else args.emplace_back(a);
+    }
+    std::filesystem::create_directories(out);
+    const auto copy = std::filesystem::absolute(out / "config");
+    std::filesystem::remove_all(copy);
+    std::filesystem::create_directories(copy);
+    if (!config.empty()) std::filesystem::copy(config, copy, std::filesystem::copy_options::recursive);
+    auto started = eemacs::elisp::start({.args = args, .config = copy.string(), .emacs_init = emacs_init,
+                                         .force_emacs = force_emacs, .force_beginner = force_beginner,
+                                         .faces_lisp = eemacs::elisp::faces_setup_lisp()});
+    if (!started) { std::printf("startup: skipped, no Emacs Lisp\n"); return 0; }
+    live::g_project = std::move(started->project);
+    live::g_engine = &eemacs::elisp::engine().link();
+    auto& e = eemacs::elisp::engine();
+    if (wait_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));   // timers
+    live::Model m;
+    write_file(out / "startup.txt", live_grid(m, w, h));
+    if (!keys.empty() || !text.empty() || !then_keys.empty()) {
+        if (!keys.empty()) e.wait_for(e.keys(keys));
+        if (!text.empty()) e.wait_for(e.type(text));
+        if (!then_keys.empty()) e.wait_for(e.keys(then_keys));
+        write_file(out / "startup-keys.txt", live_grid(m, w, h));
+    }
+    const auto s = e.snapshot();
+    std::printf("model: %s, windows:", m.snapshot ? "engine" : "NONE");
+    for_each_window(m.tree, [](const Window& x) { std::printf(" [%s]", x.buffer.name.c_str()); });
+    std::printf("\n");
+    if (s && !s->echo.empty()) std::printf("echo: %s\n", s->echo.c_str());
+    if (!probe.empty()) std::printf("eval: %s\n", e.eval("(format \"%S\" " + probe + ")").c_str());
+    int bad = 0;
+    if (!expect_eval.empty()) {
+        const auto r = e.eval(expect_eval);
+        std::printf("expect-eval: %s\n", r.c_str());
+        if (r != "t") { std::printf("  FAIL %s\n", expect_eval.c_str()); ++bad; }
+    }
+    if (!expect.empty()) {
+        bool shown = false;
+        for_each_window(m.tree, [&](const Window& x) { shown = shown || x.buffer.name == expect; });
+        if (!shown) { std::printf("  FAIL the frame doesn't show %s\n", expect.c_str()); ++bad; }
+        const auto errs = e.eval("eemacs--state-errors");
+        if (errs != "nil") { std::printf("  FAIL frame-state errors: %s\n", errs.c_str()); ++bad; }
+    }
+    return bad ? 1 : 0;
+}
+
+} // namespace
+#endif
+
 int main(int argc, char** argv) {
+#if EEMACS_HAVE_ELISP
+    eemacs::elisp::LispScope lisp;
+    if (auto rc = eemacs::elisp::run_batch(argc, argv)) return *rc;
+    if (argc > 4 && std::string_view(argv[4]) == "startup") return startup(argc, argv);
+#endif
     const int w = argc > 1 ? std::atoi(argv[1]) : 120;
     const int h = argc > 2 ? std::atoi(argv[2]) : 36;
     const std::string_view name = argc > 3 ? argv[3] : "base";

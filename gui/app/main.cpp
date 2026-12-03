@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
 #if EEMACS_HAVE_ELISP
     // Lisp stops before main returns: static destructors must never run under
     // the Lisp thread (statics it initialized are destroyed before atexit hooks)
-    struct StopLisp { ~StopLisp() { eemacs::elisp::shutdown_engine(); } } stop_lisp;
+    eemacs::elisp::LispScope lisp;
 #endif
     // `--batch-eval FORM`: a headless Lisp child (the package installer's)
     if (const auto rc = eemacs::app::run_batch(argc, argv)) return *rc;

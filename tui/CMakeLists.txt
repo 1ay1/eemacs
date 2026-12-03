@@ -13,7 +13,8 @@ target_link_libraries(eemacs_tui PUBLIC maya::app eemacs::core)
 target_compile_options(eemacs_tui PUBLIC -fdiagnostics-color=never)
 eemacs_warnings(eemacs_tui)
 
-file(GLOB_RECURSE EEMACS_TUI_APP_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/app/demo/*.cpp)
+file(GLOB_RECURSE EEMACS_TUI_APP_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/app/demo/*.cpp
+     ${CMAKE_CURRENT_SOURCE_DIR}/app/live/*.cpp)
 add_library(eemacs_tui_app STATIC ${EEMACS_TUI_APP_SOURCES})
 target_include_directories(eemacs_tui_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(eemacs_tui_app PUBLIC eemacs::tui eemacs::core)
@@ -24,6 +25,18 @@ target_link_libraries(eemacs-tui PRIVATE eemacs_tui_app)
 eemacs_link_elisp(eemacs-tui)
 add_executable(eemacs-tui-snap app/snap.cpp)
 target_link_libraries(eemacs-tui-snap PRIVATE eemacs_tui_app)
+eemacs_link_elisp(eemacs-tui-snap)
+# the real editor in the terminal frame, end to end (skips without Emacs Lisp)
+if(TARGET eemacs_elisp)
+    add_test(NAME eemacs-tui-startup COMMAND eemacs-tui-snap ${CMAKE_CURRENT_BINARY_DIR}/startup-snap 140 40 startup
+             --config ${PROJECT_SOURCE_DIR}/gui/tests/data/user-config --keys "C-<end>" --type "// typed"
+             --expect main.cpp ${CMAKE_CURRENT_SOURCE_DIR}/app/main.cpp)
+    add_test(NAME eemacs-tui-gnu-init COMMAND eemacs-tui-snap ${CMAKE_CURRENT_BINARY_DIR}/gnu-init-snap 140 40 startup
+             --config ${PROJECT_SOURCE_DIR}/gui/tests/data/emacs-user/eemacs
+             --emacs-init ${PROJECT_SOURCE_DIR}/gui/tests/data/emacs-user/emacs.d/init.el
+             --expect-eval "(and (equal eemacs-test-gnu-init '(t t)) user-init-file t)")
+    set_tests_properties(eemacs-tui-startup eemacs-tui-gnu-init PROPERTIES TIMEOUT 90)
+endif()
 
 eemacs_test(eemacs-tui-tests tests/tui_test.cpp LIBS eemacs_tui_app TIMEOUT 30)
 

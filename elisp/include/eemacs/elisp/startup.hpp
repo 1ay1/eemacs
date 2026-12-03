@@ -19,12 +19,24 @@
 
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/config.hpp>
+#include <eemacs/core/faces_setup.hpp>
 #include <eemacs/core/project.hpp>
 
 #include "elisp.hpp"
 #include "engine.hpp"
 
 namespace eemacs::elisp {
+
+/// Put one at the top of every main() that may start the engine: Lisp stops
+/// (kill-emacs, the Lisp thread joined) before main returns, because static
+/// destructors must never run under the Lisp thread — kill-emacs-hook would
+/// touch statics (the regexp cache) that are already gone.
+struct LispScope {
+    LispScope() = default;
+    LispScope(const LispScope&) = delete;
+    LispScope& operator=(const LispScope&) = delete;
+    ~LispScope() { shutdown_engine(); }
+};
 
 /// A path (or any text) as a Lisp string literal.
 [[nodiscard]] inline std::string lisp_str(std::string_view s) {
@@ -35,6 +47,9 @@ namespace eemacs::elisp {
     }
     return out + "\"";
 }
+
+using core::faces_setup_lisp;
+using core::theme_dir;
 
 /// `PROGRAM --batch-eval FORM`: this program as a headless Lisp process — no
 /// window, no config — that evaluates FORM and exits 0, or prints the error

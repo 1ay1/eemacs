@@ -6,6 +6,7 @@
 // lines to resize, wheel (S-wheel: hscroll), right-click menus, hover.
 // Keys: M-x · C-x (which-key) · C-x g · M-/ · F10 · C-c t · C-g · C-q.
 
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -13,8 +14,12 @@
 
 #include "demo/commands.hpp"
 
+#include <vector>
+
+#include "live/app.hpp"
+
 #if EEMACS_HAVE_ELISP
-#include <eemacs/elisp/elisp.hpp>
+#include <eemacs/elisp/startup.hpp>
 #endif
 
 namespace {
@@ -70,18 +75,38 @@ static_assert(maya::Program<App>);
 
 int main(int argc, char** argv) {
 #if EEMACS_HAVE_ELISP
-    eemacs::elisp::install();   // init.el is run, not just scanned
+    eemacs::elisp::LispScope lisp;   // Lisp stops before statics die
+    // the package installer's child: Lisp only, no terminal
+    if (auto rc = eemacs::elisp::run_batch(argc, argv)) return *rc;
 #endif
     // a saved setup answers the first-run question; --emacs / --beginner pick
     // one for this launch; --no-config reads and writes nothing
     g_config = eemacs::core::config_dir().string();
+    std::filesystem::path emacs_init = eemacs::core::emacs_init_file();
+    std::vector<std::string> args;   // folders and files to open
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--emacs" || a == "--beginner") g_first_run = false;
         if (a == "--emacs") g_start_emacs = true;
         if (a == "--beginner") g_start_beginner = true;
-        if (a == "--no-config") g_config.clear();
+        if (a == "--no-config") g_config.clear(), emacs_init.clear();
+        if (!a.starts_with("--")) args.emplace_back(a);
     }
+#if EEMACS_HAVE_ELISP
+    // the real editor: GNU's startup in the engine, the frame draws it
+    if (auto started = eemacs::elisp::start({.args = args, .config = g_config, .emacs_init = emacs_init,
+                                             .force_emacs = g_start_emacs, .force_beginner = g_start_beginner,
+                                             .faces_lisp = eemacs::elisp::faces_setup_lisp()})) {
+        live::g_project = std::move(started->project);
+        live::g_engine = &eemacs::elisp::engine().link();
+        return maya::run<live::App>({
+            .title        = "eemacs",
+            .mouse        = true,
+            .theme        = eemacs::tui::themes::fallback(),
+        });
+    }
+#endif
+    // no Emacs Lisp: the UI demo
     return maya::run<App>({
         .title        = "eemacs",
         .mouse        = true,

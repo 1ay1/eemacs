@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
 #if EEMACS_HAVE_ELISP
     // Lisp stops before main returns: static destructors must never run under
     // the Lisp thread (statics it initialized are destroyed before atexit hooks)
-    struct StopLisp { ~StopLisp() { eemacs::elisp::shutdown_engine(); } } stop_lisp;
+    eemacs::elisp::LispScope lisp;
 #endif
     // the package installer's child, as eemacs-gui is
     if (const auto rc = eemacs::app::run_batch(argc, argv)) return *rc;
@@ -845,12 +845,17 @@ int main(int argc, char** argv) {
                     else {
                         app.send(eemacs::app::Click{mayag::Clicked{.node = eemacs::gui::encode(eemacs::gui::target::PageSetting{
                                                                        win, static_cast<std::uint8_t>(eemacs::app::kCustomFirst + wrap), 0})}});
-                        e.wait_idle();
-                        app.send(eemacs::app::EngineFrame{});
-                        e.wait_idle();
-                        app.send(eemacs::app::EngineFrame{});
+                        // the save follows Lisp's new value in a later snapshot: wait for it
                         std::string saved;
-                        { std::ifstream in(cfg / "custom.el"); saved.assign(std::istreambuf_iterator<char>(in), {}); }
+                        for (int i = 0; i < 100 && saved.find("'(flymake-wrap-around nil)") == std::string::npos; ++i) {
+                            e.wait_idle();
+                            app.send(eemacs::app::EngineFrame{});
+                            app.tick();
+                            std::ifstream in(cfg / "custom.el");
+                            saved.assign(std::istreambuf_iterator<char>(in), {});
+                            if (saved.find("'(flymake-wrap-around nil)") == std::string::npos)
+                                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                        }
                         const std::string v = e.eval("flymake-wrap-around");
                         std::printf("  toggled: Lisp has %s; custom.el %s\n", v.c_str(),
                                     saved.find("'(flymake-wrap-around nil)") != std::string::npos ? "has '(flymake-wrap-around nil)" : "lacks it");

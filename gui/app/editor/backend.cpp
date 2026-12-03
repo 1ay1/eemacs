@@ -9,6 +9,7 @@
 
 #include <eemacs/core/frame_plan.hpp>
 #include <eemacs/core/palette.hpp>
+#include <eemacs/core/faces_setup.hpp>
 
 #include "editor/commands.hpp"
 #include "editor/images.hpp"
@@ -250,22 +251,8 @@ std::string profile_form(const Model& m) {
 }
 
 std::string faces_setup_lisp() {
-    std::filesystem::path dir;
-    if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x) dir = std::filesystem::path(x) / "eemacs" / "themes";
-    else if (const char* h = std::getenv("HOME"); h && *h) dir = std::filesystem::path(h) / ".cache" / "eemacs" / "themes";
-    else dir = std::filesystem::temp_directory_path() / "eemacs-themes";
-    std::string lisp = "(progn (eemacs--colour-display)";
-    if (themes::write_theme_files(dir.string())) {
-        std::string d = "\"";
-        for (const char c : dir.string()) {
-            if (c == '"' || c == '\\') d += '\\';
-            d += c;
-        }
-        d += "\"";
-        // appended: a theme Emacs ships (modus-vivendi ...) loads Emacs's file
-        lisp += " (add-to-list 'custom-theme-load-path " + d + " t)";
-    }
-    return lisp + ")";
+    const auto dir = eemacs::core::theme_dir();
+    return eemacs::core::faces_setup_lisp(themes::write_theme_files(dir.string()) ? dir : std::filesystem::path{});
 }
 
 bool frame_owns_keys(const Model& m, const mayag::KeyEvent* k) noexcept {
@@ -289,8 +276,10 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     m.snapshot = snap;
     const auto& s = *snap;
     apply_faces(m, s.faces);   // Lisp's faces are the frame's colours
-    // Settings changed a Customize option: Lisp has its new value now, save it
-    if (!m.custom_pending.empty() && s.custom)
+    // Settings changed a Customize option: save it once Lisp's page shows the
+    // new value (a page computed after the change: its tick moved on; a
+    // snapshot taken before the post ran still carries the old one)
+    if (!m.custom_pending.empty() && s.custom && s.custom->tick != m.custom_pending_tick)
         for (const auto& it : s.custom->items)
             if (m.custom_pending.erase(it.symbol)) save_custom_option(m, it.symbol, it.lisp);
     // Lisp knows the profile (Escape in the minibuffer depends on it)

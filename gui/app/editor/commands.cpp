@@ -537,8 +537,10 @@ void apply_setting(Model& m, int index, int option) {
         const auto i = static_cast<std::size_t>(index - kCustomFirst);
         if (i >= cp->items.size()) return;
         g_engine->post("(eemacs-custom-set '" + cp->items[i].symbol + " " + std::to_string(option) + ")");
-        if (cp->items[i].kind != eemacs::core::Snapshot::CustomPage::Item::Kind::other)
+        if (cp->items[i].kind != eemacs::core::Snapshot::CustomPage::Item::Kind::other) {
             m.custom_pending.insert(cp->items[i].symbol);   // saved once Lisp's new value arrives
+            m.custom_pending_tick = cp->tick;              // ... on a page newer than this one
+        }
         return;
     }
     const auto ids = offered();

@@ -52,6 +52,15 @@ struct LineScroll {
     [[nodiscard]] constexpr float y_of(int li, float line_h) const noexcept {
         return static_cast<float>(static_cast<double>(li - top) * line_h - frac);
     }
+    /// Keep `line` (point) in view of `rows` visible rows, `scroll-margin'
+    /// style: up to 3 lines (a quarter of the view) of context on either side.
+    /// What redisplay does after a command moves point; both frontends use it.
+    constexpr void reveal(int line, int rows, int lines) noexcept {
+        rows = std::max(1, rows);
+        const int margin = std::min(3, rows / 4);
+        if (line < top + margin) to(std::max(0, line - margin), lines);
+        else if (line >= top + rows - margin) to(line - rows + margin + 1, lines);
+    }
     /// The line under viewport-relative `y` (may be past the end: clamp it).
     [[nodiscard]] int line_at(float y, float line_h) const noexcept {
         if (line_h <= 0) return top;

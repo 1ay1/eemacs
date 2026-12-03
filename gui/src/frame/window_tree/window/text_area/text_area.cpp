@@ -163,10 +163,7 @@ void TextArea::center_on(Viewport& vp, int line, const Look& l) noexcept {
 
 void TextArea::reveal(Viewport& vp, const Look& l) noexcept {
     const int rows = std::max(1, static_cast<int>(view_height(vp) / std::max(1.0f, l.line_h)));
-    const int margin = std::min(3, rows / 4);
-    const int line = vp.point.line;
-    if (line < vp.pos.top + margin) vp.pos.to(std::max(0, line - margin), vp.text->line_count());
-    else if (line >= vp.pos.top + rows - margin) vp.pos.to(line - rows + margin + 1, vp.text->line_count());
+    vp.pos.reveal(vp.point.line, rows, vp.text->line_count());
 }
 
 Node TextArea::view(const Ctx& c) const {
