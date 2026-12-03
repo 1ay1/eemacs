@@ -229,6 +229,7 @@ int main(int argc, char** argv) {
         int wait_ms = 0;
         std::string then_keys;   // keys after TEXT (C-c C-c to finish a commit message)
         std::string expect_eval; // a form that must evaluate to t at the end
+        std::string quit_keys;   // keys that quit; the app must finish
         std::vector<std::string> args;
         for (int i = 5; i < argc; ++i) {
             const std::string_view a = argv[i];
@@ -241,6 +242,7 @@ int main(int argc, char** argv) {
             else if (a == "--emacs-init" && i + 1 < argc) eemacs::app::g_emacs_init = std::filesystem::absolute(argv[++i]);
             else if (a == "--expect-eval" && i + 1 < argc) expect_eval = argv[++i];
             else if (a == "--expect" && i + 1 < argc) expect = argv[++i];
+            else if (a == "--quit" && i + 1 < argc) quit_keys = argv[++i];
             // the app's own flags (main.cpp): a setup for this launch, never a file
             else if (a == "--beginner") eemacs::app::g_start_beginner = true, eemacs::app::g_first_run = false;
             else if (a == "--emacs") eemacs::app::g_start_emacs = true, eemacs::app::g_first_run = false;
@@ -325,6 +327,20 @@ int main(int argc, char** argv) {
             }
             if (!probe.empty()) {
                 std::printf("eval: %s\n", e.eval("(format \"%S\" " + probe + ")").c_str());
+            }
+            // --quit KEYS: quitting ends the engine and the app, as the window's
+            // close button would (the exit a user does every day)
+            if (!quit_keys.empty()) {
+                (void)e.keys(quit_keys);
+                bool done = false;
+                for (int i = 0; i < 300 && !done; ++i) {   // up to ~3 s
+                    app.send(eemacs::app::EngineFrame{});
+                    app.tick();
+                    done = app.finished();
+                    if (!done) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                std::printf("quit: %s\n", done ? "the app finished" : "STILL RUNNING");
+                return done ? 0 : 1;
             }
             // --expect: the frame draws that buffer, and every part of Lisp's
             // frame state was computed (a broken part blanks nothing, but is a bug)

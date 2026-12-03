@@ -85,6 +85,7 @@ struct StartOptions {
 struct Started {
     core::InitResult                        init;
     std::shared_ptr<const core::Project>    project;
+    bool                                    beginner = true;   // the profile start() put Lisp in
 };
 
 /// Start the backend as GNU Emacs starts. nullopt if there is no Emacs Lisp
@@ -121,6 +122,21 @@ struct Started {
         }
     }
     (void)e.eval("(eemacs--after-init)");
+    // the profile, for every frontend alike: --beginner / --emacs, else the
+    // one saved (custom.el), else Emacs Mode for someone who has a GNU init
+    // file and the beginner setup for everyone else. Set before files open, so
+    // the first file already behaves (keys, quiet messages, language name).
+    {
+        const auto saved = o.config.empty() ? std::string() : core::load_custom(o.config).get("eemacs-profile");
+        std::error_code ec;
+        out.beginner = o.force_beginner ? true
+                     : o.force_emacs   ? false
+                     : saved == "'emacs" ? false
+                     : saved == "'beginner" ? true
+                     : !(!o.emacs_init.empty() && std::filesystem::exists(o.emacs_init, ec));
+        (void)e.eval(std::string("(eemacs-set-profile '") + (out.beginner ? "beginner" : "emacs") +
+                     " (if (eq system-type 'darwin) 'mac 'pc))");
+    }
     // the project: a folder given, else the repository the first file is in,
     // else where we were started
     std::filesystem::path where = std::filesystem::current_path();

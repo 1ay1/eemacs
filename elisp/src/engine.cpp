@@ -1025,6 +1025,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         } catch (...) {
         }
         rt->remove_buffer_observer(this);
+        std::function<void()> wake;
         {
             std::lock_guard lk(m);
             const bool failed = state == State::starting;
@@ -1032,8 +1033,12 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             auto s = std::make_shared<Snapshot>(*snap);
             s->alive = false;
             snap = std::move(s);
+            wake = on_publish;
         }
         cv.notify_all();
+        // the frontend quits on a dead snapshot: tell it one is there (it was
+        // never woken, so the window stayed up on a dead engine after C-x C-c)
+        if (wake) wake();
         return 0;
     }
 

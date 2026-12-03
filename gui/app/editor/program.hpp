@@ -215,7 +215,7 @@ struct App {
     // edits ask first; with nothing unsaved it quits
     static Cmd update(Model& m, const Quit&) {
         if (on_engine(m)) {   // the close button: save-buffers-kill-terminal (asks about unsaved files)
-            g_engine->post("(call-interactively 'save-buffers-kill-terminal)");
+            g_engine->post("(call-interactively (if (fboundp 'eemacs-quit) 'eemacs-quit 'save-buffers-kill-terminal))");
             return {};
         }
         return eemacs::app::run(m, eemacs::core::Command::quit);

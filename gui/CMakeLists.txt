@@ -101,6 +101,12 @@ if(TARGET eemacs_elisp)
              --config ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/user-config ${CMAKE_CURRENT_SOURCE_DIR}/app/main.cpp
              --keys "C-<end>" --type "// typed" --expect main.cpp)
     set_tests_properties(eemacs-gui-startup PROPERTIES TIMEOUT 90)
+    # quitting ends the engine AND the window (it used to stay up on a dead engine)
+    add_test(NAME eemacs-gui-quit COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/quit-snap 1440 900 startup
+             --beginner ${CMAKE_CURRENT_SOURCE_DIR}/app/main.cpp --quit "C-q")
+    add_test(NAME eemacs-gui-quit-emacs COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/quit-emacs-snap 1440 900 startup
+             --emacs ${CMAKE_CURRENT_SOURCE_DIR}/app/main.cpp --quit "C-x C-c")
+    set_tests_properties(eemacs-gui-quit eemacs-gui-quit-emacs PROPERTIES TIMEOUT 60)
     # an Emacs user's GNU config (~/.emacs.d/init.el, early-init.el, elpa/)
     # loads when eemacs has no init.el of its own and the profile is Emacs
     add_test(NAME eemacs-gui-gnu-init COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/gnu-init-snap 1440 900 startup

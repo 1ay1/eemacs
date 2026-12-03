@@ -269,7 +269,7 @@
 (defconst eemacs--zed-keys
   ;; (KEY COMMAND EVERYWHERE): the Ctrl part of Zed's keymap (Cmd on a Mac)
   '(("s" eemacs-save) ("S-s" write-file) ("n" eemacs-new-file) ("o" find-file)
-    ("w" eemacs-close) ("S-t" eemacs-reopen-closed) ("q" save-buffers-kill-terminal)
+    ("w" eemacs-close) ("S-t" eemacs-reopen-closed) ("q" eemacs-quit)
     ("p" eemacs-quick-open) ("S-p" execute-extended-command) ("S-f" eemacs-search-project)
     ("f" eemacs-find) ("h" query-replace) ("g" goto-line) ("S-o" imenu)
     ("z" undo t) ("S-z" undo-redo t) ("y" undo-redo t)
@@ -288,6 +288,30 @@
     ("<left>" left-word t) ("<right>" right-word t)))
 
 (defun eemacs--settings () "Settings." (interactive) (eemacs-show-page "Settings"))
+
+(defun eemacs-quit ()
+  "Quit eemacs.  With unsaved files, ask once, as other editors do: save
+them and quit, quit without saving, or keep editing.  In Emacs Mode this
+is `save-buffers-kill-terminal', which asks file by file."
+  (interactive)
+  (if (not eemacs-beginner)
+      (call-interactively #'save-buffers-kill-terminal)
+    (let ((unsaved (seq-filter (lambda (b) (and (buffer-file-name b) (buffer-modified-p b))) (buffer-list))))
+      (if (not unsaved)
+          (kill-emacs)
+        (let* ((names (mapconcat #'buffer-name unsaved ", "))
+               (save (if (cdr unsaved) "Save all and quit" "Save and quit"))
+               (choices (list save "Quit without saving" "Keep editing"))
+               (pick (completing-read
+                      (format "Unsaved changes in %s: " names)
+                      (lambda (s p a)   ; in this order, not sorted
+                        (if (eq a 'metadata) '(metadata (display-sort-function . identity))
+                          (complete-with-action a choices s p)))
+                      nil t)))
+          (cond ((equal pick save) (save-some-buffers t) (kill-emacs))
+                ((equal pick "Quit without saving")
+                 (dolist (b unsaved) (with-current-buffer b (set-buffer-modified-p nil)))
+                 (kill-emacs))))))))
 
 ;;; The terminal panel (Zed's Ctrl+`): a real shell (term.el's ansi-term, a
 ;;; pty) in a pane along the bottom of the frame, started in the project.
