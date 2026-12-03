@@ -26,6 +26,7 @@ struct Palette {
     std::string placeholder = "Type a command";
     std::string count;                         // "3 of 41"
     std::string hint = "Search matches names, descriptions and Lisp symbols";   // footer, right
+    std::string action = "run";                // what Enter does, in the footer: "run", "open"
     Completions list{};
     float       window_w = 0;                  // set by the Frame
 

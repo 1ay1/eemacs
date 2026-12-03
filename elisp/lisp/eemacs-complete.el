@@ -168,9 +168,27 @@ title alone, 1 with the summary, nil when one is in neither."
 (defun eemacs-complete--plain-first (cands input)
   "CANDS with the commands whose plain name matches INPUT first, for a
 beginner's palette: \"format\" finds Format Document before
-`format-find-file'.  Commands only their name matches stay in the list."
+`format-find-file'.  Commands only their name matches stay in the list.
+With no INPUT, as Zed's palette: recently run commands, then the ones with
+a plain name in the frontend's order, then everything else."
   (let ((words (split-string (downcase input) "[ -]+" t)))
-    (if (not words) cands
+    (if (not words)
+        (let* ((hist (and (boundp minibuffer-history-variable)
+                          (symbol-value minibuffer-history-variable)))
+               (recent (seq-take (delete-dups (copy-sequence hist)) 8))
+               (seen (make-hash-table :test 'equal :size 512))
+               head)
+          (dolist (c recent) (puthash c t seen) (push c head))
+          (dolist (e eemacs-command-titles)
+            (let ((name (symbol-name (car e))))
+              (when (and (not (gethash name seen)) (commandp (car e)))
+                (puthash name t seen) (push name head))))
+          (setq head (nreverse head))
+          ;; only those the table offers (the predicate may hide some)
+          (let ((offered (make-hash-table :test 'equal :size (length cands))))
+            (dolist (c cands) (puthash c t offered))
+            (setq head (cl-remove-if-not (lambda (c) (gethash c offered)) head)))
+          (nconc head (cl-remove-if (lambda (c) (gethash c seen)) cands)))
       (let (hits)
         (dolist (e eemacs-command-titles)
           (when (and (fboundp (car e)) (commandp (car e)))
@@ -300,6 +318,21 @@ minibuffer itself."
 
 ;;; What the frontends draw
 
+(defun eemacs-complete--key-for (sym)
+  "The key to show for command SYM.  Emacs's choice (`where-is-internal'
+prefers ASCII sequences, so C-x C-f); with Zed's keys on, a single chord
+wins instead (Ctrl+Shift+F, not M-s p), as Zed's palette shows."
+  (if (not (bound-and-true-p eemacs-zed-mode))
+      (where-is-internal sym nil t)
+    (let ((keys (cl-remove-if (lambda (k) (let ((e (aref k 0)))   ; menu-bar, remap, mouse
+                                            (or (consp e)
+                                                (and (symbolp e)
+                                                     (or (memq e '(menu-bar tool-bar tab-bar remap header-line mode-line))
+                                                         (string-match-p "mouse\\|wheel" (symbol-name e)))))))
+                              (where-is-internal sym nil nil))))
+      (or (cl-find-if (lambda (k) (= (length k) 1)) keys)
+          (where-is-internal sym nil t)))))
+
 (defun eemacs-complete--annotate (cand)
   "Marginalia for CAND: a command's key and docstring, a buffer's mode/file."
   (pcase eemacs-complete--category
@@ -310,8 +343,8 @@ minibuffer itself."
             (key (and sym (let ((w (minibuffer-selected-window)))
                             (if (window-live-p w)
                                 (with-selected-window w
-                                  (with-current-buffer (window-buffer w) (where-is-internal sym nil t)))
-                              (where-is-internal sym nil t)))))
+                                  (with-current-buffer (window-buffer w) (eemacs-complete--key-for sym)))
+                              (eemacs-complete--key-for sym)))))
             (doc (and sym (fboundp sym)
                       (let ((d (ignore-errors (documentation sym t))))
                         (and d (car (split-string d "\n")))))))

@@ -17,6 +17,8 @@ constexpr std::pair<std::string_view, std::string_view> kWrappers[] = {
     {"eglot-format-buffer", "eemacs-format"}, {"eglot-rename", "eemacs-rename"},
     {"eglot-code-actions", "eemacs-quick-fix"}, {"project-find-file", "eemacs-quick-open"},
     {"save-buffer", "eemacs-save"}, {"kill-buffer", "eemacs-close"},
+    {"kill-region", "eemacs-cut"}, {"kill-ring-save", "eemacs-copy"}, {"yank", "eemacs-paste"},
+    {"save-buffers-kill-terminal", "eemacs-quit"},
 };
 
 // id, Lisp symbol, Emacs keys, docstring, | title, plain summary, category, Mac accelerator
@@ -96,7 +98,7 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
     {Command::eldoc, "eldoc-doc-buffer", "", "Display the documentation for the thing at point",
      "Show Documentation", "Explain the thing under the cursor", Category::code, "i"},
     {Command::go_to_definition, "xref-find-definitions", "M-.", "Find the definition of the identifier at point",
-     "Go to Definition", "Jump to where the thing under the cursor is defined (F12, or \u2318-click)", Category::code, ""},
+     "Go to Definition", "Jump to where the thing under the cursor is defined (F12, or Ctrl-click)", Category::code, ""},
     {Command::find_references, "xref-find-references", "M-?", "Find references to the identifier at point",
      "Find All References", "List every place the thing under the cursor is used (Shift+F12)", Category::code, ""},
     {Command::rename_symbol, "eglot-rename", "", "Rename the current symbol to NEWNAME",

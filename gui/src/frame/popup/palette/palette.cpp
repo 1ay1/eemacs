@@ -51,7 +51,7 @@ Node Palette::view(const Ctx& c) const {
                 | gap(6) | align(mayag::Align::center))
             .build();
     };
-    Node footer = (h(node(key_hint("\u2191\u2193", "move")), node(key_hint("\u21A9", "run")), node(key_hint("esc", "close")),
+    Node footer = (h(node(key_hint("\u2191\u2193", "move")), node(key_hint("\u21A9", action)), node(key_hint("esc", "close")),
                      spacer(),
                      text_owned(hint) | font(l.ui_small) |
                          fg(face::fg_faint) | ellipsis | shrink())

@@ -55,6 +55,7 @@ Palette palette_of(const Model& m) {
         .placeholder = std::string(txt.placeholder),
         .count = eemacs::core::result_count(n),
         .hint = std::string(txt.hint),
+        .action = std::string(txt.action),
         .list = Completions{.candidates = std::move(cands), .selected = mb.selected, .offset = mb.offset, .rows = 10},
     };
 }

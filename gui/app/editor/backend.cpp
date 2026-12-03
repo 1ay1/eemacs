@@ -466,17 +466,27 @@ EchoState engine_echo(const Model& m) {
 std::optional<Palette> engine_palette(const Model& m) {
     if (!m.snapshot || !m.snapshot->minibuffer || !m.snapshot->minibuffer->completing || !beginner(m)) return std::nullopt;
     const auto& mb = *m.snapshot->minibuffer;
-    // the prompt says what's being chosen, in a beginner's words
-    std::string placeholder = mb.category == "command" ? "Type a command"
-                            : mb.category == "file"    ? "Open a file"
-                            : mb.category == "buffer"  ? "Go to an open file"
-                            : mb.category == "search"  ? "Search every file in the project"
-                                                       : mb.prompt;
+    // the field says what's being chosen, in a beginner's words (the same
+    // core wording the TUI palette uses); anything else keeps its prompt
+    using eemacs::core::PaletteFor;
+    const auto words = [&]() -> std::optional<eemacs::core::PaletteText> {
+        if (mb.category == "command") return eemacs::core::palette_text(PaletteFor::command);
+        if (mb.category == "project-file") return eemacs::core::palette_text(PaletteFor::file);
+        if (mb.category == "buffer") return eemacs::core::palette_text(PaletteFor::buffer);
+        if (mb.category == "theme") return eemacs::core::palette_text(PaletteFor::theme);
+        if (mb.category == "file") return eemacs::core::PaletteText{"Open a file \u2014 type a path", "", "open"};
+        if (mb.category == "search")
+            return eemacs::core::PaletteText{"Search every file in the project", "", "go to"};
+        return std::nullopt;
+    }();
+    std::string placeholder = words ? std::string(words->placeholder) : mb.prompt;
+    while (!placeholder.empty() && (placeholder.back() == ' ' || placeholder.back() == ':')) placeholder.pop_back();
     return Palette{.input = mb.input,
                    .cursor = mb.cursor,
                    .placeholder = std::move(placeholder),
                    .count = eemacs::core::result_count(mb.total),
-                   .hint = "\u2191\u2193 to choose \u00B7 Enter to open \u00B7 Esc to close",
+                   .hint = words ? std::string(words->hint) : std::string(),
+                   .action = words ? std::string(words->action) : std::string("choose"),
                    .list = completions_of(m, mb)};
 }
 
