@@ -27,6 +27,53 @@ struct Look_ { std::optional<mayag::dsl::Icon> icon; mayag::var::Token tok; };
 
 } // namespace
 
+Node lisp_lines_view(const Look& l, const std::vector<eemacs::core::FormatLine>& lines, const eemacs::core::FaceSet* faces,
+                     int cursor_line, int cursor_col, float pad_x) {
+    using namespace mayag::dsl;
+    using mayag::pct;
+    const auto* styles = faces ? &faces->styles : nullptr;
+    const auto rgb = [](std::uint32_t x) {
+        return mayag::rgb8(static_cast<std::uint8_t>(x >> 16), static_cast<std::uint8_t>(x >> 8), static_cast<std::uint8_t>(x));
+    };
+    std::vector<Node> rows;
+    for (std::size_t li = 0; li < lines.size(); ++li) {
+        const auto& ln = lines[li];
+        const std::string_view s = ln.text;
+        std::vector<Node> runs;
+        const auto plain = [&](std::size_t a, std::size_t b) {
+            if (b > a) runs.push_back((text_owned(std::string(s.substr(a, b - a))) | font(l.code) | monospace | no_ligatures |
+                                       fg(face::fg_default)).build());
+        };
+        std::size_t at = 0;
+        for (const auto& r : ln.runs) {
+            const std::size_t a = std::max<std::size_t>(r.beg, at), b = std::min<std::size_t>(r.end, s.size());
+            if (b <= a) continue;
+            plain(at, a);
+            auto run = text_owned(std::string(s.substr(a, b - a))) | font(l.code) | monospace | no_ligatures;
+            if (styles && r.face < styles->size()) {
+                const auto& fs = (*styles)[r.face];
+                run = fs.has_fg ? std::move(run) | fg(rgb(fs.fg)) : std::move(run) | fg(face::fg_default);
+                if (fs.bold) run = std::move(run) | bold;
+                if (fs.italic) run = std::move(run) | italic;
+                if (fs.underline) run = std::move(run) | underline;
+                if (fs.has_bg) runs.push_back((h(node(std::move(run).build())) | bg(rgb(fs.bg))).build());
+                else runs.push_back(std::move(run).build());
+            } else {
+                runs.push_back((std::move(run) | fg(face::fg_default)).build());
+            }
+            at = b;
+        }
+        plain(at, s.size());
+        Node row = (h_list(std::move(runs)) | height(l.line_h) | align(mayag::Align::center) | pad(0, pad_x)).build();
+        if (static_cast<int>(li) == cursor_line) {
+            const float x = pad_x + static_cast<float>(cursor_col) * l.cell_w;
+            row = z(node(std::move(row)), box() | size(2, l.line_h - 4) | bg(face::cursor) | absolute(x, 2)).build();
+        }
+        rows.push_back(std::move(row));
+    }
+    return (v_list(std::move(rows)) | width(pct(100))).build();
+}
+
 Node EchoArea::view(const Ctx& c) const {
     using namespace mayag::dsl;
     using mayag::pct;
@@ -116,48 +163,8 @@ Node EchoArea::view(const Ctx& c) const {
         },
         [&](const echo::Prompt& p) {
             std::vector<Node> rows;
-            if (!p.lisp_lines.empty()) {   // the user's completion UI, as it composed the minibuffer
-                const auto* styles = p.faces ? &p.faces->styles : nullptr;
-                const auto rgb = [](std::uint32_t x) {
-                    return mayag::rgb8(static_cast<std::uint8_t>(x >> 16), static_cast<std::uint8_t>(x >> 8), static_cast<std::uint8_t>(x));
-                };
-                for (std::size_t li = 0; li < p.lisp_lines.size(); ++li) {
-                    const auto& ln = p.lisp_lines[li];
-                    const std::string_view s = ln.text;
-                    std::vector<Node> runs;
-                    const auto plain = [&](std::size_t a, std::size_t b) {
-                        if (b > a) runs.push_back((text_owned(std::string(s.substr(a, b - a))) | font(l.code) | monospace | no_ligatures |
-                                                   fg(face::fg_default)).build());
-                    };
-                    std::size_t at = 0;
-                    for (const auto& r : ln.runs) {
-                        const std::size_t a = std::max<std::size_t>(r.beg, at), b = std::min<std::size_t>(r.end, s.size());
-                        if (b <= a) continue;
-                        plain(at, a);
-                        auto run = text_owned(std::string(s.substr(a, b - a))) | font(l.code) | monospace | no_ligatures;
-                        if (styles && r.face < styles->size()) {
-                            const auto& fs = (*styles)[r.face];
-                            run = fs.has_fg ? std::move(run) | fg(rgb(fs.fg)) : std::move(run) | fg(face::fg_default);
-                            if (fs.bold) run = std::move(run) | bold;
-                            if (fs.italic) run = std::move(run) | italic;
-                            if (fs.underline) run = std::move(run) | underline;
-                            if (fs.has_bg) runs.push_back((h(node(std::move(run).build())) | bg(rgb(fs.bg))).build());
-                            else runs.push_back(std::move(run).build());
-                        } else {
-                            runs.push_back((std::move(run) | fg(face::fg_default)).build());
-                        }
-                        at = b;
-                    }
-                    plain(at, s.size());
-                    Node row = (h_list(std::move(runs)) | height(l.line_h) | align(mayag::Align::center) | pad(0, 12)).build();
-                    if (static_cast<int>(li) == p.cursor_line) {
-                        const float x = 12 + static_cast<float>(p.cursor_col) * l.cell_w;
-                        row = z(node(std::move(row)), box() | size(2, l.line_h - 4) | bg(face::cursor) | absolute(x, 2)).build();
-                    }
-                    rows.push_back(std::move(row));
-                }
-                return (v_list(std::move(rows)) | width(pct(100)) | pad(4, 0)).build();
-            }
+            if (!p.lisp_lines.empty())   // the user's completion UI, as it composed the minibuffer
+                return (v(node(lisp_lines_view(l, p.lisp_lines, p.faces.get(), p.cursor_line, p.cursor_col))) | width(pct(100)) | pad(4, 0)).build();
             rows.push_back(p.minibuffer.view(c));
             if (p.completions) rows.push_back(p.completions->view(c));
             return (v_list(std::move(rows)) | width(pct(100))).build();

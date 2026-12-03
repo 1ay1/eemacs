@@ -45,7 +45,7 @@ struct Look {
     float radius_lg = 11.0f;
 
     // the user's appearance settings (Settings › Appearance)
-    enum class Caret : unsigned char { block, bar, underline };
+    enum class Caret : unsigned char { block, bar, underline, none };
     Caret caret      = Caret::block;
     bool  shadows    = true;
     float sidebar_w  = 224.0f;

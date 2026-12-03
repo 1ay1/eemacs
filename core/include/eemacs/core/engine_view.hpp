@@ -63,6 +63,9 @@ struct BufferView {
     bool          special = false;
     /// Its Lisp set `show-trailing-whitespace' to nil (which-key, help).
     bool          no_trailing = false;
+    /// Its own `cursor-type' when set locally (evil's states): the shape.
+    enum class Cursor : std::uint8_t { frontend, block, bar, underline, none };
+    Cursor        cursor = Cursor::frontend;
 };
 
 /// The completion popup at point (corfu's shape): candidates from
@@ -176,6 +179,9 @@ struct MinibufferView {
     /// cursor is. Empty when the native list draws it.
     std::vector<FormatLine>    lines;
     int                        cursor_line = 0, cursor_col = 0;
+    /// Its content shows elsewhere: the child frame window with this id
+    /// (vertico-posframe), or -1 when hidden (window-vscroll); 0: in place.
+    int                        shown_in = 0;
 };
 
 /// A face's realized colours (0xRRGGBB), as Lisp's face table has them.
@@ -325,8 +331,9 @@ struct EngineLink {
     virtual void type(std::string_view utf8) = 0;
     [[nodiscard]] virtual std::shared_ptr<const Snapshot> snapshot() const = 0;
     /// The frame's size in character cells (what C-v scrolls by); TEXT_COLUMNS,
-    /// if given, the columns the windows' text really gets on screen.
-    virtual void resize(int columns, int lines, int text_columns = -1) = 0;
+    /// if given, the columns the windows' text really gets on screen, from
+    /// TEXT_LEFT columns in.
+    virtual void resize(int columns, int lines, int text_columns = -1, int text_left = 0) = 0;
     /// Who to wake after each new snapshot (called on the engine's thread).
     virtual void set_on_publish(std::function<void()> f) = 0;
     /// Run a Lisp form between commands, as an input event would (a click,

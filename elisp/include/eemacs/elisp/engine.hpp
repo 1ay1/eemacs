@@ -85,8 +85,9 @@ class Engine {
 
     /// The frame's size in character cells (what C-v scrolls by); TEXT_COLUMNS,
     /// if given, the columns Lisp's windows really get (the frontend's side
-    /// panel and gutters take the rest; the minibuffer spans COLUMNS).
-    void resize(int columns, int lines, int text_columns = -1);
+    /// panel and gutters take the rest; the minibuffer spans COLUMNS), from
+    /// TEXT_LEFT columns in.
+    void resize(int columns, int lines, int text_columns = -1, int text_left = 0);
 
     /// This engine as a frontend sees it (core::EngineLink: no Lisp types).
     [[nodiscard]] core::EngineLink& link();

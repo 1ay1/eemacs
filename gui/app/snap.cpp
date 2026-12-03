@@ -1107,6 +1107,39 @@ int main(int argc, char** argv) {
                     (void)mayag::imageio::write_png(out + "/posframe.png", fb5.to_rgba8(), fb5.width(), fb5.height());
                     (void)e.eval("(posframe-delete-all)");
                 }
+                // evil: a bar cursor in insert state (the buffer's own cursor-type) and
+                // its <I> tag in the mode line it edits in place
+                if (e.eval("(and (require 'evil nil t) t)") == "t") {
+                    (void)e.eval("(progn (when (bound-and-true-p doom-modeline-mode) (doom-modeline-mode -1)) (setq-default mode-line-format eemacs--stock-mode-line) (eemacs-set-profile 'emacs 'pc) (delete-other-windows) (switch-to-buffer \"pk.el\") (kill-local-variable 'mode-line-format) (evil-local-mode 1) (evil-insert-state))");
+                    e.wait_idle();
+                    app.send(eemacs::app::EngineFrame{});
+                    for (int i = 0; i < 10; ++i) app.tick();
+                    const auto& em = app.model();
+                    const auto* ew = eemacs::gui::find_window(em.tree, em.selected);
+                    const bool bar = ew && ew->caret == eemacs::gui::Look::Caret::bar;
+                    const bool tag = ew && ew->lisp_mode_line && ew->lisp_mode_line->text.find("<I>") != std::string::npos;
+                    std::printf("  evil: bar cursor %d, <I> in the mode line %d\n", bar, tag);
+                    if (!bar || !tag) ++bad;
+                    (void)e.eval("(progn (evil-local-mode -1) (kill-local-variable 'cursor-type))");
+                }
+                // vertico-posframe: the minibuffer in a child frame, not the echo area
+                if (e.eval("(and (require 'vertico-posframe nil t) t)") == "t") {
+                    (void)e.eval("(vertico-posframe-mode 1)");
+                    (void)e.keys("M-x");
+                    e.wait_for(e.type("split"));
+                    e.wait_idle();
+                    app.send(eemacs::app::EngineFrame{});
+                    for (int i = 0; i < 20; ++i) app.tick();
+                    const auto mb = e.snapshot()->minibuffer;
+                    bool drawn = false;
+                    for (const auto& cf : app.model().child_frames) drawn = drawn || cf.window.lisp_lines.has_value();
+                    std::printf("  vertico-posframe: shown in %d, drawn in a child frame %d\n", mb ? mb->shown_in : 0, drawn);
+                    if (!mb || mb->shown_in <= 0 || !drawn) ++bad;
+                    const auto& fb6 = app.window().framebuffer();
+                    (void)mayag::imageio::write_png(out + "/vertico-posframe.png", fb6.to_rgba8(), fb6.width(), fb6.height());
+                    (void)e.keys("C-g");
+                    (void)e.eval("(vertico-posframe-mode -1)");
+                }
                 const auto errs = e.eval("eemacs--state-errors");
                 if (errs != "nil") { std::printf("  FAIL frame-state errors: %s\n", errs.c_str()); ++bad; }
             }

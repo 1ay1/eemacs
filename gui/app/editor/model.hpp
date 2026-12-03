@@ -129,6 +129,7 @@ struct Model {
     float                    image_cell_w = 0, image_line_h = 0;   // the cell the engine was told
     int                      frame_cols = 0, frame_lines = 0;      // the frame size the engine was told
     int                      text_cols = 0;                        // of which the windows' text gets
+    int                      text_left = 0;                        // starting this many columns in
     int                      snapshot_prev_modified = 0;   // file buffers modified at the last snapshot
     std::vector<Buffer>      buffers;
     WindowNode               tree;

@@ -1,4 +1,6 @@
 #include <eemacs/gui/frame/window_tree/window/window.hpp>
+#include <eemacs/gui/frame/echo_area/echo_area.hpp>
+#include <eemacs/gui/core/target.hpp>
 
 namespace eemacs::gui {
 
@@ -36,8 +38,15 @@ Node Window::view(const Ctx& c, const Look& l) const {
         p.scroll = vp.scroll;
         p.active = selected;
         rows.push_back(p.view(c));
+    } else if (lisp_lines) {
+        rows.push_back((v(node(lisp_lines_view(l, lisp_lines->lines, faces.get(), lisp_lines->cursor_line,
+                                               lisp_lines->cursor_col, TextArea::kTextX)))
+                        | grow(1) | min_size(0, 0) | clip | on(target::TextArea{id})).build());
     } else {
-        rows.push_back(TextArea{.window = id, .look = l, .selected = selected, .vp = vp, .display = display}.view(c));
+        // the buffer's own cursor-type (evil's states, which-key's none) wins
+        Look tl = l;
+        if (caret) tl.caret = *caret;
+        rows.push_back(TextArea{.window = id, .look = tl, .selected = selected, .vp = vp, .display = display}.view(c));
     }
     if (lisp_mode_line && !page) {
         if (mode_line && !lisp_mode_line->none)

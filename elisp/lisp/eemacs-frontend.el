@@ -398,6 +398,13 @@ and a face with :extend at the end fills to the edge."
 (defvar eemacs--stock-mode-line (default-value 'mode-line-format)
   "`mode-line-format' as Emacs ships it, before init.el: while a window's
 format is this, the frontends draw their native status bar.")
+(defvar eemacs--stock-mode-line-copy (copy-tree eemacs--stock-mode-line)
+  "A copy of it: packages edit the shared list in place (evil splices its
+state tag in with `setcdr'), which leaves it `eq' but no longer stock.")
+
+(defun eemacs--stock-mode-line-p (ml)
+  "Whether ML is the mode line as Emacs ships it, unedited."
+  (and (eq ml eemacs--stock-mode-line) (equal ml eemacs--stock-mode-line-copy)))
 
 (defun eemacs--format-lines (w)
   "(MODE-LINE HEADER-LINE TAB-LINE) of window W, each a string as
@@ -406,7 +413,7 @@ frontend's own line stands in (the stock mode line, no header line)."
   (with-current-buffer (window-buffer w)
     (let ((ml mode-line-format) (hl header-line-format))
       (list (cond ((null ml) 'none)
-                  ((eq ml eemacs--stock-mode-line) nil)
+                  ((eemacs--stock-mode-line-p ml) nil)
                   (t (with-demoted-errors "mode line: %S" (format-mode-line ml nil w))))
             (and hl (with-demoted-errors "header line: %S" (format-mode-line hl 'header-line w)))
             (and tab-line-format
@@ -736,6 +743,19 @@ file being edited, then the modes active in it, then the common ones."
 ;;; fido...): the buffer text with its overlay strings composed in, split
 ;;; into lines, faces kept.  Sent only while such a UI is showing.
 
+(defun eemacs--minibuffer-shown-in (mini)
+  "Where the minibuffer MINI's content shows instead of its own window: the
+id of a visible child frame's window displaying its buffer (vertico-posframe,
+ivy-posframe), `hidden' when its window scrolls it out of sight (`window-vscroll',
+the same packages' trick), else nil."
+  (let ((b (window-buffer mini)))
+    (or (cl-some (lambda (f)
+                   (and (frame-parent f) (frame-visible-p f)
+                        (let ((w (frame-root-window f)))
+                          (and (eq (window-buffer w) b) (eemacs--window-id w)))))
+                 (frame-list))
+        (and (> (window-vscroll mini) 0) 'hidden))))
+
 (defun eemacs--minibuffer-lines ()
   "nil, or (LINES CURSOR-LINE CURSOR-COL) for the active minibuffer when
 overlay strings (a completion UI's candidates) are in it: LINES are
@@ -774,7 +794,7 @@ propertized strings, as the window would show them."
 SELECTED: the id of the selected ordinary window (the one the minibuffer
 was entered from, while it's active).
 WINDOWS: (ID BUFFER POINT START MARK-OR-NIL OVERLAYS) per window, in window order.
-BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE DIAGNOSTICS LSP FONT-LOCK NUMBERS SPECIAL NO-TRAILING) per displayed buffer.
+BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE DIAGNOSTICS LSP FONT-LOCK NUMBERS SPECIAL NO-TRAILING CURSOR) per displayed buffer.
 MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR COMPLETIONS) while it's active,
 COMPLETIONS being `eemacs-complete--state'.
 TABS: (NAME MODIFIED) per file buffer, in the order they were opened.
@@ -828,7 +848,13 @@ FIND: `eemacs--find-state' in the selected window."
                             (and (derived-mode-p 'special-mode) t)
                             ;; its Lisp turned trailing-whitespace marks off for it
                             (and (local-variable-p 'show-trailing-whitespace)
-                                 (not show-trailing-whitespace) t))))
+                                 (not show-trailing-whitespace) t)
+                            ;; its own cursor (evil's per-state shapes, which-key's none)
+                            (and (local-variable-p 'cursor-type)
+                                 (let ((ct (if (consp cursor-type) (car cursor-type) cursor-type)))
+                                   (pcase ct
+                                     ('nil 'none) ((or 'bar) 'bar) ((or 'hbar) 'underline)
+                                     (_ 'block)))))))
                   (nreverse bufs))
           (and mini
                (with-current-buffer (window-buffer mini)
@@ -836,7 +862,8 @@ FIND: `eemacs--find-state' in the selected window."
                        (minibuffer-contents-no-properties)
                        (max 0 (- (point) (minibuffer-prompt-end)))
                        (and (fboundp 'eemacs-complete--state) (eemacs--part completions (eemacs-complete--state)))
-                       (eemacs--part minibuffer-lines (eemacs--minibuffer-lines)))))
+                       (eemacs--part minibuffer-lines (eemacs--minibuffer-lines))
+                       (eemacs--part minibuffer-shown (eemacs--minibuffer-shown-in mini)))))
           (mapcar (lambda (b) (list (buffer-name b) (and (buffer-modified-p b) t)))
                   (eemacs--file-buffers))
           (cons eemacs--clipboard-seq eemacs--clipboard-out)

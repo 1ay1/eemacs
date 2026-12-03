@@ -45,6 +45,13 @@ struct Prompt {
 
 using EchoState = std::variant<echo::Idle, echo::Message, echo::Prompt>;
 
+/// Lines a Lisp completion UI composed (vertico's minibuffer), faces kept,
+/// with a bar cursor at (CURSOR_LINE, CURSOR_COL): in the echo area, or in a
+/// child frame showing the minibuffer (vertico-posframe).
+[[nodiscard]] Node lisp_lines_view(const Look& l, const std::vector<eemacs::core::FormatLine>& lines,
+                                   const eemacs::core::FaceSet* faces, int cursor_line, int cursor_col,
+                                   float pad_x = 12.0f);
+
 /// The selected pane's status, shown at the right of the echo row: one
 /// status bar for the whole frame (Zed / VS Code) instead of a mode line per
 /// pane. Segments are `ModeLineSeg{window, seg}` targets, so a click does

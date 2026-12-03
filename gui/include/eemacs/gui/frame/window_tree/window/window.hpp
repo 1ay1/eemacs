@@ -20,6 +20,12 @@
 
 namespace eemacs::gui {
 
+/// See Window::lisp_lines.
+struct LispLines {
+    std::vector<eemacs::core::FormatLine> lines;
+    int                                   cursor_line = 0, cursor_col = 0;
+};
+
 struct Window {
     WindowId    id{};
     int         number = 1;
@@ -42,6 +48,12 @@ struct Window {
     bool app_buffer = false;
     /// Its buffer's Lisp turned `show-trailing-whitespace' off.
     bool no_trailing = false;
+    /// Its buffer's `cursor-type' when Lisp set one there (evil: a bar in
+    /// insert state; nil: none); unset: the Settings cursor style.
+    std::optional<Look::Caret> caret;
+    /// Lines Lisp composed for this window instead of its text: the
+    /// minibuffer shown in a child frame (vertico-posframe), candidates and all.
+    std::optional<LispLines> lisp_lines;
     std::shared_ptr<const eemacs::core::FaceSet> faces;
     std::optional<std::string> recording;
     /// A rendered page (the start page) shown instead of the text; it

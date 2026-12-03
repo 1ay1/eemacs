@@ -98,11 +98,13 @@ struct App {
             const float width = hi > lo ? hi - lo : m.size.x;
             const int cols = std::max(10, static_cast<int>(m.size.x / m.look.cell_w));
             const int text = std::min(cols, std::max(10, static_cast<int>(width / m.look.cell_w)));
+            const int left = hi > lo ? std::clamp(static_cast<int>(lo / m.look.cell_w), 0, cols - text) : 0;
             const int lines = std::max(4, static_cast<int>(m.size.y / m.look.line_h));
-            if (cols != m.frame_cols || lines != m.frame_lines || text != m.text_cols) {
+            if (cols != m.frame_cols || lines != m.frame_lines || text != m.text_cols || left != m.text_left) {
                 m.frame_cols = cols;
                 m.frame_lines = lines;
                 m.text_cols = text;
+                m.text_left = left;
                 send_frame_size(m);
             }
         }

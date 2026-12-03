@@ -205,6 +205,13 @@ struct Build {
             w.lisp_numbers.reset();
             w.app_buffer = b->special;
             w.no_trailing = b->no_trailing;
+            {
+                using C = eemacs::core::BufferView::Cursor;
+                w.caret.reset();
+                if (b->cursor != C::frontend)
+                    w.caret = b->cursor == C::none ? Look::Caret::none : b->cursor == C::bar ? Look::Caret::bar
+                            : b->cursor == C::underline ? Look::Caret::underline : Look::Caret::block;
+            }
             if (b->numbers != N::frontend)
                 w.lisp_numbers = b->numbers == N::off ? LineNumbers::off
                                : b->numbers == N::relative ? LineNumbers::relative : LineNumbers::absolute;
@@ -327,6 +334,11 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     m.child_frames.clear();
     for (const auto& cf : s.child_frames) {
         Window w = b.window(cf.window);
+        // the minibuffer shown in a child frame (vertico-posframe): its lines
+        // as Lisp composed them, overlay candidates included
+        if (s.minibuffer && s.minibuffer->shown_in == cf.window && !s.minibuffer->lines.empty())
+            w.lisp_lines = LispLines{s.minibuffer->lines, s.minibuffer->cursor_line, s.minibuffer->cursor_col};
+        else w.lisp_lines.reset();
         w.tabs.reset();
         w.header_line = false;
         w.mode_line = false;
@@ -454,6 +466,8 @@ EchoState engine_echo(const Model& m) {
     if (s.find && beginner(m) && !s.minibuffer) return echo::Idle{};
     if (s.minibuffer) {
         const auto& mb = *s.minibuffer;
+        // vertico-posframe & co. show it in a child frame and scroll it away here
+        if (mb.shown_in != 0) return echo::Idle{};
         echo::Prompt p{.minibuffer = Minibuffer{.prompt = mb.prompt, .input = mb.input, .cursor = mb.cursor}};
         if (!mb.lines.empty()) {   // vertico / icomplete / fido draw the minibuffer: theirs, as composed
             p.lisp_lines = mb.lines;
@@ -523,7 +537,7 @@ void send_frame_size(const Model& m) {
     // the frame, and the text columns decode_wanted measured once laid out
     const int cols = std::max(10, static_cast<int>(m.size.x / m.look.cell_w));
     const int lines = std::max(4, static_cast<int>(m.size.y / m.look.line_h));
-    g_engine->resize(cols, lines, m.text_cols > 0 ? m.text_cols : -1);
+    g_engine->resize(cols, lines, m.text_cols > 0 ? m.text_cols : -1, m.text_left);
 }
 
 namespace {

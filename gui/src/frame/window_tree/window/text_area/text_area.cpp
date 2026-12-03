@@ -404,7 +404,10 @@ Node TextArea::view(const Ctx& c) const {
         std::size_t e = b;
         if (e < s.size()) { ++e; while (e < s.size() && (static_cast<unsigned char>(s[e]) & 0xC0) == 0x80) ++e; }
         const std::string under = e > b && s[b] != '\t' ? std::string(s.substr(b, e - b)) : std::string(" ");
-        if (selected && l.caret == Look::Caret::bar) {
+        if (selected && l.caret == Look::Caret::none) {
+            // cursor-type nil: nothing drawn, but popups at point still anchor here
+            layers.push_back((box() | size(cw, lh) | absolute(x, y) | on(target::Cursor{window})).build());
+        } else if (selected && l.caret == Look::Caret::bar) {
             layers.push_back((box() | size(2, lh - 2) | radius(corner(1)) | bg(face::cursor) | transition() |
                               absolute(x - 1, y + 1) | on(target::Cursor{window}))
                                  .build());
