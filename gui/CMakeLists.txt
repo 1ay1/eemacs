@@ -99,6 +99,13 @@ if(TARGET eemacs_elisp)
              --config ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/user-config ${CMAKE_CURRENT_SOURCE_DIR}/app/main.cpp
              --keys "C-<end>" --type "// typed" --expect main.cpp)
     set_tests_properties(eemacs-gui-startup PROPERTIES TIMEOUT 90)
+    # an Emacs user's GNU config (~/.emacs.d/init.el, early-init.el, elpa/)
+    # loads when eemacs has no init.el of its own and the profile is Emacs
+    add_test(NAME eemacs-gui-gnu-init COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/gnu-init-snap 1440 900 startup
+             --config ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/emacs-user/eemacs
+             --emacs-init ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/emacs-user/emacs.d/init.el
+             --expect-eval "(and (equal eemacs-test-gnu-init '(t t)) user-init-file t)")
+    set_tests_properties(eemacs-gui-gnu-init PROPERTIES TIMEOUT 60)
 endif()
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)

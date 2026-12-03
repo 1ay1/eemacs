@@ -57,6 +57,10 @@ namespace eemacs::app {
     return "(list " + lisp_path(self.string()) + " \"--batch-eval\")";
 }
 
+/// The user's GNU Emacs init file (core::emacs_init_file()), set by the real
+/// launch; tests leave it empty so a machine's ~/.emacs.d never leaks in.
+inline std::filesystem::path g_emacs_init;
+
 /// Start the backend: ⌘ keys, the project, the files asked for. False if
 /// there is no Emacs Lisp to run (no Emacs install for elispp to load).
 inline bool start_backend(const std::vector<std::string>& args) {
@@ -82,8 +86,19 @@ inline bool start_backend(const std::vector<std::string>& args) {
         (void)engine.eval("(progn (setq custom-file " + lisp_path(cf.string()) + ")"
                           " (with-demoted-errors \"custom.el: %S\" (load custom-file t t)))");
         // then init.el, before the command line's files are visited (Emacs's
-        // order): modes it turns on (corfu, a theme, hooks) see those buffers open
-        g_init_result = eemacs::core::read_init(g_config_path);
+        // order): modes it turns on (corfu, a theme, hooks) see those buffers open.
+        // An Emacs user without an eemacs init.el gets their GNU Emacs one
+        // (~/.emacs.d/init.el...), loaded as GNU loads it
+        const auto own = std::filesystem::path(g_config_path) / "init.el";
+        std::error_code ec;
+        const bool emacs_profile = g_start_emacs ||
+            (!g_start_beginner && eemacs::core::load_custom(g_config_path).get("eemacs-profile") == "'emacs");
+        if (!std::filesystem::exists(own, ec) && emacs_profile && !g_emacs_init.empty()) {
+            (void)engine.eval("(eemacs--gnu-pre-init " + lisp_path(g_emacs_init.string()) + ")");
+            g_init_result = eemacs::core::read_init_file(g_emacs_init);
+        } else {
+            g_init_result = eemacs::core::read_init(g_config_path);
+        }
     }
     // init.el is done: after-init-hook (packages finish setting up there)
     (void)engine.eval("(eemacs--after-init)");

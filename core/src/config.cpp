@@ -104,6 +104,22 @@ std::string format_custom(const Config& c) {
     return out;
 }
 
+std::filesystem::path emacs_init_file() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const char* h = std::getenv("HOME");
+    std::vector<fs::path> cands;
+    if (h && *h) {
+        const fs::path home = h;
+        cands = {home / ".emacs", home / ".emacs.el", home / ".emacs.d" / "init.el"};
+    }
+    if (const char* x = std::getenv("XDG_CONFIG_HOME"); x && *x) cands.push_back(fs::path(x) / "emacs" / "init.el");
+    else if (h && *h) cands.push_back(fs::path(h) / ".config" / "emacs" / "init.el");
+    for (const auto& c : cands)
+        if (fs::is_regular_file(c, ec)) return c;
+    return {};
+}
+
 std::filesystem::path config_dir() {
     if (const char* p = std::getenv("EEMACS_CONFIG_DIR"); p && *p) return p;
     if (const char* x = std::getenv("XDG_CONFIG_HOME"); x && *x) return std::filesystem::path(x) / "eemacs";
@@ -204,9 +220,12 @@ void set_init_runner(InitRunner r) noexcept { g_runner = r; }
 
 InitResult read_init(const std::filesystem::path& dir) {
     if (dir.empty()) return {};
-    const auto file = dir / "init.el";
+    return read_init_file(dir / "init.el");
+}
+
+InitResult read_init_file(const std::filesystem::path& file) {
     std::error_code ec;
-    if (!std::filesystem::exists(file, ec)) return {};
+    if (file.empty() || !std::filesystem::exists(file, ec)) return {};
     if (g_runner)
         if (auto r = g_runner(file)) return std::move(*r);
     return {.sets = scan_init(read_file(file))};

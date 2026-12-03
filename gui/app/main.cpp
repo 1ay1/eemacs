@@ -29,6 +29,9 @@ int main(int argc, char** argv) {
     // reads and writes nothing.
     eemacs::app::g_first_run = true;
     eemacs::app::g_config_path = eemacs::core::config_dir().string();
+    // an Emacs user's own config (~/.emacs.d/init.el...): loaded when eemacs
+    // has no init.el of its own and the profile is Emacs
+    eemacs::app::g_emacs_init = eemacs::core::emacs_init_file();
     bool bench = false;
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {
@@ -36,7 +39,7 @@ int main(int argc, char** argv) {
         if (a == "--emacs" || a == "--beginner") eemacs::app::g_first_run = false;
         if (a == "--emacs") eemacs::app::g_start_emacs = true;
         if (a == "--beginner") eemacs::app::g_start_beginner = true;
-        if (a == "--no-config") eemacs::app::g_config_path.clear();
+        if (a == "--no-config") eemacs::app::g_config_path.clear(), eemacs::app::g_emacs_init.clear();
         if (a == "--bench") bench = true;
         if (!a.starts_with("--")) args.emplace_back(a);
     }

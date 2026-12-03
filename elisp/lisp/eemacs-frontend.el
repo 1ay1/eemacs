@@ -1072,6 +1072,33 @@ until init.el is done (packages test it to tell init time from later)."
   (setq command-line-args (cons "eemacs" args)
         after-init-time nil))
 
+(defun eemacs-open-init-file ()
+  "Visit your init file: the one that ran at startup (your GNU Emacs
+init.el when eemacs loaded it), else eemacs's own init.el beside custom.el."
+  (interactive)
+  (when (active-minibuffer-window) (abort-minibuffers))
+  (find-file (or (and user-init-file (file-exists-p user-init-file) user-init-file)
+                 (and custom-file (expand-file-name "init.el" (file-name-directory custom-file)))
+                 (locate-user-emacs-file "init.el"))))
+
+(defun eemacs--gnu-pre-init (init-file)
+  "Before a GNU Emacs INIT-FILE (~/.emacs.d/init.el), as GNU's startup does:
+`user-emacs-directory' is its directory (where its elpa/ lives),
+early-init.el beside it loads, then installed packages activate unless
+early-init.el turned `package-enable-at-startup' off."
+  (let ((dir (file-name-directory init-file)))
+    ;; ~/.emacs and ~/.emacs.el keep ~/.emacs.d/ as GNU does
+    (unless (string-match-p "/\\.emacs\\(\\.el\\)?\\'" init-file)
+      (setq user-emacs-directory (file-name-as-directory dir)))
+    (setq package-user-dir (expand-file-name "elpa" user-emacs-directory))
+    (let ((early (expand-file-name "early-init.el" user-emacs-directory)))
+      (when (file-readable-p early)
+        (setq early-init-file early)
+        (with-demoted-errors "early-init.el: %S" (load early nil t t))))
+    (when (bound-and-true-p package-enable-at-startup)
+      (require 'package)
+      (with-demoted-errors "package-activate-all: %S" (package-activate-all)))))
+
 (defun eemacs--after-init ()
   "After init.el, before the command line's files: `after-init-hook'."
   (setq after-init-time (current-time))

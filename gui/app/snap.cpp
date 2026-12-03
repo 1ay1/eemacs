@@ -225,6 +225,7 @@ int main(int argc, char** argv) {
         std::string config, keys, text, probe, expect;
         int wait_ms = 0;
         std::string then_keys;   // keys after TEXT (C-c C-c to finish a commit message)
+        std::string expect_eval; // a form that must evaluate to t at the end
         std::vector<std::string> args;
         for (int i = 5; i < argc; ++i) {
             const std::string_view a = argv[i];
@@ -234,6 +235,8 @@ int main(int argc, char** argv) {
             else if (a == "--eval" && i + 1 < argc) probe = argv[++i];
             else if (a == "--wait" && i + 1 < argc) wait_ms = std::atoi(argv[++i]);
             else if (a == "--then" && i + 1 < argc) then_keys = argv[++i];
+            else if (a == "--emacs-init" && i + 1 < argc) eemacs::app::g_emacs_init = std::filesystem::absolute(argv[++i]);
+            else if (a == "--expect-eval" && i + 1 < argc) expect_eval = argv[++i];
             else if (a == "--expect" && i + 1 < argc) expect = argv[++i];
             else args.emplace_back(a);
         }
@@ -317,6 +320,11 @@ int main(int argc, char** argv) {
             // --expect: the frame draws that buffer, and every part of Lisp's
             // frame state was computed (a broken part blanks nothing, but is a bug)
             int bad = 0;
+            if (!expect_eval.empty()) {
+                const auto r = e.eval(expect_eval);
+                std::printf("expect-eval: %s\n", r.c_str());
+                if (r != "t") { std::printf("  FAIL %s\n", expect_eval.c_str()); ++bad; }
+            }
             if (!expect.empty()) {
                 bool shown = false;
                 eemacs::gui::for_each_window(app.model().tree, [&](const eemacs::gui::Window& x) {

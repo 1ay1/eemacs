@@ -108,12 +108,13 @@ Stops at the first error, returning (LINE . MESSAGE); nil if all ran."
 Returns a string: one \"SYMBOL\\x1fLINE\\x1fVALUE\" record per line for
 each symbol's last set, then, if the file stopped early, a last record
 \"\\x1eLINE\\x1fMESSAGE\"."
-  (setq eemacs--sets nil eemacs--line 0 eemacs--init-file file)
+  (setq eemacs--sets nil eemacs--line 0 eemacs--init-file file
+        user-init-file file)   ; GNU leaves it set: M-x find-user-init-file, packages
   (dolist (s eemacs--watched) (remove-variable-watcher s #'eemacs--watch))
   (setq eemacs--watched symbols)
   (dolist (s symbols) (add-variable-watcher s #'eemacs--watch))
   (let ((failure nil)
-        (load-file-name file) (load-true-file-name file) (user-init-file file)
+        (load-file-name file) (load-true-file-name file)
         (user-emacs-directory (file-name-as-directory (file-name-directory file)))
         (standard-output (get-buffer-create " *eemacs-init-output*")))
     (eemacs--guard t)

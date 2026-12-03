@@ -125,7 +125,7 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Welcome Page", "Shortcuts and tips to get started", Category::help, ""},
     {Command::settings, "customize", "", "Customize eemacs: themes, display, keys",
      "Settings\u2026", "Change how eemacs looks and behaves", Category::appearance, ","},
-    {Command::open_config, "eemacs-open-init-file", "C-c i", "Visit your init file",
+    {Command::open_config, "eemacs-open-init-file", "", "Visit your init file",
      "Edit Settings as Lisp", "Open init.el, where every setting is a line of Lisp", Category::appearance, ""},
     {Command::choose_setup, "eemacs-choose-setup", "", "Choose between the beginner and Emacs setups",
      "Choose Your Setup\u2026", "New to Emacs, or know it already? Pick how eemacs talks to you", Category::help, ""},

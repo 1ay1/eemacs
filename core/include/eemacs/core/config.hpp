@@ -93,6 +93,13 @@ void set_init_runner(InitRunner r) noexcept;
 
 /// dir/init.el, run if a runner is set, else scanned. A missing file sets nothing.
 [[nodiscard]] InitResult read_init(const std::filesystem::path& dir);
+/// FILE, run if a runner is set, else scanned. A missing file sets nothing.
+[[nodiscard]] InitResult read_init_file(const std::filesystem::path& file);
+
+/// The user's GNU Emacs init file, where GNU's startup looks for it:
+/// ~/.emacs, ~/.emacs.el, ~/.emacs.d/init.el, then
+/// $XDG_CONFIG_HOME/emacs/init.el (~/.config/emacs/init.el). Empty if none.
+[[nodiscard]] std::filesystem::path emacs_init_file();
 
 /// "init.el, line 17: Symbol's value as variable is void: foo" — or for a
 /// beginner "Your init.el stopped at line 17: …".
