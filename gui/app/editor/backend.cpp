@@ -280,6 +280,14 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     // Ctrl+B ran in Lisp: the project panel is the frame's, a Setting
     if (m.snapshot && (snap->panel_toggles - m.snapshot->panel_toggles) % 2 != 0)
         m.sidebar = !m.sidebar;   // persist_settings saves it with the next input
+    // the panel's New File / Rename / Delete ran: read the folder again, and
+    // open the folders down to the file now shown (a new or renamed one)
+    if (m.snapshot && snap->files_changed != m.snapshot->files_changed) {
+        rescan_project(m);
+        if (const auto* sv = snap->window(snap->selected))
+            for (const auto& b : snap->buffers)
+                if (b.id == sv->buffer && !b.file.empty()) reveal_in_tree(m, b.file);
+    }
     m.snapshot = snap;
     const auto& s = *snap;
     apply_faces(m, s.faces);   // Lisp's faces are the frame's colours

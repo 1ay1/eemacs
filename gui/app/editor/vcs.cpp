@@ -4,6 +4,7 @@
 
 #include "editor/commands.hpp"
 
+#include <filesystem>
 #include <set>
 
 namespace eemacs::app {
@@ -39,6 +40,18 @@ void adopt_scan(Model& m, std::shared_ptr<const eemacs::core::Project> project, 
         if (now[i].dir) m.tree_open[i] = open.contains(eemacs::core::path_of(now, i));
     m.git = std::make_shared<const eemacs::core::GitStatus>(std::move(git));
     m.bars.reset(g_project->root(), m.git);
+}
+
+void reveal_in_tree(Model& m, const std::string& file) {
+    if (!g_project) return;
+    std::error_code ec;
+    const auto rel = std::filesystem::relative(file, g_project->root(), ec);
+    if (ec || rel.empty() || rel.native().starts_with("..")) return;
+    const std::string want = rel.generic_string();
+    const auto now = g_project->tree();
+    m.tree_open.resize(now.size(), false);
+    for (std::size_t i = 0; i < now.size(); ++i)   // every folder above the file
+        if (now[i].dir && want.starts_with(eemacs::core::path_of(now, i) + "/")) m.tree_open[i] = true;
 }
 
 void apply_change_bars(Model& m, Window& w, const std::string& file) {

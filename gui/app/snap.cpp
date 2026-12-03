@@ -20,6 +20,8 @@
 
 #include "editor/start.hpp"
 
+#include <eemacs/core/tree_menu.hpp>
+
 #if EEMACS_HAVE_ELISP
 #include <eemacs/elisp/engine.hpp>
 #include <eemacs/elisp/scenes.hpp>
@@ -496,6 +498,48 @@ int main(int argc, char** argv) {
                 const bool back = after.find("count++") == std::string::npos && after.find("// counted") == std::string::npos;
                 std::printf("  after undo of lines 3-5: %s\n", back ? "as committed" : "still changed");
                 if (!back) ++bad;
+                // the panel's right-click menu works on the real folder: a new file
+                // in src, renamed, then deleted (to the trash); the panel follows
+                auto& pm = const_cast<eemacs::app::Model&>(app.model());
+                const auto row_of = [&](std::string_view name) {
+                    const auto rows = eemacs::app::visible_tree(pm);
+                    for (std::size_t r = 0; r < rows.size(); ++r)
+                        if (eemacs::app::project_tree()[static_cast<std::size_t>(rows[r])].name == name) return static_cast<int>(r);
+                    return -1;
+                };
+                const auto tree_do = [&](std::string_view name, eemacs::core::TreeAction act, std::string answer) {
+                    const int r = row_of(name);
+                    if (r < 0) { std::printf("  FAIL no panel row %.*s\n", static_cast<int>(name.size()), name.data()); ++bad; return; }
+                    const auto i = static_cast<std::size_t>(eemacs::app::visible_tree(pm)[static_cast<std::size_t>(r)]);
+                    const auto& n = eemacs::app::project_tree()[i];
+                    const auto spec = eemacs::core::tree_menu({.name = n.name, .dir = n.dir, .open = n.dir && pm.tree_open[i],
+                                                               .emacs = !eemacs::app::beginner(pm), .mac = pm.keymap == mayag::Keymap::mac});
+                    for (std::size_t k = 0; k < spec.size(); ++k)
+                        if (spec[k].action == act) (void)eemacs::app::activate_tree_menu(pm, r, static_cast<int>(k));
+                    e.wait_idle();
+                    if (!answer.empty()) {
+                        (void)e.eval("(with-current-buffer (window-buffer (minibuffer-window)) (delete-minibuffer-contents))");
+                        e.wait_for(e.type(answer));
+                        e.wait_for(e.keys("RET"));
+                    }
+                    e.wait_idle();
+                    app.send(eemacs::app::EngineFrame{});
+                    for (int k = 0; k < 10; ++k) app.tick();
+                };
+                tree_do("src", eemacs::core::TreeAction::new_file, "util.c");
+                const bool made = std::filesystem::exists(project_root / "src" / "util.c") && row_of("util.c") >= 0 &&
+                                  e.eval("(buffer-name)") == "\"util.c\"";
+                tree_do("util.c", eemacs::core::TreeAction::rename, "helpers.c");
+                const bool renamed = std::filesystem::exists(project_root / "src" / "helpers.c") &&
+                                     !std::filesystem::exists(project_root / "src" / "util.c") && row_of("helpers.c") >= 0 &&
+                                     e.eval("(buffer-name)") == "\"helpers.c\"";
+                (void)e.eval("(setq eemacs-delete-to-trash nil)");   // the test's temp repo: no trash
+                tree_do("helpers.c", eemacs::core::TreeAction::remove, "y");
+                const bool gone = !std::filesystem::exists(project_root / "src" / "helpers.c") && row_of("helpers.c") < 0 &&
+                                  e.eval("(get-buffer \"helpers.c\")") == "nil";
+                std::printf("  panel: new file %s, rename %s, delete %s\n", made ? "ok" : "FAIL", renamed ? "ok" : "FAIL",
+                            gone ? "ok" : "FAIL");
+                if (!made || !renamed || !gone) ++bad;
             }
             if (which == "live-theme") {
                 // Faces are Lisp's: a theme init.el loads, set-face-attribute, and

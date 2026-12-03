@@ -5,8 +5,10 @@
 #include "editor/vcs.hpp"
 
 #include <cctype>
+#include <filesystem>
 
 #include <eemacs/core/clipboard.hpp>
+#include <eemacs/core/mouse.hpp>
 #include <eemacs/core/tree_menu.hpp>
 
 
@@ -195,8 +197,32 @@ Cmd activate_tree_menu(Model& m, int row, int item) {
     if (!action) return {};
     const auto i = static_cast<std::size_t>(visible_tree(m)[static_cast<std::size_t>(row)]);
     const TreeNode& n = project_tree()[i];
-    // copying a path and the file-system actions only say something
     const std::string path = eemacs::core::path_of(project_tree(), i);
+    // the engine: the file system is real; each action is a Lisp command
+    if (on_engine(m) && g_engine && g_project) {
+        const std::string abs = (g_project->root() / path).string();
+        const std::string dir = n.dir ? abs : std::filesystem::path(abs).parent_path().string();
+        const auto q = [](std::string_view s) { return eemacs::core::mouse::lisp_str(s); };
+        const auto call = [&](std::string_view fn, const std::string& arg) {
+            g_engine->post("(progn (when (active-minibuffer-window) (abort-minibuffers)) (" + std::string(fn) + " " + q(arg) + "))");
+        };
+        switch (*action) {
+        case TreeAction::new_file: call("eemacs-panel-new-file", dir + "/"); return {};
+        case TreeAction::new_folder: call("eemacs-panel-new-folder", dir + "/"); return {};
+        case TreeAction::rename: call("eemacs-panel-rename-file", abs); return {};
+        case TreeAction::remove: call("eemacs-panel-delete-file", abs); return {};
+        case TreeAction::reveal: call("eemacs-panel-reveal-file", abs); return {};
+        case TreeAction::open: call("eemacs-open-from-panel", abs); return {};
+        case TreeAction::copy_path:
+            message(m, beginner(m) ? "Copied " + abs : "Copied to kill ring: " + abs, echo::Severity::success);
+            return mayag::WriteClipboard{abs};
+        case TreeAction::copy_relative:
+            message(m, "Copied " + path, echo::Severity::success);
+            return mayag::WriteClipboard{path};
+        default: break;   // toggle, collapse, open to the side: the panel's own
+        }
+    }
+    // the preview: copying a path says something; the file system isn't there
     if (auto e = eemacs::core::tree_echo(*action, path, beginner(m), m.keymap == mayag::Keymap::mac)) {
         message(m, std::move(e->text), e->success ? echo::Severity::success : echo::Severity::hint);
         if (auto clip = eemacs::core::tree_clipboard(*action, path)) return mayag::WriteClipboard{std::move(*clip)};

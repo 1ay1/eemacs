@@ -900,7 +900,10 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 }
             }
             s->custom = custom_page;
-            if (const el::Value ch = nth(st, 15); el::consp(ch)) s->panel_toggles = static_cast<int>(num(nth(ch, 0)));
+            if (const el::Value ch = nth(st, 15); el::consp(ch)) {
+                s->panel_toggles = static_cast<int>(num(nth(ch, 0)));
+                s->files_changed = static_cast<int>(num(nth(ch, 1)));
+            }
             if (const el::Value hd = nth(st, 16); el::consp(hd))
                 s->hover_doc = core::Snapshot::HoverDoc{.window = static_cast<int>(num(nth(hd, 0))),
                                                         .line = static_cast<int>(num(nth(hd, 1))),

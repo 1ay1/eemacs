@@ -324,6 +324,9 @@ struct Snapshot {
     /// Lisp asked for the frame's project panel to flip (Ctrl+B,
     /// `eemacs-toggle-panel`) this many times: the frontend flips it when it moves.
     int                           panel_toggles = 0;
+    /// Lisp changed the project's files (the panel's New File, Rename, Delete)
+    /// this many times: the frontend reads the folder again when it moves.
+    int                           files_changed = 0;
     /// Documentation for a spot the pointer rests on (eemacs-hover, eldoc's
     /// sources: the language server's hover, docstrings), once it's known.
     struct HoverDoc {

@@ -926,8 +926,8 @@ FIND: `eemacs--find-state' in the selected window."
           (mapcar (lambda (c) (list (nth 0 c) (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c) (nth 6 c) (nth 7 c))) children)
           (eemacs--part menus (eemacs--menu-state))
           (or (eemacs--part settings-page (eemacs--custom-state)) (list eemacs--custom-tick nil))
-          ;; chrome the frame owns, asked for by a key: (PANEL-TOGGLES)
-          (list eemacs--panel-toggles)
+          ;; chrome the frame owns, asked for by a key: (PANEL-TOGGLES FILES-CHANGED)
+          (list eemacs--panel-toggles eemacs--files-changed)
           ;; the hover card's documentation: (ID LINE COL TEXT) or nil
           eemacs--hover-doc
           ;; inline blame of the cursor line: (ID LINE TEXT) or nil
@@ -991,6 +991,89 @@ panel when this moves (the panel is the frame's chrome, a Setting).")
   "Show or hide the project panel (Zed's Ctrl+B)."
   (interactive)
   (cl-incf eemacs--panel-toggles))
+
+;;; The project panel's file operations (its right-click menu).  Each is a
+;;; command that asks in the minibuffer, then tells the frame to rescan.
+
+(defvar eemacs--files-changed 0
+  "Bumped when an eemacs command adds, renames or deletes files: the frame's
+project panel reads the folder again.")
+
+(defun eemacs--file-buffers-under (path)
+  "Buffers visiting PATH or a file under it."
+  (let ((p (directory-file-name (expand-file-name path))))
+    (seq-filter (lambda (b) (let ((f (buffer-file-name b)))
+                              (and f (or (string= f p) (string-prefix-p (file-name-as-directory p) f)))))
+                (buffer-list))))
+
+(defun eemacs-panel-new-file (dir)
+  "Make a file in DIR (asks its name; a/b/c.txt makes the folders) and open it."
+  (interactive (list default-directory))
+  (let* ((name (string-trim (read-string "New file name: ")))
+         (f (expand-file-name name dir)))
+    (cond ((string-empty-p name) (message "No name, no file"))
+          ((file-exists-p f) (message "%s already exists" name) (find-file f))
+          (t (make-directory (file-name-directory f) t)
+             (write-region "" nil f nil 'silent)
+             (cl-incf eemacs--files-changed)
+             (find-file f)))))
+
+(defun eemacs-panel-new-folder (dir)
+  "Make a folder in DIR (asks its name)."
+  (interactive (list default-directory))
+  (let* ((name (string-trim (read-string "New folder name: ")))
+         (d (expand-file-name name dir)))
+    (cond ((string-empty-p name) (message "No name, no folder"))
+          ((file-exists-p d) (message "%s already exists" name))
+          (t (make-directory d t) (cl-incf eemacs--files-changed)
+             (message "Made %s" name)))))
+
+(defun eemacs-panel-rename-file (path)
+  "Rename PATH (a file or folder); open buffers follow it."
+  (interactive (list (or buffer-file-name (user-error "This isn't a file"))))
+  (let* ((path (directory-file-name (expand-file-name path)))
+         (old (file-name-nondirectory path))
+         (name (string-trim (read-string "Rename to: " old)))
+         (new (expand-file-name name (file-name-directory path))))
+    (cond ((or (string-empty-p name) (string= name old)) nil)
+          ((file-exists-p new) (message "%s already exists" name))
+          (t (let ((bufs (eemacs--file-buffers-under path)))
+               (make-directory (file-name-directory new) t)
+               (rename-file path new)
+               (dolist (b bufs)
+                 (with-current-buffer b
+                   (let ((modified (buffer-modified-p)))
+                     (set-visited-file-name (concat new (substring buffer-file-name (length path))) t t)
+                     (set-buffer-modified-p modified)))))
+             (cl-incf eemacs--files-changed)
+             (message "Renamed to %s" name)))))
+
+(defcustom eemacs-delete-to-trash t
+  "Deleting from the project panel moves to the system trash (undoable)."
+  :type 'boolean :group 'eemacs)
+
+(defun eemacs-panel-delete-file (path)
+  "Move PATH (a file or folder) to the trash, after asking; its buffers close."
+  (interactive (list (or buffer-file-name (user-error "This isn't a file"))))
+  (let* ((path (directory-file-name (expand-file-name path)))
+         (name (file-name-nondirectory path))
+         (delete-by-moving-to-trash eemacs-delete-to-trash))
+    (when (y-or-n-p (format (if eemacs-delete-to-trash "Move %s to the trash? " "Delete %s for good? ") name))
+      (dolist (b (eemacs--file-buffers-under path))
+        (with-current-buffer b (set-buffer-modified-p nil))
+        (kill-buffer b))
+      (if (file-directory-p path) (delete-directory path t t) (delete-file path t))
+      (cl-incf eemacs--files-changed)
+      (message (if eemacs-delete-to-trash "Moved %s to the trash" "Deleted %s") name))))
+
+(defun eemacs-panel-reveal-file (path)
+  "Show PATH in the system's file manager (Finder on a Mac)."
+  (interactive (list (or buffer-file-name default-directory)))
+  (let ((path (expand-file-name path)))
+    (cond ((eq system-type 'darwin) (call-process "open" nil 0 nil "-R" path))
+          ((executable-find "xdg-open")
+           (call-process "xdg-open" nil 0 nil (if (file-directory-p path) path (file-name-directory path))))
+          (t (message "No file manager to open")))))
 
 (defun eemacs--find-state (w)
   "For a find bar: nil, or (QUERY CURRENT TOTAL FAILING REPLACE).
