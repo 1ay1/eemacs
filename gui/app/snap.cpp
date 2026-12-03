@@ -224,6 +224,7 @@ int main(int argc, char** argv) {
     if (which == "startup") {
         std::string config, keys, text, probe, expect;
         int wait_ms = 0;
+        std::string then_keys;   // keys after TEXT (C-c C-c to finish a commit message)
         std::vector<std::string> args;
         for (int i = 5; i < argc; ++i) {
             const std::string_view a = argv[i];
@@ -232,6 +233,7 @@ int main(int argc, char** argv) {
             else if (a == "--type" && i + 1 < argc) text = argv[++i];
             else if (a == "--eval" && i + 1 < argc) probe = argv[++i];
             else if (a == "--wait" && i + 1 < argc) wait_ms = std::atoi(argv[++i]);
+            else if (a == "--then" && i + 1 < argc) then_keys = argv[++i];
             else if (a == "--expect" && i + 1 < argc) expect = argv[++i];
             else args.emplace_back(a);
         }
@@ -266,11 +268,10 @@ int main(int argc, char** argv) {
             };
             shot("startup");
             if (!keys.empty() || !text.empty()) {
-                if (!keys.empty()) (void)e.wait_for(e.keys(keys));
-                if (!text.empty()) (void)e.wait_for(e.type(text));
-                settle();
-                // idle timers (which-key, eldoc) fire while Lisp waits for the next key
-                if (wait_ms > 0) {
+                // idle time (which-key, eldoc timers; a command's async work, like
+                // magit's commit buffer arriving from git): a person's pause
+                const auto pause = [&] {
+                    if (wait_ms <= 0) return;
                     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms);
                     while (std::chrono::steady_clock::now() < until) {
                         app.send(eemacs::app::EngineFrame{});
@@ -278,7 +279,21 @@ int main(int argc, char** argv) {
                         std::this_thread::sleep_for(std::chrono::milliseconds(10));
                     }
                     settle();
+                };
+                const auto timed = [&](const char* what, std::uint64_t seq) {
+                    const auto t0 = std::chrono::steady_clock::now();
+                    const bool ok = e.wait_for(seq);
+                    std::printf("  %s: %s in %.0f ms\n", what, ok ? "idle" : "NOT IDLE",
+                                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+                };
+                if (!keys.empty()) timed("keys", e.keys(keys));
+                pause();
+                if (!text.empty()) timed("type", e.type(text));
+                if (!then_keys.empty()) {
+                    timed("then", e.keys(then_keys));
+                    pause();
                 }
+                settle();
                 shot("startup-keys");
             }
             const auto s = e.snapshot();
@@ -974,7 +989,7 @@ int main(int argc, char** argv) {
                 std::filesystem::remove_all(repo);
                 std::filesystem::create_directories(repo);
                 for (const char* f : {"a.txt", "b.txt", "c.txt"}) std::ofstream(repo / f) << "one\ntwo\nthree\n";
-                const std::string sh = "cd '" + repo.string() + "' && git init -q && git add . && git -c user.name=t -c user.email=t@t commit -qm init"
+                const std::string sh = "cd '" + repo.string() + "' && git init -q && git config user.name t && git config user.email t@t && git add . && git commit -qm init"
                                        " && printf 'changed\\n' >> a.txt && printf 'changed\\n' >> b.txt && printf 'changed\\n' >> c.txt";
                 if (std::system(sh.c_str()) != 0) { std::printf("live-magit: skipped, no git\n"); return 0; }
                 const auto has = e.eval("(progn (package-initialize) (if (require 'magit nil t) \"yes\" \"no\"))");
@@ -1017,6 +1032,39 @@ int main(int argc, char** argv) {
                 const auto& fbt = app.window().framebuffer();
                 (void)mayag::imageio::write_png(out + "/transient.png", fbt.to_rgba8(), fbt.width(), fbt.height());
                 (void)e.keys("C-g");
+                // commit: stage the file, `c c' opens COMMIT_EDITMSG through
+                // with-editor (git runs, calls back into this Emacs), type, C-c C-c
+                const auto settle_for = [&](int ms, const std::string& until) {
+                    for (int i = 0; i < ms / 20; ++i) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                        app.send(eemacs::app::EngineFrame{});
+                        app.tick();
+                        if (!until.empty() && e.eval(until) == "t") return true;
+                    }
+                    return until.empty();
+                };
+                (void)e.eval("(let ((b (magit-get-mode-buffer 'magit-status-mode))) (delete-other-windows) (switch-to-buffer b) (magit-refresh) (goto-char (point-min)) (re-search-forward \"^modified\" nil t) (beginning-of-line))");
+                (void)e.wait_for(e.keys("s"));
+                (void)e.wait_for(e.keys("c c"));
+                const bool editor = settle_for(5000, "(and (get-buffer \"COMMIT_EDITMSG\") (eq (window-buffer (selected-window)) (get-buffer \"COMMIT_EDITMSG\")) t)");
+                (void)e.wait_for(e.type("From the test"));
+                (void)e.wait_for(e.keys("C-c C-c"));
+                const bool committed = settle_for(5000, "(and (equal (magit-git-string \"log\" \"-1\" \"--format=%s\") \"From the test\") t)");
+                std::printf("  commit: editor %s, committed %s\n", editor ? "opened" : "MISSING", committed ? "yes" : "NO");
+                if (!editor || !committed) ++bad;
+                // discard: `k' asks (y-or-n-p) while the magit window stays the one
+                // the frame shows selected (minibuffer-selected-window), `y' discards
+                std::ofstream(repo / "a.txt", std::ios::app) << "scratch\n";
+                (void)e.eval("(let ((b (magit-get-mode-buffer 'magit-status-mode))) (delete-other-windows) (switch-to-buffer b) (magit-refresh) (goto-char (point-min)) (re-search-forward \"^modified\" nil t) (beginning-of-line))");
+                (void)e.wait_for(e.keys("k"));
+                settle_for(200, "");
+                const auto asked = e.eval("(list (and (active-minibuffer-window) t) (buffer-name (window-buffer (minibuffer-selected-window))))");
+                const bool sel_ok = app.model().snapshot && app.model().snapshot->selected_window() &&
+                                    app.model().snapshot->buffer(app.model().snapshot->selected_window()->buffer)->name.starts_with("magit:");
+                (void)e.wait_for(e.keys("y"));
+                const bool discarded = settle_for(3000, "(and (not (member \"a.txt\" (magit-unstaged-files))) t)");
+                std::printf("  discard: asked %s, magit window selected %d, discarded %d\n", asked.c_str(), sel_ok, discarded);
+                if (asked.find("(t \"magit:") != 0 || !sel_ok || !discarded) ++bad;
             }
             if (which == "live-packages") {
                 // real third-party UIs (from $EEMACS_PACKAGES, default
