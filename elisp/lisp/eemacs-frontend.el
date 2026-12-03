@@ -136,6 +136,24 @@ is fontified this is one property scan."
                   (let ((n (next-single-property-change p 'fontified nil end)))
                     (setq p (if (and n (> n p)) n (1+ p)))))))))))))
 
+(defun eemacs--display-overlays (start end)
+  "The overlays between START and END that change what a window shows, each
+as (OVERLAY START END INVISIBLE DISPLAY BEFORE AFTER LINE-PREFIX): the
+display cache's key for them (flymake's fringe marks, folds, inlay hints)."
+  (let (k)
+    (dolist (o (overlays-in start end))
+      (let ((v (list (overlay-get o 'invisible) (overlay-get o 'display) (overlay-get o 'before-string)
+                     (overlay-get o 'after-string) (overlay-get o 'line-prefix))))
+        (when (cl-some #'identity v)
+          (push (cl-list* o (overlay-start o) (overlay-end o) v) k))))
+    k))
+
+(defun eemacs--display-overlays-same (a b)
+  "Whether display-overlay keys A and B are the same overlays with the same
+values (`eql': a changed string is a new object, so it recomputes)."
+  (and (= (length a) (length b))
+       (cl-every (lambda (x y) (and (= (length x) (length y)) (cl-every #'eql x y))) a b)))
+
 (defun eemacs--window-display (w)
   "What window W shows differently from its buffer's text, in its visible
 part: a list of (BEG END TEXT FACE).  Invisible text (with an ellipsis
@@ -148,19 +166,15 @@ leave the text as it is for now."
            (lines (+ 4 (window-body-height w)))
            (end (save-excursion (goto-char start) (forward-line lines) (point)))
            ;; text properties change only with the modified tick; overlays
-           ;; don't touch it, so any overlay that could matter recomputes
+           ;; don't touch it, so the ones that could matter are keyed too
            (key (list (current-buffer) (buffer-modified-tick) start lines buffer-invisibility-spec
                       (and (boundp 'line-prefix) line-prefix)))
-           (cached (window-parameter w 'eemacs--display))
-           (ovs (overlays-in start end)))
-      (if (and (equal (car cached) key)
-               (not (cl-some (lambda (o) (or (overlay-get o 'invisible) (overlay-get o 'display)
-                                             (overlay-get o 'before-string) (overlay-get o 'after-string)
-                                             (overlay-get o 'line-prefix)))
-                             ovs)))
-          (cdr cached)
+           (ovs (eemacs--display-overlays start end))
+           (cached (window-parameter w 'eemacs--display)))
+      (if (and (equal (car cached) key) (eemacs--display-overlays-same (cadr cached) ovs))
+          (cddr cached)
         (let ((r (eemacs--window-display-1 w start lines end)))
-          (set-window-parameter w 'eemacs--display (cons key r))
+          (set-window-parameter w 'eemacs--display (cons key (cons ovs r)))
           r)))))
 
 (defun eemacs--display-when (cond)
