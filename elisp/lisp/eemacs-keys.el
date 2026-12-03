@@ -726,5 +726,27 @@ PLATFORM `mac' keeps Ctrl as the text keys and puts Zed's on Cmd."
   (eemacs-zed-mode (if eemacs-beginner 1 -1))
   (setq eemacs-zed-ctrl (and eemacs-beginner (not (eq platform 'mac)))))
 
+(defgroup eemacs nil "The eemacs editor." :group 'environment)
+
+(defcustom eemacs-profile 'beginner
+  "How eemacs talks to you: `beginner' (plain names, Zed's keys) or `emacs'."
+  :type '(choice (const beginner) (const emacs)) :group 'eemacs)
+
+(defun eemacs-toggle-emacs-mode ()
+  "Turn Emacs Mode on or off, and keep it that way next time (custom.el)."
+  (interactive)
+  (let ((to (if eemacs-beginner 'emacs 'beginner)))
+    (eemacs-set-profile to (if (eq system-type 'darwin) 'mac 'pc))
+    (setq eemacs-profile to)
+    (when custom-file
+      (require 'cus-edit)
+      ;; GNU refuses to save from "emacs -q"; custom.el was read, so it's safe
+      (let ((user-init-file (or user-init-file custom-file)))
+        (with-demoted-errors "Couldn't save the profile: %S"
+          (customize-save-variable 'eemacs-profile to))))
+    (message (if (eq to 'emacs)
+                 "Emacs Mode on — Lisp names and C-x notation"
+               "Emacs Mode off — plain names and familiar shortcuts"))))
+
 (provide 'eemacs-keys)
 ;;; eemacs-keys.el ends here

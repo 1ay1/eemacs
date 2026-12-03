@@ -55,6 +55,9 @@ struct CommandInfo {
 /// Lisp setting `eemacs-command-titles` to ((SYMBOL TITLE . SUMMARY) ...):
 /// the palette matches and ranks a beginner's commands by their plain names.
 [[nodiscard]] std::string command_titles_lisp();
+/// The Lisp a click on command c posts: the command a beginner's key runs
+/// (eemacs-save for save-buffer), called interactively, when it exists.
+[[nodiscard]] std::string command_lisp(Command c);
 
 // ── who the UI is talking to ─────────────────────────────────────────────
 

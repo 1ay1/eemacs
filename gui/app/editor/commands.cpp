@@ -13,6 +13,7 @@
 #include <eemacs/core/setup.hpp>
 #include <eemacs/core/layout.hpp>
 #include <eemacs/core/tabs.hpp>
+#include <eemacs/core/welcome.hpp>
 
 #include <cstdlib>
 #include <cstring>
@@ -217,10 +218,9 @@ bool hidden_for(const Model& m, const Buffer& b) noexcept {
 }
 
 std::vector<Command> welcome_commands(const Model& m) {
-    std::vector<Command> out{Command::execute_command, Command::find_file, Command::quick_open,
-                             Command::split_right, Command::settings, Command::magit_status};
-    out.push_back(Command::toggle_profile);   // the footer link
-    (void)m;
+    std::vector<Command> out;   // core::welcome's rows, then the footer link
+    for (const auto& r : eemacs::core::welcome(naming(m), false).rows) out.push_back(r.command);
+    out.push_back(Command::toggle_profile);
     return out;
 }
 
@@ -233,21 +233,12 @@ std::vector<const Buffer*> welcome_recent(const Model& m) {
 
 Page welcome_page(const Model& m) {
     using I = mayag::dsl::Icon;
-    const bool easy = beginner(m);
-    Page p{.title = "Welcome to eemacs",
-           .tagline = easy ? "A fast, beautiful editor with the power of Emacs underneath. "
-                             "Everything is a click or a search away \u2014 no Lisp required."
-                           : "Emacs, drawn on the GPU. Every key, every command, every buffer \u2014 "
-                             "with a modern face."};
+    const auto wc = eemacs::core::welcome(naming(m), false);
+    Page p{.title = "Welcome to eemacs", .tagline = wc.tagline};
     const auto cmds = welcome_commands(m);
     const I icons[] = {I::command, I::folder_open, I::files, I::split_h, I::settings, I::git_branch};
-    for (std::size_t i = 0; i + 1 < cmds.size(); ++i) {
-        const CommandInfo& ci = info(cmds[i]);
-        std::string title(easy ? ci.title : ci.name);
-        if (easy && title.ends_with("\u2026")) title.resize(title.size() - 3);
-        p.actions.push_back({icons[i], std::move(title), std::string(easy ? ci.summary : ci.doc),
-                             keys_for(m, cmds[i])});
-    }
+    for (std::size_t i = 0; i < wc.rows.size(); ++i)
+        p.actions.push_back({icons[i], wc.rows[i].title, wc.rows[i].summary, wc.rows[i].keys});
     if (m.snapshot) {   // recentf: what was opened last time, and this time
         for (const auto& f : m.snapshot->recent) {
             const std::filesystem::path fp(f);
@@ -267,8 +258,8 @@ Page welcome_page(const Model& m) {
             p.recent.push_back({b->info.name, where.empty() ? "open" : where});
         }
     }
-    p.footer = easy ? "Coming from Emacs?" : "Prefer plain names and \u2318 shortcuts?";
-    p.footer_link = easy ? "Turn on Emacs Mode" : "Turn off Emacs Mode";
+    p.footer = wc.footer;
+    p.footer_link = wc.footer_link;
     p.footer_action = static_cast<int>(cmds.size()) - 1;
     return p;
 }

@@ -282,6 +282,14 @@ std::string command_titles_lisp() {
     return out + "))";
 }
 
+std::string command_lisp(Command c) {
+    std::string_view sym = info(c).name;
+    for (const auto& [table, wrapper] : kWrappers)
+        if (sym == table) sym = wrapper;
+    const std::string s(sym);
+    return "(if (commandp '" + s + ") (call-interactively #'" + s + ") (message \"%s isn't available\" '" + s + "))";
+}
+
 std::optional<Command> accelerator(const Naming& n, char key, bool shift) noexcept {
     if (!n.beginner() || !n.cmd_keys) return std::nullopt;
     for (const auto& ci : kCommands) {

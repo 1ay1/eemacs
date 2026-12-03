@@ -13,6 +13,10 @@
 #include <eemacs/core/line_scroll.hpp>
 #include <eemacs/core/mouse.hpp>
 #include <eemacs/core/palette.hpp>
+#include <eemacs/core/welcome.hpp>
+
+#include <cstdlib>
+#include <cstring>
 
 #include <thread>
 
@@ -26,6 +30,40 @@ using P = eemacs::core::MinibufferPlace;
 [[nodiscard]] Pos pos_of(eemacs::core::TextPos p) noexcept { return {p.line, p.col}; }
 
 [[nodiscard]] WindowId wid(int id) noexcept { return WindowId{static_cast<std::uint16_t>(id)}; }
+
+/// The naming a terminal speaks in: the PC's, Zed's keys when Lisp is a beginner's.
+[[nodiscard]] eemacs::core::Naming naming_of(const eemacs::core::Snapshot& s) noexcept {
+    using eemacs::core::Profile;
+    auto n = eemacs::core::naming(s.beginner ? Profile::beginner : Profile::emacs, false, false);
+    n.zed_keys = s.beginner;
+    return n;
+}
+
+/// The start page (core::welcome), with recentf's files under RECENT.
+[[nodiscard]] Page welcome_page(const eemacs::core::Snapshot& s, WindowId id) {
+    const auto wc = eemacs::core::welcome(naming_of(s), true);
+    Page p{.window = id, .tagline = wc.tagline};
+    // nerd-font icons, like the rest of the terminal chrome: search, folder, files, columns, gear, branch
+    const std::string_view icons[] = {glyph::search, "\uf07c", "\uf0c5", "\uf0db", "\uf013", glyph::branch};
+    for (std::size_t i = 0; i < wc.rows.size(); ++i)
+        p.actions.push_back({std::string(icons[i % std::size(icons)]), wc.rows[i].title, wc.rows[i].summary, wc.rows[i].keys});
+    p.actions.push_back({});   // the footer link's slot
+    for (const auto& f : s.recent) {
+        const std::filesystem::path fp(f);
+        std::string where = fp.parent_path().string();
+        if (g_project) {
+            std::error_code ec;
+            const auto rel = std::filesystem::relative(fp.parent_path(), g_project->root(), ec);
+            if (!ec && !rel.native().starts_with("..")) where = rel == "." ? g_project->name() : rel.string();
+        }
+        if (const char* home = std::getenv("HOME"); home && where.starts_with(home)) where = "~" + where.substr(std::strlen(home));
+        p.recent.push_back({fp.filename().string(), where});
+        if (p.recent.size() >= 8) break;
+    }
+    p.footer = wc.footer;
+    p.footer_link = wc.footer_link;
+    return p;
+}
 
 /// Snapshot → widget tree: the GUI's Build, for terminal widgets.
 struct Build {
@@ -84,6 +122,8 @@ struct Build {
             w.display.numbers = LineNumbers::off;
             w.display.fill_column.reset();
         }
+        w.page.reset();
+        if (b->name == "Welcome") w.page = welcome_page(s, w.id);
         {
             using N = BufferView::Numbers;
             using C = BufferView::Cursor;
@@ -210,8 +250,7 @@ std::optional<Palette> palette_of(const eemacs::core::Snapshot& s) {
         return std::nullopt;
     const auto& mb = *s.minibuffer;
     // a terminal names keys the PC way; Lisp's eemacs-zed-mode has Zed's keys on
-    auto n = eemacs::core::naming(eemacs::core::Profile::beginner, false, false);
-    n.zed_keys = true;
+    const auto n = naming_of(s);
     const auto words = eemacs::core::palette_text_for(mb.category);
     Palette p{.input = mb.input,
               .cursor = mb.cursor,
@@ -428,6 +467,18 @@ void send_mouse(Model& m, const maya::MouseEvent& e) {
         g_engine->post(mouse::menu_close());
         m.lisp_menu_title.reset();
         m.menu_sel.reset();
+        return;
+    }
+    if (const auto* pa = std::get_if<target::PageAction>(&*t); pa && !wheel) {
+        const auto wc = eemacs::core::welcome(naming_of(*m.snapshot), true);
+        const auto c = pa->index < wc.rows.size() ? wc.rows[pa->index].command : wc.footer_command;
+        g_engine->post("(progn (select-window (or (eemacs--window-by-id " + std::to_string(std::to_underlying(pa->window)) +
+                       ") (selected-window))) " + eemacs::core::command_lisp(c) + ")");
+        return;
+    }
+    if (const auto* pr = std::get_if<target::PageRecent>(&*t); pr && !wheel) {
+        if (pr->index < m.snapshot->recent.size())
+            g_engine->post("(find-file " + mouse::lisp_str(m.snapshot->recent[pr->index]) + ")");
         return;
     }
     if (const auto* fp = std::get_if<target::FormatLinePart>(&*t)) {
