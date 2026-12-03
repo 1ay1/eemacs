@@ -246,6 +246,7 @@ Cmd activate_change_menu(Model& m, int item) {
     case eemacs::core::ChangeAction::next: step_through_changes(m, true); break;
     case eemacs::core::ChangeAction::previous: step_through_changes(m, false); break;
     case eemacs::core::ChangeAction::summary: summarise_changes(m); break;
+    case eemacs::core::ChangeAction::stage: break;   // the preview has no git
     }
     return {};
 }

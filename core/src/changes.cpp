@@ -117,12 +117,13 @@ std::string revert_refusal(std::optional<ChangeKind> kind, bool beginner) {
                     : "diff-hl-revert-hunk: only modified hunks in the UI demo";
 }
 
-std::vector<ChangeMenuRow> change_menu(ChangeKind kind, bool revertible, bool beginner) {
+std::vector<ChangeMenuRow> change_menu(ChangeKind kind, bool revertible, bool beginner, bool staged_ok) {
     using K = ChangeMenuRow::Kind;
     std::vector<ChangeMenuRow> out;
     out.push_back({K::header, change_card(kind, {}, beginner).title, {}, std::nullopt, true});
     const auto key = [&](std::string_view k) { return beginner ? std::string() : std::string(k); };
     out.push_back({K::item, beginner ? "Undo This Change" : "Revert Hunk", key("C-x v n"), ChangeAction::revert, revertible});
+    out.push_back({K::item, beginner ? "Stage This Change" : "Stage Hunk", {}, ChangeAction::stage, staged_ok});
     out.push_back({K::separator, {}, {}, std::nullopt, true});
     out.push_back({K::item, beginner ? "Next Change" : "Next Hunk", key("C-x v ]"), ChangeAction::next, true});
     out.push_back({K::item, beginner ? "Previous Change" : "Previous Hunk", key("C-x v ["), ChangeAction::previous, true});

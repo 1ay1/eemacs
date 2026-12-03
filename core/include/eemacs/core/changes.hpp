@@ -69,8 +69,9 @@ struct LineRevert {
 [[nodiscard]] std::string revert_refusal(std::optional<ChangeKind> kind, bool beginner);
 
 /// Right-click on a change mark: a header, then what you can do with the hunk.
-/// `revertible`: revert_plan has a plan for it.
-enum class ChangeAction : unsigned char { revert, next, previous, summary };
+/// `revertible`: revert_plan has a plan for it. `staged_ok`: the hunk can be
+/// staged (a real git repository, not the preview).
+enum class ChangeAction : unsigned char { revert, next, previous, summary, stage };
 struct ChangeMenuRow {
     enum class Kind : unsigned char { header, item, separator };
     Kind                        kind = Kind::item;
@@ -79,6 +80,6 @@ struct ChangeMenuRow {
     std::optional<ChangeAction> action;
     bool                        enabled = true;
 };
-[[nodiscard]] std::vector<ChangeMenuRow> change_menu(ChangeKind kind, bool revertible, bool beginner);
+[[nodiscard]] std::vector<ChangeMenuRow> change_menu(ChangeKind kind, bool revertible, bool beginner, bool staged_ok = false);
 
 } // namespace eemacs::core

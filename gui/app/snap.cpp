@@ -467,6 +467,32 @@ int main(int argc, char** argv) {
                 for (const auto& r : sb2.rows) src_m |= r.name == "src" && r.git == 'M';
                 std::printf("  after save: src %s\n", src_m ? "M" : "clean");
                 if (!src_m) ++bad;
+                // the change menu (right-click a bar): Stage This Change puts that hunk
+                // only in the index (here the removal at line 7, apart from the
+                // edit at 3-5, which is one hunk); Undo This Change puts 3-5 back
+                const auto menu_item = [&](int line, eemacs::core::ChangeAction act) {
+                    auto& mm = const_cast<eemacs::app::Model&>(app.model());
+                    mm.overlay = eemacs::app::overlay::ChangeMenu{mm.selected, line};
+                    const auto spec = eemacs::core::change_menu(eemacs::core::ChangeKind::modified, true, true, true);
+                    for (std::size_t i = 0; i < spec.size(); ++i)
+                        if (spec[i].action == act) (void)eemacs::app::activate_change_menu(mm, static_cast<int>(i));
+                    e.wait_idle();
+                    app.send(eemacs::app::EngineFrame{});
+                };
+                menu_item(7, eemacs::core::ChangeAction::stage);
+                const auto git_out = [&](const char* args) {
+                    return e.eval(std::string("(let ((default-directory \"") + project_root.string() + "/\")) (shell-command-to-string \"git " + args + "\"))");
+                };
+                const auto staged_text = git_out("diff --cached");
+                const bool only_removal = staged_text.find("-    return count;") != std::string::npos &&
+                                          staged_text.find("// counted") == std::string::npos;
+                std::printf("  staged: %s\n", only_removal ? "the removal only" : staged_text.c_str());
+                if (!only_removal) ++bad;
+                menu_item(4, eemacs::core::ChangeAction::revert);
+                const auto after = e.eval("(buffer-substring-no-properties (point-min) (point-max))");
+                const bool back = after.find("count++") == std::string::npos && after.find("// counted") == std::string::npos;
+                std::printf("  after undo of lines 3-5: %s\n", back ? "as committed" : "still changed");
+                if (!back) ++bad;
             }
             if (which == "live-theme") {
                 // Faces are Lisp's: a theme init.el loads, set-face-attribute, and

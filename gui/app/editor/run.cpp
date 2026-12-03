@@ -190,6 +190,9 @@ namespace {
     if (!w) return {};
     for (const auto& h : hunks_in(*w))
         if (line >= h.first && line <= h.last) {
+            // the engine: git's own diff does any hunk (Lisp's eemacs-revert-change,
+            // eemacs-stage-change); the preview only knows its sample history
+            if (on_engine(m)) return eemacs::core::change_menu(h.kind, true, beginner(m), true);
             const Buffer* b = buffer_named(m, w->buffer.name);
             const auto history = b ? eemacs::core::history_of(b->changes) : std::vector<eemacs::core::LineHistory>{};
             return eemacs::core::change_menu(h.kind, eemacs::core::revert_plan(h, history).has_value(), beginner(m));
@@ -221,8 +224,18 @@ Cmd activate_change_menu(Model& m, int item) {
         return {};
     m.selected = at.window;
     if (Window* w = window(m, at.window)) w->vp.point = {at.line, 0};   // the menu was about this line
-    switch (*rows[static_cast<std::size_t>(item)].action) {
+    const auto action = *rows[static_cast<std::size_t>(item)].action;
+    if (on_engine(m) && g_engine &&
+        (action == eemacs::core::ChangeAction::revert || action == eemacs::core::ChangeAction::stage)) {
+        const std::string id = std::to_string(std::to_underlying(at.window));
+        const std::string fn = action == eemacs::core::ChangeAction::revert ? "eemacs-revert-change" : "eemacs-stage-change";
+        g_engine->post("(let ((w (eemacs--window-by-id " + id + "))) (when w (with-selected-window w (" + fn + " " +
+                       std::to_string(at.line + 1) + "))))");
+        return {};
+    }
+    switch (action) {
     case eemacs::core::ChangeAction::revert: revert_change_at(m, at.window, at.line); break;
+    case eemacs::core::ChangeAction::stage: break;   // the preview has no git
     case eemacs::core::ChangeAction::next: step_through_changes(m, true); break;
     case eemacs::core::ChangeAction::previous: step_through_changes(m, false); break;
     case eemacs::core::ChangeAction::summary:
