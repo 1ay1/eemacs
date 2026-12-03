@@ -7,29 +7,12 @@
 #include "editor/reduce.hpp"
 #include "editor/vcs.hpp"
 
-#include <condition_variable>
-#include <mutex>
-#include <stop_token>
+#include <eemacs/core/bell.hpp>
 
 namespace eemacs::app {
 
-/// A doorbell between threads: ring() from anywhere; wait() returns once
-/// it rang (rings while nobody waits coalesce into one) or on stop.
-struct Bell {
-    std::mutex                  m;
-    std::condition_variable_any cv;
-    bool                        rung = false;
-    void ring() {
-        { std::lock_guard lk(m); rung = true; }
-        cv.notify_one();
-    }
-    bool wait(std::stop_token st) {
-        std::unique_lock lk(m);
-        if (!cv.wait(lk, st, [&] { return rung; })) return false;
-        rung = false;
-        return true;
-    }
-};
+/// The engine's doorbell (shared with the terminal frontend).
+using Bell = eemacs::core::Bell;
 
 struct App {
     using Model = eemacs::app::Model;

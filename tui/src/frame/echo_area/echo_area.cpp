@@ -4,6 +4,7 @@
 
 #include <eemacs/tui/core/glyphs.hpp>
 #include <eemacs/tui/core/chip.hpp>
+#include <eemacs/tui/core/lisp_face.hpp>
 #include <eemacs/tui/core/runs.hpp>
 #include <eemacs/tui/input/target.hpp>
 
@@ -30,6 +31,8 @@ template <class... F> struct overloaded : F... { using F::operator()...; };
 int EchoArea::height() const noexcept {
     if (const auto* p = std::get_if<echo::Prompt>(&state))
         return 1 + (p->completions ? p->completions->height() : 0);
+    if (const auto* l = std::get_if<echo::Lines>(&state))
+        return std::max<int>(1, static_cast<int>(l->lines.size()));
     return 1;
 }
 
@@ -85,6 +88,16 @@ Element EchoArea::view() const {
             Element msg = maya::detail::box().shrink(1.f)(std::move(r).element());
             return (h(std::move(msg), spacer(), right()) | one_row | overflow(maya::Overflow::Hidden) |
                     region(target::EchoArea{})).build();
+        },
+        [&](const echo::Lines& l) -> Element {
+            std::vector<Element> rows;
+            for (std::size_t i = 0; i < l.lines.size(); ++i)
+                rows.push_back(FormatRow{
+                    .line = l.lines[i], .faces = l.faces, .base = Face::default_,
+                    .cursor = static_cast<int>(i) == l.cursor_line ? l.cursor_col : -1,
+                });
+            if (rows.empty()) rows.push_back(spacer());
+            return (v(std::move(rows)) | region(target::EchoArea{})).build();
         },
         [&](const echo::Prompt& p) -> Element {
             Minibuffer mb = p.minibuffer;

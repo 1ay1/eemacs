@@ -2,16 +2,24 @@
 
 #include <maya/dsl.hpp>
 
+#include <eemacs/tui/core/lisp_face.hpp>
+
 namespace eemacs::tui {
 
 Element Window::view() const {
     using namespace maya::dsl;
     std::vector<Element> rows;
-    if (tabs)
+    // Lisp's own line when it customized one (none: no line), else ours
+    const auto lisp_row = [&](const eemacs::core::FormatLine& l, Face base) {
+        if (!l.none) rows.push_back(FormatRow{.line = l, .faces = faces, .base = base});
+    };
+    if (lisp_tab_line) lisp_row(*lisp_tab_line, Face::tab_line);
+    else if (tabs && !utility)
         rows.push_back(TabLine{
             .window = id, .tabs = *tabs, .current = current_tab, .active = selected, .ix = ix,
         });
-    if (header_line && !page)
+    if (lisp_header_line) lisp_row(*lisp_header_line, Face::header_line);
+    else if (header_line && !page && !utility)
         rows.push_back(HeaderLine{
             .window = id,
             .dirs = buffer.dirs,
@@ -27,21 +35,36 @@ Element Window::view() const {
         p.ix = ix;
         rows.push_back((v(Element(p)) | grow(1)).build());
     } else {
+        // what the GUI applies (view.cpp): app buffers drop editing chrome,
+        // a buffer's own numbers / trailing / cursor shape win
+        Display d = display;
+        if (app_buffer || utility) {
+            d.numbers = LineNumbers::off;
+            d.fill_column.reset();
+        }
+        if (utility) {
+            d.scroll_bar = false;
+            d.hl_line = false;
+        }
+        if (lisp_numbers) d.numbers = *lisp_numbers;
+        if (no_trailing) d.trailing_whitespace = false;
+        if (caret) d.caret = *caret;
         rows.push_back(TextArea{
-            .window = id, .selected = selected, .vp = vp, .display = display, .ix = ix,
+            .window = id, .selected = selected, .vp = vp, .display = d, .ix = ix,
         });
     }
-    if (mode_line)
-    rows.push_back(ModeLine{
-        .window = id,
-        .number = number,
-        .active = selected,
-        .buffer = buffer,
-        .point = vp.point,
-        .total_lines = vp.text->line_count(),
-        .recording = recording,
-        .ix = ix,
-    });
+    if (lisp_mode_line) lisp_row(*lisp_mode_line, selected ? Face::mode_line : Face::mode_line_inactive);
+    else if (mode_line && !utility)
+        rows.push_back(ModeLine{
+            .window = id,
+            .number = number,
+            .active = selected,
+            .buffer = buffer,
+            .point = vp.point,
+            .total_lines = vp.text->line_count(),
+            .recording = recording,
+            .ix = ix,
+        });
     return (v(std::move(rows)) | grow(1)).build();
 }
 

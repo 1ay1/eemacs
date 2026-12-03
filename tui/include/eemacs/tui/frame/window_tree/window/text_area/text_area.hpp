@@ -19,6 +19,7 @@
 #include <optional>
 #include <vector>
 
+#include <eemacs/core/display.hpp>
 #include <eemacs/core/overlay.hpp>
 
 #include "../../../../core/text.hpp"
@@ -61,6 +62,9 @@ struct Viewport {
     std::vector<Diagnostic>     diagnostics;
     std::vector<FringeAt>       fringe;
     std::vector<ScrollMark>     scroll_marks;
+    /// What Lisp shows differently from the text (folds, display and overlay
+    /// strings, line prefixes): core's map, null for none.
+    std::shared_ptr<const eemacs::core::DisplayMap> display;
 };
 
 /// Per-window display options.
@@ -71,6 +75,10 @@ struct Display {
     bool               trailing_whitespace = true;
     bool               scroll_bar = true;
     bool               sideline = true;   // inline problems at the end of their line
+    /// The cursor's shape (a buffer's own cursor-type): bar and underline draw
+    /// as an underlined cell, none draws nothing.
+    enum class Caret : std::uint8_t { block, bar, underline, none };
+    Caret              caret = Caret::block;
 };
 
 struct TextArea : widget {

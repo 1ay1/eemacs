@@ -32,6 +32,16 @@ struct Window : widget {
     bool        mode_line = true;    // off: the frame's status bar speaks for this window
     std::optional<std::string> recording;
     std::optional<Page> page;          // a rendered page (start page) instead of the text
+    // From Lisp (core::plan_window): its own mode/header/tab lines when
+    // customized (none: no line), a buffer's own numbers and cursor shape,
+    // an app buffer (no editing chrome), a bare utility window.
+    std::optional<eemacs::core::FormatLine>      lisp_mode_line, lisp_header_line, lisp_tab_line;
+    std::shared_ptr<const eemacs::core::FaceSet> faces;
+    std::optional<LineNumbers>                   lisp_numbers;
+    bool                                         app_buffer = false;
+    bool                                         utility = false;
+    bool                                         no_trailing = false;
+    std::optional<Display::Caret>                caret;
     Interaction ix{};
 
     [[nodiscard]] Element view() const;

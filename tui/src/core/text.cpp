@@ -36,7 +36,7 @@ std::shared_ptr<const Text> Text::make(std::string_view src, Lang lang) {
 }
 
 std::shared_ptr<const Text> Text::of(eemacs::core::Document d) {
-    return std::make_shared<const Text>(Text{std::move(d)});
+    return std::make_shared<const Text>(Text{.doc = std::move(d), .faces = {}});
 }
 
 // ── column math ───────────────────────────────────────────────────────────

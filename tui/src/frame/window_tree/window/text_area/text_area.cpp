@@ -7,6 +7,7 @@
 #include <maya/text/unicode_width.hpp>
 
 #include <eemacs/tui/core/glyphs.hpp>
+#include <eemacs/tui/core/lisp_face.hpp>
 #include <eemacs/tui/core/chip.hpp>
 #include <eemacs/tui/core/runs.hpp>
 #include <eemacs/tui/input/target.hpp>
@@ -15,12 +16,21 @@ namespace eemacs::tui {
 
 namespace {
 
-/// Face of the syntax span covering byte `b` (spans sorted, non-overlapping).
-[[nodiscard]] Face syntax_at(std::span<const SynSpan> spans, std::size_t b) noexcept {
+/// The syntax span covering byte `b` (spans sorted, non-overlapping), or null.
+[[nodiscard]] const SynSpan* span_at(std::span<const SynSpan> spans, std::size_t b) noexcept {
     auto it = std::ranges::upper_bound(spans, static_cast<std::uint32_t>(b), {}, &SynSpan::beg);
-    if (it == spans.begin()) return Face::default_;
+    if (it == spans.begin()) return nullptr;
     --it;
-    return b < std::size_t{it->end} ? face_of(it->syntax) : Face::default_;
+    return b < std::size_t{it->end} ? &*it : nullptr;
+}
+
+/// How the byte at `b` draws: Lisp's face when the span names one, else
+/// the syntax class's face.
+[[nodiscard]] maya::Style syntax_style(const Text& t, std::span<const SynSpan> spans, std::size_t b) noexcept {
+    const SynSpan* sp = span_at(spans, b);
+    if (!sp) return style(Face::default_);
+    if (const auto* f = lisp_face(t.faces.get(), sp->face)) return style(face_of(sp->syntax)).merge(lisp_style(*f));
+    return style(face_of(sp->syntax));
 }
 
 [[nodiscard]] bool in(ColSpan s, int c) noexcept { return c >= s.first && c < s.last; }
@@ -80,7 +90,11 @@ Element TextArea::render(int w, int nrows) const {
 
     std::vector<Element> rows;
     rows.reserve(static_cast<std::size_t>(nrows));
-    for (int r = 0; r < nrows; ++r) rows.push_back(line(vp.top + r, tw));
+    // folded lines take no row (core's DisplayMap knows which)
+    for (int r = 0, li = vp.top; r < nrows; ++r, ++li) {
+        if (vp.display && li < t.line_count()) li = vp.display->next_shown(li);
+        rows.push_back(line(li, tw));
+    }
 
     using namespace maya::dsl;
     Element text = (v(std::move(rows)) | width(tw) | region(target::TextArea{window})).build();
@@ -136,33 +150,69 @@ Element TextArea::line(int li, int width) const {
         if (e < s.size()) trail_from = col_count(s.substr(0, e));
     }
 
-    const auto cell_style = [&](int col, Face syn) {
-        maya::Style st = base + syn;
+    const auto caret_face = selected ? Face::cursor : Face::cursor_inactive;
+    // the caret's shape: bar / underline as an underlined cell (a terminal
+    // cell has no thin bar), none: not drawn
+    const auto with_caret = [&](maya::Style st) {
+        switch (display.caret) {
+        case Display::Caret::block: return st + caret_face;
+        case Display::Caret::bar:
+        case Display::Caret::underline: return st.with_underline();
+        case Display::Caret::none: return st;
+        }
+        return st;
+    };
+    const auto cell_style = [&](int col, maya::Style syn) {
+        maya::Style st = base.merge(syn);
         if (col >= trail_from) st = st + Face::trailing_whitespace;
         for (const auto& [sp, f] : decos) if (in(sp, col)) st = st + f;
         if (in(region_span, col)) st = st + Face::region;
-        if (cur_line && col == vp.point.col)
-            st = st + (selected ? Face::cursor : Face::cursor_inactive);
+        if (cur_line && col == vp.point.col) st = with_caret(st);
         return st;
     };
+
+    // Lisp's display strings, overlay strings, prefixes, hidden ranges for
+    // this line, in buffer columns: core's DisplayMap, drawn as it says
+    const auto edits = vp.display ? vp.display->edits(li) : std::span<const eemacs::core::DisplayMap::LineEdit>{};
+    std::size_t ei = 0;
 
     std::size_t pos = byte_of_col(s, vp.hscroll);
     int col = vp.hscroll;
     int used = 0;
     bool truncated = false;
-    while (pos < s.size()) {
+    // the edits starting at `col`: their text shows, a replaced range is skipped
+    const auto shown = [&] {
+        while (ei < edits.size() && edits[ei].beg <= col) {
+            const auto& e = edits[ei++];
+            if (e.beg < col) continue;
+            if (!e.text.empty()) {
+                const auto* f = lisp_face(t.faces.get(), e.face);
+                const maya::Style st = f ? base.merge(lisp_style(*f)) : base + Face::shadow;
+                const std::string txt = ellipsize(e.text, std::max(0, width - used));
+                row.add(txt, st);
+                used += width_of(txt);
+            }
+            if (e.end > col) {
+                pos = byte_of_col(s, e.end);
+                col = e.end;
+            }
+        }
+    };
+    while (true) {
+        shown();
+        if (pos >= s.size()) break;
         const std::size_t start = pos;
         const char32_t cp = maya::decode_utf8(s, pos);
         const int cw = cp == U'\t' ? 1 : std::max(1, maya::unicode::char_width(cp));
         if (used + cw > width - 1 && pos < s.size()) { truncated = true; break; }
         if (used + cw > width) { truncated = true; break; }
         const std::string_view glyph = cp == U'\t' ? std::string_view(" ") : s.substr(start, pos - start);
-        row.add(glyph, cell_style(col, syntax_at(spans, start)));
+        row.add(glyph, cell_style(col, syntax_style(t, spans, start)));
         used += cw;
         ++col;
     }
 
-    if (truncated) {
+    if (truncated || used > width) {
         row.pad_to(width - 1, base);
         row.add(glyph::trunc_mark, base + Face::continuation);
         return std::move(row).element();
@@ -173,7 +223,7 @@ Element TextArea::line(int li, int width) const {
     if (cur_line && vp.point.col >= eol_col && used < width) {
         const int gap = std::min(vp.point.col - eol_col, width - used - 1);
         row.pad(gap, in(region_span, eol_col) ? base + Face::region : base);
-        row.add(" ", base + (selected ? Face::cursor : Face::cursor_inactive));
+        row.add(" ", with_caret(base));
         used += gap + 1;
     } else if (region_span.last == kEol && used < width) {
         row.add(" ", base + Face::region);   // the newline is in the region

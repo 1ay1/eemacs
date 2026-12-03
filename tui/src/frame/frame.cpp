@@ -6,6 +6,8 @@
 #include <maya/device/floating.hpp>
 #include <maya/dsl.hpp>
 
+#include <eemacs/tui/core/lisp_face.hpp>
+
 namespace eemacs::tui {
 
 namespace {
@@ -66,12 +68,17 @@ Element Frame::view() const {
             },
         }, layer.anchor);
     }
-    return sized([self = *this, placed = std::move(placed)](int w, int h) {
-        return self.render(w, h, placed);
+    // child frames: at their anchor window's text origin, last frame's layout
+    std::vector<PlacedChild> children;
+    for (const auto& cf : child_frames)
+        if (const auto r = maya::hit_rect(encode(target::TextArea{cf.anchor})))
+            children.push_back({cf, {r->x + cf.dx, r->y + cf.dy}});
+    return sized([self = *this, placed = std::move(placed), children = std::move(children)](int w, int h) {
+        return self.render(w, h, placed, children);
     });
 }
 
-Element Frame::render(int w, int h, const std::vector<Placed>& placed) const {
+Element Frame::render(int w, int h, const std::vector<Placed>& placed, const std::vector<PlacedChild>& children) const {
     using namespace maya::dsl;
     std::vector<Element> rows;
     if (menu_bar) { MenuBar m = *menu_bar; m.ix = ix; rows.push_back(m); }
@@ -95,6 +102,34 @@ Element Frame::render(int w, int h, const std::vector<Placed>& placed) const {
 
     std::vector<maya::Float> floats;
     int z = 0;
+    for (const auto& pc : children) {
+        const auto& cf = pc.frame;
+        const int cw = std::clamp(cf.width, 1, std::max(1, w - 2)), ch = std::clamp(cf.height, 1, std::max(1, h - 2));
+        Element content;
+        if (cf.lines) {
+            std::vector<Element> rows;
+            for (std::size_t i = 0; i < cf.lines->lines.size() && static_cast<int>(i) < ch; ++i)
+                rows.push_back(FormatRow{.line = cf.lines->lines[i], .faces = cf.lines->faces, .base = Face::popup,
+                                         .cursor = static_cast<int>(i) == cf.lines->cursor_line ? cf.lines->cursor_col : -1});
+            content = v(std::move(rows)).build();
+        } else if (cf.window) {
+            Window win = *cf.window;
+            win.ix = ix;
+            content = Element(win);
+        } else {
+            continue;
+        }
+        Element box = maya::detail::vstack()
+                          .border(maya::BorderStyle::Round, fg_of(Face::popup_border))
+                          .bg(bg_of(Face::popup))((maya::dsl::v(std::move(content)) | width(cw) | height(ch)).build());
+        maya::Float f{.content = std::move(box), .w = cw + 2, .h = ch + 2};
+        f.cx = std::clamp(pc.cell.x, 0, std::max(0, w - cw - 2));
+        f.cy = std::clamp(pc.cell.y, 0, std::max(0, h - ch - 2));
+        f.side = maya::Float::Side::Over;
+        f.z = z++;
+        f.bg = bg_of(Face::popup);
+        floats.push_back(std::move(f));
+    }
     for (const auto& pl : placed) {
         Popup p = pl.popup;
         if (pl.bottom_edge)

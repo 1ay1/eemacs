@@ -28,6 +28,17 @@
 
 namespace eemacs::tui {
 
+/// A Lisp child frame (corfu, posframe, vertico-posframe, transient): a
+/// bordered box floating at a cell of its anchor window's text, showing a
+/// bare window or the minibuffer's lines.
+struct ChildFrame {
+    WindowId                 anchor{};
+    int                      dx = 0, dy = 0;     // cells from the anchor's text origin
+    int                      width = 0, height = 0;
+    std::optional<Window>    window;
+    std::optional<echo::Lines> lines;
+};
+
 struct Frame : widget {
     std::optional<MenuBar> menu_bar;
     std::optional<TabBar>  tab_bar;
@@ -35,6 +46,7 @@ struct Frame : widget {
     WindowTree             windows{};
     EchoArea               echo{};
     std::vector<Layer>     layers;
+    std::vector<ChildFrame> child_frames;
     Interaction            ix{};
 
     [[nodiscard]] Element view() const;
@@ -51,7 +63,12 @@ private:
         bool         centered = false;
         bool         top_centre = false;   // cell.y is the row
     };
-    [[nodiscard]] Element render(int w, int h, const std::vector<Placed>& placed) const;
+    struct PlacedChild {
+        ChildFrame frame;
+        Cell       cell;
+    };
+    [[nodiscard]] Element render(int w, int h, const std::vector<Placed>& placed,
+                                 const std::vector<PlacedChild>& children) const;
 };
 
 } // namespace eemacs::tui

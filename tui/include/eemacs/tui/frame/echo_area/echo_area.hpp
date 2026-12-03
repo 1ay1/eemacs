@@ -10,9 +10,13 @@
 // The right edge echoes the pending key sequence ("C-x-"), like Emacs.
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
+#include <vector>
+
+#include <eemacs/core/engine_view.hpp>
 
 #include "../../core/widget.hpp"
 #include "../../input/interaction.hpp"
@@ -33,9 +37,16 @@ struct Prompt {
     Minibuffer                 minibuffer;
     std::optional<Completions> completions;
 };
+/// The minibuffer as a Lisp completion UI composed it (vertico, icomplete):
+/// its lines with Lisp's faces, and the cursor.
+struct Lines {
+    std::vector<eemacs::core::FormatLine>        lines;
+    std::shared_ptr<const eemacs::core::FaceSet> faces;
+    int                                          cursor_line = 0, cursor_col = 0;
+};
 } // namespace echo
 
-using EchoState = std::variant<echo::Idle, echo::Message, echo::Prompt>;
+using EchoState = std::variant<echo::Idle, echo::Message, echo::Prompt, echo::Lines>;
 
 /// The selected pane's status at the right of the echo row: one status bar
 /// for the frame instead of a mode line per window (beginners). Its chips are
