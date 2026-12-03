@@ -70,6 +70,30 @@
                                        (when (and (buffer-live-p b) (buffer-local-value 'flymake-mode b))
                                          (with-current-buffer b (flymake-start))))))))))
 
+(defcustom eemacs-format-on-save 'beginner
+  "Format a file with its language server when it's saved.
+`beginner' (the default) does it in Beginner mode, as Zed does, and
+leaves an Emacs user's saves alone; t always; nil never."
+  :type '(choice (const :tag "In Beginner mode" beginner) (const :tag "Always" t) (const :tag "Never" nil))
+  :group 'eemacs-code)
+
+(defun eemacs--format-before-save ()
+  "Format the buffer with its server before it's written (bounded: a slow
+server never holds up the save)."
+  (when (and (pcase eemacs-format-on-save ('beginner (bound-and-true-p eemacs-beginner)) (v v))
+             (fboundp 'eglot-managed-p) (eglot-managed-p)
+             (eglot-server-capable :documentFormattingProvider))
+    (condition-case err
+        (let ((jsonrpc-default-request-timeout 2))
+          (eglot-format-buffer))
+      (error (message "Saved without formatting: %s" (error-message-string err))))))
+
+(add-hook 'eglot-managed-mode-hook
+          (lambda ()
+            (if (eglot-managed-p)
+                (add-hook 'before-save-hook #'eemacs--format-before-save nil t)
+              (remove-hook 'before-save-hook #'eemacs--format-before-save t))))
+
 ;;; Diagnostics for the frontends
 
 (defun eemacs--diagnostic-severity (type)
