@@ -990,11 +990,22 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             // an interactive Emacs fontifies: global-font-lock-mode's default
             // was computed while batch (noninteractive) loaded it
             rt->eval("(unless (getenv \"EEMACS_NO_FONT_LOCK\") (global-font-lock-mode 1))");
-            rt->eval(k_init_driver);
-            rt->eval(k_frontend_driver);
-            rt->eval(k_complete_driver);
-            rt->eval(k_code_driver);
-            rt->eval(k_keys_driver);
+            // eemacs's own Lisp: a fault in one is a broken build, not a missing
+            // Emacs, so say which file and the error (startup then fails)
+            const auto driver = [&](const char* name, const char* src) {
+                try {
+                    rt->eval(src);
+                } catch (const el::LispSignal& e) {
+                    std::fprintf(stderr, "eemacs: %s failed to load: %s\n", name,
+                                 rt->eval_to_string("(error-message-string (quote " + rt->prin1(el::cons(e.sym, e.data)) + "))").c_str());
+                    throw;
+                }
+            };
+            driver("eemacs-init.el", k_init_driver);
+            driver("eemacs-frontend.el", k_frontend_driver);
+            driver("eemacs-complete.el", k_complete_driver);
+            driver("eemacs-code.el", k_code_driver);
+            driver("eemacs-keys.el", k_keys_driver);
             rt->add_buffer_observer(this);
             {
                 std::lock_guard lk(m);

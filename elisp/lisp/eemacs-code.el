@@ -169,6 +169,108 @@ server never holds up the save)."
 
 (defvar eemacs--blame-timer (run-with-idle-timer 0.4 t #'eemacs--blame-update))
 
+;;; Tree-sitter: precise highlighting, as Zed has, with no setup.  A file
+;;; whose language has a `*-ts-mode' opens in it once the grammar is
+;;; installed; the first time, the grammar is built in the background (git and
+;;; a C compiler, in a child process) while the classic mode shows the file.
+
+(defcustom eemacs-tree-sitter t
+  "Highlight code with tree-sitter, installing grammars on first use."
+  :type 'boolean :group 'eemacs-code)
+
+(defconst eemacs--ts-modes
+  '((c-mode c-ts-mode c) (c++-mode c++-ts-mode cpp) (c-or-c++-mode c-or-c++-ts-mode cpp)
+    (python-mode python-ts-mode python) (js-mode js-ts-mode javascript)
+    (javascript-mode js-ts-mode javascript) (css-mode css-ts-mode css)
+    (sh-mode bash-ts-mode bash) (java-mode java-ts-mode java)
+    (json-mode json-ts-mode json) (js-json-mode json-ts-mode json)
+    (ruby-mode ruby-ts-mode ruby) (conf-toml-mode toml-ts-mode toml)
+    (go-mode go-ts-mode go) (rust-mode rust-ts-mode rust)
+    (yaml-mode yaml-ts-mode yaml) (lua-mode lua-ts-mode lua))
+  "(CLASSIC-MODE TS-MODE LANGUAGE): what tree-sitter replaces.")
+
+(defconst eemacs--ts-files
+  '(("\\.rs\\'" rust-ts-mode rust) ("\\.go\\'" go-ts-mode go) ("/go\\.mod\\'" go-mod-ts-mode gomod)
+    ("\\.ts\\'" typescript-ts-mode typescript) ("\\.tsx\\'" tsx-ts-mode tsx)
+    ("\\.ya?ml\\'" yaml-ts-mode yaml) ("\\.lua\\'" lua-ts-mode lua)
+    ("Dockerfile\\'" dockerfile-ts-mode dockerfile) ("CMakeLists\\.txt\\'" cmake-ts-mode cmake))
+  "(REGEXP TS-MODE LANGUAGE): files Emacs has no classic mode for.")
+
+(defun eemacs--ts-grammar-dir ()
+  (expand-file-name "tree-sitter" (or (bound-and-true-p eemacs-data-directory)
+                                      (locate-user-emacs-file ""))))
+
+(defun eemacs--ts-ready (lang)
+  (and (treesit-available-p) (treesit-language-available-p lang)))
+
+(defun eemacs--ts-setup ()
+  "Use the ts-mode of every language whose grammar is installed."
+  (when (and eemacs-tree-sitter (fboundp 'treesit-available-p) (treesit-available-p))
+    (defvar treesit-extra-load-path) (defvar treesit-font-lock-level)
+    (add-to-list 'treesit-extra-load-path (eemacs--ts-grammar-dir))
+    (setq treesit-font-lock-level 4)
+    (pcase-dolist (`(,classic ,ts ,lang) eemacs--ts-modes)
+      (when (and (fboundp ts) (eemacs--ts-ready lang))
+        (add-to-list 'major-mode-remap-alist (cons classic ts))))
+    (pcase-dolist (`(,re ,ts ,lang) eemacs--ts-files)
+      (when (and (fboundp ts) (eemacs--ts-ready lang))
+        (add-to-list 'auto-mode-alist (cons re ts))))))
+
+(defvar eemacs--ts-installing nil "Languages whose grammar is being built.")
+
+(defun eemacs--ts-language-for-buffer ()
+  "The tree-sitter language this buffer would use, if one has a ts-mode."
+  (or (nth 2 (assq major-mode eemacs--ts-modes))
+      (and buffer-file-name
+           (cl-some (lambda (e) (and (string-match-p (car e) buffer-file-name) (nth 2 e))) eemacs--ts-files))))
+
+(defun eemacs--ts-source (lang)
+  "Where LANG's grammar comes from: the ts-mode's own recipe."
+  (let ((mode (or (nth 1 (cl-find lang eemacs--ts-modes :key #'caddr))
+                  (nth 1 (cl-find lang eemacs--ts-files :key #'caddr)))))
+    (when mode (ignore-errors (require (intern (replace-regexp-in-string
+                                                 "\\`\\(c\\|c\\+\\+\\|c-or-c\\+\\+\\)-ts-mode\\'" "c-ts-mode"
+                                                 (symbol-name mode))))))
+    (assq lang treesit-language-source-alist)))
+
+(defun eemacs--ts-maybe-install ()
+  "After a file opens: build its language's grammar if it's missing, in the
+background; the file (and later ones) switch to tree-sitter when it's done."
+  (when-let* (((and eemacs-tree-sitter (fboundp 'treesit-available-p) (treesit-available-p)
+                    (bound-and-true-p eemacs--installer)))
+              (lang (eemacs--ts-language-for-buffer))
+              ((not (eemacs--ts-ready lang)))
+              ((not (memq lang eemacs--ts-installing)))
+              (src (eemacs--ts-source lang))
+              ((executable-find "git")) ((or (executable-find "cc") (executable-find "gcc") (executable-find "c++"))))
+    (push lang eemacs--ts-installing)
+    (let* ((dir (eemacs--ts-grammar-dir))
+           (form `(progn (require 'treesit)
+                         (setq treesit-language-source-alist ',(list src))
+                         (treesit-install-language-grammar ',lang ,dir)))
+           (out (generate-new-buffer " *eemacs-grammar*")))
+      (make-directory dir t)
+      (make-process
+       :name (format "eemacs-grammar-%s" lang) :buffer out :noquery t :connection-type 'pipe
+       :command (append eemacs--installer (list (prin1-to-string form)))
+       :sentinel (lambda (proc _)
+                   (unless (process-live-p proc)
+                     (setq eemacs--ts-installing (delq lang eemacs--ts-installing))
+                     (kill-buffer out)
+                     (when (and (zerop (process-exit-status proc)) (eemacs--ts-ready lang))
+                       (eemacs--ts-setup)
+                       ;; files already open in that language get the new highlighting
+                       (dolist (b (buffer-list))
+                         (with-current-buffer b
+                           (when (and buffer-file-name (eq (eemacs--ts-language-for-buffer) lang)
+                                      (not (string-suffix-p "-ts-mode" (symbol-name major-mode))))
+                             (let ((inhibit-message t)) (normal-mode))
+                             ;; a new major mode leaves eglot: rejoin the project's server
+                             (eemacs--maybe-eglot)))))))))))
+
+(eemacs--ts-setup)   ; the remaps are ready before the first file opens
+(add-hook 'find-file-hook #'eemacs--ts-maybe-install)
+
 ;;; Diagnostics for the frontends
 
 (defun eemacs--diagnostic-severity (type)

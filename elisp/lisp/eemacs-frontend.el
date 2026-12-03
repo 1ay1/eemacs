@@ -66,11 +66,10 @@ lines, which the frontend keeps the proportions of."
   (let ((s (condition-case nil (format-mode-line mode-name 0) (error ""))))
     (cond ((equal s "")
            (capitalize (replace-regexp-in-string "-mode\\'" "" (symbol-name major-mode))))
-          ;; cc-mode appends its minor states ("C++//l", "C/*la"): a
-          ;; newcomer sees the language, as Zed shows it
-          ((and (bound-and-true-p eemacs-beginner) (bound-and-true-p c-buffer-is-cc-mode)
-                (string-match "\\`[^/]+" s))
-           (match-string 0 s))
+          ;; cc-mode and c-ts-mode append their minor states ("C++//l", "C/*la"):
+          ;; a newcomer sees the language, as Zed shows it
+          ((and (bound-and-true-p eemacs-beginner) (string-match "\\`\\([^/]+\\)/" s))
+           (match-string 1 s))
           (t s))))
 
 (defconst eemacs--overlay-kinds
