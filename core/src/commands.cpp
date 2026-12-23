@@ -18,7 +18,8 @@ constexpr std::pair<std::string_view, std::string_view> kWrappers[] = {
     {"eglot-code-actions", "eemacs-quick-fix"}, {"project-find-file", "eemacs-quick-open"},
     {"save-buffer", "eemacs-save"}, {"kill-buffer", "eemacs-close"},
     {"kill-region", "eemacs-cut"}, {"kill-ring-save", "eemacs-copy"}, {"yank", "eemacs-paste"},
-    {"save-buffers-kill-terminal", "eemacs-quit"},
+    {"save-buffers-kill-terminal", "eemacs-quit"}, {"mark-whole-buffer", "eemacs-select-all"},
+    {"split-window-right", "eemacs-split-right"}, {"customize", "eemacs--settings"},
 };
 
 // id, Lisp symbol, Emacs keys, docstring, | title, plain summary, category, Mac accelerator
@@ -235,6 +236,7 @@ std::string keys_for(const Naming& n, Command c) {
     // Emacs, so a Mac shows it even without the mode. Otherwise: Emacs's binding.
     if (!n.beginner() || ci.cua.empty() || (!n.zed_keys && !n.cmd_keys)) return pretty_keys(ci.keys, n.style);
     std::string_view k = ci.cua;
+    if (!n.cmd_keys && k == "i") return pretty_keys(ci.keys, n.style);   // Ctrl+I is Tab: only ⌘I exists
     const bool shift = k.starts_with("S-");
     if (shift) k.remove_prefix(2);
     const std::string mod = n.cmd_keys ? "s-" : "C-";

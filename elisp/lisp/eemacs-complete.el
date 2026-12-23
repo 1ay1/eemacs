@@ -266,9 +266,9 @@ a plain name in the frontend's order, then everything else."
      (t (eemacs-complete-exit-input)))))
 
 (defun eemacs-complete-exit-input ()
-  "Accept exactly what's typed."
+  "Accept exactly what's typed (if the prompt takes any answer)."
   (interactive)
-  (if minibuffer-completion-confirm
+  (if (or minibuffer-completion-confirm (eq (bound-and-true-p minibuffer--require-match) t))
       (minibuffer-complete-and-exit)
     (exit-minibuffer)))
 

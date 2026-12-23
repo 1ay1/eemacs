@@ -184,7 +184,7 @@
 (defun eemacs-close ()
   "Close this file (asks first when it has unsaved changes)."
   (interactive)
-  (kill-buffer (current-buffer)))
+  (eemacs--close-buffer (current-buffer)))
 
 (defun eemacs-reopen-closed ()
   "Reopen the file closed last."
@@ -258,6 +258,11 @@
 
 ;;; Keymaps
 
+;; bound below, but flymake.el doesn't autoload them: the keys and the
+;; problems counter failed until something else had loaded it
+(dolist (f '(flymake-goto-next-error flymake-goto-prev-error flymake-show-buffer-diagnostics))
+  (autoload f "flymake" nil t))
+
 (defun eemacs--outside-minibuffer (cmd)
   "Key filter: CMD outside the minibuffer; there the prompt's own keys stay."
   (unless (minibufferp) cmd))
@@ -289,6 +294,46 @@
 
 (defun eemacs--settings () "Settings." (interactive) (eemacs-show-page "Settings"))
 
+(defun eemacs--unsaved-p (b)
+  "Would killing buffer B lose text someone typed?"
+  (and (buffer-modified-p b)
+       (or (buffer-file-name b)
+           (and (buffer-local-value 'eemacs--untitled b) (> (buffer-size b) 0)))))
+
+(defun eemacs--choose (prompt &rest choices)
+  "Ask PROMPT; the answer, one of CHOICES (offered in this order, found by
+any part of them)."
+  (let ((completion-styles '(basic substring)) (completion-ignore-case t))
+    (completing-read prompt
+                     (lambda (s p a)
+                       (if (eq a 'metadata) '(metadata (display-sort-function . identity))
+                         (complete-with-action a choices s p)))
+                     nil t)))
+
+(defun eemacs--may-close-p (b)
+  "Whether to go on and kill buffer B: with unsaved text, ask (and save it
+if that's the answer)."
+  (cond ((not (eemacs--unsaved-p b)) t)
+        ((not eemacs-beginner) (kill-buffer--possibly-save b))
+        (t (pcase (eemacs--choose (format "Unsaved changes in %s: " (buffer-name b))
+                                  "Save and close" "Close without saving" "Keep editing")
+             ("Save and close" (with-current-buffer b (eemacs-save)) (not (buffer-modified-p b)))
+             ("Close without saving" t)))))
+
+;; GNU's `kill-buffer' asks about a modified file whoever calls it; elispp's
+;; only when it is the command itself, so a click, a menu item or a package
+;; could throw text away. Asked here for all of them, and only once.
+(defvar eemacs--kill-allowed nil "The buffer the user just agreed to kill.")
+(defun eemacs--kill-query ()
+  (let ((b (current-buffer)))
+    (or (not (eemacs--unsaved-p b))
+        (progn (setq eemacs--kill-allowed nil)
+               (and (eemacs--may-close-p b) (setq eemacs--kill-allowed b) t)))))
+(add-hook 'kill-buffer-query-functions #'eemacs--kill-query)
+(advice-add 'kill-buffer--possibly-save :around
+            (lambda (ask b) (or (eq b eemacs--kill-allowed) (funcall ask b)))
+            '((name . eemacs-asked)))
+
 (defun eemacs-quit ()
   "Quit eemacs.  With unsaved files, ask once, as other editors do: save
 them and quit, quit without saving, or keep editing.  In Emacs Mode this
@@ -296,19 +341,16 @@ is `save-buffers-kill-terminal', which asks file by file."
   (interactive)
   (if (not eemacs-beginner)
       (call-interactively #'save-buffers-kill-terminal)
-    (let ((unsaved (seq-filter (lambda (b) (and (buffer-file-name b) (buffer-modified-p b))) (buffer-list))))
+    (let ((unsaved (seq-filter #'eemacs--unsaved-p (buffer-list))))
       (if (not unsaved)
           (kill-emacs)
         (let* ((names (mapconcat #'buffer-name unsaved ", "))
                (save (if (cdr unsaved) "Save all and quit" "Save and quit"))
-               (choices (list save "Quit without saving" "Keep editing"))
-               (pick (completing-read
-                      (format "Unsaved changes in %s: " names)
-                      (lambda (s p a)   ; in this order, not sorted
-                        (if (eq a 'metadata) '(metadata (display-sort-function . identity))
-                          (complete-with-action a choices s p)))
-                      nil t)))
-          (cond ((equal pick save) (save-some-buffers t) (kill-emacs))
+               (pick (eemacs--choose (format "Unsaved changes in %s: " names)
+                                     save "Quit without saving" "Keep editing")))
+          (cond ((equal pick save)
+                 (dolist (b unsaved) (with-current-buffer b (eemacs-save)))
+                 (kill-emacs))
                 ((equal pick "Quit without saving")
                  (dolist (b unsaved) (with-current-buffer b (set-buffer-modified-p nil)))
                  (kill-emacs))))))))

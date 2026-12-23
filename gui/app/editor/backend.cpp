@@ -242,7 +242,12 @@ struct Build {
             w.vp.pos.to(v->start_line, w.vp.text->line_count());
             w.vp.fringe.clear();
         }
-        if (moved) TextArea::reveal(w.vp, m.look);   // follow point, not the wheel
+        const bool scrolled = same_buffer && w.vp.scrolled != v->scrolled;   // C-v, C-l: the view is Lisp's
+        w.vp.scrolled = v->scrolled;
+        if (scrolled) w.vp.pos.to(v->start_line, w.vp.text->line_count());
+        const int below = point.line - w.vp.pos.top;
+        const bool in_view = below >= 0 && static_cast<float>(below + 1) * m.look.line_h <= TextArea::view_height(w.vp);
+        if (moved && !(scrolled && in_view)) TextArea::reveal(w.vp, m.look);   // follow point, not the wheel
         return w;
     }
 };
@@ -478,10 +483,6 @@ void send_frame_size(const Model& m) {
 
 namespace {
 
-[[nodiscard]] std::string lisp_str(std::string_view v) {
-    return eemacs::core::mouse::lisp_str(v);
-}
-
 [[nodiscard]] eemacs::core::mouse::Button btn(mayag::MouseButton b) noexcept {
     using B = eemacs::core::mouse::Button;
     return b == mayag::MouseButton::right ? B::right : b == mayag::MouseButton::middle ? B::middle : B::left;
@@ -588,6 +589,7 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
             case ModeSeg::minor_modes: name = "minor_modes"; break;
             case ModeSeg::vc:          name = "vc"; break;
             case ModeSeg::encoding:    name = "encoding"; break;
+            case ModeSeg::state:       name = "state"; break;
             default: return false;   // position (line numbers), problems: the frame's
         }
         g_engine->post(eemacs::core::mouse::mode_line_segment(std::to_underlying(seg->window), name));
@@ -596,9 +598,11 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
     if (const auto* cr = std::get_if<target::HeaderCrumb>(&*t)) {
         const Window* w = find_window(m.tree, cr->window);
         if (!w) return true;
+        const auto* v = m.snapshot ? m.snapshot->window(std::to_underlying(cr->window)) : nullptr;
+        const auto* b = v ? m.snapshot->buffer(v->buffer) : nullptr;
         g_engine->post(eemacs::core::mouse::crumb(
             std::to_underlying(cr->window),
-            eemacs::core::mouse::crumb_dir(g_project ? g_project->root().string() : std::string(), w->buffer.dirs, cr->index)));
+            eemacs::core::mouse::crumb_dir(b ? b->file : std::string(), w->buffer.dirs.size(), cr->index)));
         return true;
     }
     if (const auto* wt = std::get_if<target::Tab>(&*t)) {   // a workspace tab: tab-bar in Lisp

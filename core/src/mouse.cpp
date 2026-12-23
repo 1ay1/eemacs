@@ -1,5 +1,7 @@
 #include <eemacs/core/mouse.hpp>
 
+#include <filesystem>
+
 namespace eemacs::core::mouse {
 
 const FormatLine::Click* click_at(const FormatLine& l, std::uint32_t byte) noexcept {
@@ -52,7 +54,7 @@ std::string format_line(int window, Line l, int charpos, Button b) {
 }
 
 std::string tab(int window, std::string_view buffer, bool close) {
-    return "(eemacs-tab " + std::to_string(window) + " " + lisp_str(buffer) + (close ? " t)" : ")");
+    return "(eemacs-tab-click " + std::to_string(window) + " " + lisp_str(buffer) + (close ? " t)" : ")");
 }
 
 std::string menu_choose(int n) { return "(eemacs-menu-choose " + std::to_string(n) + ")"; }
@@ -89,14 +91,11 @@ std::string mode_line_segment(int window, std::string_view segment) {
 std::string crumb(int window, std::string_view dir) {
     return "(eemacs-crumb-click " + std::to_string(window) + " " + (dir.empty() ? std::string("nil") : lisp_str(dir)) + ")";
 }
-std::string crumb_dir(const std::string& project_root, const std::vector<std::string>& dirs, std::size_t index) {
-    if (project_root.empty() || index >= dirs.size()) return {};
-    std::string p = project_root;
-    for (std::size_t i = 0; i <= index; ++i) {
-        if (p.empty() || p.back() != '/') p += '/';
-        p += dirs[i];
-    }
-    return p + "/";
+std::string crumb_dir(const std::string& file, std::size_t crumbs, std::size_t index) {
+    if (file.empty() || index >= crumbs) return {};
+    std::filesystem::path p = std::filesystem::path(file).parent_path();
+    for (std::size_t up = crumbs - 1 - index; up > 0; --up) p = p.parent_path();
+    return p.string() + "/";
 }
 std::string workspace(int index, bool close) {
     return std::string("(eemacs-workspace '") + (close ? "close " : "select ") + std::to_string(index) + ")";

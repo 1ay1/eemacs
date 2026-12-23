@@ -164,6 +164,8 @@ Cmd update(Model& m, const Click& c) {
         },
         [&](const target::Backdrop&) -> Cmd {
             if (m.minibuffer) m.minibuffer.reset();   // the chooser is modal: its backdrop does nothing
+            else if (m.snapshot && m.snapshot->minibuffer && g_engine)
+                g_engine->post("(when (active-minibuffer-window) (abort-minibuffers))");
             return {};
         },
         [&](const target::PageAction& x) -> Cmd {

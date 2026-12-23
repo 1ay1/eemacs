@@ -204,7 +204,7 @@ Cmd activate_tree_menu(Model& m, int row, int item) {
         const std::string dir = n.dir ? abs : std::filesystem::path(abs).parent_path().string();
         const auto q = [](std::string_view s) { return eemacs::core::mouse::lisp_str(s); };
         const auto call = [&](std::string_view fn, const std::string& arg) {
-            g_engine->post("(progn (when (active-minibuffer-window) (abort-minibuffers)) (" + std::string(fn) + " " + q(arg) + "))");
+            g_engine->post("(eemacs--leave-prompt (" + std::string(fn) + " " + q(arg) + "))");
         };
         switch (*action) {
         case TreeAction::new_file: call("eemacs-panel-new-file", dir + "/"); return {};

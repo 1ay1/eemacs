@@ -57,6 +57,7 @@ struct Viewport {
     /// window-start + vscroll). Never an absolute pixel offset, so positions
     /// stay exact in a file of any length.
     eemacs::core::LineScroll    pos{};
+    int                         scrolled = 0;   // WindowView::scrolled as last shown
     /// For a code view, only a measurement cell (layout writes the viewport
     /// size into it; its offset stays 0). A page scrolls by it in pixels.
     ScrollCell                  scroll = std::make_shared<mayag::ScrollState>();

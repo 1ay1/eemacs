@@ -55,6 +55,7 @@ struct Diagnostic {
 struct Viewport {
     std::shared_ptr<const Text> text = std::make_shared<const Text>();
     int                         top = 0;      // first visible line
+    int                         scrolled = 0; // WindowView::scrolled as last shown
     int                         hscroll = 0;  // first visible code point
     Pos                         point{};
     std::optional<Pos>          mark{};       // set ⇒ region active

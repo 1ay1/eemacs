@@ -37,9 +37,71 @@ picture.  The error is logged once per PART and message."
       (push key eemacs--state-errors)
       (message "eemacs: %s failed: %s" part (cdr key)))))
 
+(defvar eemacs--errors nil
+  "Errors commands and clicks signalled, newest first, as \"WHERE: TEXT\".
+What a user can cause on purpose (`user-error', the end of the buffer, a
+read-only buffer, C-g) isn't one.")
+
+(defconst eemacs--refusals
+  '(("\\`Attempt to delete minibuffer or sole ordinary window" . "This is the only pane")
+    ("\\`Kill ring is empty" . "Nothing to paste yet")
+    ("\\`Unknown terminal type" . "eemacs has one window: split it, or open a new workspace")
+    ("not under version control" . "This file isn't in version control"))
+  "GNU's errors that only say a command has nothing to do here, and how a
+beginner reads them.")
+(defun eemacs--refusal (err)
+  (and (eq (car err) 'error)
+       (let ((text (error-message-string err)))
+         (cdr (seq-find (lambda (r) (string-match-p (car r) text)) eemacs--refusals)))))
+
+(defun eemacs--note-error (where err)
+  (unless (or (eemacs--refusal err)
+              (seq-intersection (get (car err) 'error-conditions)
+                                '(user-error quit beginning-of-buffer end-of-buffer beginning-of-line end-of-line
+                                  buffer-read-only text-read-only mark-inactive file-supersession)))
+    (push (format "%s: %s" where (error-message-string err)) eemacs--errors)
+    (when (nthcdr 100 eemacs--errors) (setcdr (nthcdr 99 eemacs--errors) nil))))
+
+(defun eemacs--report-error (err)
+  "ERR ended something the frame asked for (a click, a menu item): say so
+in one line, and log it."
+  (eemacs--note-error "click" err)
+  (message "%s" (or (and (bound-and-true-p eemacs-beginner) (eemacs--refusal err))
+                    (truncate-string-to-width
+                     (replace-regexp-in-string "\n" " " (error-message-string err)) 160 nil nil "…"))))
+
+(add-function :before command-error-function
+              (lambda (data &rest _) (eemacs--note-error (or this-command "command") data)))
+
+(defvar eemacs--deferred nil "Functions to run once the open prompt is gone, in order.")
+(defun eemacs--run-deferred ()
+  "Called by the engine, back in the command loop."
+  (when (and eemacs--deferred (not (active-minibuffer-window)))
+    (funcall (pop eemacs--deferred))))
+
+(defmacro eemacs--leave-prompt (&rest body)
+  "Cancel the open prompt, if any, then run BODY.  `abort-minibuffers'
+throws, so whatever followed it in a click's handler never ran: with a
+prompt open BODY waits until the command loop is back."
+  `(if (not (active-minibuffer-window)) (progn ,@body)
+     (setq eemacs--deferred (append eemacs--deferred (list (lambda () ,@body))))
+     (abort-minibuffers)))
+
 (defvar eemacs--window-ids (make-hash-table :test 'eq)
   "Window object -> the small integer id the frontends know it by.")
 (defvar eemacs--next-window-id 0)
+
+;; The frontends keep the view themselves (pixels, the wheel) and follow
+;; point. When a command sets the view (C-v, C-l, `set-window-start'), its
+;; window's count goes up, and they show Lisp's window-start.
+(defvar eemacs--scroll-count 0)
+(defun eemacs--note-scroll (&optional w)
+  (set-window-parameter w 'eemacs--scrolled (cl-incf eemacs--scroll-count)))
+(dolist (f '(scroll-up scroll-down recenter))
+  (advice-add f :after (lambda (&rest _) (eemacs--note-scroll)) '((name . eemacs-scrolled))))
+(advice-add 'set-window-start :after
+            (lambda (w _pos &optional noforce) (unless noforce (eemacs--note-scroll w)))
+            '((name . eemacs-scrolled)))
 
 (defun eemacs--window-id (w)
   (or (gethash w eemacs--window-ids)
@@ -541,12 +603,13 @@ HELP a string or nil.  Cached like `eemacs--window-display'."
   "The open menu: (KEYMAP EVENT ITEMS), ITEMS a vector of (BINDING . DEF).")
 
 (defun eemacs--menu-items (map)
-  "MAP's visible items in order: a list of (KIND LABEL KEYS ENABLED CHECK DEF),
+  "MAP's visible items in order: a list of (KIND LABEL KEYS ENABLED CHECK DEF KEY),
 KIND `item', `submenu' or `separator'; CHECK nil, `on', `off', `radio-on',
-`radio-off'."
+`radio-off'; KEY its event, as a command chosen from a menu finds it in
+`last-command-event'."
   (let (out)
     (map-keymap
-     (lambda (_k b)
+     (lambda (k b)
        (let (label def props)
          (cond ((and (consp b) (eq (car b) 'menu-item))
                 (setq label (nth 1 b) def (nth 2 b) props (nthcdr 3 b))
@@ -556,7 +619,9 @@ KIND `item', `submenu' or `separator'; CHECK nil, `on', `off', `radio-on',
                 (when (and (consp def) (stringp (car def))) (setq def (cdr def)))))   ; ("NAME" "HELP" . DEF)
          (when (stringp label)
            (let ((visible (if (plist-member props :visible) (ignore-errors (eval (plist-get props :visible) t)) t)))
-             (when visible
+             (when (and visible
+                        ;; eemacs is one frame: it can't open another
+                        (not (memq def '(make-frame-command make-frame-on-display make-frame-on-monitor))))
                (if (string-prefix-p "--" label)
                    (push (list 'separator "" "" nil nil nil) out)
                  (let* ((enabled (if (plist-member props :enable) (ignore-errors (eval (plist-get props :enable) t)) t))
@@ -573,7 +638,7 @@ KIND `item', `submenu' or `separator'; CHECK nil, `on', `off', `radio-on',
                                          (and k (key-description k))))
                                   "")))
                    (push (list (if sub 'submenu 'item) (substring-no-properties label) keys (and enabled t) check
-                               (if (and sub (symbolp def) (not (keymapp def))) (symbol-value def) def))
+                               (if (and sub (symbolp def) (not (keymapp def))) (symbol-value def) def) k)
                          out))))))))
      map)
     (nreverse out)))
@@ -649,6 +714,7 @@ Cached on the active keymaps: `menu-bar-keymap' is too dear per keystroke."
 
 (defun eemacs-menu-bar-open (key)
   "Open the menu-bar menu KEY (from `menu-bar-keymap') for the frontend."
+  (run-hooks 'menu-bar-update-hook)   ; the Buffers menu lists the buffers there are now
   (let ((map (lookup-key (menu-bar-keymap) (vector key))))
     (when (and (symbolp map) (boundp map) (keymapp (symbol-value map))) (setq map (symbol-value map)))
     (setq eemacs--menu (and (keymapp map) (list map nil (vconcat (eemacs--menu-items map)))))))
@@ -667,9 +733,9 @@ reads it)."
            (setq eemacs--menu (list (nth 5 it) ev (vconcat (eemacs--menu-items (nth 5 it))))))
           (t
            (setq eemacs--menu nil)
-           (let ((def (nth 5 it)))
+           (let ((def (nth 5 it)) (in (or ev (nth 6 it))))
              (when (commandp def)
-               (let ((last-input-event ev) (last-command-event ev) (this-command def))
+               (let ((last-input-event in) (last-command-event in) (this-command def))
                  (call-interactively def nil (and ev (vector ev))))))))))
 
 ;;; Settings from Customize.  The Settings page's Packages tab shows one
@@ -858,7 +924,8 @@ FIND: `eemacs--find-state' in the selected window."
                           (eemacs--part display (eemacs--window-display w))
                           (eemacs--part format-lines (eemacs--format-lines w))
                           (eemacs--part hover (eemacs--window-hover w))
-                          (window-margins w))))
+                          (window-margins w)
+                          (or (window-parameter w 'eemacs--scrolled) 0))))
                 ;; child frames' windows are drawn like any window, over the frame
                 (append ws (mapcar (lambda (c) (nth 5 c)) children)))))
     (list (eemacs--window-id sel)
@@ -1191,34 +1258,61 @@ Point stays where it is when it is still on screen, as with the wheel."
       (with-selected-window w
         (set-window-start w (save-excursion (goto-char (point-min)) (forward-line line) (point)) t)))))
 
-(defun eemacs-tab (id name &optional close)
+(defun eemacs--close-buffer (buffer)
+  "Kill BUFFER, asking first if that would lose text.  Every window
+that showed it gets the tab beside it, the right one first; with no tab
+left, a beginner gets the start page.  Returns nil if the user said no."
+  (let* ((buffer (get-buffer buffer))
+         (tabs (eemacs--file-buffers))
+         (i (seq-position tabs buffer))
+         (next (and i (or (nth (1+ i) tabs) (and (> i 0) (nth (1- i) tabs)))))
+         (windows (get-buffer-window-list buffer nil t)))
+    (when (and buffer (kill-buffer buffer))   ; asks (`eemacs--kill-query')
+      (dolist (w windows)
+        (when (and (window-live-p w) (or next (and i eemacs-beginner)))
+          (with-selected-window w
+            (if (buffer-live-p next) (switch-to-buffer next t t) (eemacs-show-page "Welcome")))))
+      t)))
+
+(defun eemacs-tab-click (id name &optional close)
   "A click on NAME's tab in window ID: show it there; with CLOSE, the
-tab's close button: `kill-buffer', which asks first if it's modified."
-  (let ((w (eemacs--window id)))
-    (when (and w (not (window-minibuffer-p (selected-window)))) (select-window w))
-    (when (get-buffer name)
-      (if close (kill-buffer name) (switch-to-buffer name)))))
+tab's close button."
+  (eemacs--leave-prompt
+    (let ((w (eemacs--window id)) (b (get-buffer name)))
+      (when b
+        (if close (eemacs--close-buffer b)
+          (when w (select-window w))
+          (switch-to-buffer b))))))
 
 (defun eemacs-mode-line-click (id segment)
   "A click on SEGMENT (a symbol) of window ID's mode line, as Emacs's own
 mode line does it: the buffer name switches buffers, the mode describes
 itself, the branch opens version control, the coding system explains."
-  (let ((w (eemacs--window id)))
-    (when (and w (not (window-minibuffer-p (selected-window)))) (select-window w))
-    (pcase segment
-      ('buffer (call-interactively #'switch-to-buffer))
-      ('major_mode (describe-mode))
-      ('minor_modes (describe-mode))
-      ('vc (if (fboundp 'magit-status) (call-interactively 'magit-status)
-             (vc-dir (or (and (project-current) (project-root (project-current))) default-directory))))
-      ('encoding (describe-current-coding-system)))))
+  (eemacs--leave-prompt
+    (let ((w (eemacs--window id)))
+      (when w (select-window w))
+      (pcase segment
+        ('buffer (call-interactively #'switch-to-buffer))
+        ('major_mode (describe-mode))
+        ('minor_modes (describe-mode))
+        ('vc (if (fboundp 'magit-status) (call-interactively 'magit-status)
+               (vc-dir (or (and (project-current) (project-root (project-current))) default-directory))))
+        ('encoding (describe-current-coding-system))
+        ('position (call-interactively #'goto-line))
+        ('problems (call-interactively #'flymake-show-buffer-diagnostics))
+        ('state (cond (buffer-read-only (message "%s is read-only" (buffer-name)))
+                      ((buffer-modified-p) (eemacs-save))
+                      (t (message "All changes saved"))))))))
 
 (defun eemacs-crumb-click (id dir)
   "A click on a folder in window ID's breadcrumb: DIR in Dired; with DIR
 nil (the file's own crumb), jump to a definition in it (imenu)."
-  (let ((w (eemacs--window id)))
-    (when (and w (not (window-minibuffer-p (selected-window)))) (select-window w))
-    (if dir (dired dir) (call-interactively #'imenu))))
+  (eemacs--leave-prompt
+    (let ((w (eemacs--window id)))
+      (when w (select-window w))
+      (if dir (dired dir)
+        (condition-case nil (call-interactively #'imenu)
+          (imenu-unavailable (message "Nothing to jump to in %s" (buffer-name))))))))
 
 ;;; Pages: buffers the frontend draws as a rendered page (the start page,
 ;;; Settings).  They are ordinary buffers, so C-x b, C-x k and windows
@@ -1232,16 +1326,16 @@ nil (the file's own crumb), jump to a definition in it (imenu)."
 (defun eemacs-show-page (name)
   "Show the page buffer NAME (\"Welcome\", \"Settings\") in the selected window."
   (interactive (list "Welcome"))
-  (when (active-minibuffer-window) (abort-minibuffers))
-  (let ((b (get-buffer name)))
-    (unless b
-      (setq b (get-buffer-create name))
-      (with-current-buffer b
-        (insert (or (cdr (assoc name eemacs--page-text)) ""))
-        (special-mode)
-        (set-buffer-modified-p nil)   ; a page, not unsaved work
-        (setq buffer-undo-list t)))
-    (switch-to-buffer b)))
+  (eemacs--leave-prompt
+    (let ((b (get-buffer name)))
+      (unless b
+        (setq b (get-buffer-create name))
+        (with-current-buffer b
+          (insert (or (cdr (assoc name eemacs--page-text)) ""))
+          (special-mode)
+          (set-buffer-modified-p nil)   ; a page, not unsaved work
+          (setq buffer-undo-list t)))
+      (switch-to-buffer b))))
 
 (defun eemacs-welcome () "The start page." (interactive) (eemacs-show-page "Welcome"))
 
@@ -1347,17 +1441,16 @@ friends show themselves from there)."
 (defun eemacs-workspace (op &optional index)
   "A click in the workspace tab bar: OP is `select', `close' or `new'
 (INDEX is 0-based), done by `tab-bar', which keeps each tab's windows."
-  (when (active-minibuffer-window) (abort-minibuffers))
-  (pcase op
-    ('select (tab-bar-select-tab (1+ index)))
-    ('close (tab-bar-close-tab (1+ index)))
-    ('new (tab-bar-new-tab))))
+  (eemacs--leave-prompt
+    (pcase op
+      ('select (tab-bar-select-tab (1+ index)))
+      ('close (tab-bar-close-tab (1+ index)))
+      ('new (tab-bar-new-tab)))))
 
 (defun eemacs-open-from-panel (file)
   "A click on FILE in the project panel: visit it in the selected window
 (the window the minibuffer came from, when one is open)."
-  (when (active-minibuffer-window) (abort-minibuffers))
-  (find-file file))
+  (eemacs--leave-prompt (find-file file)))
 
 (defun eemacs--file-buffers ()
   "Buffers visiting files, in the order they were opened: the tab bar."

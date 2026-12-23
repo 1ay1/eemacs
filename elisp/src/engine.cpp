@@ -346,6 +346,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
     std::optional<el::Value> read_event(double timeout_s) override {
         using clock = std::chrono::steady_clock;
         const auto deadline = clock::now() + std::chrono::duration<double>(timeout_s < 0 ? 1e9 : timeout_s);
+        run_deferred();
         for (;;) {
             Item item;
             {
@@ -379,13 +380,48 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 idle = false;
             }
             dirty = true;
+            // before it runs, never after: a job that asks a question reads
+            // later events itself, and must not wind the count back past them
+            popped = item.seq;
             if (auto* job = std::get_if<Job>(&item.what)) {
+                const KeepThisCommand keep;
                 (*job)();
-                popped = item.seq;
                 continue;   // a job isn't input: keep waiting
             }
-            popped = item.seq;
             return to_lisp(std::get<Key>(item.what));
+        }
+    }
+
+    /// A job isn't a command: one that asked a question leaves the answer's
+    /// `exit-minibuffer' in this-command, and Lisp would look busy for good.
+    struct KeepThisCommand {
+        el::Value  was = el::find_symbol_value(el::intern("this-command"));
+        el::GcRoot root{was};
+        KeepThisCommand() = default;
+        KeepThisCommand(const KeepThisCommand&) = delete;
+        KeepThisCommand& operator=(const KeepThisCommand&) = delete;
+        ~KeepThisCommand() { el::set_internal(el::intern("this-command"), was == el::Qunbound ? Qnil : was); }
+    };
+
+    /// What a click asked for while a prompt was open: leaving the prompt
+    /// throws past the click, so Lisp queues the rest (`eemacs--leave-prompt')
+    /// and it runs here, back in the command loop.
+    void run_deferred() {
+        const el::Value v = el::find_symbol_value(el::intern("eemacs--deferred"));
+        if (!el::consp(v)) return;
+        const KeepThisCommand keep;
+        guarded([] { el::funcall_lisp(el::intern("eemacs--run-deferred"), {}); });
+        dirty = true;
+    }
+
+    /// Run `f`; an error goes to the echo area and eemacs's error log.
+    template <class F> void guarded(F&& f) {
+        try {
+            f();
+        } catch (const el::LispSignal& e) {
+            const el::Value err = el::cons(e.sym, e.data);
+            const el::GcRoot root(err);
+            el::funcall_lisp(el::intern("eemacs--report-error"), {err});
         }
     }
 
@@ -415,8 +451,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             if (c >= 'a' && c <= 'z') c -= 'a' - 1;
             else if (c >= '@' && c <= '_') { if (c >= 'A' && c <= 'Z') bits |= k_shift; c -= '@'; }
             else if (c == ' ') bits |= k_ctrl;   // C-SPC, as a window-system Emacs reads it (global-map binds C-@ too)
-            else if (c == '?') c = 127;
-            else bits |= k_ctrl;
+            else bits |= k_ctrl;   // C-? too: `undo-redo', not DEL
         }
         if (k.meta) bits |= k_meta;
         if (k.super) bits |= k_super;
@@ -788,6 +823,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     v.header_line = format_line(nth(fl, 1));
                     v.tab_line = format_line(nth(fl, 2));
                 }
+                v.scrolled = static_cast<int>(num(nth(r, 10)));
                 if (const el::Value mg = nth(r, 9); el::consp(mg)) {   // (LEFT . RIGHT) columns
                     v.left_margin = static_cast<int>(std::max<std::int64_t>(0, num(el::XCAR(mg))));
                     v.right_margin = static_cast<int>(std::max<std::int64_t>(0, num(el::XCDR(mg))));
@@ -1142,12 +1178,7 @@ std::string Engine::eval(std::string_view source, bool* ok_out) {
 
 std::uint64_t Engine::post(std::string source) {
     return impl_->push(Impl::Job([this, src = std::move(source)] {
-        try {
-            (void)impl_->rt->eval(src);
-        } catch (const el::LispSignal& e) {
-            impl_->message(impl_->rt->eval_to_string(
-                "(error-message-string (quote " + impl_->rt->prin1(el::cons(e.sym, e.data)) + "))"));
-        }
+        impl_->guarded([&] { (void)impl_->rt->eval(src); });
     }));
 }
 

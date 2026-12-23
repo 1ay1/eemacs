@@ -575,6 +575,8 @@ void change_setting(Model& m, eemacs::core::Setting s, int value) {
     set(m, s, value);
 }
 
+int current_setting(const Model& m, eemacs::core::Setting s) { return get(m, s); }
+
 int fill_column_of(const Model& m) {
     constexpr int cols[] = {72, 80, 100, 120};
     return cols[std::clamp(m.prefs.fill_width, 0, 3)];

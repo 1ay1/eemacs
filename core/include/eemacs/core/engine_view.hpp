@@ -119,6 +119,9 @@ struct WindowView {
     std::uint64_t          buffer = 0;
     TextPos                point{};
     int                    start_line = 0;   // window-start's line
+    /// Goes up each time a command sets window-start itself (C-v, C-l): the
+    /// view then shows start_line; otherwise it only follows point.
+    int                    scrolled = 0;
     std::optional<TextPos> mark;             // the region's other end, while active
     /// What Lisp draws over the text here: isearch matches, the matching
     /// paren, flymake's problems (the visible part only).

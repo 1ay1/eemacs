@@ -80,6 +80,8 @@ void save_custom_option(Model& m, const std::string& symbol, const std::string& 
 [[nodiscard]] int setting_index(eemacs::core::Setting s);
 /// Set `s` as the page would (the tab it lives in doesn't matter).
 void change_setting(Model& m, eemacs::core::Setting s, int value);
+/// Its value now (its option's index).
+[[nodiscard]] int current_setting(const Model& m, eemacs::core::Setting s);
 
 // What the frame-wide settings mean in numbers (core's option index → value).
 [[nodiscard]] int   fill_column_of(const Model& m);   // 72 / 80 / 100 / 120

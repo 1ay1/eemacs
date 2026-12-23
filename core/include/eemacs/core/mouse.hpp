@@ -62,13 +62,15 @@ struct MenuStep {
 /// Open the menu-bar menu `key` (a symbol name from menu-bar-keymap).
 [[nodiscard]] std::string menu_bar_open(std::string_view key);
 
-/// A native mode-line segment (buffer, major_mode, minor_modes, vc, encoding).
+/// A native mode-line segment (buffer, state, position, problems, major_mode,
+/// minor_modes, vc, encoding).
 [[nodiscard]] std::string mode_line_segment(int window, std::string_view segment);
 /// A breadcrumb folder (dir: an absolute path ending in /, empty: the project).
 [[nodiscard]] std::string crumb(int window, std::string_view dir);
-/// The folder breadcrumb `index` names: the project root joined with the
-/// crumbs up to it, ending in /; empty when it can't be formed.
-[[nodiscard]] std::string crumb_dir(const std::string& project_root, const std::vector<std::string>& dirs, std::size_t index);
+/// The folder breadcrumb `index` of `crumbs` names, for a window on `file`:
+/// the last crumb is the file's own folder, each before it one folder up.
+/// Ends in /; empty when there is no such crumb.
+[[nodiscard]] std::string crumb_dir(const std::string& file, std::size_t crumbs, std::size_t index);
 /// A workspace tab (tab-bar): select or close tab `index` (0-based); new.
 [[nodiscard]] std::string workspace(int index, bool close);
 [[nodiscard]] std::string workspace_new();

@@ -55,6 +55,7 @@ struct Model {
         int  window = 0, x = -1, y = -1, count = 0;
         std::chrono::steady_clock::time_point at{};
         bool dragged = false, down = false;
+        bool bar = false;   // the scroll bar is held, not the text
     } press;
     /// Lisp's open menu (context-menu-mode / a menu-bar menu).
     std::optional<int>    menu_sel;          // keyboard selection

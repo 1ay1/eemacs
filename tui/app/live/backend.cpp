@@ -157,10 +157,15 @@ struct Build {
             w.vp.top = v->start_line;
             w.vp.hscroll = 0;
         }
-        if (moved) {   // follow point, not the wheel: the same rule as the GUI (core)
+        const bool scrolled = same_buffer && w.vp.scrolled != v->scrolled;   // C-v, C-l: the view is Lisp's
+        w.vp.scrolled = v->scrolled;
+        if (moved || scrolled) {   // follow point, not the wheel: the same rule as the GUI (core)
             const auto r = maya::hit_rect(encode(target::TextArea{w.id}));
+            const int rows = r ? r->h : 20;
             eemacs::core::LineScroll ls{.top = w.vp.top};
-            ls.reveal(point.line, r ? r->h : 20, w.vp.text->line_count());
+            if (scrolled) ls.to(v->start_line, w.vp.text->line_count());
+            const bool in_view = point.line >= ls.top && point.line < ls.top + rows;
+            if (moved && !(scrolled && in_view)) ls.reveal(point.line, rows, w.vp.text->line_count());
             w.vp.top = ls.top;
         }
         w.lisp_mode_line = v->mode_line;   // customized formats: Lisp's own lines
@@ -437,6 +442,30 @@ namespace {
     return b == maya::MouseButton::Right ? B::right : b == maya::MouseButton::Middle ? B::middle : B::left;
 }
 
+/// Scroll the view itself; Lisp's window-start follows, as in the GUI.
+void scroll_view(Window& w, int top) {
+    eemacs::core::LineScroll ls;
+    ls.to(top, w.vp.text->line_count());
+    w.vp.top = ls.top;
+    g_engine->post(eemacs::core::mouse::scroll_to(std::to_underlying(w.id), ls.top));
+}
+
+[[nodiscard]] const char* segment_name(ModeSeg s) noexcept {
+    switch (s) {
+        case ModeSeg::badge:       return "badge";
+        case ModeSeg::modified:    return "state";
+        case ModeSeg::buffer:      return "buffer";
+        case ModeSeg::position:    return "position";
+        case ModeSeg::vc:          return "vc";
+        case ModeSeg::major_mode:  return "major_mode";
+        case ModeSeg::minor_modes: return "minor_modes";
+        case ModeSeg::encoding:
+        case ModeSeg::eol:         return "encoding";
+        case ModeSeg::diagnostics: return "problems";
+    }
+    return "badge";
+}
+
 } // namespace
 
 void send_mouse(Model& m, const maya::MouseEvent& e) {
@@ -447,6 +476,13 @@ void send_mouse(Model& m, const maya::MouseEvent& e) {
     const bool wheel = e.button == maya::MouseButton::ScrollUp || e.button == maya::MouseButton::ScrollDown;
     // a drag / release belongs to the window the press was in, wherever the pointer went
     if (!press && m.press.down && !wheel) {
+        if (m.press.bar) {
+            Window* w = find_window(m.tree, wid(m.press.window));
+            const auto bar = maya::hit_rect(encode(target::ScrollBar{wid(m.press.window)}));
+            if (e.kind != maya::MouseEventKind::Move || !w || !bar) m.press.down = false;
+            else scroll_view(*w, ScrollBar::top_for(y - bar->y, w->vp.text->line_count(), bar->h));
+            return;
+        }
         const Window* w = find_window(m.tree, wid(m.press.window));
         const auto rect = maya::hit_rect(encode(target::TextArea{wid(m.press.window)}));
         if (!w || !rect) { m.press.down = false; return; }
@@ -516,17 +552,60 @@ void send_mouse(Model& m, const maya::MouseEvent& e) {
                                           button_of(e.button)));
         return;
     }
+    if (const auto* cd = std::get_if<target::Candidate>(&*t)) {
+        if (wheel) { g_engine->post(mouse::completion_wheel(e.button == maya::MouseButton::ScrollDown)); return; }
+        // a click selects; a click on the selected one (a double click's second) accepts it
+        const bool selected = m.snapshot->minibuffer &&
+                              m.snapshot->minibuffer->selected - m.snapshot->minibuffer->offset == cd->index;
+        g_engine->post(mouse::candidate(cd->index, selected));
+        return;
+    }
+    if (const auto* cr = std::get_if<target::HeaderCrumb>(&*t); cr && !wheel) {
+        const Window* w = find_window(m.tree, cr->window);
+        const auto* v = m.snapshot->window(std::to_underlying(cr->window));
+        const auto* b = v ? m.snapshot->buffer(v->buffer) : nullptr;
+        if (w && b)
+            g_engine->post(mouse::crumb(v->id, mouse::crumb_dir(b->file, w->buffer.dirs.size(), cr->index)));
+        return;
+    }
+    if (const auto* seg = std::get_if<target::ModeLineSeg>(&*t); seg && !wheel) {
+        g_engine->post(mouse::mode_line_segment(std::to_underlying(seg->window), segment_name(seg->seg)));
+        return;
+    }
+    if (const auto* sb = std::get_if<target::ScrollBar>(&*t); sb && !wheel) {
+        const auto rect = maya::hit_rect(*hit);
+        if (Window* w = find_window(m.tree, sb->window); w && rect) {
+            m.press = Model::Press{.window = std::to_underlying(sb->window), .down = true, .bar = true};
+            scroll_view(*w, ScrollBar::top_for(y - rect->y, w->vp.text->line_count(), rect->h));
+        }
+        return;
+    }
+    if (const auto* gu = std::get_if<target::Gutter>(&*t); gu && !wheel) {   // a line number: select the line
+        const Window* w = find_window(m.tree, gu->window);
+        const auto rect = maya::hit_rect(*hit);
+        if (w && rect && e.button == maya::MouseButton::Left)
+            g_engine->post(mouse::select_line(std::to_underlying(gu->window),
+                                              TextArea::pos_at(*w->vp.text, w->vp.top, 0, Cell{0, y - rect->y}).line));
+        return;
+    }
+    // the wheel over a window's edges scrolls its text
+    const auto over = [&]() -> std::optional<WindowId> {
+        if (const auto* a = std::get_if<target::TextArea>(&*t)) return a->window;
+        if (const auto* a = std::get_if<target::Gutter>(&*t)) return a->window;
+        if (const auto* a = std::get_if<target::ScrollBar>(&*t)) return a->window;
+        return std::nullopt;
+    }();
+    if (wheel) {
+        if (Window* w = over ? find_window(m.tree, *over) : nullptr)
+            scroll_view(*w, w->vp.top + (e.button == maya::MouseButton::ScrollUp ? -mouse::kWheelLines : mouse::kWheelLines));
+        return;
+    }
     const auto* ta = std::get_if<target::TextArea>(&*t);
     if (!ta) return;
     const Window* w = find_window(m.tree, ta->window);
     const auto rect = maya::hit_rect(*hit);
     if (!w || !rect) return;
     const int id = std::to_underlying(ta->window);
-    if (wheel) {
-        g_engine->post(mouse::scroll_to(id, w->vp.top + (e.button == maya::MouseButton::ScrollUp ? -mouse::kWheelLines
-                                                                                                 : mouse::kWheelLines)));
-        return;
-    }
     const Pos p = TextArea::pos_at(*w->vp.text, w->vp.top, w->vp.hscroll, Cell{x - rect->x, y - rect->y});
     if (e.button == maya::MouseButton::Left) {
         // double / triple click: the same cell within the double-click time

@@ -441,6 +441,10 @@ Node TextArea::view(const Ctx& c) const {
                               transition() | absolute(x, y) | on(target::Cursor{window}))
                                  .build());
         }
+        // the caret's node only anchors popups: a press on it is a press in the
+        // text (else a drag from point, or a double click's second press, was lost)
+        if (selected || display.cursor)
+            layers.push_back((box() | size(cw, lh) | absolute(x, y) | on(target::TextArea{window})).build());
     }
 
     // The view node: a scroll viewport only so layout measures its size into
