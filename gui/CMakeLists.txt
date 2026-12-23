@@ -100,7 +100,8 @@ if(TARGET eemacs_elisp)
     add_test(NAME eemacs-gui-startup COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/startup-snap 1440 900 startup
              --config ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/user-config ${CMAKE_CURRENT_SOURCE_DIR}/app/main.cpp
              --keys "C-<end>" --type "// typed" --expect main.cpp)
-    set_tests_properties(eemacs-gui-startup PROPERTIES TIMEOUT 90)
+    # it holds a latency budget too: measured alone, as the engine's are
+    set_tests_properties(eemacs-gui-startup PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
     # quitting ends the engine AND the window (it used to stay up on a dead engine)
     add_test(NAME eemacs-gui-quit COMMAND eemacs-gui-snap ${CMAKE_CURRENT_BINARY_DIR}/quit-snap 1440 900 startup
              --beginner ${CMAKE_CURRENT_SOURCE_DIR}/app/main.cpp --quit "C-q")
@@ -118,6 +119,11 @@ endif()
 
 eemacs_test(eemacs-gui-tests tests/gui_test.cpp LIBS eemacs_gui_app TIMEOUT 60)
 eemacs_gui_pch(eemacs-gui-tests)
+
+eemacs_accept(gui)
+if(TARGET eemacs-gui-accept)
+    eemacs_gui_pch(eemacs-gui-accept)
+endif()
 
 # not a test: run by hand to see what typing and drawing cost on a big file
 add_executable(eemacs-gui-bench tests/bench.cpp)

@@ -21,6 +21,28 @@ function(eemacs_link_elisp target)
     endif()
 endfunction()
 
+# The acceptance harness (elisp/acceptance.hpp) on a frontend: tests/accept.cpp
+# driven as a beginner and as an Emacs user. Without Emacs Lisp it is reported
+# as skipped, never as passed.
+function(eemacs_accept frontend)
+    if(NOT TARGET eemacs_elisp)
+        return()
+    endif()
+    set(name eemacs-${frontend}-accept)
+    add_executable(${name} tests/accept.cpp)
+    target_link_libraries(${name} PRIVATE eemacs_${frontend}_app)
+    target_compile_definitions(${name} PRIVATE EEMACS_LISP_DIR="${PROJECT_SOURCE_DIR}/elisp/lisp")
+    eemacs_link_elisp(${name})
+    eemacs_warnings(${name})
+    foreach(who IN ITEMS beginner emacs)
+        foreach(part IN ITEMS contract scenarios crawl)
+            add_test(NAME ${name}-${who}-${part}
+                     COMMAND ${name} ${CMAKE_CURRENT_BINARY_DIR}/accept/${who}-${part} ${who} ${part})
+            set_tests_properties(${name}-${who}-${part} PROPERTIES TIMEOUT 900 LABELS accept SKIP_RETURN_CODE 77)
+        endforeach()
+    endforeach()
+endfunction()
+
 # A unit-test executable from one source, registered with CTest.
 function(eemacs_test name source)
     cmake_parse_arguments(T "" "TIMEOUT" "LIBS" ${ARGN})

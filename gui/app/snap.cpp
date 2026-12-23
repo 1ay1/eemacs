@@ -367,16 +367,22 @@ int main(int argc, char** argv) {
                 }
                 // back from another app: the project and git are re-read on a
                 // worker; the frame that handles focus must not wait for them
-                // best of three: a loaded machine can slow one frame, but blocking
-                // work (the old 25 ms rescan) is slow every time
-                double ms = 1e9;
-                for (int k = 0; k < 3; ++k) {
+                // best of ten: a loaded machine can slow one frame, but blocking
+                // work (the old 25 ms rescan) is slow every time. Against an
+                // ordinary frame: drawing one (in software here) isn't focus's cost
+                double frame = 1e9, focus = 1e9;
+                const auto timed = [&](const auto& msg, double& best) {
                     const auto t0 = std::chrono::steady_clock::now();
-                    app.send(eemacs::app::Focused{true});
-                    ms = std::min(ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+                    app.send(msg);
+                    best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
                     for (int i = 0; i < 10; ++i) app.tick();
+                };
+                for (int k = 0; k < 10; ++k) {
+                    timed(eemacs::app::EngineFrame{}, frame);
+                    timed(eemacs::app::Focused{true}, focus);
                 }
-                std::printf("  focus: %.2f ms on the UI thread\n", ms);
+                const double ms = focus - frame;
+                std::printf("  focus: %.2f ms on the UI thread, beside a %.2f ms frame\n", ms, frame);
                 if (ms > 8.0) { std::printf("  FAIL focus blocked the frame (%.2f ms)\n", ms); ++bad; }
                 if (!eemacs::app::g_project || eemacs::app::g_project->tree().empty()) { std::printf("  FAIL project lost after rescan\n"); ++bad; }
             }

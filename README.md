@@ -70,5 +70,13 @@ git submodule update --init --recursive
 cmake -S . -B build -G Ninja && ninja -C build && ctest --test-dir build
 ```
 
+`ninja -C build check` builds everything and runs every test. The acceptance
+harness alone is `ninja -C build accept`: both frontends, as a beginner and as
+an Emacs user, driven by clicks on what is painted and by keys, down to every
+clickable thing on every screen; after each step no Lisp error may have
+happened and the frame must match Lisp's. A new screen or gesture gets its
+check in `elisp/include/eemacs/elisp/acceptance.hpp`, once for both frontends.
+`EEMACS_ACCEPT_TRACE=1` prints a Lisp backtrace with each error.
+
 On macOS AppleClang can't do C++26: pass
 `-DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++`.

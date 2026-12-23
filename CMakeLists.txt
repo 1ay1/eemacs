@@ -98,6 +98,22 @@ if(EEMACS_GUI)
     add_subdirectory(gui)
 endif()
 
+# ── check: `ninja -C build check` builds everything and runs every test ──────────────────
+# (`accept`: only the acceptance harness, elisp/include/eemacs/elisp/acceptance.hpp)
+include(ProcessorCount)
+ProcessorCount(EEMACS_JOBS)
+add_custom_target(check COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure -j ${EEMACS_JOBS} USES_TERMINAL)
+add_custom_target(accept COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure -j ${EEMACS_JOBS} -L accept USES_TERMINAL)
+foreach(t IN ITEMS eemacs-core-tests eemacs-elisp-tests eemacs-tui-tests eemacs-tui-snap eemacs-gui-tests eemacs-gui-snap
+                   eemacs-tui eemacs-gui eemacs-tui-accept eemacs-gui-accept)
+    if(TARGET ${t})
+        add_dependencies(check ${t})
+        if(t MATCHES "accept$")
+            add_dependencies(accept ${t})
+        endif()
+    endif()
+endforeach()
+
 # ── install: `cmake --install build --prefix ~/.local` ─────────────────────────────────
 # One command, `eemacs`, as Zed has `zed`; eemacs-tui beside it for -nw; the
 # app in the desktop's launcher.
