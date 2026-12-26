@@ -1,0 +1,49 @@
+#pragma once
+// Frame › WindowTree › Window › TabLine › FileTab
+//
+// One tab: the file's icon (a prompt glyph for a shell), its name (italic
+// while it is only a preview), and at its end the × that closes it — a dot
+// instead while it has unsaved changes, a pin when it is pinned. The current
+// tab merges into the window (its background, an accent edge on top); the
+// others recede into the bar.
+//
+// Targets: `BufferTab{window, index}` (the tab: show it, drag it),
+// `BufferTabClose{window, index}` (its ×).
+
+#include <cstdint>
+#include <string>
+
+#include <eemacs/gui/core/look.hpp>
+#include <eemacs/gui/core/target.hpp>
+#include <eemacs/gui/core/widget.hpp>
+
+namespace eemacs::gui {
+
+struct FileTab {
+    struct Tab {
+        std::string name;
+        bool        modified = false;
+        bool        pinned = false;    // a pin where the close button would be
+        bool        preview = false;   // italic: the next file opened takes its place
+        std::string label{};   // shown instead of the buffer's name when set
+        std::string tip{};     // where the file is, for the tooltip
+
+        [[nodiscard]] const std::string& text() const noexcept { return label.empty() ? name : label; }
+    };
+
+    Look         look{};
+    WindowId     window{};
+    std::uint8_t index = 0;
+    Tab          tab{};
+    bool         current = false;    ///< the one its window shows
+    bool         active = true;      ///< its window is the selected one
+    bool         terminal = false;   ///< a shell's tab
+    float        width = 160;
+
+    /// What a tab takes beside its name: pad + icon + gap + gap + close + pad (+ separator).
+    static constexpr float kChrome = 10 + 16 + 7 + 7 + 18 + 10 + 1;
+
+    [[nodiscard]] Node view(const Ctx& c) const;
+};
+
+} // namespace eemacs::gui

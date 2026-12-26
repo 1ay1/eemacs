@@ -1,0 +1,87 @@
+#include <eemacs/gui/widgets/frame/window_tree/window/tab_line/tab_line.hpp>
+#include <eemacs/gui/widgets/controls/chip/chip.hpp>
+#include <eemacs/gui/widgets/controls/hairline/hairline.hpp>
+#include <eemacs/gui/widgets/controls/icon_button/icon_button.hpp>
+
+#include <algorithm>
+
+#include <mayag/widget/file_icon.hpp>
+#include <mayag/widget/icons.hpp>
+
+#include <eemacs/gui/core/sheet.hpp>
+#include <eemacs/gui/core/target.hpp>
+
+namespace eemacs::gui {
+
+Node TabLine::view(const Ctx& c) const {
+    using namespace mayag::dsl;
+    using mayag::pct;
+    const Look& l = look;
+    const int n = static_cast<int>(tabs.size());
+
+    // Natural tab widths: pad + icon + gap + label + gap + close + pad (+ separator).
+    // (without icons a tab is that much narrower)
+    const float kChrome = FileTab::kChrome - (l.tab_icons || (buttons && buttons->terminal) ? 0.0f : 23.0f);
+    constexpr float kMax = 220, kMore = 44;
+    std::vector<float> w(static_cast<std::size_t>(n));
+    for (int k = 0; k < n; ++k)
+        w[static_cast<std::size_t>(k)] = std::min(kMax, kChrome + l.advance(c, tabs[static_cast<std::size_t>(k)].text(), l.ui) + (tabs[static_cast<std::size_t>(k)].preview ? 8 : 0));   // italic runs wider
+
+    // Keep the current tab, then grow the shown range outward while it fits.
+    // (current < 0: the window shows no file tab — Settings, *scratch* — so
+    // none is highlighted; the range starts from the first.)
+    const int cur = std::clamp(current, 0, std::max(0, n - 1));
+    const bool any_current = current >= 0 && current < n;
+    const float budget = avail - kMore - (buttons ? 4 * 24 + 16 : 0);
+    // the current tab is always shown; on a narrow pane it shrinks (its label ellipsizes)
+    if (n > 0) w[static_cast<std::size_t>(cur)] = std::max(60.0f, std::min(w[static_cast<std::size_t>(cur)], budget));
+    int lo = cur, hi = cur + 1;
+    float used = n > 0 ? w[static_cast<std::size_t>(cur)] : 0;
+    for (bool grew = true; grew;) {
+        grew = false;
+        if (hi < n && used + w[static_cast<std::size_t>(hi)] <= budget) { used += w[static_cast<std::size_t>(hi++)]; grew = true; }
+        if (lo > 0 && used + w[static_cast<std::size_t>(lo - 1)] <= budget) { used += w[static_cast<std::size_t>(--lo)]; grew = true; }
+    }
+    const int hidden = n - (hi - lo);
+
+    std::vector<Node> kids;
+    for (int k = lo; k < hi; ++k) {
+        kids.push_back(FileTab{.look = l, .window = window, .index = static_cast<std::uint8_t>(k),
+                               .tab = tabs[static_cast<std::size_t>(k)], .current = any_current && k == cur, .active = active,
+                               .terminal = buttons && buttons->terminal, .width = w[static_cast<std::size_t>(k)]}.view(c));
+        kids.push_back(Hairline{.down = true, .length = l.tab_h - 14}.view(c));
+    }
+    if (hidden > 0) {
+        // the first hidden tab after the shown range (or before it), so a click steps the strip
+        const int next = hi < n ? hi : lo - 1;
+        kids.push_back((h(node(Chip{.look = l, .target = target::BufferTab{window, static_cast<std::uint8_t>(next)},
+                                    .tip = std::to_string(hidden) + (l.plain ? " more open files" : " more buffers in this window"),
+                                    .height = 22, .pad_x = 7}
+                                   .view(c, (text_owned("+" + std::to_string(hidden)) | font(l.ui_small) | semibold | fg(face::fg_dim)).build()))) |
+                        margin(0, 4))
+                           .build());
+    }
+    // `avail` is last frame's width: right after a resize the tabs may not fit for a frame, so clip
+    const auto button = [&](Icon i, Do what, bool enabled, std::string_view tip, std::string_view keys) {
+        return IconButton{.icon = i, .target = target::PaneAct{window, what}, .tip = std::string(tip), .keys = std::string(keys),
+                          .enabled = enabled}.view(c);
+    };
+    Node before = buttons && !buttons->terminal ? (h(node(button(Icon::chevron_left, Do::back, buttons->back, "Go Back", "Ctrl+Alt+-")),
+                               node(button(Icon::chevron_right, Do::forward, buttons->forward, "Go Forward", "Ctrl+Alt+_")))
+                             | pad(0, 4) | align(mayag::Align::center)).build()
+                          : box().build();
+    Node after = buttons && buttons->terminal
+                     ? (h(node(button(Icon::plus, Do::new_terminal, true, "New Terminal", "Ctrl+Shift+`"))) | pad(0, 4) |
+                        align(mayag::Align::center)).build()
+                 : buttons ? (h(node(button(Icon::plus, Do::new_file, true, "New File", "Ctrl+N")),
+                              node(button(Icon::split_h, Do::split, true, "Split Pane", "Ctrl+\\")))
+                            | pad(0, 4) | align(mayag::Align::center)).build()
+                         : box().build();
+    return (h(node(std::move(before)), h_list(std::move(kids)) | align(mayag::Align::center) | shrink() | min_size(0, 0) | clip, spacer(),
+              node(std::move(after)))
+            | height(l.tab_h) | width(pct(100)) | min_size(0, 0) | clip | bg(face::bg_bar) |
+            role(mayag::a11y::Role::list) | label("buffers in window"))
+        .build();
+}
+
+} // namespace eemacs::gui

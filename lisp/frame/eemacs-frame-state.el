@@ -1,0 +1,231 @@
+;;; eemacs-frame-state.el --- the frame's state as one value: what the frontends draw  -*- lexical-binding: t -*-
+
+;;; The minibuffer as another completion UI draws it (vertico, icomplete,
+;;; fido...): the buffer text with its overlay strings composed in, split
+;;; into lines, faces kept.  Sent only while such a UI is showing.
+
+(require 'cl-lib)
+(require 'seq)
+(require 'subr-x)
+
+(defun eemacs--minibuffer-shown-in (mini)
+  "Where the minibuffer MINI's content shows instead of its own window: the
+id of a visible child frame's window displaying its buffer (vertico-posframe,
+ivy-posframe), `hidden' when its window scrolls it out of sight (`window-vscroll',
+the same packages' trick), else nil."
+  (let ((b (window-buffer mini)))
+    (or (cl-some (lambda (f)
+                   (and (frame-parent f) (frame-visible-p f)
+                        (let ((w (frame-root-window f)))
+                          (and (eq (window-buffer w) b) (eemacs--window-id w)))))
+                 (frame-list))
+        (and (> (window-vscroll mini) 0) 'hidden))))
+
+(defun eemacs--minibuffer-lines ()
+  "nil, or (LINES CURSOR-LINE CURSOR-COL) for the active minibuffer when
+overlay strings (a completion UI's candidates) are in it: LINES are
+propertized strings, as the window would show them."
+  (let ((mini (active-minibuffer-window)))
+    (when mini
+      (with-current-buffer (window-buffer mini)
+        (unless (bound-and-true-p eemacs-complete--active)
+          (let ((ins nil))
+            (dolist (o (overlays-in (point-min) (1+ (point-max))))
+              (let ((a (overlay-get o 'after-string)) (b (overlay-get o 'before-string)))
+                (when (and (stringp a) (> (length a) 0)) (push (list (min (overlay-end o) (point-max)) 1 a) ins))
+                (when (and (stringp b) (> (length b) 0)) (push (list (max (overlay-start o) (point-min)) 0 b) ins))))
+            ;; (... or the candidates are its own text, under what is typed: ivy)
+            (when (or ins (save-excursion (goto-char (point-min)) (search-forward "\n" nil t)))
+              (setq ins (sort ins (lambda (x y) (if (= (car x) (car y)) (< (cadr x) (cadr y)) (< (car x) (car y))))))
+              (let ((parts nil) (p (point-min)) (cursor nil) (len 0))
+                (dolist (i ins)
+                  (let ((chunk (buffer-substring p (car i))))
+                    (push chunk parts) (setq len (+ len (length chunk)))
+                    (when (and (not cursor) (<= (point) (car i))) (setq cursor (- len (- (car i) (point)))))
+                    (push (nth 2 i) parts) (setq len (+ len (length (nth 2 i))))
+                    (setq p (car i))))
+                (let ((tail (buffer-substring p (point-max))))
+                  (unless cursor (setq cursor (+ len (- (point) p))))
+                  (push tail parts))
+                (let* ((all (apply #'concat (nreverse parts)))
+                       (before (substring all 0 (min cursor (length all))))
+                       (cl (cl-count ?\n before))
+                       (cc (- (length before) (1+ (or (cl-position ?\n before :from-end t) -1))))
+                       (lines (split-string all "\n"))
+                       (width (window-body-width mini)))
+                  (list (mapcar (lambda (l) (eemacs--render-line l width)) (seq-take lines 30)) cl cc))))))))))
+
+(defun eemacs--app-p ()
+  "Is this buffer an app drawn in text, rather than text to edit?"
+  (and (or (eq (get major-mode 'mode-class) 'special)
+           (derived-mode-p 'special-mode 'term-mode 'vterm-mode 'eat-mode 'eshell-mode 'comint-mode)
+           ;; a game, a report: *so named*, no file, and in no mode for writing
+           (and (bound-and-true-p eemacs-beginner) (not buffer-file-name) (string-prefix-p "*" (buffer-name))
+                (not (equal (buffer-name) "*scratch*")) (not (derived-mode-p 'prog-mode 'text-mode))))
+       t))
+
+(defun eemacs--frame-state ()
+  "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
+SELECTED: the id of the selected ordinary window (the one the minibuffer
+was entered from, while it's active).
+WINDOWS: (ID BUFFER POINT START MARK-OR-NIL OVERLAYS DISPLAY FORMAT-LINES
+HOVER MARGINS SCROLLED BRACKET-DEPTH) per window, in window order.
+BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE DIAGNOSTICS LSP FONT-LOCK NUMBERS SPECIAL NO-TRAILING CURSOR) per displayed buffer.
+MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR COMPLETIONS) while it's active,
+COMPLETIONS being `eemacs-complete--state'.
+TABS: (NAME MODIFIED) per file buffer, in the order they were opened.
+CLIPBOARD: (SEQ . TEXT), the latest kill for the OS clipboard.
+RECENT: recent files, newest first (for the start page).
+WORKSPACES: (NAME CURRENT) per tab-bar tab.
+ALL-BUFFERS: (NAME MODIFIED FILE) per user buffer, most recent first.
+POPUP: `eemacs-popup--state' in the selected window.
+FIND: `eemacs--find-state' in the selected window."
+  (when (> (hash-table-count eemacs--window-ids) 64) (eemacs--forget-dead-windows))
+  (let* ((inhibit-quit t)   ; (a C-g pressed meanwhile stops the command, not the picture of it)
+         (mini (active-minibuffer-window))
+         (sel (if (window-minibuffer-p (selected-window))
+                  (or (minibuffer-selected-window) (frame-first-window))
+                (selected-window)))
+         (ws (window-list nil 'no-minibuf (frame-first-window)))
+         (children (eemacs--child-frames))
+         (bufs nil)
+         (wins (mapcar
+                (lambda (w)
+                  (let ((b (window-buffer w)))
+                    (eemacs--follow-point w)
+                    (eemacs--fontify-window w)
+                    (unless (memq b bufs) (push b bufs))
+                    (list (eemacs--window-id w) b (window-point w) (window-start w)
+                          (with-current-buffer b
+                            (and (region-active-p) (mark t)))
+                          (eemacs--part overlays (eemacs--window-overlays w))
+                          (eemacs--part display (eemacs--window-display w))
+                          (eemacs--part format-lines (eemacs--format-lines w))
+                          (eemacs--part hover (eemacs--window-hover w))
+                          (window-margins w)
+                          (or (window-parameter w 'eemacs--scrolled) 0)
+                          (eemacs--part brackets (eemacs--bracket-depth w)))))
+                ;; child frames' windows are drawn like any window, over the frame
+                (append ws (mapcar (lambda (c) (nth 5 c)) children)))))
+    (list (eemacs--window-id sel)
+          (eemacs--layout (car (window-tree)))
+          wins
+          (mapcar (lambda (b)
+                    (with-current-buffer b
+                      (list b (buffer-name) (or buffer-file-name "")
+                            ;; "unsaved" is about something that can be saved: a file,
+                            ;; or a buffer that says how (not a terminal or a log)
+                            (and (buffer-modified-p) (or buffer-file-name write-contents-functions) t)
+                            (and buffer-read-only t)
+                            (eemacs--mode-name)
+                            (and (fboundp 'eemacs--buffer-diagnostics)
+                                 (eemacs--part diagnostics (eemacs--buffer-diagnostics)))
+                            (and (fboundp 'eglot-managed-p) (eglot-managed-p) t)
+                            (and font-lock-mode t)
+                            ;; the buffer's own line numbers, when its Lisp chose
+                            (and (local-variable-p 'display-line-numbers)
+                                 (pcase display-line-numbers
+                                   ('nil 'off) ((or 'relative 'visual) 'relative) (_ 'absolute)))
+                            ;; an app in a buffer (dashboard, magit, help, Dired, Customize,
+                            ;; a terminal), not text to edit: no line numbers or editing guides
+                            (eemacs--app-p)
+                            ;; its Lisp turned trailing-whitespace marks off for it, or it
+                            ;; is an app's: its padding is nobody's mistake
+                            (if (local-variable-p 'show-trailing-whitespace)
+                                (not show-trailing-whitespace)
+                              (eemacs--app-p))
+                            ;; its own cursor (evil's per-state shapes, which-key's none)
+                            (and (local-variable-p 'cursor-type)
+                                 (let ((ct (if (consp cursor-type) (car cursor-type) cursor-type)))
+                                   (pcase ct
+                                     ('nil 'none) ((or 'bar) 'bar) ((or 'hbar) 'underline)
+                                     (_ 'block))))
+                            (and (fboundp 'eemacs--wrap-p) (eemacs--wrap-p) t)
+                            (and (bound-and-true-p eemacs--document-of) t))))
+                  (nreverse bufs))
+          (and mini
+               (with-current-buffer (window-buffer mini)
+                 (list (eemacs--plain-prompt (or (minibuffer-prompt) ""))
+                       (minibuffer-contents-no-properties)
+                       (max 0 (- (point) (minibuffer-prompt-end)))
+                       (and (fboundp 'eemacs-complete--state) (eemacs--part completions (eemacs-complete--state)))
+                       (eemacs--part minibuffer-lines (eemacs--minibuffer-lines))
+                       (eemacs--part minibuffer-shown (eemacs--minibuffer-shown-in mini))
+                       ;; the other end of a selection in what's typed
+                       (and (region-active-p) (/= (mark) (point))
+                            (max 0 (- (mark) (minibuffer-prompt-end)))))))
+          (progn (eemacs--part tabs (eemacs--tabs-sync (eemacs--panes-of ws) sel))
+                 (mapcar #'eemacs--tab-row (eemacs--tab-buffers)))
+          (cons eemacs--clipboard-seq eemacs--clipboard-out)
+          (eemacs--part recent (eemacs--recent))
+          ;; workspace tabs (tab-bar): names and which is current
+          (eemacs--part workspaces
+            (let (out)   ; (the current one's entry is the one that starts with `current-tab')
+              (dolist (tb (funcall tab-bar-tabs-function))
+                (push (list (alist-get 'name tb) (eq (car-safe tb) 'current-tab)) out))
+              (nreverse out)))
+          ;; every buffer a user would switch to (no hidden " *" ones)
+          (let (out)
+            (dolist (b (buffer-list))
+              (let ((n (buffer-name b)))
+                (unless (or (string-prefix-p " " n) (minibufferp b))
+                  (push (list n (and (buffer-file-name b) (buffer-modified-p b) t) (or (buffer-file-name b) "")) out))))
+            (nreverse out))
+          ;; the completion popup, in the selected window's buffer
+          (and (fboundp 'eemacs-popup--state)
+               (eemacs--part popup (with-current-buffer (window-buffer sel) (eemacs-popup--state))))
+          (eemacs--part find (eemacs--find-state sel))
+          ;; child frames: (ID LEFT TOP WIDTH HEIGHT BORDER ANCHOR)
+          (mapcar (lambda (c) (list (nth 0 c) (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c) (nth 6 c) (nth 7 c))) children)
+          (eemacs--part menus (eemacs--menu-state))
+          (or (eemacs--part settings-page (eemacs--custom-state)) (list eemacs--custom-tick nil))
+          ;; chrome the frame owns, asked for by a key: (PANEL-TOGGLES FILES-CHANGED REQUESTS COMMAND SHELL-REQUESTS)
+          (list eemacs--panel-toggles eemacs--files-changed
+                (car eemacs--frontend-request) (or (cdr eemacs--frontend-request) "")
+                (bound-and-true-p eemacs--shell-requests))
+          ;; the hover card's documentation: (ID LINE COL TEXT MARKDOWN-P) or nil
+          eemacs--hover-doc
+          ;; inline blame of the cursor line: (ID LINE TEXT) or nil
+          (and (bound-and-true-p eemacs--blame)
+               ;; only while the cursor is still on that line
+               (eq (car eemacs--blame) (eemacs--window-id sel))
+               (with-current-buffer (window-buffer sel)
+                 (eq (cadr eemacs--blame) (line-number-at-pos (window-point sel))))
+               eemacs--blame)
+          ;; signature help: (ID TEXT ACTIVE-BEG ACTIVE-END) or nil
+          (and (boundp 'eemacs--signature) eemacs--signature
+               (append (seq-take eemacs--signature 4)
+                       (let ((m (nth 4 eemacs--signature))) (list (and (markerp m) (marker-position m))))))
+          ;; the Beginner profile is on (Zed's keys, plain names)
+          (bound-and-true-p eemacs-zed-mode)
+          ;; (lisp/editor/) (PANEL BACK FORWARD FIND-OPTIONS FOLDS), FOLDS (ID (LINE . FOLDED)...) a window
+          (and (fboundp 'eemacs--panel-state)
+               (list (eemacs--part panel (eemacs--panel-state sel))
+                     (eemacs--nav-any eemacs--back) (eemacs--nav-any eemacs--forward)
+                     (and (bound-and-true-p isearch-mode) (eemacs--find-options))
+                     (eemacs--part folds (delq nil (mapcar (lambda (w) (let ((f (eemacs--fold-marks w))) (and f (cons (eemacs--window-id w) f))))
+                                                           ws)))
+                     ;; (eemacs-debug.el) (ID (LINE . KIND)...) a window
+                     (eemacs--part debug (delq nil (mapcar (lambda (w) (let ((m (eemacs-debug--marks w))) (and m (cons (eemacs--window-id w) m))))
+                                                           ws)))
+                     (and (bound-and-true-p eemacs-debug--status) t)
+                     ;; each pane's tabs, when there are several: (ID ROW...)
+                     (and eemacs-beginner
+                          (let ((panes (and (cdr ws) (eemacs--panes-of ws)))
+                                (term (and (cdr ws) (eemacs--terminal-window))))
+                            (and (or (cdr panes) term)
+                                 (append (mapcar (lambda (w) (cons (eemacs--window-id w) (mapcar #'eemacs--tab-row (eemacs--pane-tabs w)))) panes)
+                                         ;; the terminal panel's own: a tab a shell
+                                         (and term (list (cons (eemacs--window-id term)
+                                                               (mapcar (lambda (b) (list (buffer-name b) nil nil nil)) (eemacs--terminals)))))))))
+                     ;; (eemacs-extensions.el) (TICK PAGE), PAGE only when it changed
+                     (and (fboundp 'eemacs-ext--state) (eemacs--part extensions (eemacs-ext--state)))
+                     ;; (eemacs-find-page.el) (TICK PAGE) likewise
+                     (and (fboundp 'eemacs-find-page--state) (eemacs--part find-page (eemacs-find-page--state)))
+                     ;; (eemacs-web.el) (ID URL TITLE BACK FORWARD LOADING) a window that shows a web page
+                     (and (fboundp 'eemacs--web-state) (eemacs--part web (eemacs--web-state ws)))
+                     ;; (eemacs-app-bar.el) (ID (LABEL ICON ENABLED PRIMARY KEYS)...) a window over an app
+                     (and (fboundp 'eemacs--app-state) (eemacs--part app-bar (eemacs--app-state ws))))))))
+
+(provide 'eemacs-frame-state)
+;;; eemacs-frame-state.el ends here

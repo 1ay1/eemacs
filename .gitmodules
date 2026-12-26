@@ -14,3 +14,7 @@
 	path = third_party/jaal
 	url = https://github.com/agentty-org/jaal.git
 	branch = master
+[submodule "third_party/toe"]
+	path = third_party/toe
+	url = https://github.com/1ay1/toe
+	branch = main

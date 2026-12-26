@@ -1,0 +1,1073 @@
+;;; web-js-compile.el --- JavaScript to byte-code  -*- lexical-binding: t -*-
+
+;;; What web-js-parse.el read, as Emacs byte-code: a JavaScript function is a
+;;; Lisp function (THIS &optional A B...), a call of it a call.
+;;;
+;;;   undefined nil      null :null     true t      false :false
+;;;   numbers   integers and floats     strings     strings
+;;;   a BigInt  (big . N)               a Symbol    an uninterned symbol
+;;;   objects   records (web-js.el)     functions   byte-code, what is known of
+;;;                                     it (a `wjs-meta') in its docstring's place
+;;;
+;;; Variables are places on the stack.  One that a function inside uses is a
+;;; box (a cons) there, and the box is what the inner function is closed over.
+;;; `break', `return' and the rest are jumps.  A generator is a function
+;;; (FRAME MODE VALUE): at a `yield' the stack is put away in FRAME, and it
+;;; comes back with the handlers in force when it is resumed.
+
+(require 'cl-lib)
+(require 'web-js-parse)
+
+(defvar wjs-obarray (obarray-make 11) "The names of properties that would mean something to Lisp as symbols: nil, t, :null.")
+(defsubst wjs-key (name) "Property NAME (a string) as a symbol." (let ((s (intern name))) (if (or (null s) (eq s t) (keywordp s)) (intern name wjs-obarray) s)))
+(defvar wjc--chain nil "(LABEL . DEPTH): where `?.' goes when there is nothing.")
+(defvar wjc--module-url nil)
+(defconst wjc--nothing '(nil :null))
+(defvar wjc--soft nil "Non-nil in `typeof X': an X there isn't is no error.")
+
+(cl-defstruct (wjs-meta (:constructor wjs-meta-make) (:copier nil))
+  name (length 0) kind source beg end strict size nt)   ; KIND: nil, arrow, method, class, derived, gen, async, asyncgen
+
+(cl-defstruct (wjc-fn (:constructor wjc-fn-make) (:copier nil))
+  code (pc 0) (depth 0) (max 0) consts (nconst 0) (table (make-hash-table :test 'eql)) scopes ctl captures parent info resumes gen strict fixups source index)
+(cl-defstruct (wjc-var (:constructor wjc-var-make) (:copier nil)) name slot box const fn)
+
+(defvar wjc nil "The function being compiled.")
+(defvar wjc--infos nil "What was found out about each function's tree.")
+(defvar wjc--imports nil "A module's imported names: (NAME BOX-CONSTANT KEY).")
+(defvar wjc--source "" "The text, for a function's toString.")
+
+;;; ── What a function's text uses ─────────────────────────────────────────
+
+(cl-defstruct (wjc-info (:constructor wjc-info-make) (:copier nil))
+  (free (make-hash-table :test 'eq :size 16))       ; names used here or inside, and declared nowhere in it
+  (inner (make-hash-table :test 'eq :size 8))       ; names functions inside use
+  (assigned (make-hash-table :test 'eq :size 8))    ; names assigned, here or inside
+  mentions   ; which of `arguments', %nt, %this and %home it uses, itself or by a function inside that sees its own
+  strict)
+
+(defvar wjc--withs nil "The `with' objects around what is being looked at: functions in there use them.")
+(defun wjc--info (f &optional strict)
+  "Find out about function tree F (once)."
+  (or (gethash f wjc--infos)
+      (let* ((i (wjc-info-make)) (flags (nth 4 f)) (all (make-hash-table :test 'eq :size 16)) (body (nth 3 f)))
+        (setf (wjc-info-strict i) (or strict (wjc--strict-p body)))
+        (puthash f i wjc--infos)
+        (dolist (p (nth 2 f)) (wjc--scan p i all))
+        (dolist (s body) (wjc--scan s i all))
+        (when (and (eq (plist-get flags :class) 'class) (plist-get flags :fields)) (puthash '%fields t all))
+        (dolist (w wjc--withs) (puthash w t all))
+        (dolist (n '(arguments %nt %this %home)) (when (gethash n all) (push n (wjc-info-mentions i))))
+        ;; what it declares itself isn't free
+        (dolist (p (nth 2 f)) (dolist (n (wjs-pattern-names p)) (puthash n nil all)))
+        (dolist (n (wjc--vars body)) (puthash n nil all))
+        (dolist (d (wjc--lexicals body)) (puthash (car d) nil all))
+        (when (nth 1 f) (unless (plist-get flags :declared) (puthash (nth 1 f) (gethash (nth 1 f) all) all)))
+        (unless (plist-get flags :arrow) (dolist (n '(%this arguments %nt)) (puthash n nil all)))
+        (maphash (lambda (n used) (when used (puthash n t (wjc-info-free i)))) all)
+        i)))
+
+(defun wjc--strict-p (body) (let ((s (car body))) (and (eq (car-safe s) 'expr) (equal (nth 1 s) '(str "use strict")))))
+
+(defun wjc--scan (x i all)
+  "Note the names tree X uses in ALL and in I."
+  (when (consp x)
+    (pcase (car x)
+      ('id (unless (eq (gethash (nth 1 x) all 'no) t) (puthash (nth 1 x) t all)))
+      ((or 'num 'str 'regex 'bigint 'null 'true 'false 'empty 'break 'continue 'privname 'importmeta))
+      ('this (puthash '%this t all))
+      ('newtarget (puthash '%nt t all))
+      ('super (puthash '%home t all) (puthash '%this t all))
+      ('call (when (equal (nth 1 x) '(super)) (dolist (n '(%fn %nt %fields %this)) (puthash n t all)) (puthash '%this t (wjc-info-assigned i)))
+             (unless (equal (nth 1 x) '(super)) (wjc--scan (nth 1 x) i all))
+             (dolist (a (nth 2 x)) (wjc--scan a i all)))
+      ('func (let ((in (wjc--info x (wjc-info-strict i))))
+               (maphash (lambda (n _) (puthash n t (wjc-info-inner i)) (puthash n t all)) (wjc-info-free in))
+               (maphash (lambda (n _) (puthash n t (wjc-info-assigned i))) (wjc-info-assigned in))))
+      ((or 'fdecl 'cdecl) (wjc--scan (nth 1 x) i all))
+      ('class
+       (wjc--scan (nth 2 x) i all)
+       (dolist (m (wjc--class-functions x))
+         ;; (all of a class is strict)
+         (when (eq (car m) 'func) (wjc--info m t))
+         (wjc--scan m i all))
+       (dolist (n '(%fn %home %fields)) (puthash n nil all))
+       (when (nth 1 x) (puthash (nth 1 x) (gethash (nth 1 x) all) all)))
+      ('assign (wjc--scan-target (nth 2 x) i all) (wjc--scan (nth 3 x) i all))
+      ('update (wjc--scan-target (nth 3 x) i all))
+      ('var (dolist (d (nth 2 x))
+              (wjc--scan (car d) i all) (wjc--scan (nth 1 d) i all)
+              (dolist (n (wjs-pattern-names (car d))) (puthash n t (wjc-info-assigned i)))))
+      ((or 'forof 'forin) (wjc--scan-target (nth 2 x) i all) (wjc--scan (nth 3 x) i all) (wjc--scan (nth 4 x) i all))
+      ('try (wjc--scan (nth 1 x) i all) (wjc--scan (nth 2 x) i all) (wjc--scan (nth 3 x) i all) (wjc--scan (nth 4 x) i all))
+      ('object (dolist (p (nth 1 x))
+                 (pcase (car p)
+                   ('spread (wjc--scan (nth 1 p) i all))
+                   ('cover (wjc--scan (nth 2 p) i all))
+                   (_ (when (eq (car (nth 1 p)) 'computed) (wjc--scan (nth 1 (nth 1 p)) i all)) (wjc--scan (nth 2 p) i all)))))
+      ('pobj (dolist (p (nth 1 x))
+               (when (eq (car (car p)) 'computed) (wjc--scan (nth 1 (car p)) i all)) (wjc--scan (nth 1 p) i all))
+             (wjc--scan (nth 2 x) i all))
+      ('switch (wjc--scan (nth 1 x) i all) (dolist (c (nth 2 x)) (wjc--scan (car c) i all) (dolist (s (cdr c)) (wjc--scan s i all))))
+      ('label (wjc--scan (nth 2 x) i all))
+      ('with (wjc--scan (nth 1 x) i all) (let ((wjc--withs (cons (nth 3 x) wjc--withs))) (wjc--scan (nth 2 x) i all)))
+      ('tmpl (dolist (e (nth 3 x)) (wjc--scan e i all)))
+      ('tagged (wjc--scan (nth 1 x) i all) (dolist (e (nth 4 x)) (wjc--scan e i all)))
+      ('private (wjc--scan (nth 1 x) i all))
+      ('hasprivate (wjc--scan (nth 2 x) i all))
+      ('export (wjc--scan (nth 2 x) i all) (dolist (n (nth 1 x)) (let ((s (intern (car n)))) (puthash s t (wjc-info-inner i)) (puthash s t (wjc-info-assigned i)))))
+      ((or 'import 'exportfrom))
+      (_ (let ((l (cdr x))) (while (consp l) (let ((e (car l))) (cond ((not (consp e))) ((consp (car e)) (dolist (y e) (wjc--scan y i all))) (t (wjc--scan e i all)))) (setq l (cdr l))))))))
+
+(defun wjc--scan-target (p i all)
+  (wjc--scan p i all)
+  (dolist (n (wjs-pattern-names p)) (puthash n t (wjc-info-assigned i))))
+
+(defun wjc--class-functions (c)
+  "Class C's functions, its constructor and its fields as functions too: made once, they are looked up by identity."
+  (or (gethash c wjc--infos)
+      (let (all ctor fields statics)
+        (dolist (m (nth 3 c))
+          (pcase m
+            (`(method nil (str "constructor") ,f) (setq ctor f))
+            (`(field nil ,k ,v) (push (list 'deffield k v) fields))
+            (`(field t ,k ,v) (push (list 'static (list 'func nil nil (list (list 'deffield k v)) '(:method t))) statics))
+            (`(block . ,_) (push (list 'static (nth 3 m)) statics))
+            (_ (push m statics))))
+        (setq ctor (let ((f (or ctor (list 'func nil (and (nth 2 c) '((prest (id %args)))) (and (nth 2 c) '((expr (call (super) ((spread (id %args))) nil)))) nil))))
+                     (list 'func (nth 1 c) (nth 2 f) (nth 3 f)
+                           (list :declared t :method t :class (if (nth 2 c) 'derived 'class) :fields (and fields t) :beg (car (nth 4 c)) :end (cdr (nth 4 c))))))
+        (setq statics (nreverse statics))
+        (let ((ff (and fields (list 'func nil nil (nreverse fields) '(:method t)))))
+          (setq all (delq nil (append (list ctor ff) (mapcar (lambda (m) (if (eq (car m) 'static) (nth 1 m) (nth 3 m))) statics)
+                                      (mapcar (lambda (m) (and (eq (car-safe (nth 2 m)) 'computed) (nth 1 (nth 2 m)))) (nth 3 c)))))
+          (puthash c all wjc--infos)
+          (puthash all (list ctor ff statics) wjc--infos)
+          all))))
+
+(defun wjc--vars (body)
+  "The names `var' declares anywhere in statements BODY (not in functions inside)."
+  (let (names)
+    (cl-labels ((walk (s)
+                  (pcase s
+                    (`(var var ,ds) (dolist (d ds) (setq names (nconc (wjs-pattern-names (car d)) names))))
+                    (`(,(or 'forof 'forin) ,k ,p ,_ ,b . ,_) (when (eq k 'var) (setq names (nconc (wjs-pattern-names p) names))) (walk b))
+                    (`(if ,_ ,a ,b) (walk a) (walk b))
+                    (`(for ,i ,_ ,_ ,b) (walk i) (walk b))
+                    (`(while ,_ ,b) (walk b))
+                    (`(dowhile ,b ,_) (walk b))
+                    (`(,(or 'label 'with) ,_ ,b . ,_) (walk b))
+                    (`(export ,_ ,b) (walk b))
+                    (`(try ,b ,_ ,h ,f) (walk b) (walk h) (walk f))
+                    (`(switch ,_ ,cs) (dolist (c cs) (mapc #'walk (cdr c))))
+                    (`(block . ,l) (mapc #'walk l)))))
+      (mapc #'walk body))
+    (delete-dups names)))
+
+(defun wjc--lexicals (body)
+  "What statements BODY declare for their block: (NAME . CONST)."
+  (let (names)
+    (dolist (s body)
+      (when (eq (car-safe s) 'export) (setq s (nth 2 s)))
+      (pcase s
+        (`(var ,(and k (or 'let 'const)) ,ds) (dolist (d ds) (dolist (n (wjs-pattern-names (car d))) (push (cons n (eq k 'const)) names))))
+        (`(fdecl (func ,n . ,_)) (unless (assq n names) (push (list n) names)))
+        (`(cdecl (class ,n . ,_)) (push (list n) names))
+        (`(exportdefault (func ,(and n (pred identity)) . ,_)) (push (list n) names))
+        (`(exportdefault (class ,(and n (pred identity)) . ,_)) (push (list n) names))))
+    names))
+
+;;; ── Byte-code ───────────────────────────────────────────────────────────
+
+(defsubst wjc--byte (b) (setf (wjc-fn-code wjc) (cons b (wjc-fn-code wjc)) (wjc-fn-pc wjc) (1+ (wjc-fn-pc wjc))))
+(defsubst wjc--deep (d) (let ((n (+ (wjc-fn-depth wjc) d))) (setf (wjc-fn-depth wjc) n) (when (> n (wjc-fn-max wjc)) (setf (wjc-fn-max wjc) n))))
+(defsubst wjc--op (b d) (wjc--byte b) (wjc--deep d))
+(defun wjc--op-n (op n d)
+  "OP with its number: in it, or in one or two bytes after."
+  (cond ((< n 6) (wjc--byte (+ op n))) ((< n 256) (wjc--byte (+ op 6)) (wjc--byte n)) (t (wjc--byte (+ op 7)) (wjc--byte (logand n 255)) (wjc--byte (ash n -8))))
+  (wjc--deep d))
+
+(defun wjc--const (v)
+  "Push constant V."
+  (let ((i (or (gethash v (wjc-fn-table wjc))
+               (let ((n (wjc-fn-nconst wjc))) (puthash v n (wjc-fn-table wjc)) (push v (wjc-fn-consts wjc)) (setf (wjc-fn-nconst wjc) (1+ n)) n))))
+    (if (< i 64) (wjc--byte (+ 192 i)) (wjc--byte 129) (wjc--byte (logand i 255)) (wjc--byte (ash i -8)))
+    (wjc--deep 1)))
+(defsubst wjc--call (n) "Call the function under N arguments." (wjc--op-n 32 n (- n)))
+(defun wjc--ref (slot) "Push what is at SLOT." (let ((n (- (wjc-fn-depth wjc) 1 slot))) (if (= n 0) (wjc--op 137 1) (wjc--op-n 0 n 1))))
+(defun wjc--set (slot)
+  "Pop into SLOT."
+  (let ((n (- (wjc-fn-depth wjc) 1 slot)))
+    (if (< n 256) (progn (wjc--byte 178) (wjc--byte n)) (wjc--byte 179) (wjc--byte (logand n 255)) (wjc--byte (ash n -8)))
+    (wjc--deep -1)))
+(defun wjc--drop (n &optional keep)
+  "Drop N from the stack; with KEEP, from under its top."
+  (while (> n 127) (wjc--byte 182) (wjc--byte (if keep 255 127)) (wjc--deep -127) (setq n (- n 127)))
+  (cond ((= n 0)) ((and (= n 1) (not keep)) (wjc--op 136 -1)) (t (wjc--byte 182) (wjc--byte (if keep (logior 128 n) n)) (wjc--deep (- n)))))
+(defsubst wjc--label () (list nil))
+(defun wjc--at (l) (setcar l (wjc-fn-pc wjc)))
+(defun wjc--jump (op l d)
+  (wjc--byte op) (push (cons (wjc-fn-pc wjc) l) (wjc-fn-fixups wjc)) (wjc--byte 0) (wjc--byte 0) (wjc--deep d))
+(defsubst wjc--goto (l) (wjc--jump 130 l 0))
+(defsubst wjc--if-nil (l) (wjc--jump 131 l -1))
+(defsubst wjc--if-non-nil (l) (wjc--jump 132 l -1))
+(defmacro wjc--keep-depth (&rest body) "BODY ends in a jump: what follows finds the stack as it was." `(let ((d--- (wjc-fn-depth wjc))) ,@body (setf (wjc-fn-depth wjc) d---)))
+
+(defun wjc--assemble (arity meta)
+  (when (> (wjc-fn-pc wjc) 65535) (wjc--relay))
+  (let* ((s (apply #'unibyte-string (nreverse (wjc-fn-code wjc)))))
+    (dolist (f (wjc-fn-fixups wjc)) (let ((to (cadr f))) (aset s (car f) (logand to 255)) (aset s (1+ (car f)) (ash to -8))))
+    (make-byte-code arity s (vconcat (nreverse (wjc-fn-consts wjc))) (+ 2 (wjc-fn-max wjc)) meta)))
+(defun wjc--relay ()
+  "A jump has two bytes for where it goes: one that goes further goes by way of a `switch' at the start."
+  (let ((size 3) far code)
+    (cl-flet ((far-p (l) (> (car l) (- 65535 size))) (put (l) (dolist (x l) (push x code))) (const (v) (let ((i (wjc-fn-nconst wjc))) (push v (wjc-fn-consts wjc)) (setf (wjc-fn-nconst wjc) (1+ i)) (list 129 (logand i 255) (ash i -8)))))
+      (let ((was -1) (all (make-hash-table :test 'eq)))
+        (while (/= was size) (setq was size) (dolist (f (wjc-fn-fixups wjc)) (when (and (far-p (cdr f)) (not (gethash (cdr f) all))) (puthash (cdr f) t all) (push (cdr f) far))) (setq size (+ 3 (* 7 (length far))))))
+      (when (> size 60000) (error "JavaScript: a function is too long"))
+      (put (list 130 (logand size 255) (ash size -8)))
+      (let ((nothing (const nil)) (at 3) (relays (make-hash-table :test 'eq)) (moved (make-hash-table :test 'eq)))
+        (dolist (l far)
+          (let ((table (make-hash-table :test 'eq :size 1))) (puthash nil (+ size (car l)) table) (put nothing) (put (const table)) (put '(183)))
+          (puthash l (list at) relays) (setq at (+ at 7)))
+        (setf (wjc-fn-code wjc) (append (wjc-fn-code wjc) code)
+              (wjc-fn-fixups wjc) (mapcar (lambda (f) (cons (+ size (car f)) (or (gethash (cdr f) relays) (gethash (cdr f) moved) (puthash (cdr f) (list (+ size (car (cdr f)))) moved)))) (wjc-fn-fixups wjc)))))))
+
+;;; ── Variables ───────────────────────────────────────────────────────────
+
+(defun wjc--assq (name list)
+  "`assq'; one of a big script's thousands of variables is looked up in a table, made of LIST as it was at some time."
+  (let ((i (wjc-fn-index wjc)) (l list) (n 0) r)
+    ;; what was put before it since is gone through
+    (while (and l (< n 40) (not (setq r (and (eq (car (car l)) name) (car l)))) (not (and i (assq l i)))) (setq l (cdr l) n (1+ n)))
+    (cond (r r) ((null l) nil)
+          ((let ((known (assq l i))) (and known (gethash name (cdr known)))))
+          ((assq l i) nil)
+          (t (let ((h (make-hash-table :test 'eq :size 200))) (dolist (c list) (unless (gethash (car c) h) (puthash (car c) c h))) (push (cons list h) (wjc-fn-index wjc)) (gethash name h))))))
+(defun wjc--lookup (name)
+  "Variable NAME as this function sees it, or nil: it is global."
+  (or (catch 'found (dolist (s (wjc-fn-scopes wjc)) (let ((v (wjc--assq name s))) (when v (throw 'found (cdr v))))))
+      (cdr (wjc--assq name (wjc-fn-captures wjc)))))
+
+(defun wjc--declare (name &optional const param)
+  "Make place for variable NAME on top of the stack (PARAM: it is there), in the innermost scope."
+  (let* ((i (wjc-fn-info wjc)) (box (and (gethash name (wjc-info-inner i)) (not (and param (not (gethash name (wjc-info-assigned i)))))))
+         (v (wjc-var-make :name name :slot (if param param (wjc-fn-depth wjc)) :box box :const const)))
+    (cond (param (when box (wjc--ref param) (wjc--op 67 0) (wjc--set param)))
+          (t (wjc--const nil) (when box (wjc--op 67 0))))
+    (push (cons name v) (car (wjc-fn-scopes wjc)))
+    v))
+
+(defun wjc--with-path (name)
+  "The `with' objects NAME is looked for in before its variable, inmost first."
+  (unless (eq (aref (symbol-name name) 0) ?%)
+    (let (out found captured)
+      (setq found (catch 'found (dolist (s (wjc-fn-scopes wjc)) (when (assq name s) (throw 'found t)) (let ((w (assq :with s))) (when w (push (cdr w) out))))))
+      (unless found (dolist (c (wjc-fn-captures wjc)) (when (string-prefix-p "%with" (symbol-name (car c))) (push (car c) captured))))
+      (append (nreverse out) (sort captured #'string>)))))
+
+(defun wjc--get-var (name)
+  (let ((path (wjc--with-path name)))
+    (if (null path) (wjc--get-var* name)
+      (let ((end (wjc--label)) (k (wjs-key (symbol-name name))))
+        (dolist (w path)
+          (let ((next (wjc--label))) (wjc--const 'wjs-with-p) (wjc--const k) (wjc--get-var* w) (wjc--call 2) (wjc--if-nil next)
+               (wjc--const 'wjs-get) (wjc--get-var* w) (wjc--const k) (wjc--call 2) (wjc--goto end) (wjc--at next) (wjc--deep -1)))
+        (wjc--get-var* name) (wjc--at end)))))
+
+(defun wjc--set-var (name &optional init)
+  "Pop into variable NAME; INIT: its declaration does."
+  (let ((path (and (not init) (wjc--with-path name))))
+    (if (null path) (wjc--set-var* name init)
+      (let ((end (wjc--label)) (k (wjs-key (symbol-name name))) (v (1- (wjc-fn-depth wjc))))
+        (dolist (w path)
+          (let ((next (wjc--label))) (wjc--const 'wjs-with-p) (wjc--const k) (wjc--get-var* w) (wjc--call 2) (wjc--if-nil next)
+               (wjc--keep-depth (wjc--const 'wjs-put) (wjc--get-var* w) (wjc--const k) (wjc--ref v) (wjc--call 3) (wjc--drop 2) (wjc--goto end)) (wjc--at next)))
+        (wjc--set-var* name init) (wjc--at end)))))
+
+(defun wjc--get-var* (name)
+  (let ((v (wjc--lookup name)) im)
+    (cond (v (if (wjc-var-slot v) (wjc--ref (wjc-var-slot v)) (wjc--const (wjc-var-fn v)))
+             (when (wjc-var-box v) (wjc--op 64 0)))
+          ((setq im (assq name wjc--imports)) (wjc--const 'wjs-import-ref) (wjc--const (nth 1 im)) (wjc--const (nth 2 im)) (wjc--call 2))
+          ((eq name 'undefined) (wjc--const nil))
+          ((memq name '(%this %nt %home %fn %fields)) (if (not (eq name '%this)) (wjc--const nil) (wjc--const 'wjs-window) (wjc--call 0)))
+          (t (wjc--const (if wjc--soft 'wjs-global-soft 'wjs-global-ref)) (wjc--const (wjs-key (symbol-name name))) (wjc--call 1)))))
+
+(defun wjc--set-var* (name &optional init)
+  (let ((v (wjc--lookup name)))
+    (cond ((null v)
+           (wjc--const 'wjs-global-set) (wjc--const (wjs-key (symbol-name name))) (wjc--ref (- (wjc-fn-depth wjc) 3)) (wjc--call 2) (wjc--drop 2))
+          ((and (wjc-var-const v) (not init))
+           (wjc--const 'wjs-throw-error) (wjc--const "TypeError") (wjc--const (format "Assignment to constant variable '%s'" name)) (wjc--call 2) (wjc--drop 2))
+          ((wjc-var-box v)
+           (if (wjc-var-slot v) (wjc--ref (wjc-var-slot v)) (wjc--const (wjc-var-fn v)))
+           (wjc--ref (- (wjc-fn-depth wjc) 2)) (wjc--op 160 -1) (wjc--drop 2))
+          ((wjc-var-slot v) (wjc--set (wjc-var-slot v)))
+          (t (wjc--drop 1)))))
+
+(defmacro wjc--scoped (&rest body)
+  "BODY in a scope of its own, its places dropped after."
+  `(let ((from--- (wjc-fn-depth wjc)))
+     (push nil (wjc-fn-scopes wjc))
+     (prog1 (progn ,@body)
+       (pop (wjc-fn-scopes wjc))
+       (wjc--drop (- (wjc-fn-depth wjc) from---)))))
+
+(defun wjc--hoist (body)
+  "Declare what statements BODY declare, and make its functions."
+  (dolist (d (nreverse (wjc--lexicals body)))
+    (unless (assq (car d) (car (wjc-fn-scopes wjc))) (wjc--declare (car d) (cdr d))))
+  (dolist (s body)
+    (when (eq (car s) 'export) (setq s (nth 2 s)))
+    (pcase s ((or `(fdecl ,f) `(exportdefault ,(and f `(func ,(pred identity) . ,_)))) (wjc--closure f nil) (wjc--set-var (nth 1 f) t)))))
+
+;;; ── Functions ───────────────────────────────────────────────────────────
+
+(defun wjc--function (f &optional name)
+  "Push a function made of tree F, closed over what it uses."
+  (let ((own (nth 1 f)) (d (wjc-fn-depth wjc)))
+    (if (not (and own (gethash own (wjc-info-free (wjc--info f (wjc-fn-strict wjc)))))) (wjc--closure f name)
+      ;; a function expression's own name: seen only inside it
+      (push (list (cons own (wjc-var-make :name own :slot d :box t))) (wjc-fn-scopes wjc))
+      (wjc--const nil) (wjc--op 67 0)
+      (wjc--closure f name)
+      (wjc--ref d) (wjc--ref (1+ d)) (wjc--op 160 -1) (wjc--drop 1)
+      (wjc--drop 1 t)
+      (pop (wjc-fn-scopes wjc)))))
+
+(defun wjc--closure (f name)
+  (let ((captures nil) (i (wjc--info f (wjc-fn-strict wjc))))
+    (maphash (lambda (n _) (let ((v (wjc--lookup n))) (when v (push (cons n v) captures)))) (wjc-info-free i))
+    (setq captures (nreverse captures))
+    (let* ((lazy (wjc--later-p f)) (proto (if lazy (wjc--compile-later f captures name) (wjc--compile-function f captures name))))
+      (wjc--const (if lazy 'wjs-lazy-closure (if (plist-get (nth 4 f) :gen) 'wjs-generator-closure (if (plist-get (nth 4 f) :async) 'wjs-generator-closure 'make-closure))))
+      (wjc--const proto)
+      (dolist (c captures) (let ((v (cdr c))) (if (wjc-var-slot v) (wjc--ref (wjc-var-slot v)) (wjc--const (wjc-var-fn v)))))
+      (wjc--call (1+ (length captures))))))
+
+(defconst wjc-later (fboundp 'internal-swap-closures) "Non-nil: functions of some length are compiled when they are first called.")
+(defun wjc--later-p (f)
+  (let ((flags (nth 4 f))) (and wjc-later (plist-get flags :beg) (> (- (plist-get flags :end) (plist-get flags :beg)) 25) (not (plist-get flags :gen)) (not (plist-get flags :async)) (null wjc--withs))))
+(defun wjc--compile-later (f captures name)
+  "Tree F as `wjs-lazy-closure' wants it: [HOW META], HOW giving the byte-code when asked, or being it."
+  (let* ((parent wjc) (infos wjc--infos) (imports wjc--imports) (source wjc--source) (url wjc--module-url) (meta (wjc--meta f name)))
+    (vector (lambda ()
+              (let ((wjc parent) (wjc--infos infos) (wjc--imports imports) (wjc--source source) (wjc--module-url url) (wjc--labels nil) (wjc--chain nil) (wjc--soft nil) (wjc--withs nil) (max-lisp-eval-depth 20000))
+                (wjc--compile-function f captures name meta)))
+            meta)))
+(defun wjc--meta (f name)
+  "What is known of function tree F, called NAME, without compiling it."
+  (let ((flags (nth 4 f)) (params (nth 2 f)))
+    (wjs-meta-make :name (cond (name) ((nth 1 f) (symbol-name (nth 1 f))) (t ""))
+                   :length (length (seq-take-while (lambda (p) (not (memq (car p) '(pdef prest)))) params))
+                   :kind (cond ((plist-get flags :class)) ((and (plist-get flags :gen) (plist-get flags :async)) 'asyncgen) ((plist-get flags :gen) 'gen)
+                               ((plist-get flags :async) 'async) ((plist-get flags :arrow) 'arrow) ((plist-get flags :method) 'method))
+                   :source wjc--source :beg (plist-get flags :beg) :end (plist-get flags :end) :strict (wjc-info-strict (wjc--info f))
+                   :nt (and (not (plist-get flags :arrow)) (or (eq (plist-get flags :class) 'derived) (and (wjc--mentions-p f '%nt) t))))))
+(defun wjc--compile-function (f captures name &optional known)
+  "Tree F compiled: byte-code whose first constants wait for CAPTURES."
+  (let* ((flags (nth 4 f)) (params (nth 2 f)) (body (nth 3 f)) (parent wjc) (i (wjc--info f))
+         (gen (or (plist-get flags :gen) (plist-get flags :async)))
+         (wjc (wjc-fn-make :parent parent :info i :gen (and gen (if (and (plist-get flags :gen) (plist-get flags :async)) 'asyncgen t)) :source (plist-get flags :class) :strict (wjc-info-strict i) :scopes (list nil)))
+         (args-p (and (not (plist-get flags :arrow)) (wjc--uses-arguments-p f)))
+         (n 0) (simple (seq-take-while (lambda (p) (eq (car p) 'id)) params))
+         (rest-p (or args-p (seq-some (lambda (p) (eq (car p) 'prest)) params)))
+         (nargs (if args-p 0 (- (length params) (if rest-p 1 0)))) (base (if gen 3 0))
+         (meta (or known (wjc--meta f name))))
+    ;; the first constants are the closure's
+    (dolist (c captures)
+      (let ((cell (list 'capture n)))
+        (wjc--const cell) (setf (wjc-fn-code wjc) nil (wjc-fn-pc wjc) 0 (wjc-fn-depth wjc) 0 (wjc-fn-max wjc) 0)
+        (push (cons (car c) (wjc-var-make :name (car c) :box (wjc-var-box (cdr c)) :const (wjc-var-const (cdr c)) :fn cell)) (wjc-fn-captures wjc))
+        (setq n (1+ n))))
+    ;; the stack as it is called: THIS, the arguments, the rest as a list
+    (wjc--deep (+ base (if gen 0 (+ 2 nargs))))
+    (when gen
+      (let ((l (wjc--label))) (push (list 0 l) (wjc-fn-resumes wjc)) (wjc--dispatch-later) (wjc--at l)
+           (dotimes (k (+ 1 nargs (if rest-p 1 0))) (wjc--ref 0) (wjc--const (+ 2 k)) (wjc--op 72 -1))))
+    (let ((this base))
+      (unless (plist-get flags :arrow)
+        (when (and (not (wjc-info-strict i)) (wjc--mentions-p f '%this))
+          ;; (the window when there is none, an object when it is a number or the like)
+          (progn (wjc--const 'wjs-this) (wjc--ref this) (wjc--call 1) (wjc--set this)))
+        (wjc--declare '%this nil this))
+      (when (wjs-meta-nt meta) (wjc--const 'wjs-take-new-target) (wjc--call 0) (wjc--declare '%nt nil (1- (wjc-fn-depth wjc)))))
+    (when args-p
+      (wjc--const 'wjs-arguments) (wjc--ref (1+ base)) (wjc--call 1) (wjc--declare 'arguments nil (1- (wjc-fn-depth wjc)))
+      (let ((k 0))   ; the parameters, out of the list
+        (dolist (p params)
+          (if (eq (car p) 'prest) (progn (wjc--const 'nthcdr) (wjc--const k) (wjc--ref (1+ base)) (wjc--call 2)) (wjc--const k) (wjc--ref (1+ base)) (wjc--op 56 -1))
+          (setq k (1+ k)))))
+    (let ((k (if args-p (- (wjc-fn-depth wjc) (length params)) (1+ base))) later)
+      (dolist (p params)
+        (pcase p
+          (`(id ,x) (wjc--declare x nil k))
+          (`(pdef (id ,x) ,d) (wjc--default-at k d) (wjc--declare x nil k))
+          (_ (push (cons p k) later)))
+        (setq k (1+ k)))
+      (ignore simple)
+      (dolist (l (nreverse later))
+        (pcase (car l)
+          (`(prest (id ,x)) (wjc--const 'wjs-list-array) (wjc--ref (cdr l)) (wjc--call 1) (wjc--set (cdr l)) (wjc--declare x nil (cdr l)))
+          (p (dolist (x (wjs-pattern-names p)) (wjc--declare x))
+             (if (eq (car p) 'prest) (progn (wjc--const 'wjs-list-array) (wjc--ref (cdr l)) (wjc--call 1) (wjc--bind (nth 1 p) t)) (wjc--ref (cdr l)) (wjc--bind p t))))))
+    (dolist (v (wjc--vars body)) (unless (assq v (car (wjc-fn-scopes wjc))) (wjc--declare v)))
+    (when (and (eq (plist-get flags :class) 'class) (plist-get flags :fields)) (wjc--get-var '%fields) (wjc--get-var '%this) (wjc--call 1) (wjc--drop 1))
+    (wjc--hoist body)
+    (dolist (s body) (wjc--statement s))
+    (wjc--return-op (lambda () (if (eq (plist-get flags :class) 'derived) (wjc--get-var '%this) (wjc--const nil))))
+    (when gen (wjc--dispatch))
+    (setf (wjs-meta-size meta) (cons (+ 4 (wjc-fn-max wjc)) (cons nargs rest-p)))
+    (wjc--assemble (if gen 771 (logior 1 (ash (1+ nargs) 8) 128)) meta)))
+
+(defun wjc--mentions-p (f name)
+  "Does F use NAME (`arguments', %nt, %this or %home) itself, or a function inside that sees F's?"
+  (memq name (wjc-info-mentions (wjc--info f))))
+(defun wjc--uses-arguments-p (f) (and (wjc--mentions-p f 'arguments) (not (seq-some (lambda (p) (memq 'arguments (wjs-pattern-names p))) (nth 2 f)))))
+
+(defun wjc--default-at (slot d)
+  (let ((l (wjc--label))) (wjc--ref slot) (wjc--if-non-nil l) (wjc--expr d) (wjc--set slot) (wjc--at l)))
+
+;; a generator starts by going where it left off; where that can be is known at the end
+(defvar wjc--dispatch-label nil)
+(defun wjc--dispatch-later () (let ((l (wjc--label))) (wjc--goto l) (setf (wjc-fn-ctl wjc) (list (list 'dispatch l)))))
+(defun wjc--dispatch ()
+  (wjc--at (nth 1 (car (last (wjc-fn-ctl wjc)))))
+  (setf (wjc-fn-depth wjc) 3)
+  (dolist (r (wjc-fn-resumes wjc)) (wjc--ref 0) (wjc--const 0) (wjc--op 72 -1) (wjc--const (car r)) (wjc--op 61 -1) (wjc--if-non-nil (nth 1 r)))
+  (wjc--const nil) (wjc--op 135 -1))
+
+(defun wjc--yield (kind)
+  "Hand out the value on top (KIND: yield or await), and push what is sent back."
+  (let* ((d (1- (wjc-fn-depth wjc))) (n (length (wjc-fn-resumes wjc))) (l (wjc--label)) (go (wjc--label)) (thrown (wjc--label))
+         (tries (seq-filter (lambda (c) (eq (car c) 'try)) (wjc-fn-ctl wjc))))
+    (cl-loop for i from 3 below d do (wjc--ref 0) (wjc--const (1- i)) (wjc--ref i) (wjc--op 73 -2) (wjc--drop 1))
+    (wjc--ref 0) (wjc--const 0) (wjc--const n) (wjc--op 73 -2) (wjc--drop 1)
+    (wjc--ref 0) (wjc--const 1) (wjc--const kind) (wjc--op 73 -2) (wjc--drop 1)
+    (dolist (_ tries) (wjc--byte 48))
+    (wjc--op 135 -1)
+    (push (list n l) (wjc-fn-resumes wjc))
+    (wjc--at l)
+    (setf (wjc-fn-depth wjc) 3)
+    (setq tries (reverse tries))
+    (cl-loop for i from 3 below d do
+             (while (and tries (= i (nth 2 (car tries)))) (wjc--push-handler (nth 1 (pop tries))))
+             (wjc--ref 0) (wjc--const (1- i)) (wjc--op 72 -1))
+    (while tries (wjc--push-handler (nth 1 (pop tries))))
+    (wjc--ref 1) (wjc--if-nil go)
+    (wjc--ref 1) (wjc--const 'throw) (wjc--op 61 -1) (wjc--if-non-nil thrown)
+    (wjc--keep-depth (wjc--return-op (lambda () (wjc--ref 2))))
+    (wjc--at thrown) (wjc--const 'wjs-throw) (wjc--ref 2) (wjc--call 1) (wjc--drop 1)
+    (wjc--at go) (wjc--ref 2)))
+
+(defun wjc--push-handler (l) (wjc--const '(error)) (wjc--byte 49) (push (cons (wjc-fn-pc wjc) l) (wjc-fn-fixups wjc)) (wjc--byte 0) (wjc--byte 0) (wjc--deep -1))
+
+;;; ── Leaving ─────────────────────────────────────────────────────────────
+
+(defun wjc--leave (to)
+  "Undo what is in force down to control entry TO (not it): handlers, iterators, `finally's."
+  (let ((all (wjc-fn-ctl wjc)))
+    (while (and (wjc-fn-ctl wjc) (not (eq (car (wjc-fn-ctl wjc)) to)))
+      (let ((c (pop (wjc-fn-ctl wjc))))
+        (pcase (car c)
+          ('try (wjc--byte 48))
+          ;; (it sees the variables that are around it, not those where it is left)
+          ('finally (let ((scopes (wjc-fn-scopes wjc))) (setf (wjc-fn-scopes wjc) (nth 2 c)) (wjc--statement (nth 1 c)) (setf (wjc-fn-scopes wjc) scopes)))
+          ('loop (wjc--close-iter c)))))
+    (setf (wjc-fn-ctl wjc) all)))
+
+(defun wjc--close-iter (loop) (when (nth 5 loop) (wjc--const 'wjs-iter-close) (wjc--ref (nth 5 loop)) (wjc--call 1) (wjc--drop 1)))
+
+(defun wjc--return-op (value)
+  (funcall value)
+  (wjc--leave nil)
+  (when (wjc-fn-gen wjc) (wjc--ref 0) (wjc--const 1) (wjc--const 'done) (wjc--op 73 -2) (wjc--drop 1) (wjc--ref 0) (wjc--const 0) (wjc--const -1) (wjc--op 73 -2) (wjc--drop 1))
+  (wjc--op 135 -1))
+
+(defun wjc--break (kind label)
+  (let ((to (seq-find (lambda (c) (and (memq (car c) '(loop switch label))
+                                       (if label (memq label (nth 4 c)) (if (eq kind 'break) (memq (car c) '(loop switch)) (eq (car c) 'loop)))))
+                      (wjc-fn-ctl wjc))))
+    (unless to (signal 'web-js-syntax (list (format "Illegal %s" kind) 0)))
+    (wjc--keep-depth (wjc--leave to) (when (eq kind 'break) (wjc--close-iter to)) (wjc--drop (- (wjc-fn-depth wjc) (nth 3 to))) (wjc--goto (nth (if (eq kind 'break) 1 2) to)))))
+
+(defmacro wjc--with-ctl (entry &rest body) `(progn (push ,entry (wjc-fn-ctl wjc)) (prog1 (progn ,@body) (pop (wjc-fn-ctl wjc)))))
+
+;;; ── Statements ──────────────────────────────────────────────────────────
+
+(defvar wjc--labels nil "The labels of the statement about to be compiled.")
+
+(defun wjc--statement (s)
+  (let ((labels (prog1 wjc--labels (setq wjc--labels nil))))
+    (pcase (car s)
+      ('expr (wjc--effect (nth 1 s)))
+      ('var (dolist (d (nth 2 s))
+              (cond ((nth 1 d) (wjc--expr (nth 1 d) (and (eq (car (car d)) 'id) (symbol-name (nth 1 (car d))))) (wjc--bind (car d) t))
+                    ((not (eq (nth 1 s) 'var)) (wjc--const nil) (wjc--bind (car d) t)))))
+      ('fdecl)
+      ('cdecl (wjc--class (nth 1 s)) (wjc--set-var (nth 1 (nth 1 s)) t))
+      ('empty)
+      ('return (if (and (null (nth 1 s)) (wjc--derived-p)) (wjc--keep-depth (wjc--return-op (lambda () (wjc--get-var '%this))))
+                 (wjc--keep-depth (wjc--return-op (lambda () (if (nth 1 s) (wjc--expr (nth 1 s)) (wjc--const nil)))))))
+      ('if (let ((else (wjc--label)) (end (wjc--label)))
+             (wjc--test (nth 1 s) else nil)
+             (wjc--statement* (nth 2 s))
+             (if (nth 3 s) (progn (wjc--goto end) (wjc--at else) (wjc--statement* (nth 3 s)) (wjc--at end)) (wjc--at else))))
+      ('block (let ((lex (wjc--lexicals (cdr s))) (l (wjc--label)))
+                (cl-flet ((go () (if (null lex) (mapc #'wjc--statement (cdr s)) (wjc--scoped (wjc--hoist (cdr s)) (mapc #'wjc--statement (cdr s))))))
+                  (if labels (progn (wjc--with-ctl (list 'label l nil (wjc-fn-depth wjc) labels) (go)) (wjc--at l)) (go)))))
+      ('for (wjc--for s labels))
+      ('while (let ((top (wjc--label)) (end (wjc--label)))
+                (wjc--at top) (wjc--test (nth 1 s) end nil)
+                (wjc--with-ctl (list 'loop end top (wjc-fn-depth wjc) labels) (wjc--statement* (nth 2 s)))
+                (wjc--goto top) (wjc--at end)))
+      ('dowhile (let ((top (wjc--label)) (next (wjc--label)) (end (wjc--label)))
+                  (wjc--at top)
+                  (wjc--with-ctl (list 'loop end next (wjc-fn-depth wjc) labels) (wjc--statement* (nth 1 s)))
+                  (wjc--at next) (wjc--test (nth 2 s) top t) (wjc--at end)))
+      ('forof (wjc--for-of s labels))
+      ('forin (wjc--for-in s labels))
+      ((or 'break 'continue) (wjc--break (car s) (nth 1 s)))
+      ('throw (wjc--const 'wjs-throw) (wjc--expr (nth 1 s)) (wjc--call 1) (wjc--drop 1))
+      ('try (wjc--try s))
+      ('switch (wjc--switch s labels))
+      ('with (wjc--scoped
+              (wjc--const 'wjs-to-object) (wjc--expr (nth 1 s)) (wjc--call 1)
+              (wjc--declare (nth 3 s) t) (wjc--ref (- (wjc-fn-depth wjc) 2)) (wjc--set-var* (nth 3 s) t)
+              (push (cons :with (nth 3 s)) (car (wjc-fn-scopes wjc)))
+              (wjc--statement* (nth 2 s))))
+      ('label (if (memq (car (nth 2 s)) '(for forof forin while dowhile block switch label))
+                  (progn (setq wjc--labels (cons (nth 1 s) labels)) (wjc--statement (nth 2 s)))
+                (let ((l (wjc--label))) (wjc--with-ctl (list 'label l nil (wjc-fn-depth wjc) (cons (nth 1 s) labels)) (wjc--statement* (nth 2 s))) (wjc--at l))))
+      ('deffield
+       (wjc--const (if (eq (car (nth 1 s)) 'privname) 'wjs-define-hidden 'wjs-define)) (wjc--get-var '%this) (wjc--key (nth 1 s))
+       (if (nth 2 s) (wjc--expr (nth 2 s) (and (memq (car (nth 1 s)) '(str privname)) (format "%s" (nth 1 (nth 1 s))))) (wjc--const nil))
+       (wjc--call 3) (wjc--drop 1))
+      ((or 'import 'exportfrom))
+      ('export (when (nth 2 s) (wjc--statement (nth 2 s))))
+      ('exportdefault
+       (let ((e (nth 1 s)))
+         (cond ((and (eq (car e) 'func) (nth 1 e)) (wjc--get-var (nth 1 e)))
+               ((and (eq (car e) 'class) (nth 1 e)) (wjc--class e) (wjc--op 137 1) (wjc--set-var (nth 1 e) t))
+               (t (wjc--expr e "default")))
+         (wjc--set-var '%default t)))
+      (_ (error "JavaScript: %S isn't a statement" (car s))))))
+
+(defun wjc--derived-p () (eq (wjc-fn-source wjc) 'derived))
+
+(defun wjc--statement* (s)
+  "A statement that is another's body: what it declares is its own."
+  (if (memq (car s) '(fdecl cdecl)) (wjc--statement (list 'block s)) (wjc--statement s)))
+
+(defun wjc--for (s labels)
+  (pcase-let* ((`(,_ ,init ,test ,step ,body) s) (lex (and (eq (car init) 'var) (not (eq (nth 1 init) 'var)))))
+    (wjc--scoped
+     (when lex (dolist (d (nth 2 init)) (dolist (n (wjs-pattern-names (car d))) (wjc--declare n (eq (nth 1 init) 'const)))))
+     (when init (wjc--statement init))
+     (let ((top (wjc--label)) (next (wjc--label)) (end (wjc--label)))
+       (wjc--at top)
+       (when test (wjc--test test end nil))
+       (wjc--with-ctl (list 'loop end next (wjc-fn-depth wjc) labels) (wjc--statement* body))
+       (wjc--at next)
+       ;; each turn has variables of its own: functions made in this one keep theirs
+       (when lex (dolist (v (car (wjc-fn-scopes wjc))) (when (wjc-var-box (cdr v)) (let ((slot (wjc-var-slot (cdr v)))) (wjc--ref slot) (wjc--op 64 0) (wjc--op 67 0) (wjc--set slot)))))
+       (when step (wjc--effect step))
+       (wjc--goto top)
+       (wjc--at end)))))
+
+(defun wjc--loop-target (kind to)
+  "Pop this turn's value into TO."
+  (when (memq kind '(let const))
+    (let ((v (1- (wjc-fn-depth wjc)))) (dolist (n (wjs-pattern-names to)) (wjc--declare n)) (wjc--ref v)))
+  (wjc--bind to (and kind t)))
+
+(defun wjc--for-of (s labels)
+  (pcase-let ((`(,_ ,kind ,to ,e ,body ,await) s) (top (wjc--label)) (end (wjc--label)) (next (wjc--label)) (done (wjc--label)))
+    (wjc--const (if await 'wjs-async-iter 'wjs-iter)) (wjc--expr e) (wjc--call 1)
+    (let ((it (1- (wjc-fn-depth wjc))))
+      (wjc--at top)
+      (if await (progn (wjc--const 'wjs-iter-result) (wjc--const 'wjs-async-iter-next) (wjc--ref it) (wjc--call 1) (wjc--yield 'await) (wjc--call 1)) (wjc--const 'wjs-iter-next) (wjc--ref it) (wjc--call 1))
+      (wjc--op 137 1) (wjc--const 'wjs--done) (wjc--op 61 -1) (wjc--if-non-nil done)
+      (wjc--with-ctl (list 'loop end next (1+ it) labels it)
+        (push nil (wjc-fn-scopes wjc))
+        (wjc--loop-target kind to)
+        (wjc--statement* body)
+        (pop (wjc-fn-scopes wjc))
+        (wjc--drop (- (wjc-fn-depth wjc) (1+ it))))
+      (wjc--at next) (wjc--goto top)
+      (wjc--at done) (wjc--deep 1) (wjc--drop 1)
+      (wjc--at end) (wjc--drop 1))))
+
+(defun wjc--for-in (s labels)
+  (pcase-let ((`(,_ ,kind ,to ,e ,body) s) (top (wjc--label)) (end (wjc--label)) (next (wjc--label)))
+    (wjc--const 'wjs-for-in-keys) (wjc--expr e) (wjc--call 1)
+    (let ((l (1- (wjc-fn-depth wjc))))
+      (wjc--at top) (wjc--ref l) (wjc--if-nil end)
+      (wjc--with-ctl (list 'loop end next (1+ l) labels)
+        (push nil (wjc-fn-scopes wjc))
+        (wjc--ref l) (wjc--op 64 0)
+        (wjc--ref l) (wjc--op 65 0) (wjc--set l)
+        (wjc--loop-target kind to)
+        (wjc--statement* body)
+        (pop (wjc-fn-scopes wjc))
+        (wjc--drop (- (wjc-fn-depth wjc) (1+ l))))
+      (wjc--at next) (wjc--goto top)
+      (wjc--at end) (wjc--drop 1))))
+
+(defun wjc--try (s)
+  (pcase-let ((`(,_ ,body ,param ,handler ,final) s) (end (wjc--label)))
+    (cl-flet ((caught ()   ; body with its catch
+                (if (not handler) (wjc--statement body)
+                  (let ((l (wjc--label)) (after (wjc--label)) (d (wjc-fn-depth wjc)))
+                    (wjc--push-handler l)
+                    (wjc--with-ctl (list 'try l d) (wjc--statement body))
+                    (wjc--byte 48) (wjc--goto after)
+                    (wjc--at l) (wjc--deep 1)
+                    (wjc--const 'wjs-caught) (wjc--ref d) (wjc--call 1) (wjc--set d)
+                    (push nil (wjc-fn-scopes wjc))
+                    (when param (dolist (n (wjs-pattern-names param)) (wjc--declare n)) (wjc--ref d) (wjc--bind param t))
+                    (wjc--statement handler)
+                    (pop (wjc-fn-scopes wjc))
+                    (wjc--drop (- (wjc-fn-depth wjc) d))
+                    (wjc--at after)))))
+      (if (not final) (caught)
+        (let ((l (wjc--label)) (d (wjc-fn-depth wjc)))
+          (wjc--push-handler l)
+          (wjc--with-ctl (list 'finally final (wjc-fn-scopes wjc))
+            (wjc--with-ctl (list 'try l d) (caught)))
+          (wjc--byte 48)
+          (wjc--statement final)
+          (wjc--goto end)
+          (wjc--at l) (wjc--deep 1)
+          (wjc--statement final)
+          (wjc--const 'wjs-rethrow) (wjc--ref d) (wjc--call 1) (wjc--drop 2)
+          (wjc--at end))))))
+
+(defun wjc--switch (s labels)
+  (let* ((end (wjc--label)) (cases (mapcar (lambda (c) (cons (wjc--label) c)) (nth 2 s))) (all (apply #'append (mapcar #'cdr (nth 2 s)))) (d (wjc-fn-depth wjc)) default)
+    (wjc--expr (nth 1 s))
+    (push nil (wjc-fn-scopes wjc))
+    (wjc--with-ctl (list 'switch end nil d labels)
+      (wjc--hoist all)
+      (dolist (c cases)
+        (if (eq (nth 1 c) 'default) (setq default (car c)) (wjc--same (lambda () (wjc--ref d)) (nth 1 c)) (wjc--if-non-nil (car c))))
+      (if default (wjc--goto default) (wjc--keep-depth (wjc--drop (- (wjc-fn-depth wjc) d)) (wjc--goto end)))
+      (dolist (c cases) (wjc--at (car c)) (mapc #'wjc--statement (cddr c)))
+      (pop (wjc-fn-scopes wjc))
+      (wjc--drop (- (wjc-fn-depth wjc) d)))
+    (wjc--at end)))
+
+;;; ── Binding patterns ────────────────────────────────────────────────────
+
+(defun wjc--bind (to init)
+  "Pop the value on top into pattern TO."
+  (pcase to
+    (`(id ,n) (wjc--set-var n init))
+    (`(pdef ,p ,d)
+     (let ((l (wjc--label)) (v (1- (wjc-fn-depth wjc)))) (wjc--ref v) (wjc--if-non-nil l) (wjc--expr d (and (eq (car p) 'id) (symbol-name (nth 1 p)))) (wjc--set v) (wjc--at l) (wjc--bind p init)))
+    (`(member . ,_) (let ((v (1- (wjc-fn-depth wjc)))) (wjc--put to (lambda () (wjc--ref v))) (wjc--drop 2)))
+    (`(private . ,_) (let ((v (1- (wjc-fn-depth wjc)))) (wjc--put to (lambda () (wjc--ref v))) (wjc--drop 2)))
+    (`(parr ,all)
+     (let ((v (1- (wjc-fn-depth wjc))))
+       (wjc--const 'wjs-iter) (wjc--ref v) (wjc--call 1) (wjc--set v)
+       (dolist (p all)
+         (cond ((eq (car p) 'prest) (wjc--const 'wjs-iter-rest) (wjc--ref v) (wjc--call 1) (wjc--bind (nth 1 p) init))
+               (t (wjc--const 'wjs-iter-step) (wjc--ref v) (wjc--call 1) (if p (wjc--bind p init) (wjc--drop 1)))))
+       (wjc--drop 1)))
+    (`(pobj ,props ,rest)
+     (let ((v (1- (wjc-fn-depth wjc))) keys)
+       (wjc--const 'wjs-need-object) (wjc--ref v) (wjc--call 1) (wjc--drop 1)
+       (dolist (p props)
+         (if (and rest (eq (car (car p)) 'computed)) (push (car p) keys) (push (car p) keys))
+         (wjc--const (if (eq (car (car p)) 'str) 'wjs-get 'wjs-get-el)) (wjc--ref v) (wjc--key (car p)) (wjc--call 2) (wjc--bind (nth 1 p) init))
+       (when rest
+         (wjc--const 'wjs-object-rest) (wjc--ref v) (dolist (k keys) (wjc--key k)) (wjc--call (1+ (length keys))) (wjc--bind rest init))
+       (wjc--drop 1)))
+    (_ (error "JavaScript: can't assign to %S" (car-safe to)))))
+
+(defun wjc--key (k)
+  "Push property name K: a symbol when it is known."
+  (pcase k
+    (`(str ,s) (wjc--const (let ((n (wjc--index s))) (or n (wjs-key s)))))
+    (`(num ,n) (wjc--const n))
+    (`(privname ,n) (wjc--const (wjs-key (concat "#" (symbol-name n)))))
+    (`(computed ,e) (wjc--expr e))
+    (_ (wjc--expr k))))
+(defun wjc--index (s) (and (string-match-p "\\`\\(?:0\\|[1-9][0-9]\\{0,8\\}\\)\\'" s) (string-to-number s)))
+(defun wjc--named-p (k) "Is member name K a name (not an index, nor computed)?" (and (eq (car k) 'str) (not (wjc--index (nth 1 k)))))
+
+(defun wjc--put (to value)
+  "Assign what VALUE pushes to member TO; it is left on top."
+  (pcase to
+    (`(member (super) ,k ,_) (wjc--const 'wjs-put-el) (wjc--get-var '%this) (wjc--key k) (funcall value) (wjc--call 3))
+    (`(member ,o ,k ,_) (wjc--const (if (wjc--named-p k) 'wjs-put 'wjs-put-el)) (wjc--expr o) (wjc--key k) (funcall value) (wjc--call 3))
+    (`(private ,o ,n ,_) (wjc--const 'wjs-put-hidden) (wjc--expr o) (wjc--key (list 'privname n)) (funcall value) (wjc--call 3))))
+
+;;; ── Expressions ─────────────────────────────────────────────────────────
+
+(defconst wjc--binary-functions
+  '((+ . wjs-add) (- . wjs-sub) (* . wjs-mul) (/ . wjs-div) (% . wjs-rem) (** . wjs-pow) (& . wjs-and) (| . wjs-or) (^ . wjs-xor) (<< . wjs-shl) (>> . wjs-shr) (>>> . wjs-ushr)))
+(defconst wjc--test-functions '((< . wjs-lt) (> . wjs-gt) (<= . wjs-le) (>= . wjs-ge) (== . wjs-equal) (in . wjs-in) (instanceof . wjs-instanceof)))
+
+(defun wjc--boolean-p (e)
+  "Is E's value always true or false?"
+  (pcase e
+    (`(binary ,op . ,_) (or (assq op wjc--test-functions) (memq op '(=== !== !=))))
+    (`(unary ! ,_) t) (`(,(or 'true 'false 'hasprivate) . ,_) t)
+    (`(unary delete ,_) t)
+    (`(logical ,(or '&& '||) ,a ,b) (and (wjc--boolean-p a) (wjc--boolean-p b)))))
+
+(defun wjc--same (a b)
+  "Push t or nil: is what A pushes === expression B?"
+  (pcase b
+    ((or '(null) '(true) '(false) '(id undefined) '(unary void (num 0))) (funcall a) (wjc--expr b) (wjc--op 61 -1))
+    (`(str ,s) (funcall a) (wjc--const s) (wjc--op 154 -1))
+    (_ (wjc--const 'wjs-same) (funcall a) (wjc--expr b) (wjc--call 2))))
+(defun wjc--constant-p (e) (or (memq (car e) '(null true false str)) (equal e '(id undefined)) (equal e '(unary void (num 0)))))
+
+(defun wjc--condition (e)
+  "Push t or nil for boolean expression E."
+  (pcase e
+    ('(true) (wjc--const t)) ('(false) (wjc--const nil))
+    (`(unary ! ,x) (if (wjc--boolean-p x) (wjc--condition x) (wjc--const 'wjs-true) (wjc--expr x) (wjc--call 1)) (wjc--op 63 0))
+    (`(unary delete ,x)
+     (pcase x
+       (`(member ,o ,k ,_) (wjc--const 'wjs-delete) (wjc--expr o) (wjc--key k) (wjc--call 2))
+       (`(chain ,(and m `(member ,o ,k ,_)))   ; (where the chain is left early there is nothing to delete: true)
+        (let* ((end (wjc--label)) (wjc--chain (cons end (wjc-fn-depth wjc))))
+          (wjc--const 'wjs-delete) (wjc--expr o) (wjc--maybe-null m 0) (wjc--key k) (wjc--call 2) (wjc--op 63 0) (wjc--at end) (wjc--op 63 0)))
+       (_ (wjc--effect x) (wjc--const t))))
+    (`(hasprivate ,n ,o) (wjc--const 'wjs-has-own) (wjc--expr o) (wjc--key (list 'privname n)) (wjc--call 2))
+    (`(binary ,op ,a ,b)
+     (pcase op
+       ((or '=== '!==) (if (and (wjc--constant-p a) (not (wjc--constant-p b))) (wjc--same (lambda () (wjc--expr b)) a) (wjc--same (lambda () (wjc--expr a)) b))
+        (when (eq op '!==) (wjc--op 63 0)))
+       ((or '== '!=)
+        (cond ((member b '((null) (id undefined) (unary void (num 0)))) (wjc--expr a) (wjc--const wjc--nothing) (wjc--op 62 -1) )
+              ((equal a '(null)) (wjc--expr b) (wjc--const wjc--nothing) (wjc--op 62 -1))
+              (t (wjc--const 'wjs-equal) (wjc--expr a) (wjc--expr b) (wjc--call 2)))
+        (when (eq op '!=) (wjc--op 63 0)))
+       (_ (wjc--const (cdr (assq op wjc--test-functions))) (wjc--expr a) (wjc--expr b) (wjc--call 2))))
+    (_ (let ((no (wjc--label)) (end (wjc--label))) (wjc--test e no nil) (wjc--const t) (wjc--goto end) (wjc--at no) (wjc--deep -1) (wjc--const nil) (wjc--at end)))))
+
+(defun wjc--test (e label when)
+  "Go to LABEL if E is true (WHEN) or false (not WHEN); go on otherwise."
+  (pcase e
+    (`(unary ! ,x) (wjc--test x label (not when)))
+    (`(logical && ,a ,b)
+     (if when (let ((no (wjc--label))) (wjc--test a no nil) (wjc--test b label t) (wjc--at no)) (wjc--test a label nil) (wjc--test b label nil)))
+    (`(logical || ,a ,b)
+     (if when (progn (wjc--test a label t) (wjc--test b label t)) (let ((yes (wjc--label))) (wjc--test a yes t) (wjc--test b label nil) (wjc--at yes))))
+    ('(true) (when when (wjc--goto label))) ('(false) (unless when (wjc--goto label)))
+    (_ (if (wjc--boolean-p e) (wjc--condition e) (wjc--const 'wjs-true) (wjc--expr e) (wjc--call 1))
+       (if when (wjc--if-non-nil label) (wjc--if-nil label)))))
+
+(defun wjc--effect (e)
+  "E, for what it does."
+  (pcase e
+    (`(assign = (id ,n) ,v) (wjc--expr v (symbol-name n)) (wjc--set-var n))
+    (`(update ,op ,_ (id ,n)) (wjc--step op (lambda () (wjc--get-var n))) (wjc--set-var n))
+    (`(seq . ,all) (mapc #'wjc--effect all))
+    (`(logical && ,a ,b) (let ((l (wjc--label))) (wjc--test a l nil) (wjc--effect b) (wjc--at l)))
+    (`(logical || ,a ,b) (let ((l (wjc--label))) (wjc--test a l t) (wjc--effect b) (wjc--at l)))
+    (`(cond ,c ,a ,b) (let ((else (wjc--label)) (end (wjc--label))) (wjc--test c else nil) (wjc--effect a) (wjc--goto end) (wjc--at else) (wjc--effect b) (wjc--at end)))
+    (_ (wjc--expr e) (wjc--drop 1))))
+
+(defun wjc--step (op value)
+  "Push VALUE one more or less."
+  (let ((slow (wjc--label)) (end (wjc--label)) (d (wjc-fn-depth wjc)))
+    (funcall value)
+    (wjc--op 137 1) (wjc--op 168 0) (wjc--if-nil slow)   ; integerp
+    (wjc--op (if (eq op '++) 84 83) 0) (wjc--goto end)
+    (wjc--at slow) (wjc--const (if (eq op '++) 'wjs-inc 'wjs-dec)) (wjc--ref d) (wjc--call 1) (wjc--set d)
+    (wjc--at end)))
+
+(defun wjc--expr (e &optional name)
+  "Push E's value.  NAME: what a function made here is called."
+  (pcase (car e)
+    ((or 'num 'str) (wjc--const (nth 1 e)))
+    ('id (wjc--get-var (nth 1 e)))
+    ('this (wjc--get-var '%this))
+    ('null (wjc--const :null)) ('true (wjc--const t)) ('false (wjc--const :false))
+    ('bigint (wjc--const 'cons) (wjc--const 'big) (wjc--const (nth 1 e)) (wjc--call 2))
+    ('member (if (equal (nth 1 e) '(super)) (progn (wjc--const 'wjs-super-get) (wjc--get-var '%home) (wjc--key (nth 2 e)) (wjc--get-var '%this) (wjc--call 3))
+               (wjc--const (if (wjc--named-p (nth 2 e)) 'wjs-get 'wjs-get-el)) (wjc--expr (nth 1 e)) (wjc--maybe-null e 1) (wjc--key (nth 2 e)) (wjc--call 2)))
+    ('private (wjc--const 'wjs-get) (wjc--expr (nth 1 e)) (wjc--maybe-null e 1) (wjc--key (list 'privname (nth 2 e))) (wjc--call 2))
+    ('chain (let ((end (wjc--label)) (d (wjc-fn-depth wjc))) (let ((wjc--chain (cons end d))) (wjc--expr (nth 1 e))) (wjc--at end)))
+    ('call (wjc--call-expr e))
+    ('new (if (wjc--spread-p (nth 2 e)) (progn (wjc--const 'apply) (wjc--const 'wjs-new) (wjc--expr (nth 1 e)) (wjc--argument-list (nth 2 e)) (wjc--call 3))
+            (wjc--const 'wjs-new) (wjc--expr (nth 1 e)) (dolist (a (nth 2 e)) (wjc--expr a)) (wjc--call (1+ (length (nth 2 e))))))
+    ('func (wjc--function e name))
+    ('class (wjc--class e name))
+    ('assign (wjc--assign e))
+    ('update (pcase-let ((`(,_ ,op ,prefix ,to) e))
+               (pcase to
+                 (`(id ,n) (if prefix (progn (wjc--step op (lambda () (wjc--get-var n))) (wjc--op 137 1) (wjc--set-var n))
+                             (wjc--const 'wjs-number) (wjc--get-var n) (wjc--call 1) (let ((v (1- (wjc-fn-depth wjc)))) (wjc--step op (lambda () (wjc--ref v)))) (wjc--set-var n)))
+                 (_ (wjc--const (if prefix 'wjs-step-before 'wjs-step-after)) (wjc--expr (nth 1 to)) (wjc--key (if (eq (car to) 'private) (list 'privname (nth 2 to)) (nth 2 to)))
+                    (wjc--const (if (eq op '++) 1 -1)) (wjc--call 3)))))
+    ('unary (pcase (nth 1 e)
+              ('typeof (pcase (nth 2 e)
+                         (`(id ,(and n (guard (wjc--with-path n)))) (wjc--const 'wjs-typeof) (let ((wjc--soft t)) (wjc--get-var n)) (wjc--call 1))
+                         (`(id ,(and n (guard (not (wjc--lookup n))) (guard (not (assq n wjc--imports))))) (wjc--const 'wjs-global-typeof) (wjc--const (wjs-key (symbol-name n))) (wjc--call 1))
+                         (x (wjc--const 'wjs-typeof) (wjc--expr x) (wjc--call 1))))
+              ('void (wjc--effect (nth 2 e)) (wjc--const nil))
+              ((or '! 'delete) (wjc--materialize e))
+              (op (wjc--const (pcase op ('- 'wjs-negate) ('+ 'wjs-to-number) ('~ 'wjs-not))) (wjc--expr (nth 2 e)) (wjc--call 1))))
+    ('binary (if (wjc--boolean-p e) (wjc--materialize e)
+               (wjc--const (cdr (assq (nth 1 e) wjc--binary-functions))) (wjc--expr (nth 2 e)) (wjc--expr (nth 3 e)) (wjc--call 2)))
+    ('hasprivate (wjc--materialize e))
+    ('logical (if (wjc--boolean-p e) (wjc--materialize e)
+                (let ((end (wjc--label)) (d (wjc-fn-depth wjc)))
+                  (wjc--expr (nth 2 e))
+                  (if (eq (nth 1 e) '\?\?) (progn (wjc--ref d) (wjc--const wjc--nothing) (wjc--op 62 -1) (wjc--if-nil end))
+                    (wjc--const 'wjs-true) (wjc--ref d) (wjc--call 1) (if (eq (nth 1 e) '&&) (wjc--if-nil end) (wjc--if-non-nil end)))
+                  (wjc--drop 1) (wjc--expr (nth 3 e)) (wjc--at end))))
+    ('cond (let ((else (wjc--label)) (end (wjc--label)))
+             (wjc--test (nth 1 e) else nil) (wjc--expr (nth 2 e) name) (wjc--goto end) (wjc--at else) (wjc--deep -1) (wjc--expr (nth 3 e) name) (wjc--at end)))
+    ('seq (let ((l (cdr e))) (while (cdr l) (wjc--effect (pop l))) (wjc--expr (car l))))
+    ((and (or 'array 'object) (guard (wjc--data-p e))) (wjc--const 'wjs-literal) (wjc--const e) (wjc--call 1))
+    ('array (if (wjc--spread-p (nth 1 e)) (progn (wjc--const 'wjs-list-array) (wjc--argument-list (nth 1 e)) (wjc--call 1))
+              (wjc--const 'wjs-array) (dolist (x (nth 1 e)) (if x (wjc--expr x) (wjc--const nil))) (wjc--call (length (nth 1 e)))))
+    ('object (wjc--object (nth 1 e)))
+    ('tmpl (wjc--const 'wjs-template) (let ((n 0) (xs (nth 3 e))) (dolist (s (nth 1 e)) (wjc--const s) (setq n (1+ n)) (when xs (wjc--expr (pop xs)) (setq n (1+ n)))) (wjc--call n)))
+    ('tagged (pcase-let ((`(,_ ,f ,cooked ,raw ,xs) e))
+               (wjc--callee f)
+               (wjc--const 'wjs-template-object) (wjc--const (list cooked raw)) (wjc--call 1)
+               (dolist (x xs) (wjc--expr x)) (wjc--call (+ 2 (length xs))) (wjc--after-callee f)))
+    ('regex (wjc--const 'wjs-regexp) (wjc--const (nth 1 e)) (wjc--const (nth 2 e)) (wjc--call 2))
+    ('yield (if (nth 2 e) (wjc--yield-star (nth 1 e))
+              (if (nth 1 e) (wjc--expr (nth 1 e)) (wjc--const nil))
+              (when (eq (wjc-fn-gen wjc) 'asyncgen) (wjc--yield 'await))
+              (wjc--yield 'yield)))
+    ('await (wjc--expr (nth 1 e)) (if (wjc-fn-gen wjc) (wjc--yield 'await) (error "JavaScript: `await' outside an async function")))
+    ('newtarget (wjc--get-var '%nt))
+    ('importcall (wjc--const 'wjs-import) (wjc--expr (nth 1 e)) (wjc--const wjc--module-url) (wjc--call 2))
+    ('importmeta (wjc--const 'wjs-import-meta) (wjc--const wjc--module-url) (wjc--call 1))
+    ('spread (signal 'web-js-syntax (list "Unexpected ..." 0)))
+    (_ (signal 'web-js-syntax (list (format "Unexpected %s" (car-safe e)) 0)))))
+
+
+(defun wjc--maybe-null (e pos)
+  "E is a member or a call that may be `?.': leave the chain if what is on top is nothing."
+  (ignore pos)
+  (when (nth 3 e)
+    (let ((go (wjc--label)))
+      (wjc--op 137 1) (wjc--const wjc--nothing) (wjc--op 62 -1) (wjc--if-nil go)
+      (wjc--keep-depth (wjc--drop (- (wjc-fn-depth wjc) (cdr wjc--chain))) (wjc--const nil) (wjc--goto (car wjc--chain)))
+      (wjc--at go))))
+
+(defun wjc--materialize (e)
+  (let ((no (wjc--label)) (end (wjc--label))) (wjc--test* e no) (wjc--const t) (wjc--goto end) (wjc--at no) (wjc--deep -1) (wjc--const :false) (wjc--at end)))
+(defun wjc--test* (e no) (wjc--test e no nil))
+
+(defun wjc--yield-star (e)
+  "yield* E: what E's iterator gives, one after another."
+  (wjc--const 'wjs-iter) (wjc--expr e) (wjc--call 1)
+  (let ((it (1- (wjc-fn-depth wjc))) (top (wjc--label)) (end (wjc--label)))
+    (wjc--at top) (wjc--const 'wjs-iter-next) (wjc--ref it) (wjc--call 1)
+    (wjc--op 137 1) (wjc--const 'wjs--done) (wjc--op 61 -1) (wjc--if-non-nil end)
+    (wjc--yield 'yield) (wjc--drop 1) (wjc--goto top)
+    (wjc--at end) (wjc--deep 1) (wjc--drop 1) (wjc--const 'wjs-iter-value) (wjc--ref it) (wjc--call 1) (wjc--set it)))
+
+(defun wjc--spread-p (all) (seq-some (lambda (a) (eq (car-safe a) 'spread)) all))
+(defun wjc--argument-list (all)
+  "Push ALL's values as a list, the spread ones spread."
+  (let ((n 0) (run 0))
+    (wjc--const 'append)
+    (cl-flet ((flush () (when (> run 0) (wjc--byte 175) (wjc--byte run) (wjc--deep (- 1 run)) (setq n (1+ n) run 0))))
+      (dolist (a all)
+        (if (eq (car-safe a) 'spread) (progn (flush) (wjc--const 'wjs-spread) (wjc--expr (nth 1 a)) (wjc--call 1) (setq n (1+ n)))
+          (if a (wjc--expr a) (wjc--const nil)) (setq run (1+ run)) (when (= run 200) (flush))))
+      (flush))
+    (wjc--const nil) (wjc--call (1+ n))))
+
+(defun wjc--callee (f)
+  "Push function F and its `this'; for a member, over the object itself."
+  (pcase f
+    (`(member (super) ,k ,_) (wjc--expr f) (ignore k) (wjc--get-var '%this))
+    (`(,(or 'member 'private) ,o . ,_)
+     (wjc--expr o)
+     (let ((at (1- (wjc-fn-depth wjc))))
+       (wjc--maybe-null f 0)
+       (let ((k (if (eq (car f) 'private) (list 'privname (nth 2 f)) (nth 2 f))))
+         (wjc--const (if (or (eq (car f) 'private) (wjc--named-p k)) 'wjs-get-method 'wjs-get-method-el)) (wjc--ref at) (wjc--key k) (wjc--call 2))
+       (wjc--ref at)))
+    (_ (wjc--expr f) (wjc--const nil))))
+(defun wjc--after-callee (f) (when (and (memq (car f) '(member private)) (not (equal (nth 1 f) '(super)))) (wjc--drop 1 t)))
+
+(defun wjc--call-expr (e)
+  (pcase-let ((`(,_ ,f ,args ,optional) e))
+    (cond
+     ((equal f '(super))
+      (wjc--const 'wjs-super-call) (wjc--get-var '%fn) (wjc--get-var '%nt) (wjc--argument-list args) (wjc--call 3)
+      (wjc--op 137 1) (wjc--set-var '%this)
+      (when (wjc--lookup '%fields) (wjc--const 'wjs-init-fields) (wjc--get-var '%fields) (wjc--get-var '%this) (wjc--call 2) (wjc--drop 1)))
+     ((wjc--spread-p args)
+      (let ((d (wjc-fn-depth wjc)))
+        (wjc--callee f)
+        (when optional (wjc--optional-call))
+        (let ((this (1- (wjc-fn-depth wjc))))
+          (wjc--const 'apply) (wjc--ref (1- this)) (wjc--ref this) (wjc--argument-list args) (wjc--call 3))
+        (wjc--drop (- (wjc-fn-depth wjc) d 1) t)))
+     (t (wjc--callee f)
+        (when optional (wjc--optional-call))
+        (dolist (a args) (wjc--expr a))
+        (wjc--call (1+ (length args)))
+        (wjc--after-callee f)))))
+(defun wjc--optional-call ()
+  "[F THIS] on the stack: leave the chain if F is nothing."
+  (let ((go (wjc--label)))
+    (wjc--ref (- (wjc-fn-depth wjc) 2)) (wjc--const wjc--nothing) (wjc--op 62 -1) (wjc--if-nil go)
+    (wjc--keep-depth (wjc--drop (- (wjc-fn-depth wjc) (cdr wjc--chain))) (wjc--const nil) (wjc--goto (car wjc--chain)))
+    (wjc--at go)))
+
+(defun wjc--assign (e)
+  (pcase-let ((`(,_ ,op ,to ,v) e))
+    (cond
+     ((eq op '=)
+      (pcase to
+        (`(id ,n) (wjc--expr v (symbol-name n)) (wjc--op 137 1) (wjc--set-var n))
+        (`(,(or 'member 'private) . ,_) (wjc--put to (lambda () (wjc--expr v))))
+        (_ (wjc--expr v) (wjc--op 137 1) (wjc--bind to nil))))
+     ((memq op '(&&= ||= \?\?=))
+      (let ((end (wjc--label)) (d (wjc-fn-depth wjc)))
+        (wjc--expr to)
+        (if (eq op '\?\?=) (progn (wjc--ref d) (wjc--const wjc--nothing) (wjc--op 62 -1) (wjc--if-nil end))
+          (wjc--const 'wjs-true) (wjc--ref d) (wjc--call 1) (if (eq op '&&=) (wjc--if-nil end) (wjc--if-non-nil end)))
+        (wjc--drop 1) (wjc--assign (list 'assign '= to v)) (wjc--at end)))
+     (t
+      (let ((f (cdr (assq (intern (substring (symbol-name op) 0 -1)) wjc--binary-functions))))
+        (pcase to
+          (`(id ,n) (wjc--const f) (wjc--get-var n) (wjc--expr v) (wjc--call 2) (wjc--op 137 1) (wjc--set-var n))
+          (_ (let* ((priv (eq (car to) 'private)) (k (if priv (list 'privname (nth 2 to)) (nth 2 to))))
+               (wjc--const (if priv 'wjs-put-hidden 'wjs-put-el))
+               (if (equal (nth 1 to) '(super)) (wjc--get-var '%this) (wjc--expr (nth 1 to)))
+               (wjc--key k)
+               (let ((d (wjc-fn-depth wjc)))
+                 (wjc--const f) (wjc--const 'wjs-get-el) (wjc--ref (- d 2)) (wjc--ref (1- d)) (wjc--call 2) (wjc--expr v) (wjc--call 2))
+               (wjc--call 3)))))))))
+
+(defun wjc--data-p (e)
+  "Is E a big literal of nothing but data?  Its tree is kept then, instead of code that makes it."
+  (let ((n 0))
+    (cl-labels ((plain (x) (setq n (1+ n))
+                       (pcase x
+                         ((or 'nil `(num ,_) `(str ,_) '(null) '(true) '(false) '(id undefined)) t)
+                         (`(array ,l) (cl-every #'plain l))
+                         (`(object ,l) (cl-every (lambda (p) (and (eq (car p) 'prop) (memq (car (nth 1 p)) '(str num)) (not (equal (nth 1 p) '(str "__proto__"))) (plain (nth 2 p)))) l)))))
+      (and (cdr (nth 1 e)) (plain e) (> n 24)))))
+(defun wjc--object (props)
+  (let ((plain (seq-take-while (lambda (p) (and (eq (car p) 'prop) (wjc--named-p (nth 1 p)) (not (equal (nth 1 p) '(str "__proto__"))) (not (wjc--needs-home-p (nth 2 p))))) props)) (n 0))
+    (wjc--const 'wjs-object)
+    (dolist (p (seq-take plain 60)) (wjc--key (nth 1 p)) (wjc--expr (nth 2 p) (nth 1 (nth 1 p))) (setq n (+ n 2)))
+    (wjc--call n)
+    (let ((rest (nthcdr (min 60 (length plain)) props)) (o (1- (wjc-fn-depth wjc))))
+      (dolist (p rest)
+        (pcase p
+          (`(spread ,e) (wjc--const 'wjs-copy-props) (wjc--ref o) (wjc--expr e) (wjc--call 2) (wjc--drop 1))
+          (`(cover . ,_) (signal 'web-js-syntax (list "Invalid shorthand property" 0)))
+          (`(prop (str "__proto__") ,e) (wjc--const 'wjs-set-proto) (wjc--ref o) (wjc--expr e) (wjc--call 2) (wjc--drop 1))
+          (`(,kind ,k ,e)
+           (let ((home (wjc--needs-home-p e)))
+             (when home (push (list (cons '%home (wjc-var-make :name '%home :slot (wjc-fn-depth wjc) :box t))) (wjc-fn-scopes wjc)) (wjc--ref o) (wjc--op 67 0))
+             (wjc--const (pcase kind ('get 'wjs-define-getter) ('set 'wjs-define-setter) (_ 'wjs-define)))
+             (wjc--ref o) (wjc--key k) (wjc--expr e (and (memq (car k) '(str num)) (format "%s" (nth 1 k)))) (wjc--call 3) (wjc--drop 1)
+             (when home (pop (wjc-fn-scopes wjc)) (wjc--drop 1)))))))))
+(defun wjc--needs-home-p (e) (and (eq (car e) 'func) (plist-get (nth 4 e) :method) (wjc--mentions-p e '%home)))
+
+(defun wjc--class (c &optional name)
+  "Push class C."
+  (pcase-let* ((all (wjc--class-functions c)) (`(,ctor ,fields ,members) (gethash all wjc--infos)) (d (wjc-fn-depth wjc)) (own (nth 1 c)))
+    (wjc--scoped
+     (push (cons '%fn (wjc-var-make :name '%fn :slot d :box t)) (car (wjc-fn-scopes wjc)))
+     (push (cons '%home (wjc-var-make :name '%home :slot (1+ d) :box t)) (car (wjc-fn-scopes wjc)))
+     (push (cons '%fields (wjc-var-make :name '%fields :slot (+ 2 d) :box t)) (car (wjc-fn-scopes wjc)))
+     (when own (push (cons own (wjc-var-make :name own :slot d :box t :const t)) (car (wjc-fn-scopes wjc))))
+     (dotimes (_ 3) (wjc--const nil) (wjc--op 67 0))
+     (unless fields (setcdr (assq '%fields (car (wjc-fn-scopes wjc))) nil) (setf (car (wjc-fn-scopes wjc)) (assq-delete-all '%fields (car (wjc-fn-scopes wjc)))))
+     (wjc--const 'wjs-class) (wjc--closure ctor (or (and own (symbol-name own)) name ""))
+     (wjc--const (and (nth 2 c) t)) (if (nth 2 c) (wjc--expr (nth 2 c)) (wjc--const nil)) (wjc--ref d) (wjc--ref (1+ d)) (wjc--call 5) (wjc--drop 1)
+     (when fields (wjc--ref (+ 2 d)) (wjc--closure fields "") (wjc--op 160 -1) (wjc--drop 1))
+     ;; (what a class does with itself comes after all its methods)
+     (dolist (m (append (seq-remove (lambda (m) (eq (car m) 'static)) members) (seq-filter (lambda (m) (eq (car m) 'static)) members)))
+       (let* ((static (or (eq (car m) 'static) (nth 1 m))))
+         (cl-flet ((body ()
+                     (pcase m
+                       (`(static ,f) (wjc--closure f "") (wjc--ref d) (wjc--op 64 0) (wjc--call 1) (wjc--drop 1))
+                       (`(,kind ,_ ,k ,f)
+                        (wjc--const (pcase kind ('get 'wjs-define-hidden-getter) ('set 'wjs-define-hidden-setter) (_ 'wjs-define-hidden)))
+                        (wjc--ref (if static d (1+ d))) (wjc--op 64 0) (wjc--key k) (wjc--closure f (and (memq (car k) '(str privname)) (format "%s" (nth 1 k)))) (wjc--call 3) (wjc--drop 1)))))
+           (if static   ; `super' in it is the parent class
+               (progn (push (list (cons '%home (wjc-var-make :name '%home :slot d :box t))) (wjc-fn-scopes wjc)) (body) (pop (wjc-fn-scopes wjc)))
+             (body)))))
+     ;; what stays when the scope goes: the class, where its box was
+     (wjc--ref d) (wjc--op 64 0) (wjc--set d)
+     (setf (wjc-fn-scopes wjc) (cons nil (cdr (wjc-fn-scopes wjc))))
+     (wjc--drop 2) (wjc--deep -1))
+    (wjc--deep 1)))
+
+;;; ── The way in ──────────────────────────────────────────────────────────
+
+(defun wjs-compile (text &optional url)
+  "Script TEXT as a Lisp function (THIS)."
+  (wjs-compile-tree (web-js-parse text) text url))
+
+(defun wjs-compile-tree (tree text &optional url)
+  "Script TREE, made of TEXT, as a Lisp function (THIS)."
+  ;; (js_compile.cpp does the same as all of this file, much faster)
+  (if (fboundp 'eemacs--js-compile) (eemacs--js-compile tree text url nil nil) (wjc--compile-tree tree text url)))
+(defun wjs-compile-module (tree text url imports)
+  "Module TREE as an async function (THIS EXPORT), EXPORT called with an alist (NAME . BOX) before it runs.
+IMPORTS: (LOCAL NAMESPACE KEY)..."
+  (if (fboundp 'eemacs--js-compile) (eemacs--js-compile tree text url imports t) (wjc--compile-module tree text url imports)))
+
+(defun wjc--compile-tree (tree text url)
+  (let* ((wjc--infos (make-hash-table :test 'eq)) (wjc--source text) (wjc--module-url url) (wjc--imports nil) (wjc--labels nil) (max-lisp-eval-depth 20000)
+         (strict (wjc--strict-p tree))
+         (names (append (mapcar #'list (wjc--vars tree)) (mapcar (lambda (d) (cons (car d) t)) (wjc--lexicals tree))))
+         (functions (delq nil (mapcar (lambda (s) (and (eq (car s) 'fdecl) (nth 1 (nth 1 s)))) tree)))
+         (i (wjc-info-make :strict strict)) (all (make-hash-table :test 'eq))
+         (wjc (wjc-fn-make :info i :strict strict :scopes (list nil))))
+    (dolist (s tree) (wjc--scan s i all))
+    (wjc--deep 1)
+    (push (cons '%this (wjc-var-make :name '%this :slot 0)) (car (wjc-fn-scopes wjc)))
+    ;; what a script declares is everyone's
+    (dolist (n names)
+      (wjc--const (if (and (cdr n) (not (memq (car n) functions))) 'wjs-declare-lexical 'wjs-declare-var)) (wjc--const (wjs-key (symbol-name (car n)))) (wjc--call 1) (wjc--drop 1))
+    (dolist (s tree) (when (eq (car s) 'fdecl) (wjc--closure (nth 1 s) nil) (wjc--set-var (nth 1 (nth 1 s)) t)))
+    ;; its value is its last expression's (what eval gives)
+    (let ((last (car (last tree))))
+      (dolist (s tree) (if (and (eq s last) (eq (car s) 'expr)) (progn (wjc--expr (nth 1 s)) (wjc--op 135 -1)) (wjc--statement s)))
+      (wjc--const nil) (wjc--op 135 -1))
+    (wjc--assemble 257 (wjs-meta-make :name ""))))
+
+(defun wjc--compile-module (tree text url imports)
+  (let* ((wjc--infos (make-hash-table :test 'eq)) (wjc--source text) (wjc--module-url url) (wjc--imports imports) (wjc--labels nil) (max-lisp-eval-depth 20000)
+         (exports nil) body)
+    (dolist (s tree)
+      (pcase s
+        (`(export ,names ,_) (dolist (n names) (push (list (nth 1 n) (intern (car n))) exports)))
+        (`(exportdefault ,_) (push (list "default" '%default) exports))))
+    ;; the boxes are handed over first, by a call the compiler knows
+    (setq body (append (list '(var var (((id %default) nil)))) (list (list 'expr (list 'exportboxes exports))) tree))
+    (let* ((f (list 'func nil '((id %export)) body '(:async t :method t)))
+           (i (wjc--info f t)) (wjc (wjc-fn-make :info i :strict t :scopes (list nil))))
+      (puthash '%default t (wjc-info-inner i)) (puthash '%default t (wjc-info-assigned i))
+      (dolist (x exports) (puthash (nth 1 x) t (wjc-info-inner i)) (puthash (nth 1 x) t (wjc-info-assigned i)))
+      (wjc--compile-function f nil "module"))))
+
+(advice-add 'wjc--expr :around
+            (lambda (f e &rest r)
+              (if (not (eq (car e) 'exportboxes)) (apply f e r)
+                (wjc--get-var '%export) (wjc--const nil)
+                (let ((n 0))
+                  (dolist (x (nth 1 e))
+                    (let ((v (wjc--lookup (nth 1 x))))
+                      (wjc--const 'cons) (wjc--const (nth 0 x)) (if (and v (wjc-var-box v)) (wjc--ref (wjc-var-slot v)) (wjc--const (or (assq (nth 1 x) wjc--imports) (list nil)))) (wjc--call 2) (setq n (1+ n))))
+                  (wjc--call (1+ n)))))
+            '((name . wjc-exports)))
+
+(provide 'web-js-compile)
+;;; web-js-compile.el ends here

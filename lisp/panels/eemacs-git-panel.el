@@ -1,0 +1,187 @@
+;;; eemacs-git-panel.el --- the Git panel  -*- lexical-binding: t -*-
+
+;;; ── The Git panel ───────────────────────────────────────────────────────
+
+(require 'cl-lib)
+(require 'seq)
+
+(defvar eemacs--panel nil "The dock's panel Lisp fills: `git', `outline', or nil (the files).")
+(defvar eemacs--git nil
+  "What `git status' last said: (ROOT BRANCH AHEAD BEHIND UPSTREAM-P FILES), FILES
+a list of (PATH INDEX WORKTREE), the two status letters.")
+(defvar eemacs--git-proc nil)
+(defvar eemacs--git-again nil)
+
+(defun eemacs--git-top ()
+  "The repository the selected window's file (or the project) is in."
+  (let* ((w (or (minibuffer-selected-window) (selected-window)))
+         (dir (buffer-local-value 'default-directory (window-buffer w)))
+         (top (or (locate-dominating-file dir ".git") (locate-dominating-file default-directory ".git"))))
+    (and top (file-name-as-directory (expand-file-name top)))))
+
+(defun eemacs--git-parse (root text)
+  (let ((branch "") (ahead 0) (behind 0) (up nil) files (parts (split-string text "\0")))
+    (while parts
+      (let ((l (pop parts)))
+        (cond
+         ((string-prefix-p "# branch.head " l) (setq branch (substring l 14)))
+         ((string-prefix-p "# branch.upstream " l) (setq up t))
+         ((string-match "\\`# branch\\.ab \\+\\([0-9]+\\) -\\([0-9]+\\)" l)
+          (setq ahead (string-to-number (match-string 1 l)) behind (string-to-number (match-string 2 l))))
+         ((string-match "\\`1 \\(.\\)\\(.\\) \\(?:[^ ]+ \\)\\{6\\}" l)
+          (push (list (substring l (match-end 0)) (aref l 2) (aref l 3)) files))
+         ((string-match "\\`2 \\(.\\)\\(.\\) \\(?:[^ ]+ \\)\\{7\\}" l)   ; renamed: the old name follows
+          (push (list (substring l (match-end 0)) (aref l 2) (aref l 3)) files)
+          (pop parts))
+         ((string-match "\\`u .. \\(?:[^ ]+ \\)\\{8\\}" l) (push (list (substring l (match-end 0)) ?U ?U) files))
+         ((string-prefix-p "? " l) (push (list (substring l 2) ?? ??) files)))))
+    (list root branch ahead behind up (nreverse files))))
+
+(defun eemacs-git-refresh ()
+  "Read git's status again, in the background."
+  (if (process-live-p eemacs--git-proc) (setq eemacs--git-again t)
+    (let ((root (eemacs--git-top)))
+      (if (not root) (setq eemacs--git nil)
+        (let ((default-directory root) (out (generate-new-buffer " *eemacs-git-status*")))
+          (setq eemacs--git-again nil
+                eemacs--git-proc
+                (make-process
+                 :name "eemacs-git-status" :buffer out :noquery t :connection-type 'pipe
+                 :command '("git" "--no-optional-locks" "status" "--porcelain=v2" "--branch" "-z" "--untracked-files=all")
+                 :sentinel (lambda (p _)
+                             (unless (process-live-p p)
+                               (when (and (buffer-live-p out) (zerop (process-exit-status p)))
+                                 (setq eemacs--git (eemacs--git-parse root (with-current-buffer out (buffer-string)))))
+                               (when (buffer-live-p out) (kill-buffer out))
+                               (when eemacs--git-again (eemacs-git-refresh)))))))))))
+
+(defvar eemacs--git-seen nil)
+(defun eemacs--git-keep-fresh ()
+  "The panel follows what happens to the files."
+  (when (eq eemacs--panel 'git)
+    (let ((now (list eemacs--files-changed (eemacs--git-top))))
+      (unless (equal now eemacs--git-seen) (setq eemacs--git-seen now) (eemacs-git-refresh)))))
+(add-hook 'after-save-hook (lambda () (when (eq eemacs--panel 'git) (eemacs-git-refresh))))
+(add-hook 'focus-in-hook (lambda () (when (eq eemacs--panel 'git) (eemacs-git-refresh))))
+
+(defun eemacs--git-staged (f)
+  "1 when F's changes are all staged, 2 when some are, 0 when none."
+  (pcase-let ((`(,_ ,x ,y) f))
+    (cond ((memq x '(?. ?? ?U)) 0) ((eq y ?.) 1) (t 2))))
+
+(defun eemacs--git-rows ()
+  "The panel's rows: (KIND LABEL DETAIL LETTER CHECK DATA) each."
+  (let* ((files (nth 5 eemacs--git))
+         (groups `(("Conflicts" . ,(seq-filter (lambda (f) (eq (nth 1 f) ?U)) files))
+                   ("Tracked" . ,(seq-remove (lambda (f) (memq (nth 1 f) '(?U ??))) files))
+                   ("New files" . ,(seq-filter (lambda (f) (eq (nth 1 f) ??)) files))))
+         rows)
+    (pcase-dolist (`(,name . ,fs) groups)
+      (when fs
+        (let ((marks (mapcar #'eemacs--git-staged fs)))
+          (push (list 'header name (number-to-string (length fs)) nil
+                      (cond ((cl-every (lambda (m) (= m 1)) marks) 1) ((cl-every #'zerop marks) 0) (t 2)) fs)
+                rows))
+        (dolist (f fs)
+          (let ((path (car f)) (l (if (eq (nth 2 f) ?.) (nth 1 f) (nth 2 f))))
+            (push (list 'file (file-name-nondirectory path)
+                        (directory-file-name (or (file-name-directory path) ""))
+                        (pcase l (?? ?A) (?T ?M) (_ l)) (eemacs--git-staged f) f)
+                  rows)))))
+    (setq rows (nreverse rows))
+    (if files (cons (list 'item "See all changes" "" nil nil nil) rows) rows)))
+
+;; diff-mode's headings are black on grey blocks: here, the theme's own words
+(with-eval-after-load 'diff-mode
+  (when eemacs-beginner
+    (pcase-dolist (`(,face . ,like) '((diff-header . font-lock-comment-face) (diff-file-header . font-lock-keyword-face)
+                                      (diff-hunk-header . font-lock-comment-face) (diff-function . font-lock-comment-face)))
+      (set-face-attribute face nil :background 'unspecified :foreground 'unspecified :weight 'unspecified :extend 'unspecified :inherit like))))
+
+(defun eemacs-all-changes ()
+  "Show every file's changes since the last commit, one after another."
+  (interactive)
+  (let* ((root (eemacs--git-top)) (default-directory (or root default-directory)))
+    (if (not root) (message "This folder isn't in version control")
+      (let ((b (get-buffer-create "All Changes")) (inhibit-read-only t))
+        (with-current-buffer b
+          (setq default-directory root)
+          (erase-buffer)
+          (call-process "git" nil t nil "--no-pager" "diff" "--no-color" "HEAD")
+          ;; the names and the changes; git's own bookkeeping isn't for reading
+          (goto-char (point-min))
+          (while (re-search-forward "^\\(?:diff --git\\|index\\) .*\n" nil t) (replace-match ""))
+          (when (= (point-min) (point-max)) (insert "No changes since the last commit\n"))
+          (diff-mode)
+          (setq buffer-read-only t eemacs--tabbed t mode-name "Changes")
+          (setq-local display-line-numbers nil)
+          (set-buffer-modified-p nil)
+          (goto-char (point-min)))
+        (switch-to-buffer b)))))
+
+(defun eemacs--git-call (&rest args)
+  "Run git ARGS in the panel's repository, now; say what went wrong."
+  (let ((default-directory (car eemacs--git)))
+    (with-temp-buffer
+      (unless (zerop (apply #'call-process "git" nil t nil args))
+        (message "Git: %s" (car (last (split-string (string-trim (buffer-string)) "\n")))))
+      (eemacs-git-refresh))))
+
+(defun eemacs--git-stage (files on)
+  (when files
+    (apply #'eemacs--git-call
+           (append (cond (on '("add" "-A" "--"))
+                         ((eemacs--git-lines-in (car eemacs--git) "rev-parse" "-q" "--verify" "HEAD") '("reset" "-q" "HEAD" "--"))
+                         (t '("rm" "-q" "--cached" "--")))   ; nothing committed yet
+                   (mapcar #'car files)))))
+(defun eemacs--git-lines-in (dir &rest args)
+  (let ((default-directory dir)) (apply #'eemacs--git-lines args)))
+
+(defun eemacs-git-commit ()
+  "Commit what is ticked in the Git panel; with nothing ticked, every change
+to the files git knows."
+  (interactive)
+  (let* ((root (car eemacs--git)) (files (nth 5 eemacs--git))
+         (staged (seq-filter (lambda (f) (/= 0 (eemacs--git-staged f))) files))
+         (tracked (seq-remove (lambda (f) (eq (nth 1 f) ??)) files)))
+    (cond ((null root) (message "This folder isn't in version control"))
+          ((and (null staged) (null tracked)) (message (if files "Tick the new files to commit first" "Nothing to commit")))
+          (t
+           (save-some-buffers t (lambda () (and buffer-file-name (file-in-directory-p buffer-file-name root))))
+           (let ((text (string-trim (read-string (if staged (format "Commit message (%d ticked): " (length staged))
+                                                   "Commit message (all tracked changes): ")))))
+             (if (string-empty-p text) (message "No message, nothing committed")
+               (apply #'eemacs--git-run root "Committing…" (format "Committed: %s" text)
+                      (append '("commit") (unless staged '("-a")) (list "-m" text)))))))))
+
+(defun eemacs--git-buttons ()
+  "(LABEL PRIMARY COMMAND) each."
+  (let* ((root (car eemacs--git)) (ahead (or (nth 2 eemacs--git) 0)) (behind (or (nth 3 eemacs--git) 0))
+         (files (nth 5 eemacs--git))
+         (staged (seq-count (lambda (f) (/= 0 (eemacs--git-staged f))) files)))
+    (when root
+      (delq nil (list (and files (list (if (> staged 0) (format "Commit %d %s…" staged (if (= staged 1) "file" "files")) "Commit All…")
+                  t #'eemacs-git-commit))
+            (cond ((> behind 0)
+                   (list (format "Pull ↓%d" behind) nil
+                         (lambda () (interactive) (eemacs--git-run root "Pulling…" "Up to date" "pull" "--ff-only"))))
+                  ((or (> ahead 0) (not (nth 4 eemacs--git)))
+                   (list (if (> ahead 0) (format "Push ↑%d" ahead) "Publish") nil
+                         (lambda () (interactive)
+                           (if (nth 4 eemacs--git) (eemacs--git-run root "Pushing…" "Pushed" "push")
+                             (eemacs--git-run root "Publishing…" "Published" "push" "-u" "origin" "HEAD")))))
+                  (t (list "Fetch" nil (lambda () (interactive) (eemacs--git-run root "Fetching…" "Fetched" "fetch"))))))))))
+
+(defun eemacs--git-discard (f)
+  "Throw away F's changes, after asking."
+  (let ((file (expand-file-name (car f) (car eemacs--git))))
+    (when (equal "Discard" (eemacs--choose (format "Throw away the changes to %s?" (file-name-nondirectory file)) "Keep them" "Discard"))
+      (if (eq (nth 1 f) ??) (progn (move-file-to-trash file) (cl-incf eemacs--files-changed) (eemacs-git-refresh))
+        (eemacs--git-call "checkout" "HEAD" "--" (car f)))
+      (when-let* ((b (find-buffer-visiting file)))
+        (if (file-exists-p file) (with-current-buffer b (revert-buffer t t t))
+          (with-current-buffer b (set-buffer-modified-p nil)) (eemacs--close-buffer b)))
+      (message "Threw away the changes to %s" (file-name-nondirectory file)))))
+
+(provide 'eemacs-git-panel)
+;;; eemacs-git-panel.el ends here

@@ -1,6 +1,7 @@
 __pycache__/
 .agentty/
-/build/
-# the dependencies live in /third_party (submodules); these are stale copies
-/gui/third_party/
-/tui/third_party/
+.xibe/
+.cache/
+/build*/
+*.log
+compile_commands.json

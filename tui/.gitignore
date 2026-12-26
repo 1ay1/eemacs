@@ -1,4 +1,0 @@
-build*/
-*.log
-compile_commands.json
-.cache/
