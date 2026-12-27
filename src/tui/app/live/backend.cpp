@@ -22,6 +22,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <mutex>
+#include <set>
 #include <thread>
 
 namespace live {
@@ -81,6 +83,222 @@ using P = eemacs::core::MinibufferPlace;
     return out;
 }
 
+/// The panel's tree for the project as it was last read: a folder that was
+/// open stays open across a re-read; the selected pane's file is lit.
+void sync_tree(Model& m, const eemacs::core::Snapshot& s) {
+    if (!g_project) return;
+    if (m.tree_project != g_project) {
+        const auto now = g_project->tree();
+        std::vector<bool> open = eemacs::core::initial_open(now);
+        if (m.tree_project) {
+            std::set<std::string> was;
+            const auto old = m.tree_project->tree();
+            for (std::size_t i = 0; i < old.size() && i < m.tree_open.size(); ++i)
+                if (old[i].dir && m.tree_open[i]) was.insert(eemacs::core::path_of(old, i));
+            for (std::size_t i = 0; i < now.size() && i < open.size(); ++i)
+                if (now[i].dir) open[i] = was.contains(eemacs::core::path_of(now, i));
+        }
+        m.tree_open = std::move(open);
+        m.tree_project = g_project;
+        m.tree_rows = eemacs::core::visible_rows(now, m.tree_open);
+        m.shown_file = "\x01";   // (its node is looked up again)
+    }
+    const auto* v = s.window(s.selected);
+    const auto* b = v ? s.buffer(v->buffer) : nullptr;
+    if (b && !s.minibuffer && b->file != m.shown_file) {
+        m.shown_file = b->file;
+        m.shown_node = b->file.empty() ? std::nullopt : g_project->find(b->file);
+        if (m.shown_node) {   // the file is shown in the tree: its folders open, its row on screen
+            const auto tree = g_project->tree();
+            bool opened = false;
+            int depth = tree[*m.shown_node].depth;
+            for (std::size_t i = *m.shown_node; i-- > 0 && depth > 0;)
+                if (tree[i].dir && tree[i].depth < depth) {
+                    depth = tree[i].depth;
+                    if (i < m.tree_open.size() && !m.tree_open[i]) m.tree_open[i] = opened = true;
+                }
+            if (opened) m.tree_rows = eemacs::core::visible_rows(tree, m.tree_open);
+            const auto at = std::ranges::find(m.tree_rows, static_cast<int>(*m.shown_node));
+            if (at != m.tree_rows.end()) {
+                const int row = static_cast<int>(at - m.tree_rows.begin()), room = m.lines > 8 ? m.lines - 5 : 20;
+                if (row < m.sidebar_top) m.sidebar_top = row;
+                else if (row >= m.sidebar_top + room) m.sidebar_top = row - room + 1;
+            }
+        }
+    }
+}
+
+/// The project panel: the rows on screen, from `sidebar_top`.
+[[nodiscard]] Sidebar sidebar_of(const Model& m) {
+    Sidebar sb{.width = std::clamp(m.cols / 5, 24, 34)};
+    for (const char c : g_project->name()) sb.title += (c >= 'a' && c <= 'z') ? static_cast<char>(c - 32) : c;
+    if (m.vc) {
+        std::lock_guard lk(m.vc->mu);
+        sb.branch = m.vc->branch;
+    }
+    std::set<std::string> unsaved;
+    if (m.snapshot)
+        for (const auto& b : m.snapshot->all_buffers)
+            if (b.modified && !b.file.empty()) unsaved.insert(b.file);
+    const auto tree = g_project->tree();
+    // filtering: the files whose names match, under their folders, the matched letters lit
+    const bool filtering = m.tree_filter && !m.tree_filter->query.empty();
+    const auto filtered = filtering ? eemacs::core::filter_tree(tree, m.tree_filter->query) : eemacs::core::TreeFilter{};
+    if (m.tree_filter) {
+        sb.filter = Sidebar::Filter{.query = m.tree_filter->query,
+                                    .count = filtering ? eemacs::core::filter_count(filtered.files, m.snapshot && m.snapshot->beginner)
+                                                       : std::string(),
+                                    .typing = m.tree_filter->typing};
+        if (filtering && filtered.files > 0) sb.cursor = m.tree_filter->cursor - m.sidebar_top;
+    }
+    const std::vector<int>& rows = filtering ? filtered.rows : m.tree_rows;
+    const std::size_t first = static_cast<std::size_t>(std::max(0, m.sidebar_top));
+    for (std::size_t r = first; r < rows.size() && r < first + static_cast<std::size_t>(std::max(1, m.lines)); ++r) {
+        const auto i = static_cast<std::size_t>(rows[r]);
+        if (i >= tree.size()) break;
+        const auto& n = tree[i];
+        sb.rows.push_back({.depth = n.depth, .name = std::string(n.name), .dir = n.dir,
+                           .open = n.dir && (filtering || (i < m.tree_open.size() && m.tree_open[i])), .git = n.git,
+                           .modified = !n.dir && !unsaved.empty() && unsaved.contains(g_project->absolute(i).string()),
+                           .current = m.shown_node == i,
+                           .matches = filtering && r < filtered.matches.size() ? filtered.matches[r] : std::vector<int>{}});
+    }
+    return sb;
+}
+
+/// The nodes on the panel's rows: the filter's while one is typed, else the tree's.
+[[nodiscard]] std::vector<int> panel_rows(const Model& m) {
+    if (m.tree_filter && !m.tree_filter->query.empty() && g_project)
+        return eemacs::core::filter_tree(g_project->tree(), m.tree_filter->query).rows;
+    return m.tree_rows;
+}
+
+/// A row of the panel is chosen: a folder opens or closes, a file opens.
+void activate_row(Model& m, std::size_t r) {
+    if (!g_project || m.tree_project != g_project) return;
+    const auto rows = panel_rows(m);
+    if (r >= rows.size()) return;
+    const auto i = static_cast<std::size_t>(rows[r]);
+    const auto tree = g_project->tree();
+    if (i >= tree.size()) return;
+    if (!tree[i].dir) {
+        g_engine->post("(find-file " + eemacs::core::mouse::lisp_str(g_project->absolute(i).string()) + ")");
+        return;
+    }
+    if (m.tree_filter && !m.tree_filter->query.empty()) return;   // (folders stay open while filtering)
+    if (i < m.tree_open.size()) m.tree_open[i] = !m.tree_open[i];
+    m.tree_rows = eemacs::core::visible_rows(tree, m.tree_open);
+    m.sidebar_top = std::clamp(m.sidebar_top, 0, std::max(0, static_cast<int>(m.tree_rows.size()) - 1));
+}
+
+/// A key while the panel's filter has them. Letters narrow it, the arrows move
+/// over the files it left, Enter opens the one they are on, Escape ends it.
+void tree_filter_key(Model& m, const maya::KeyEvent& k) {
+    auto& f = *m.tree_filter;
+    const auto stop = [&] { m.tree_filter.reset(); m.sidebar_top = 0; };
+    const auto refilter = [&] {   // the strongest match gets the keyboard row, and the panel scrolls to it
+        const auto r = eemacs::core::filter_tree(g_project->tree(), f.query);
+        f.cursor = r.best ? static_cast<int>(*r.best) : 0;
+        m.sidebar_top = std::max(0, f.cursor - 8);
+    };
+    const auto* sk = std::get_if<maya::SpecialKey>(&k.key);
+    const auto* ck = std::get_if<maya::CharKey>(&k.key);
+    using S = maya::SpecialKey;
+    if ((sk && *sk == S::Escape) || (ck && (ck->codepoint == 0x07 || (k.mods.ctrl && (ck->codepoint | 0x20) == U'g')))) { stop(); return; }
+    if (sk && *sk == S::Backspace) {
+        if (f.query.empty()) { stop(); return; }
+        std::size_t cut = f.query.size() - 1;
+        while (cut > 0 && (static_cast<unsigned char>(f.query[cut]) & 0xC0) == 0x80) --cut;
+        f.query.erase(cut);
+        refilter();
+        return;
+    }
+    if (sk && (*sk == S::Down || *sk == S::Up)) {   // over the files (folders are where they are)
+        const auto rows = panel_rows(m);
+        const auto tree = g_project->tree();
+        const int d = *sk == S::Down ? 1 : -1;
+        for (int i = f.cursor + d; i >= 0 && i < static_cast<int>(rows.size()); i += d)
+            if (!tree[static_cast<std::size_t>(rows[static_cast<std::size_t>(i)])].dir) { f.cursor = i; break; }
+        m.sidebar_top = std::clamp(m.sidebar_top, std::max(0, f.cursor - std::max(3, m.lines - 8)), std::max(0, f.cursor));
+        return;
+    }
+    if (sk && *sk == S::Enter) {
+        if (f.query.empty()) { stop(); return; }
+        const int row = f.cursor;
+        f.typing = false;   // the filter stays up; the keys go back to the file
+        activate_row(m, static_cast<std::size_t>(std::max(0, row)));
+        return;
+    }
+    if (ck && !k.mods.ctrl && !k.mods.alt && ck->codepoint >= 0x20 && ck->codepoint != 0x7F) {
+        const char32_t c = ck->codepoint;   // (UTF-8, as file names are)
+        if (c < 0x80) f.query += static_cast<char>(c);
+        else if (c < 0x800) { f.query += static_cast<char>(0xC0 | (c >> 6)); f.query += static_cast<char>(0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) {
+            f.query += static_cast<char>(0xE0 | (c >> 12));
+            f.query += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            f.query += static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            f.query += static_cast<char>(0xF0 | (c >> 18));
+            f.query += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+            f.query += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            f.query += static_cast<char>(0x80 | (c & 0x3F));
+        }
+        refilter();
+    }
+}
+
+/// A completion's kind as the popup draws it (eglot's :company-kind names).
+[[nodiscard]] CompletionKind kind_of(std::string_view k) noexcept {
+    using K = CompletionKind;
+    if (k == "function" || k == "method" || k == "constructor" || k == "macro") return K::function;
+    if (k == "variable" || k == "constant" || k == "value" || k == "reference") return K::variable;
+    if (k == "class" || k == "interface" || k == "struct" || k == "enum" || k == "type-parameter" || k == "type") return K::type;
+    if (k == "keyword" || k == "operator") return K::keyword;
+    if (k == "snippet") return K::snippet;
+    if (k == "field" || k == "property" || k == "enum-member" || k == "event") return K::field;
+    if (k == "module" || k == "file" || k == "folder" || k == "unit") return K::module;
+    return K::text;
+}
+
+/// How many characters of `label` the typed letters are the start of (any case).
+[[nodiscard]] int typed_prefix(std::string_view label, std::string_view typed) noexcept {
+    if (typed.empty() || typed.size() > label.size()) return 0;
+    for (std::size_t i = 0; i < typed.size(); ++i) {
+        const auto a = static_cast<unsigned char>(label[i]), b = static_cast<unsigned char>(typed[i]);
+        if (a >= 0x80 || b >= 0x80 || (a | 0x20) != (b | 0x20)) return 0;
+    }
+    return static_cast<int>(typed.size());
+}
+
+/// Words as a card's lines: each line of `text` wrapped, at most `most` of them.
+[[nodiscard]] std::vector<std::string> card_lines(std::string_view text, int cols, std::size_t most) {
+    std::vector<std::string> out;
+    while (!text.empty() && out.size() < most) {
+        const auto nl = text.find('\n');
+        const std::string_view line = text.substr(0, nl);
+        text = nl == std::string_view::npos ? std::string_view{} : text.substr(nl + 1);
+        if (line.empty()) { if (!out.empty() && !out.back().empty()) out.emplace_back(); continue; }
+        for (auto& w : wrap_words(line, cols)) {
+            if (out.size() >= most) break;
+            out.push_back(std::move(w));
+        }
+    }
+    while (!out.empty() && out.back().empty()) out.pop_back();
+    if (!text.empty() && !out.empty()) out.back() += " \u2026";
+    return out;
+}
+
+/// A card of words: `text`'s lines wrapped to `cols`, at most `most` of them; a first line
+/// that stands alone (a signature over its description) is the card's title.
+[[nodiscard]] Tooltip card(std::string_view text, int cols, std::size_t most) {
+    Tooltip t{.body = card_lines(text, cols, most), .max_width = cols + 4};
+    if (t.body.size() > 2 && t.body[1].empty()) {
+        t.title = std::move(t.body[0]);
+        t.body.erase(t.body.begin(), t.body.begin() + 2);
+    }
+    return t;
+}
+
 /// Snapshot → widget tree: the GUI's Build, for terminal widgets.
 struct Build {
     Model&                        m;
@@ -112,6 +330,7 @@ struct Build {
         w.id = wid(id);
         w.number = id;
         w.selected = id == s.selected;
+        w.keys = !s.minibuffer;   // (a prompt's field has the caret then)
         const auto* v = s.window(id);
         const auto* b = v ? s.buffer(v->buffer) : nullptr;
         if (!v || !b) return w;
@@ -129,6 +348,23 @@ struct Build {
             w.vp.text = std::move(txt);
         }
         w.tabs.reset();
+        // the files open in this pane, as tabs
+        const auto strip = [&](const auto& tabs) {
+            if (tabs.empty() || tabs.size() > 250) return;
+            std::vector<TabLine::Tab> out;
+            int current = -1;
+            for (std::size_t i = 0; i < tabs.size(); ++i) {
+                if (tabs[i].name == b->name) current = static_cast<int>(i);
+                out.push_back({tabs[i].name, tabs[i].modified});
+            }
+            if (current < 0) return;
+            w.tabs = std::move(out);
+            w.current_tab = current;
+        };
+        if (!plan.utility) {
+            if (!v->tabs.empty()) strip(v->tabs);
+            else strip(s.tabs);
+        }
         w.header_line = !plan.page && !plan.utility;
         w.mode_line = !plan.utility;
         w.app_buffer = plan.app;
@@ -223,6 +459,9 @@ struct Build {
             for (const auto& r : mb.rows) c.candidates.push_back({r.text, r.annotation, std::nullopt, r.matches});
             if (!c.candidates.empty()) p.completions = std::move(c);
         }
+        // (a beginner finds in the file: Emacs's word for it is its own)
+        if (s.find && s.beginner && p.minibuffer.prompt.find("search") != std::string::npos)
+            p.minibuffer.prompt = s.find->replace ? "Find and replace: " : s.find->failing ? "Find (not found): " : "Find: ";
         return p;
     }
     if (s.echo.empty()) return echo::Idle{};
@@ -314,6 +553,11 @@ void frontend_asked(std::string_view what) {
         else if (key == "show-trailing-whitespace") g_display.trailing_whitespace = v != 0;
         else if (key == "scroll-bar-mode") g_display.scroll_bar = v != 0;
         else if (key == "eemacs-inline-problems") g_display.sideline = v != 0;
+        else if (key == "cursor-type") {
+            g_display.caret = v == 1 ? Display::Caret::bar : v == 2 ? Display::Caret::underline : Display::Caret::block;
+            g_caret.shape = v == 1 ? CaretShape::bar : v == 2 ? CaretShape::underline : CaretShape::block;
+        }
+        else if (key == "eemacs-cursor-blink") g_caret.blink = v != 0;
         else if (key == "global-display-fill-column-indicator-mode") guide_on = v;
         else if (key == "fill-column") guide_at = v;
     }
@@ -351,6 +595,25 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     }
     m.snapshot = snap;
     const auto& s = *snap;
+    // the project panel: Lisp flips it (Ctrl+B), and says when the folder's files changed
+    if (!m.sidebar) {
+        m.sidebar = s.beginner;
+        m.panel_toggles = s.panel_toggles;
+        m.files_changed = s.files_changed;
+    }
+    if (s.panel_toggles != m.panel_toggles) {
+        m.panel_toggles = s.panel_toggles;
+        m.sidebar = !*m.sidebar;
+    }
+    if (s.files_changed != m.files_changed) {
+        m.files_changed = s.files_changed;
+        rescan_project(m);
+    }
+    {
+        std::lock_guard lk(m.scan->mu);
+        if (m.scan->done) g_project = std::exchange(m.scan->done, nullptr);
+    }
+    sync_tree(m, s);
     const WindowNode old = m.tree;
     Build b{m, s, old};
     m.tree = b.node(s.layout);
@@ -391,6 +654,12 @@ std::string faces_lisp() {
     const auto str = [](std::string_view s) { return eemacs::core::mouse::lisp_str(std::string(s)); };
     for (const auto& d : eemacs::core::settings()) {
         if (!d.tui) continue;
+        if (d.id == eemacs::core::Setting::cursor_blink) {   // the terminal blinks its cursor: on or off is all there is to say
+            lisp += "(" + str(d.tab) + " " + str(d.group) + " " + str(d.title) +
+                    " \"The cursor blinks, the way your terminal blinks it.\" " + std::string(d.symbol) +
+                    " (\"Off\" \"On\") (nil t) 1 nil) ";
+            continue;
+        }
         lisp += "(" + str(d.tab) + " " + str(d.group) + " " + str(d.title) + " " + str(d.summary) + " " +
                 (d.themes ? std::string("eemacs-theme") : std::string(d.symbol)) + " (";
         for (const auto o : d.options) lisp += str(o) + " ";
@@ -407,6 +676,11 @@ Frame frame(const Model& m) {
     f.windows.root = m.tree;
     f.echo.state = m.echo;
     f.child_frames = m.child_frames;
+    if (m.snapshot && m.snapshot->workspaces.size() > 1)
+        f.tab_bar = TabBar{.tabs = m.snapshot->workspaces, .current = m.snapshot->workspace};
+    if (m.sidebar.value_or(false) && g_project && m.tree_project == g_project) f.sidebar = sidebar_of(m);
+    if (f.sidebar && m.tree_filter && m.tree_filter->typing && m.cols >= 100)   // (its field has the caret)
+        for_each_window(f.windows.root, [](Window& w) { w.keys = false; });
     // beginners: one plain status bar for the frame ("No problems · Ln 4, Col 2 ·
     // main · C++"), as the GUI and Zed have it; a package's own mode line
     // (doom-modeline, a customized mode-line-format) still draws its own
@@ -430,6 +704,42 @@ Frame frame(const Model& m) {
             p->width = std::min(72, std::max(30, m.cols - 4));
             f.layers.push_back({std::move(*p), anchor::TopCentre{f.menu_bar ? 2 : 1}});
         }
+    if (m.snapshot && !m.snapshot->minibuffer && !m.snapshot->lisp_menu) {
+        const auto& s = *m.snapshot;
+        const auto at_point = Frame::point_cell(f.windows, wid(s.selected));
+        // completions as they are typed, under the cursor; what is known of the chosen one beside them
+        if (s.popup && !s.popup->rows.empty()) {
+            const auto& pv = *s.popup;
+            CompletionPopup cp{.selected = std::clamp(pv.selected - pv.offset, 0, static_cast<int>(pv.rows.size()) - 1),
+                               .rows = std::min<int>(10, static_cast<int>(pv.rows.size()))};
+            for (const auto& r : pv.rows) {
+                CompletionItem it{.label = r.text, .kind = kind_of(r.kind), .annotation = r.detail};
+                for (int k = 0, n = typed_prefix(r.text, pv.typed); k < n; ++k) it.matches.push_back(k);
+                cp.items.push_back(std::move(it));
+            }
+            const int wide = cp.extent().w;
+            f.layers.push_back({std::move(cp), anchor::AtPoint{wid(s.selected)}});
+            if (!pv.doc.empty() && at_point && at_point->x + wide + 30 <= m.cols)
+                f.layers.push_back({card(pv.doc, std::min(56, m.cols - at_point->x - wide - 4), 10),
+                                    anchor::AtCell{Cell{at_point->x + wide + 1, at_point->y}, anchor::Side::below}});
+        } else if (s.signature && at_point && s.signature->window == s.selected && !s.signature->text.empty()) {
+            // the call being typed: its parameters, over the line
+            f.layers.push_back({card(s.signature->text, std::min(72, std::max(20, m.cols - 6)), 4),
+                                anchor::AtCell{*at_point, anchor::Side::above}});
+        }
+        // what is known about the word the pointer rests on (the language server's hover, a docstring)
+        if (m.hover && s.hover_doc && !s.popup && !s.hover_doc->text.empty() && s.hover_doc->window == m.hover->window &&
+            s.hover_doc->line == m.hover->line + 1 && s.hover_doc->col == m.hover->col)
+            for_each_window(f.windows.root, [&](const Window& w) {
+                if (std::to_underlying(w.id) != s.hover_doc->window) return;
+                const auto rect = maya::hit_rect(encode(target::TextArea{w.id}));
+                if (!rect) return;
+                const int row = s.hover_doc->line - 1 - w.vp.top, col = s.hover_doc->col - w.vp.hscroll;
+                if (row < 0 || row >= rect->h || col < 0 || col >= rect->w) return;
+                f.layers.push_back({card(s.hover_doc->text, std::min(64, std::max(20, m.cols - 6)), 14),
+                                    anchor::AtCell{Cell{rect->x + col, rect->y + row}, anchor::Side::below}});
+            });
+    }
     if (m.snapshot && m.snapshot->lisp_menu) {   // Lisp's menu, drawn natively
         std::vector<menu::Entry> entries;
         for (const auto& it : *m.snapshot->lisp_menu) {
@@ -452,7 +762,10 @@ Frame frame(const Model& m) {
     return f;
 }
 
-bool frame_owns_keys(const Model& m) noexcept { return m.snapshot && m.snapshot->lisp_menu; }
+bool frame_owns_keys(const Model& m) noexcept {
+    return m.snapshot && (m.snapshot->lisp_menu ||
+                          (m.tree_filter && m.tree_filter->typing && m.sidebar.value_or(false) && g_project && m.cols >= 100));
+}
 
 namespace {
 /// Open menu I of the bar (wrapping), as a click on its title does.
@@ -479,7 +792,11 @@ bool menu_bar_key(Model& m, const maya::KeyEvent& k) {
 }
 
 void frame_key(Model& m, const maya::KeyEvent& k) {
-    if (!m.snapshot || !m.snapshot->lisp_menu) return;
+    if (!m.snapshot) return;
+    if (!m.snapshot->lisp_menu) {   // the project panel's filter has the keys
+        if (m.tree_filter && m.tree_filter->typing && g_project) tree_filter_key(m, k);
+        return;
+    }
     using MK = eemacs::core::mouse::MenuKey;
     MK mk = MK::other;
     if (const auto* sk = std::get_if<maya::SpecialKey>(&k.key)) {
@@ -529,6 +846,18 @@ void refresh_vc(Model& m, bool async) {
     std::thread([work, e = g_engine] {
         work();
         if (e) e->post("nil");   // a snapshot: the frame picks the marks up
+    }).detach();
+}
+
+void rescan_project(Model& m) {
+    if (!g_project) return;
+    std::thread([root = g_project->root(), scan = m.scan, e = g_engine] {
+        auto read = std::make_shared<const eemacs::core::Project>(eemacs::core::Project::scan(root));
+        {
+            std::lock_guard lk(scan->mu);
+            scan->done = std::move(read);
+        }
+        if (e) e->post("nil");   // a snapshot: the panel shows it
     }).detach();
 }
 
@@ -650,6 +979,51 @@ void send_mouse(Model& m, const maya::MouseEvent& e) {
         m.menu_sel.reset();
         return;
     }
+    // the project panel: the wheel scrolls it; a folder opens and closes, a file opens
+    if (std::holds_alternative<target::SidebarRow>(*t) || std::holds_alternative<target::SidebarFilter>(*t)) {
+        if (wheel) {
+            const int last = std::max(0, static_cast<int>(panel_rows(m).size()) - 3);
+            m.sidebar_top = std::clamp(m.sidebar_top + (e.button == maya::MouseButton::ScrollUp ? -3 : 3), 0, last);
+            return;
+        }
+        const auto* row = std::get_if<target::SidebarRow>(&*t);
+        if (e.button != maya::MouseButton::Left) return;
+        if (!row) {   // its header: type to filter (again: back to the whole tree)
+            if (m.tree_filter && m.tree_filter->typing) m.tree_filter.reset();
+            else if (m.tree_filter) m.tree_filter->typing = true;
+            else m.tree_filter = Model::TreeFilter{};
+            m.sidebar_top = 0;
+            return;
+        }
+        if (m.tree_filter) m.tree_filter->typing = false;   // (the keys go back to the file)
+        activate_row(m, static_cast<std::size_t>(m.sidebar_top) + row->index);
+        return;
+    }
+    // a press anywhere else hands the keys back to the file (the filter stays shown)
+    if (m.tree_filter && !wheel) m.tree_filter->typing = false;
+    // a pane's tabs (the middle button closes one), the workspaces over them, a completion
+    if (const auto* bt = std::get_if<target::BufferTab>(&*t); bt && !wheel) {
+        const Window* w = find_window(m.tree, bt->window);
+        if (w && w->tabs && bt->index < w->tabs->size())
+            g_engine->post(mouse::tab(std::to_underlying(bt->window), (*w->tabs)[bt->index].name, e.button == maya::MouseButton::Middle));
+        return;
+    }
+    if (const auto* bc = std::get_if<target::BufferTabClose>(&*t); bc && !wheel) {
+        const Window* w = find_window(m.tree, bc->window);
+        if (w && w->tabs && bc->index < w->tabs->size())
+            g_engine->post(mouse::tab(std::to_underlying(bc->window), (*w->tabs)[bc->index].name, true));
+        return;
+    }
+    if (const auto* tb = std::get_if<target::Tab>(&*t); tb && !wheel) {
+        g_engine->post(mouse::workspace(tb->index, e.button == maya::MouseButton::Middle));
+        return;
+    }
+    if (const auto* tc = std::get_if<target::TabClose>(&*t); tc && !wheel) { g_engine->post(mouse::workspace(tc->index, true)); return; }
+    if (std::holds_alternative<target::TabNew>(*t) && !wheel) { g_engine->post(mouse::workspace_new()); return; }
+    if (const auto* pi = std::get_if<target::PopupItem>(&*t); pi && m.snapshot->popup) {
+        if (!wheel) g_engine->post(mouse::popup_insert(m.snapshot->popup->offset + pi->index));
+        return;
+    }
     if (const auto* pa = std::get_if<target::PageAction>(&*t); pa && !wheel) {
         const auto wc = eemacs::core::welcome(naming_of(*m.snapshot), true);
         const auto c = pa->index < wc.rows.size() ? wc.rows[pa->index].command : wc.footer_command;
@@ -731,6 +1105,9 @@ void send_mouse(Model& m, const maya::MouseEvent& e) {
     const int id = std::to_underlying(ta->window);
     const Pos p = TextArea::pos_at(*w->vp.text, w->vp.top, w->vp.hscroll, Cell{x - rect->x, y - rect->y});
     if (e.button == maya::MouseButton::Left) {
+        // Ctrl+click goes to the definition, Alt+click puts another cursor there (as the window does)
+        if (e.mods.ctrl) { g_engine->post(mouse::definition_at(id, p.line, p.col)); return; }
+        if (e.mods.alt) { g_engine->post(mouse::cursor_add_at(id, p.line, p.col)); return; }
         // double / triple click: the same cell within the double-click time
         const auto now = std::chrono::steady_clock::now();
         const bool again = m.press.window == id && m.press.x == x && m.press.y == y &&
@@ -759,6 +1136,54 @@ void sync_frame_size(const Model& m, int cols, int lines) {
     if (cols == sent_cols && lines == sent_lines && text == sent_text && left == sent_left) return;
     sent_cols = cols, sent_lines = lines, sent_text = text, sent_left = left;
     g_engine->resize(std::max(10, cols), std::max(4, lines), text, left);
+}
+
+std::optional<std::uint32_t> hover_moved(Model& m, const maya::MouseEvent& e) {
+    const bool wheel = e.button == maya::MouseButton::ScrollUp || e.button == maya::MouseButton::ScrollDown;
+    if (e.kind != maya::MouseEventKind::Move || wheel || m.press.down) {   // a press, the wheel, a drag: no card
+        m.hover.reset();
+        m.hover_pending.reset();
+        return std::nullopt;
+    }
+    std::optional<Model::Hover> under;
+    if (m.snapshot && !m.snapshot->minibuffer && !m.snapshot->lisp_menu)
+        if (const auto hit = maya::hit_test(e.x.value - 1, e.y.value - 1))
+            if (const auto t = decode(*hit))
+                if (const auto* ta = std::get_if<target::TextArea>(&*t))
+                    if (const Window* w = find_window(m.tree, ta->window); w && !w->page && !w->utility)
+                        if (const auto rect = maya::hit_rect(*hit)) {
+                            const Pos p = TextArea::pos_at(*w->vp.text, w->vp.top, w->vp.hscroll,
+                                                           Cell{e.x.value - 1 - rect->x, e.y.value - 1 - rect->y});
+                            // the word there: letters, digits, _ and whatever is not ASCII
+                            if (p.line >= 0 && p.line < w->vp.text->line_count()) {
+                                const std::string_view s = w->vp.text->line(p.line);
+                                const auto wordy = [&](std::size_t b) {
+                                    const auto c = static_cast<unsigned char>(s[b]);
+                                    return c >= 0x80 || c == '_' || (c >= '0' && c <= '9') || ((c | 0x20) >= 'a' && (c | 0x20) <= 'z');
+                                };
+                                std::size_t b = byte_of_col(s, p.col);
+                                if (b < s.size() && wordy(b)) {
+                                    int col = p.col;
+                                    while (b > 0 && wordy(b - 1)) {
+                                        --b;
+                                        if ((static_cast<unsigned char>(s[b]) & 0xC0) != 0x80) --col;
+                                    }
+                                    under = Model::Hover{std::to_underlying(ta->window), p.line, col};
+                                }
+                            }
+                        }
+    if (under == m.hover || (under && under == m.hover_pending)) return std::nullopt;   // still on the same word
+    m.hover.reset();
+    m.hover_pending = under;
+    if (!under) return std::nullopt;
+    return ++m.hover_seq;
+}
+
+void hover_fire(Model& m, std::uint32_t seq) {
+    if (seq != m.hover_seq || !m.hover_pending || !g_engine) return;   // the pointer moved on
+    m.hover = std::exchange(m.hover_pending, std::nullopt);
+    g_engine->post("(eemacs-hover " + std::to_string(m.hover->window) + " " + std::to_string(m.hover->line + 1) + " " +
+                   std::to_string(m.hover->col) + ")");
 }
 
 } // namespace live

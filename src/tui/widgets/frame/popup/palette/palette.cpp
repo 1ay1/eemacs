@@ -32,7 +32,7 @@ Element Palette::view() const {
         f.pad(1, bg).add(glyph::search, bg + Face::minibuffer_prompt).pad(2, bg);
         const int room = inner - field_offset() - width_of(count) - 3;
         if (input.empty()) {
-            f.add(" ", bg + Face::cursor);
+            f.add(" ", focus_caret(bg));
             f.add(ellipsize(placeholder, std::max(0, room - 1)), bg + Face::minibuffer_default);
         } else {
             const std::size_t at = byte_of_col(input, cursor);
@@ -40,10 +40,10 @@ Element Palette::view() const {
             if (at < input.size()) {
                 std::size_t next = at;
                 (void)maya::decode_utf8(input, next);
-                f.add(std::string_view(input).substr(at, next - at), bg + Face::cursor);
+                f.add(std::string_view(input).substr(at, next - at), focus_caret(bg + Face::minibuffer_input));
                 f.add(std::string_view(input).substr(next), bg + Face::minibuffer_input);
             } else {
-                f.add(" ", bg + Face::cursor);
+                f.add(" ", focus_caret(bg));
             }
         }
         if (!count.empty()) f.pad_to(inner - width_of(count) - 1, bg).add(count, bg + Face::minibuffer_count);

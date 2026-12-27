@@ -2,7 +2,7 @@
 
 #include <mayag/widget/icons.hpp>
 
-#include <eemacs/gui/core/matched.hpp>
+#include <eemacs/gui/widgets/controls/matched_text/matched_text.hpp>
 #include <eemacs/gui/core/sheet.hpp>
 #include <eemacs/gui/widgets/controls/hairline/hairline.hpp>
 #include <eemacs/gui/widgets/controls/prose/prose.hpp>
@@ -16,7 +16,7 @@ Node Tooltip::view(const Ctx& c) const {
     if (signature) {   // signature help: the call's parameters, the one being typed lit
         std::vector<int> lit;
         for (int i = std::max(0, active_beg); i < active_end; ++i) lit.push_back(i);
-        return (h(node(matched_text(*signature, lit, l.code - 0.5f, face::fg_dim, face::fg_accent, true))) |
+        return (h(node(MatchedText{.text = *signature, .matches = &lit, .size = l.code - 0.5f, .base = face::fg_dim, .hit = face::fg_accent, .mono = true}.view(c))) |
                 pad(5, 10) | max_size(max_width, 60) | clip | radius(l.radius) | sheet::popup |
                 role(mayag::a11y::Role::dialog) | label(*signature))
             .build();

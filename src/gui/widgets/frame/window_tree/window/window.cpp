@@ -1,10 +1,13 @@
 #include <eemacs/gui/widgets/frame/window_tree/window/window.hpp>
+
+#include <eemacs/gui/widgets/frame/echo_area/lisp_lines/lisp_lines.hpp>
 #include <eemacs/gui/widgets/frame/echo_area/echo_area.hpp>
 #include <eemacs/gui/core/target.hpp>
 
 namespace eemacs::gui {
 
-Node Window::view(const Ctx& c, const Look& l) const {
+Node Window::view(const Ctx& c) const {
+    const Look& l = look;
     using namespace mayag::dsl;
     using mayag::pct;
     // The window's width as layout measured it last frame: text viewport +
@@ -19,7 +22,7 @@ Node Window::view(const Ctx& c, const Look& l) const {
             rows.push_back(FormatLineBar{.window = id, .look = l, .line = *lisp_tab_line, .faces = faces,
                                          .active = selected, .area = FormatLineBar::Area::tab_line}.view(c));
     } else if (tabs)
-        rows.push_back(TabLine{.window = id, .look = l, .tabs = *tabs, .buttons = tab_buttons, .current = current_tab, .active = selected,
+        rows.push_back(TabLine{.window = id, .look = l, .tabs = *tabs, .buttons = tab_buttons, .current = current_tab, .lifted = lifted_tab, .active = selected,
                                .avail = avail}
                            .view(c));
     if (web) {
@@ -71,8 +74,7 @@ Node Window::view(const Ctx& c, const Look& l) const {
     } else if (markdown) {
         rows.push_back(Markdown{.window = id, .look = l, .text = vp.text, .scroll = vp.scroll, .active = selected}.view(c));
     } else if (lisp_lines) {
-        rows.push_back((v(node(lisp_lines_view(l, lisp_lines->lines, faces.get(), lisp_lines->cursor_line,
-                                               lisp_lines->cursor_col, TextArea::kTextX)))
+        rows.push_back((v(node(LispLinesView{.look = l, .lines = &lisp_lines->lines, .faces = faces.get(), .cursor_line = lisp_lines->cursor_line, .cursor_col = lisp_lines->cursor_col, .pad_x = TextArea::kTextX}.view(c)))
                         | grow(1) | min_size(0, 0) | clip | on(target::TextArea{id})).build());
     } else {
         // the buffer's own cursor-type (evil's states, which-key's none) wins
@@ -90,7 +92,7 @@ Node Window::view(const Ctx& c, const Look& l) const {
         .point = vp.point, .total_lines = vp.text->line_count(), .recording = recording, .avail = avail,
         .page = page.has_value() || find_page.has_value(),
     }.view(c));
-    return (v_list(std::move(rows)) | grow() | min_size(0, 0) |
+    return (v_list(std::move(rows)) | grow() | min_size(0, 0) | on(target::Pane{id}) |
             role(mayag::a11y::Role::group) | label(buffer.name))
         .build();
 }

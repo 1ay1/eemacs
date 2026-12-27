@@ -70,9 +70,25 @@ a file where the terminal is."
     (when-let* ((pane (eemacs--recent-pane))) (select-window pane))))
 (advice-add 'switch-to-buffer :before (lambda (buffer &rest _) (eemacs--out-of-panel buffer)) '((name . eemacs-panel)))
 
+(defun eemacs--panes-even-p (&optional window)
+  "Non-nil when no divider stands where a drag left it: the panes side by
+side, and the stacked ones, are of one size."
+  (let ((w (or window (window-main-window))) (even t))
+    (unless (window-live-p w)
+      (let* ((side-by-side (window-left-child w)) (kid (or side-by-side (window-top-child w))) sizes)
+        (while kid
+          (push (window-total-size kid side-by-side) sizes)
+          (setq even (and even (eemacs--panes-even-p kid)) kid (window-next-sibling kid)))
+        (setq even (and even sizes (<= (- (apply #'max sizes) (apply #'min sizes)) 1)))))
+    even))
+
 (defun eemacs--split (side)
   (eemacs--out-of-panel)
-  (select-window (split-window nil nil side)) (balance-windows))
+  ;; a new pane has its part of even panes; of ones that were sized by hand,
+  ;; half the one it was split off (and their dividers stay)
+  (let ((even (eemacs--panes-even-p)))
+    (select-window (split-window nil nil side))
+    (when even (balance-windows))))
 (defun eemacs-split-down () "Show a second view below this one." (interactive) (eemacs--split 'below))
 (defun eemacs-split-left () "Show a second view to the left of this one." (interactive) (eemacs--split 'left))
 (defun eemacs-split-up () "Show a second view above this one." (interactive) (eemacs--split 'above))

@@ -687,6 +687,49 @@ inline void scenario_debug(Run& r) {
     r.h.settle();
     r.expect(r.e.snapshot()->windows.size() == 1 && r.is("(memq (get-buffer \"b.txt\") (eemacs--pane-list (selected-window)))"),
              "dropped back on the other pane it moves there, and its empty pane closes", std::to_string(r.e.snapshot()->windows.size()));
+    // dropped among its own pane's tabs it takes that place: in front of a tab, or after the last
+    (void)r.lisp("(progn (switch-to-buffer \"a.txt\") (eemacs--keep-tab) (switch-to-buffer \"b.txt\") (eemacs--keep-tab))");
+    r.h.settle();
+    const std::string was = tabs_of("(selected-window)");
+    r.e.link().post("(eemacs-drop-tab " + std::to_string(r.window()) + " " + std::to_string(r.window()) + " \"b.txt\" nil \"a.txt\")");
+    r.h.settle();
+    r.expect(r.e.snapshot()->windows.size() == 1 && r.is("(equal (car (mapcar #'buffer-name (eemacs--pane-list (selected-window)))) \"b.txt\")"),
+             "a tab dropped in front of another in its own strip goes there", was + " -> " + tabs_of("(selected-window)"));
+    r.e.link().post("(eemacs-drop-tab " + std::to_string(r.window()) + " " + std::to_string(r.window()) + " \"b.txt\" nil 'end)");
+    r.h.settle();
+    r.expect(r.is("(equal (car (last (mapcar #'buffer-name (eemacs--pane-list (selected-window))))) \"b.txt\")"),
+             "and dropped past the last tab it is the last", tabs_of("(selected-window)"));
+    // every side of a pane takes a new one: left and above as well
+    r.e.link().post("(eemacs-drop-tab " + std::to_string(r.window()) + " " + std::to_string(r.window()) + " \"b.txt\" 'left)");
+    r.h.settle();
+    r.expect(r.e.snapshot()->windows.size() == 2 && tabs_of("(selected-window)") == "(\"b.txt\")" &&
+             r.is("(eq (selected-window) (car (eemacs--panes)))"),
+             "a tab dropped on a pane's left edge gets a pane there, before the other", tabs_of("(selected-window)"));
+    // the keyboard's way: Ctrl+K Alt+Right sends the tab to the pane on the right
+    r.keys("C-k M-<right>");
+    r.expect(r.e.snapshot()->windows.size() == 1 && r.is("(memq (get-buffer \"b.txt\") (eemacs--pane-list (selected-window)))"),
+             "Move Tab to Pane on the Right puts it in that pane (its own, emptied, closes)", std::to_string(r.e.snapshot()->windows.size()));
+    r.keys("C-k M-<down>");
+    r.expect(r.e.snapshot()->windows.size() == 2 && tabs_of("(selected-window)") == "(\"b.txt\")" &&
+             r.is("(window-in-direction 'above (selected-window))"),
+             "with no pane that way it makes one: Move Tab to Pane Below", tabs_of("(selected-window)"));
+    (void)r.lisp("(progn (delete-other-windows) (set-window-parameter (selected-window) 'eemacs-tabs (list (get-buffer \"a.txt\") (get-buffer \"b.txt\"))))");
+    r.h.settle();
+    // a file dragged from the project panel opens where it is dropped, to stay
+    (void)r.lisp("(when (get-buffer \"c.txt\") (kill-buffer \"c.txt\"))");
+    r.e.link().post("(eemacs-drop-file (expand-file-name \"c.txt\" " + Run::str(r.dir.string()) + ") " + std::to_string(r.window()) + " 'below)");
+    r.h.settle();
+    r.expect(r.e.snapshot()->windows.size() == 2 && tabs_of("(selected-window)") == "(\"c.txt\")" &&
+             r.is("(not (buffer-local-value 'eemacs--preview (get-buffer \"c.txt\")))"),
+             "a file dropped on a pane's bottom edge opens in a new pane there, as a tab that stays", tabs_of("(selected-window)"));
+    (void)r.lisp("(progn (kill-buffer \"c.txt\") (delete-other-windows))");
+    r.h.settle();
+    r.e.link().post("(eemacs-drop-file (expand-file-name \"c.txt\" " + Run::str(r.dir.string()) + ") " + std::to_string(r.window()) + ")");
+    r.h.settle();
+    r.expect(r.e.snapshot()->windows.size() == 1 && r.is("(and (equal (buffer-name) \"c.txt\") (not eemacs--preview))"),
+             "dropped on the middle of a pane it opens in that pane", r.lisp("(buffer-name)"));
+    (void)r.lisp("(progn (kill-buffer \"c.txt\") (switch-to-buffer \"a.txt\"))");
+    r.h.settle();
     r.sound("drag a tab");
     {
         const std::string dir = Run::str((r.dir / "other").string());
@@ -1266,8 +1309,12 @@ inline bool sampled_out(const Spot& s) {
 }
 
 inline void crawl(Run& r) {
-    // quitting is one of the things to click: note it, don't do it
-    (void)r.lisp("(progn (defvar eemacs-accept-quit nil)"
+    // quitting is one of the things to click: note it, don't do it. (And in Emacs
+    // mode nothing clicked dials out: Emacs's own Tools > Read Net News looks up a
+    // host called "news", five seconds of nothing on a machine whose resolver is
+    // slow. Beginner's Mail and News asks before it connects to anything.)
+    (void)r.lisp("(progn (defvar eemacs-accept-quit nil) (defvar gnus-select-method)"
+                 " (unless (bound-and-true-p eemacs-beginner) (setq gnus-select-method '(nnnil \"\")))"
                  " (advice-add 'kill-emacs :override (lambda (&rest _) (setq eemacs-accept-quit t)) '((name . accept))))");
     struct Screen { const char* name; std::function<void()> open; };
     std::vector<Screen> screens{

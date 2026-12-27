@@ -376,7 +376,7 @@
     (cond
      ((get tag 'wh-void) (wh--pop))
      ((or (get tag 'wh-raw) (memq tag '(textarea title)) (and (eq tag 'noscript) (wh-parser-scripting wh)))
-      (let* ((s (wh-parser-s wh)) (from (wh-parser-pos wh)) (case-fold-search t) (e (string-match (format "</%s[ \t\n\r\f/>]" tag) s from)) (end (or e (length s))) (text (substring s from end)))
+      (let* ((s (wh-parser-s wh)) (from (wh-parser-pos wh)) (case-fold-search t) (e (if (fboundp 'eemacs--html-end-of) (eemacs--html-end-of s from (symbol-name tag)) (string-match (format "</%s[ \t\n\r\f/>]" tag) s from))) (end (or e (length s))) (text (substring s from end)))
         (setf (wh-parser-pos wh) (if e (let ((c (string-search ">" s e))) (if c (1+ c) (length s))) (length s)))
         (when (eq tag 'textarea) (setq text (string-remove-prefix "\n" text)))
         (when (memq tag '(textarea title)) (setq text (wh-decode text)))
@@ -445,9 +445,14 @@
          (t
           (let ((c (if (< (1+ i) n) (aref s (1+ i)) 0)))
             (cond
+             ;; (a tag is read natively where it can be, html_scan.cpp: the same reading)
+             ((and (or (<= ?a c ?z) (<= ?A c ?Z)) (fboundp 'eemacs--html-tag))
+              (let ((a (eemacs--html-tag s i))) (setf (wh-parser-pos wh) (nth 2 a)) (wh--start (car a) (nth 1 a) (nth 3 a))))
              ((or (<= ?a c ?z) (<= ?A c ?Z))
               (string-match "[^ \t\n\r\f/>]+" s (1+ i))
               (let* ((tag (intern (downcase (match-string 0 s)))) (a (wh--attributes s (match-end 0)))) (setf (wh-parser-pos wh) (nth 1 a)) (wh--start tag (car a) (nth 2 a))))
+             ((and (eq c ?/) (< (+ i 2) n) (let ((d (aref s (+ i 2)))) (or (<= ?a d ?z) (<= ?A d ?Z))) (fboundp 'eemacs--html-tag))
+              (let ((a (eemacs--html-tag s i))) (setf (wh-parser-pos wh) (nth 2 a)) (wh--end (car a))))
              ((and (eq c ?/) (< (+ i 2) n) (let ((d (aref s (+ i 2)))) (or (<= ?a d ?z) (<= ?A d ?Z))))
               (string-match "[^ \t\n\r\f/>]+" s (+ i 2))
               (let ((tag (intern (downcase (match-string 0 s)))) (e (string-search ">" s (match-end 0)))) (setf (wh-parser-pos wh) (if e (1+ e) n)) (wh--end tag)))

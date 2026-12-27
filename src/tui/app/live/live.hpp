@@ -41,7 +41,9 @@ struct Key     { maya::KeyEvent ev; };
 struct Mouse   { maya::MouseEvent ev; };
 struct Paste   { std::string text; };
 struct Resized { int cols = 0, lines = 0; };
-using Msg = std::variant<EngineFrame, Key, Mouse, Paste, Resized>;
+struct Focused { bool focused = false; };   // the terminal gained or lost the keyboard
+struct HoverFire { std::uint32_t seq = 0; };   // the pointer has rested long enough
+using Msg = std::variant<EngineFrame, Key, Mouse, Paste, Resized, Focused, HoverFire>;
 using Cmd = maya::terminal_cmd<Msg>;
 
 struct Model {
@@ -53,6 +55,41 @@ struct Model {
     std::map<std::uint16_t, std::vector<float>> lisp_weights;
     int cols = 0, lines = 0;   // the terminal
     int frontend_requests = 0; // Lisp's requests of the frame, as last answered
+    std::uint64_t clipboard_seq = 0;   // the last kill given to the system clipboard
+    std::string   title;               // the terminal window's title, as last set
+    /// The project panel (Ctrl+B): the folder's files as a tree. Shown from
+    /// the start for a beginner (unset: before the first snapshot said who).
+    std::optional<bool> sidebar;
+    int                 sidebar_top = 0;                       // its first row (the wheel)
+    int                 panel_toggles = 0, files_changed = 0;  // Lisp's counts, as last followed
+    std::shared_ptr<const eemacs::core::Project> tree_project; // the scan `tree_open` and `tree_rows` are of
+    std::vector<bool>   tree_open;                             // per node: a folder shown open
+    std::vector<int>    tree_rows;                             // the nodes on its rows (core::visible_rows)
+    std::string         shown_file;                            // the selected pane's file ...
+    std::optional<std::size_t> shown_node;                     // ... and its node, lit in the panel
+    /// Filtering the panel (a click on its header): the letters typed, whether
+    /// the keys still go to it, and the row the arrows are on.
+    struct TreeFilter {
+        std::string query;
+        bool        typing = true;
+        int         cursor = 0;
+    };
+    std::optional<TreeFilter> tree_filter;
+    /// The word the pointer rests on: asked about once it has rested (`pending`
+    /// until then), its card drawn when Lisp's answer is for it.
+    struct Hover {
+        int window = 0, line = 0, col = 0;   // where the word begins
+        friend bool operator==(const Hover&, const Hover&) = default;
+    };
+    std::optional<Hover> hover, hover_pending;
+    std::uint32_t        hover_seq = 0;
+    /// The folder read again off the UI thread (a file was made, the terminal
+    /// got the keyboard back): the next snapshot takes it.
+    struct Scan {
+        std::mutex                                   mu;
+        std::shared_ptr<const eemacs::core::Project> done;
+    };
+    std::shared_ptr<Scan> scan = std::make_shared<Scan>();
     /// A left press in a text area: click counting (double / triple: same
     /// cell within 400 ms, as the GUI), and selecting while the button is held.
     struct Press {
@@ -77,6 +114,8 @@ struct Model {
 /// Read git status and the branch for g_project on a worker thread (sync
 /// for tests); the next snapshot draws them.
 void refresh_vc(Model& m, bool async = true);
+/// Read the project's folder again on a worker thread; the next snapshot shows it.
+void rescan_project(Model& m);
 
 /// Does the frame, not Lisp, own the keys right now (Lisp's menu is open)?
 [[nodiscard]] bool frame_owns_keys(const Model& m) noexcept;
@@ -100,6 +139,12 @@ void send_key(const maya::KeyEvent& k);
 
 /// The mouse into Lisp, as the GUI sends it (core::mouse builds every form).
 void send_mouse(Model& m, const maya::MouseEvent& e);
+/// The pointer moved with no button held: the number to wait under when it
+/// came to a new word (its card is asked for if it is still there after the
+/// wait), nothing otherwise. A press or the wheel puts the card away.
+[[nodiscard]] std::optional<std::uint32_t> hover_moved(Model& m, const maya::MouseEvent& e);
+/// The wait is over: ask Lisp about the word, if the pointer is still on it.
+void hover_fire(Model& m, std::uint32_t seq);
 
 /// After a frame is laid out: tell the engine the frame's size and its text
 /// columns (measured from the text areas' painted rects) when they changed.

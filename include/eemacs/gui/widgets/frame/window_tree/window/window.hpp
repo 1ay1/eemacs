@@ -13,7 +13,7 @@
 #include <eemacs/gui/core/widget.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/app_bar/app_bar.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/header_line/header_line.hpp>
-#include <eemacs/gui/widgets/frame/window_tree/window/mode_line/format_line.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/mode_line/format_line/format_line.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/mode_line/mode_line.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/markdown/markdown.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/find_page/find_page.hpp>
@@ -41,6 +41,7 @@ struct Window {
     Display     display{};
     std::optional<std::vector<TabLine::Tab>> tabs;   // tab-line-mode
     int         current_tab = 0;
+    int         lifted_tab = -1;   // the tab being dragged to another place (-1: none)
     std::optional<TabLine::Buttons> tab_buttons;   // back, forward, new, split beside the tabs
     bool        header_line = true;
     bool        mode_line = true;   // off: the frame's status bar speaks for this pane
@@ -77,7 +78,10 @@ struct Window {
     /// A web page drawn here instead of the buffer's text.
     std::optional<WebView> web_view;
 
-    [[nodiscard]] Node view(const Ctx& c, const Look& l) const;
+    /// Sizes and settings, as every widget has them; the frame fills it in.
+    Look look{};
+
+    [[nodiscard]] Node view(const Ctx& c) const;
 };
 
 } // namespace eemacs::gui

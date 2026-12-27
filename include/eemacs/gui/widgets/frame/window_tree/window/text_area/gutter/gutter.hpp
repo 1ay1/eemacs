@@ -15,11 +15,6 @@
 
 namespace eemacs::gui {
 
-/// A Lisp margin / fringe mark as drawn (the gutter's left column; the text
-/// area's right edge for right-side ones).
-[[nodiscard]] Node mark_node(const eemacs::core::WindowView::Mark& mk, const eemacs::core::FaceSet* faces, const Look& l,
-                             float w, float ht);
-
 struct Gutter {
     WindowId window{};
     Look     look{};

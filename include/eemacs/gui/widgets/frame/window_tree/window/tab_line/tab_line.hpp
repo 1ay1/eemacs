@@ -34,6 +34,7 @@ struct TabLine {
     struct Buttons { bool back = false, forward = false; bool terminal = false; };   // terminal: only "new terminal"
     std::optional<Buttons> buttons;
     int              current = 0;
+    int              lifted = -1;    ///< the tab being dragged elsewhere (-1: none)
     bool             active = true;
     float            avail = 1e9f;   // window width: tabs that don't fit fold into "+N"
 

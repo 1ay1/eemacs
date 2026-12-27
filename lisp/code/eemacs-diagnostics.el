@@ -36,5 +36,62 @@ it is typed in, for the ones there were (eemacs-calm.el)."
             (push (list (car at) (cdr at) (eemacs--diagnostic-severity (flymake-diagnostic-type d)) (eemacs--diagnostic-line d)) out)))
         out))))
 
+;;; The Problems list, as a newcomer reads it: one line a problem, what is
+;;; wrong first, then where it came from (flymake's own table of Line / Col /
+;;; Type / Origin / Code stays as it is in Emacs Mode).
+
+(defun eemacs--problems-place (id d)
+  "Where diagnostic D is, as the status bar counts it: \"5:10\" (and the
+file's name before it in a project's list)."
+  (let ((line (plist-get id :line)) (buf (flymake-diagnostic-buffer d)) (beg (flymake-diagnostic-beg d)) col)
+    (when (and (bufferp buf) (buffer-live-p buf) (integer-or-marker-p beg))
+      (with-current-buffer buf (save-excursion (goto-char beg) (setq col (1+ (current-column))))))
+    (concat (and (derived-mode-p 'flymake-project-diagnostics-mode)
+                 (let ((f (if (bufferp buf) (buffer-file-name buf) buf)))
+                   (and (stringp f) (concat (file-name-nondirectory f) ":"))))
+            (if col (format "%s:%d" line col) (format "%s" line)))))
+
+(defun eemacs--problems-row (id cols)
+  "Print the Problems list's row for the diagnostic ID holds."
+  (let* ((d (plist-get id :diagnostic))
+         (sev (eemacs--diagnostic-severity (flymake-diagnostic-type d)))
+         (from (delq nil (list (and (fboundp 'flymake-diagnostic-origin) (flymake-diagnostic-origin d))
+                               (and (fboundp 'flymake-diagnostic-code) (flymake-diagnostic-code d)))))
+         (beg (point)) dot place said)
+    (insert " ")
+    (setq dot (point))
+    (insert "\u25CF  ")
+    (setq place (point))
+    (insert (format (if (derived-mode-p 'flymake-project-diagnostics-mode) "%-24s" "%-8s") (eemacs--problems-place id d)) " ")
+    (setq said (point))
+    (insert (eemacs--diagnostic-sentence (flymake-diagnostic-text d)))
+    (let ((end (point)))
+      (when from (insert "   " (mapconcat (lambda (x) (format "%s" x)) from " \u00B7 ")))
+      ;; the whole row is the link (a click or Enter goes there); then its colours
+      (make-text-button beg (point) 'face nil 'mouse-face 'highlight 'follow-link t
+                        'help-echo "Go to this problem" 'action #'flymake-goto-diagnostic)
+      (put-text-property dot (1+ dot) 'face (pcase sev ('error 'error) ('warning 'warning) (_ 'shadow)))
+      (put-text-property place said 'face 'shadow)
+      (put-text-property end (point) 'face 'shadow))
+    (insert "\n")
+    (add-text-properties beg (point) (list 'tabulated-list-id id 'tabulated-list-entry cols))))
+
+(defvar-local eemacs--problems-plain nil "Non-nil in a Problems list printed by `eemacs--problems-row'.")
+
+(defun eemacs--problems-no-header (&rest _)
+  "No row of column names over a Problems list that has no columns.
+flymake sets the header again each time it lists the problems."
+  (when eemacs--problems-plain (setq header-line-format nil)))
+(advice-add 'tabulated-list-init-header :after #'eemacs--problems-no-header)
+
+(defun eemacs--problems-plainly ()
+  (when (bound-and-true-p eemacs-beginner)
+    (setq-local tabulated-list-printer #'eemacs--problems-row)
+    (setq-local tabulated-list-padding 0)
+    (setq eemacs--problems-plain t)
+    (setq header-line-format nil)))
+(add-hook 'flymake-diagnostics-buffer-mode-hook #'eemacs--problems-plainly)
+(add-hook 'flymake-project-diagnostics-mode-hook #'eemacs--problems-plainly)
+
 (provide 'eemacs-diagnostics)
 ;;; eemacs-diagnostics.el ends here

@@ -330,7 +330,10 @@ Cmd update(Model& m, const Click& c) {
         },
         [&](const target::Divider& x) -> Cmd {
             if (c.g.count >= 2)
-                if (Split* s = find_split(m.tree, x.split)) balance(*s);
+                if (Split* s = find_split(m.tree, x.split)) {
+                    balance(*s);
+                    send_pane_sizes(m, x.split);
+                }
             return {};
         },
         [&](const target::PanelEdge&) -> Cmd {

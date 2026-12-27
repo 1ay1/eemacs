@@ -52,13 +52,6 @@ struct Prompt {
 
 using EchoState = std::variant<echo::Idle, echo::Message, echo::Prompt>;
 
-/// Lines a Lisp completion UI composed (vertico's minibuffer), faces kept,
-/// with a bar cursor at (CURSOR_LINE, CURSOR_COL): in the echo area, or in a
-/// child frame showing the minibuffer (vertico-posframe).
-[[nodiscard]] Node lisp_lines_view(const Look& l, const std::vector<eemacs::core::FormatLine>& lines,
-                                   const eemacs::core::FaceSet* faces, int cursor_line, int cursor_col,
-                                   float pad_x = 12.0f);
-
 struct EchoArea {
     Look        look{};
     EchoState   state = echo::Idle{};
@@ -67,6 +60,7 @@ struct EchoArea {
     /// The dock's buttons at the left (Zed's), and which panel is open: 0 none,
     /// 1 files, 2 git, 3 outline, 4 the debugger. nullopt: no buttons.
     std::optional<int> dock;
+    float frame_w = 0;   ///< the frame's width (0: not known): the status leaves out what doesn't fit beside the rest
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

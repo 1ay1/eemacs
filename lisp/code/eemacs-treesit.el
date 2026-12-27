@@ -25,8 +25,8 @@
 
 (defconst eemacs--ts-files
   '(("\\.rs\\'" rust-ts-mode rust) ("\\.go\\'" go-ts-mode go) ("/go\\.mod\\'" go-mod-ts-mode gomod)
-    ("\\.ts\\'" typescript-ts-mode typescript) ("\\.tsx\\'" tsx-ts-mode tsx)
-    ("\\.ya?ml\\'" yaml-ts-mode yaml) ("\\.lua\\'" lua-ts-mode lua)
+    ("\\.[cm]?ts\\'" typescript-ts-mode typescript) ("\\.tsx\\'" tsx-ts-mode tsx)
+    ("\\.ya?ml\\'\\|/\\.clang\\(?:-format\\|-tidy\\|d\\)\\'" yaml-ts-mode yaml) ("\\.lua\\'" lua-ts-mode lua)
     ("Dockerfile\\'" dockerfile-ts-mode dockerfile) ("CMakeLists\\.txt\\'" cmake-ts-mode cmake))
   "(REGEXP TS-MODE LANGUAGE): files Emacs has no classic mode for.")
 
@@ -40,7 +40,11 @@
 (defun eemacs--ts-setup ()
   "Use the ts-mode of every language whose grammar is installed."
   (when (and eemacs-tree-sitter (fboundp 'treesit-available-p) (treesit-available-p))
-    (defvar treesit-extra-load-path) (defvar treesit-font-lock-level)
+    (defvar treesit-extra-load-path) (defvar treesit-font-lock-level) (defvar treesit-auto-install-grammar)
+    ;; (a mode that wants one more grammar, as js-ts-mode wants jsdoc, asked
+    ;; "Tree-sitter grammar for `jsdoc' is missing; install it?" in the middle
+    ;; of opening a file: grammars are built here, unasked, or done without)
+    (setq treesit-auto-install-grammar 'never)
     (add-to-list 'treesit-extra-load-path (eemacs--ts-grammar-dir))
     (setq treesit-font-lock-level 4)
     (pcase-dolist (`(,classic ,ts ,lang) eemacs--ts-modes)
@@ -51,10 +55,12 @@
         (add-to-list 'auto-mode-alist (cons re ts))))))
 
 (defvar eemacs--ts-installing nil "Languages whose grammar is being built.")
+(defvar eemacs--ts-failed nil "Grammars that could not be built: not tried again before a restart.")
 
 (defun eemacs--ts-language-for-buffer ()
   "The tree-sitter language this buffer would use, if one has a ts-mode."
   (or (nth 2 (assq major-mode eemacs--ts-modes))
+      (nth 2 (cl-find major-mode eemacs--ts-modes :key #'cadr))
       (and buffer-file-name
            (cl-some (lambda (e) (and (string-match-p (car e) buffer-file-name) (nth 2 e))) eemacs--ts-files))))
 
@@ -68,21 +74,26 @@
     (require 'treesit nil t)   ; (a package's own mode for the language loads none of this)
     (assq lang (bound-and-true-p treesit-language-source-alist))))
 
+(defconst eemacs--ts-extras '((javascript jsdoc))
+  "(LANGUAGE EXTRA...): grammars a language's mode uses besides its own, when it has them.")
+
 (defun eemacs--ts-maybe-install ()
   "After a file opens: build its language's grammar if it's missing, in the
 background; the file (and later ones) switch to tree-sitter when it's done."
   (when-let* (((and eemacs-tree-sitter (fboundp 'treesit-available-p) (treesit-available-p)
                     (bound-and-true-p eemacs--installer)))
               (lang (eemacs--ts-language-for-buffer))
-              ((not (eemacs--ts-ready lang)))
+              (missing (seq-remove (lambda (l) (or (eemacs--ts-ready l) (memq l eemacs--ts-failed)))
+                                   (cons lang (cdr (assq lang eemacs--ts-extras)))))
               ((not (memq lang eemacs--ts-installing)))
               (src (eemacs--ts-source lang))
               ((executable-find "git")) ((or (executable-find "cc") (executable-find "gcc") (executable-find "c++"))))
     (push lang eemacs--ts-installing)
     (let* ((dir (eemacs--ts-grammar-dir))
            (form `(progn (require 'treesit)
-                         (setq treesit-language-source-alist ',(list src))
-                         (treesit-install-language-grammar ',lang ,dir)))
+                         (setq treesit-language-source-alist
+                               ',(delq nil (mapcar (lambda (l) (assq l treesit-language-source-alist)) missing)))
+                         (dolist (l ',missing) (ignore-errors (treesit-install-language-grammar l ,dir)))))
            (out (generate-new-buffer " *eemacs-grammar*")))
       (make-directory dir t)
       (make-process
@@ -92,7 +103,9 @@ background; the file (and later ones) switch to tree-sitter when it's done."
                    (unless (process-live-p proc)
                      (setq eemacs--ts-installing (delq lang eemacs--ts-installing))
                      (kill-buffer out)
-                     (when (and (zerop (process-exit-status proc)) (eemacs--ts-ready lang))
+                     (dolist (l missing) (unless (eemacs--ts-ready l) (push l eemacs--ts-failed)))
+                     (clrhash eemacs--ts-valid)   ; (a grammar that came says yes where there was none to ask)
+                     (when (and (memq lang missing) (eemacs--ts-ready lang))
                        (eemacs--ts-setup)
                        ;; files already open in that language get the new highlighting
                        (dolist (b (buffer-list))
@@ -105,6 +118,46 @@ background; the file (and later ones) switch to tree-sitter when it's done."
                              (eemacs--maybe-eglot)))))))))))
 
 (eemacs--ts-setup)   ; the remaps are ready before the first file opens
+
+;; Whether a grammar knows a keyword is asked by compiling a query for it:
+;; c-ts-mode asks seven such at every file it opens, 5 ms of them.  The
+;; answer for a grammar and a query does not change while eemacs runs.
+(defvar eemacs--ts-valid (make-hash-table :test 'equal) "(LANGUAGE . QUERY) -> `yes' or `no'.")
+(defun eemacs--ts-valid-once (f language query)
+  (let* ((key (cons language query)) (known (gethash key eemacs--ts-valid)))
+    (if known (eq known 'yes)
+      (let ((ok (funcall f language query)))
+        (puthash key (if ok 'yes 'no) eemacs--ts-valid)
+        ok))))
+(with-eval-after-load 'treesit
+  (advice-add 'treesit-query-valid-p :around #'eemacs--ts-valid-once '((name . eemacs-valid-once))))
+
+;; c-ts-mode keeps a second parser going for the FOR_EACH_* macros of Emacs's
+;; own C sources, and searches the whole file with it whenever the file is
+;; parsed: 90 ms in a 3 MB file, for macros that are in one program's sources.
+;; It is kept for those (a file beside lisp.h).
+(defvar c-ts-mode-emacs-sources-support)
+(defun eemacs--ts-emacs-sources-only (mode &rest args)
+  (let ((mine (and (bound-and-true-p c-ts-mode-emacs-sources-support) buffer-file-name
+                   (file-exists-p (expand-file-name "lisp.h" (file-name-directory buffer-file-name))))))
+    (prog1 (let ((c-ts-mode-emacs-sources-support mine)) (apply mode args))
+      ;; (what the mode reads later, finding a function or indenting a line, is the same answer)
+      (setq-local c-ts-mode-emacs-sources-support mine))))
+(dolist (m '(c-ts-mode c++-ts-mode))
+  (advice-add m :around #'eemacs--ts-emacs-sources-only '((name . eemacs-emacs-sources))))
+
+;; A mode's rules for a grammar that isn't there (js-ts-mode's for jsdoc, in
+;; comments) are switched off: compiling them signalled in the middle of the
+;; mode, which left the file with colours and no indentation.
+(defun eemacs--ts-without-missing (settings)
+  (let (known)   ; (LANGUAGE . AVAILABLE)
+    (dolist (s settings)
+      (when (treesit-font-lock-setting-enable s)
+        (let* ((lang (treesit-font-lock-setting-language s))
+               (k (or (assq lang known) (car (push (cons lang (and (treesit-language-available-p lang) t)) known)))))
+          (unless (cdr k) (setf (nth 1 s) nil)))))))
+(with-eval-after-load 'treesit
+  (advice-add 'treesit-validate-and-compile-font-lock-rules :before #'eemacs--ts-without-missing))
 
 ;; The first file of a language compiles its highlighting queries and loads
 ;; eglot: half a second or more, once.  Done while nobody is typing, a step
@@ -128,6 +181,40 @@ background; the file (and later ones) switch to tree-sitter when it's done."
   (with-temp-buffer
     (let ((buffer-file-name (expand-file-name name)))
       (delay-mode-hooks (set-auto-mode)))))
+
+;; Fontifying a stretch asks which children of the root cover it; treesit.el
+;; walks them by `treesit-node-next-sibling', which tree-sitter answers by
+;; counting from the first child.  elispp has the same walk with one cursor.
+(with-eval-after-load 'treesit
+  (when (fboundp 'treesit-children-covering-range)
+    (advice-add 'treesit--children-covering-range-recurse :override
+                #'treesit-children-covering-range '((name . eemacs-one-cursor)))))
+
+;; A mode's `syntax-propertize-function' has read a file only as far as
+;; something asked.  The first key far down a long file asked for all that
+;; lies before it: 0.1 s in the middle of 23 MB.  In pauses, a slice at a
+;; time, it is read up to where the cursor and the window are.
+(defvar syntax-propertize--done)
+(defvar eemacs--parses)
+(defvar treesit-primary-parser)
+(declare-function treesit-background-busy-p "treesit.cpp")
+(defun eemacs--propertize-ahead ()
+  (let ((buf (window-buffer (selected-window))))
+    (when (and (buffer-live-p buf) (not (input-pending-p)) (not (active-minibuffer-window)))
+      (with-current-buffer buf
+        (when (and syntax-propertize-function (> (buffer-size) 100000) (not (buffer-narrowed-p))
+                   ;; (not from a tree that is still being made: what it says of `<' would be kept)
+                   (not (assq buf (bound-and-true-p eemacs--parses)))
+                   (not (and (fboundp 'treesit-background-busy-p) (bound-and-true-p treesit-primary-parser)
+                             (treesit-background-busy-p treesit-primary-parser))))
+          (let ((goal (min (point-max) (+ (max (point) (window-start)) 20000)))
+                (done (max (point-min) syntax-propertize--done)))
+            (when (< done goal)
+              (ignore-errors (syntax-propertize (min goal (+ done 500000))))
+              (when (< (max (point-min) syntax-propertize--done) goal)
+                (run-with-idle-timer (time-add (or (current-idle-time) 0) 0.03) nil
+                                     #'eemacs--propertize-ahead)))))))))
+(unless noninteractive (run-with-idle-timer 0.4 t #'eemacs--propertize-ahead))
 ;; A mode's highlighting rules are a couple of dozen queries, compiled one
 ;; after another when its first file opens: here all at once, a core each.
 (defvar treesit--query-cache)

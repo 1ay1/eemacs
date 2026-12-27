@@ -43,6 +43,8 @@
 #include "mirror.hpp"
 #include <eemacs/core/display.hpp>
 #include <eemacs/core/file_index.hpp>
+#include <eemacs/core/keylat.hpp>
+#include <eemacs/core/language_words.hpp>
 #include <eemacs/core/scopes.hpp>
 #include <elispp/defun.hpp>
 
@@ -53,7 +55,7 @@ double current_idle_seconds();
 extern std::uint64_t timer_runs;   // host/process.cpp: timer functions run so far
 }
 
-namespace el { Value function_owner(Value fn); }   // runtime/obarray.cpp
+namespace el { Value function_owner(Value fn); Value function_owner_in_handler(Value fn); }   // runtime/obarray.cpp
 
 namespace eemacs::elisp {
 
@@ -163,8 +165,8 @@ void on_signal(int) {
     int n = 0;
     for (const el::BtFrame* f = el::bt_top; f != nullptr && f-- > el::bt_base && n < 28; ++n) {
         // (a compiled function by the symbol it is the definition of: a walk of the
-        // symbol table, not what a signal handler should do, and worth it here)
-        const el::Value who = el::symbolp(f->fn) ? f->fn : el::function_owner(f->fn);
+        // symbol table, remembered in a fixed table; nothing here may allocate)
+        const el::Value who = el::symbolp(f->fn) ? f->fn : el::function_owner_in_handler(f->fn);
         if (el::symbolp(who) && !el::nilp(who)) {
             const std::string_view name = el::symbol_name(who);
             say("  ");
@@ -172,6 +174,10 @@ void on_signal(int) {
             say("\n");
         } else say("  <lambda>\n");
     }
+    // the machine's frames only when asked (EEMACS_STALL_NATIVE=1): the unwinder is
+    // not for signal handlers, and one that lands in a throw can wait on it for ever
+    static const bool native = [] { const char* v = std::getenv("EEMACS_STALL_NATIVE"); return v && *v && *v != '0'; }();
+    if (!native) return;
     void* frames[40];
     const int got = ::backtrace(frames, 40);
     ::backtrace_symbols_fd(frames, got, STDERR_FILENO);
@@ -182,18 +188,30 @@ void watch() {
     const long ms = v != nullptr ? std::atol(v) : 0;
     if (ms <= 0) return;
     g_lisp = ::pthread_self();
+    {   // the unwinder is loaded at its first use, with malloc: now, not inside the handler
+        void* warm[2];
+        (void)::backtrace(warm, 2);
+    }
     struct sigaction sa{};
     sa.sa_handler = &on_signal;
     sa.sa_flags = SA_RESTART;
     ::sigaction(SIGUSR2, &sa, nullptr);
-    std::thread([ms] {
+    // EEMACS_STALL_EVERY=MS: and again every MS while the same stall lasts (a
+    // profile of it by hand: count the frames)
+    const char* e = std::getenv("EEMACS_STALL_EVERY");
+    const long every = e != nullptr ? std::atol(e) : 0;
+    std::thread([ms, every] {
+        std::int64_t told_at = 0;
         for (;;) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            std::this_thread::sleep_for(std::chrono::milliseconds(every > 0 ? std::min(every, 25L) : 25));
             const std::int64_t since = g_busy_ns.load(std::memory_order_relaxed);
-            if (since == 0 || since == g_told_ns.load(std::memory_order_relaxed)) continue;
+            if (since == 0) continue;
             const std::int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-            if (now - since < ms * 1'000'000) continue;
+            if (since == g_told_ns.load(std::memory_order_relaxed)) {
+                if (every <= 0 || now - told_at < every * 1'000'000) continue;
+            } else if (now - since < ms * 1'000'000) continue;
             g_told_ns.store(since, std::memory_order_relaxed);
+            told_at = now;
             ::pthread_kill(g_lisp, SIGUSR2);
         }
     }).detach();
@@ -366,6 +384,68 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             el::GcRoot keep(out);
             for (auto r = rows.next.rbegin(); r != rows.next.rend(); ++r) out = el::cons(el::make_fixnum(r->col), out);
             return el::cons(el::make_fixnum(rows.indent), out);
+        });
+        // (FILE) → the keywords, types and constants of FILE's language (or of the language called FILE), where the lexer has its table
+        DEFUN("eemacs--language-words", (Value file) -> Value {
+            Value out = Qnil;
+            el::GcRoot keep(out);
+            if (!el::stringp(file)) return out;
+            const auto words = core::language_words(str(file));
+            for (auto w = words.rbegin(); w != words.rend(); ++w) out = el::cons(el::make_string_auto(std::string(*w)), out);
+            return out;
+        });
+        // (LANGUAGE TEXT) → ((BEG END . KIND)...): what the lexer makes of TEXT read as LANGUAGE (a name:
+        // "python", "c++", "kt"), in characters from 0, KIND a core::Syntax; nil for a language it has no words for
+        DEFUN("eemacs--lex", (Value lang, Value text) -> Value {
+            Value out = Qnil;
+            el::GcRoot keep(out);
+            if (!el::stringp(lang) || !el::stringp(text)) return out;
+            const core::Lang l = core::lang_named(str(lang));
+            if (l == core::Lang::plain || l == core::Lang::markdown) return out;
+            const std::string s = str(text);
+            const auto doc = core::Document::from(s, l);
+            // each line's first character, counted once; a run's ends are counted along its line
+            std::vector<std::int64_t> starts(static_cast<std::size_t>(doc.line_count()));
+            std::int64_t at = 0;
+            for (int i = 0; i < doc.line_count(); ++i) {
+                starts[static_cast<std::size_t>(i)] = at;
+                for (const char ch : doc.line(i)) at += (static_cast<unsigned char>(ch) & 0xC0) != 0x80;
+                ++at;   // the newline
+            }
+            for (int i = doc.line_count() - 1; i >= 0; --i) {
+                const std::string_view line = doc.line(i);
+                const auto spans = doc.syntax(i);
+                // (from the line's end back: the list is built by its head)
+                std::vector<std::pair<std::int64_t, std::int64_t>> ends(spans.size());
+                std::int64_t col = 0;
+                std::size_t byte = 0, k = 0;
+                const auto walk = [&](std::size_t to) {
+                    for (; byte < to && byte < line.size(); ++byte) col += (static_cast<unsigned char>(line[byte]) & 0xC0) != 0x80;
+                    return col;
+                };
+                for (const auto& sp : spans) {
+                    ends[k].first = walk(sp.beg);
+                    ends[k].second = walk(sp.end);
+                    ++k;
+                }
+                for (std::size_t q = spans.size(); q-- > 0;) {
+                    const std::int64_t base = starts[static_cast<std::size_t>(i)];
+                    out = el::cons(el::cons(el::make_fixnum(base + ends[q].first),
+                                            el::cons(el::make_fixnum(base + ends[q].second),
+                                                     el::make_fixnum(static_cast<int>(spans[q].syntax)))),
+                                   out);
+                }
+            }
+            return out;
+        });
+        // (NAME) → what the lexer calls the language of a file or a mode's id ("kotlin", "code-slash"), nil for plain text
+        DEFUN("eemacs--language-of", (Value name) -> Value {
+            if (!el::stringp(name)) return Qnil;
+            const std::string s = str(name);
+            core::Lang l = core::lang_for(s);
+            if (l == core::Lang::plain) l = core::lang_named(s);
+            const std::string_view id = core::lang_id(l);
+            return id.empty() ? Qnil : el::make_string_auto(std::string(id));
         });
         // the browser's own Lisp, not loaded here: ((NAME . SOURCE)...) in load order
         DEFUN("eemacs--web-modules", () -> Value {
@@ -547,8 +627,15 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         return el::cons(el::make_float(w / cw), el::make_float(h / ch));
     }
 
+    [[nodiscard]] static double thread_cpu_ms() {
+        timespec ts{};
+        ::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+        return double(ts.tv_sec) * 1e3 + double(ts.tv_nsec) / 1e6;
+    }
+    double busy_cpu = 0;
     void busy(std::string with) {
         busy_since = std::chrono::steady_clock::now();
+        busy_cpu = thread_cpu_ms();
         busy_with = std::move(with);
         stall::g_busy_ns.store(std::chrono::duration_cast<std::chrono::nanoseconds>(busy_since.time_since_epoch()).count(),
                                std::memory_order_relaxed);
@@ -562,7 +649,34 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         busy_since = {};
         stall::g_busy_ns.store(0, std::memory_order_relaxed);
         static const bool log = ::isatty(STDERR_FILENO) == 0;
-        if (ms >= 100 && log) std::fprintf(stderr, "eemacs: slow Lisp: %.120s took %.0f ms -- input waited for it\n", busy_with.c_str(), ms);
+        // (how much of it this thread worked: the rest it waited, for a process's
+        // answer or for its turn on a busy machine)
+        if (ms >= 100 && log)
+            std::fprintf(stderr, "eemacs: slow Lisp: %.120s took %.0f ms (%.0f ms of work) -- input waited for it\n", busy_with.c_str(), ms,
+                         thread_cpu_ms() - busy_cpu);
+    }
+
+    /// A command asked the frame for something of its own (`eemacs--run-in-frontend':
+    /// Choose Theme's list, the panel's filter) and the frame has not said it did
+    /// it (`eemacs--frontend-answered').  Keys typed since are for what that opens,
+    /// not for the file: they wait, a quarter of a second at most -- a frame that
+    /// is stuck, or one that never answers (the terminal's), holds nothing up.
+    /// What the frame does about the request (it says where that begins: kAnswering)
+    /// runs ahead of them; everything else keeps its place in the queue.
+    static constexpr std::string_view     kAnswering = "(setq eemacs--frontend-answering t)";
+    std::int64_t                          held_for = -1;
+    std::chrono::steady_clock::time_point held_until{};
+    std::uint64_t                         answer_seq = 0;   // the last of the frame's answer that ran (0: none yet)
+    [[nodiscard]] bool awaiting_frame() {
+        static const el::Value asked = el::intern("eemacs--frontend-request"), answered = el::intern("eemacs--frontend-answered");
+        const el::Value a = el::find_symbol_value(answered);
+        const el::Value r = el::find_symbol_value(asked);
+        if (!el::fixnump(a) || !el::consp(r) || !el::fixnump(el::XCAR(r))) return false;
+        const std::int64_t want = el::xfixnum(el::XCAR(r));
+        if (want == el::xfixnum(a)) return false;
+        const auto now = std::chrono::steady_clock::now();
+        if (held_for != want) { held_for = want; held_until = now + std::chrono::milliseconds(250); }
+        return now < held_until;
     }
 
     std::optional<el::Value> read_event(double timeout_s) override {
@@ -580,6 +694,8 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         run_deferred();
         for (;;) {
             Item item;
+            const bool hold = awaiting_frame();
+            if (!hold) answer_seq = 0;
             {
                 std::unique_lock lk(m);
                 if (queue.empty()) {
@@ -610,8 +726,33 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                         return std::nullopt;
                     }
                 }
-                item = std::move(queue.front());
-                queue.pop_front();
+                auto next = queue.begin();
+                if (hold && std::holds_alternative<Key>(next->what)) {
+                    // the frame's answer: from where it says it begins, each thing it asks in turn
+                    const auto answers = [&](const Item& i) {
+                        return answer_seq ? i.seq > answer_seq && std::holds_alternative<Job>(i.what) : i.label == kAnswering;
+                    };
+                    next = std::ranges::find_if(queue, answers);
+                    if (next == queue.end()) {
+                        lk.unlock();
+                        publish(false);   // the frame answers what it has seen
+                        lk.lock();
+                        const auto has_answer = [&] { return std::ranges::any_of(queue, answers); };
+                        if (deadline < held_until) cv.wait_until(lk, deadline, has_answer);
+                        else cv.wait_until(lk, held_until, has_answer);
+                        if (clock::now() >= deadline) {
+                            lk.unlock();
+                            busy("a timer or a process");
+                            return std::nullopt;
+                        }
+                        continue;
+                    }
+                    answer_seq = next->seq;
+                } else if (hold && (next->label == kAnswering || (answer_seq && std::holds_alternative<Job>(next->what)))) {
+                    answer_seq = next->seq;   // (the answer was first in line: where it has got to, for a key that comes now)
+                }
+                item = std::move(*next);
+                queue.erase(next);
                 in_command = true;
                 drain_if_empty();
                 idle = false;
@@ -620,7 +761,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             dirty = true;
             // before it runs, never after: a job that asks a question reads
             // later events itself, and must not wind the count back past them
-            popped = item.seq;
+            popped = std::max(popped, item.seq);
             echo_printing = false;   // what this prints takes the place of what the last one did
             busy(std::move(item.label));
             if (auto* job = std::get_if<Job>(&item.what)) {
@@ -633,6 +774,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 }
                 continue;   // a job isn't input: keep waiting
             }
+            core::keylat::taken(item.seq);
             return to_lisp(std::get<Key>(item.what));
         }
     }
@@ -722,7 +864,10 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         std::string inserted;
         const auto from = static_cast<std::size_t>(c.start - 1);
         const auto n = static_cast<std::size_t>(c.new_end - c.start);
-        if (from + n <= text.size()) append_utf8(inserted, text.data() + from, n);
+        if (from + n <= text.size()) {
+            std::u32string held;
+            append_utf8(inserted, text.slice(from, n, held).data(), n);
+        }
         it->second.change(c.start, c.old_end, inserted);
         dirty = true;
     }
@@ -738,9 +883,10 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             mi.burst = 0;
             if (mi.stale) {   // what it missed: the text as it is now
                 std::string now;
-                append_utf8(now, b->text.data(), b->text.size());
+                b->text.each(0, b->text.size(), [&](const char32_t* p, std::size_t n) { append_utf8(now, p, n); });
                 Mirror fresh(now, mi.doc.lang());
                 fresh.font_lock = mi.font_lock;
+                fresh.over = mi.over;
                 fresh.gen = mi.gen;
                 if (mi.doc.external_syntax()) fresh.doc = fresh.doc.with_external_syntax();
                 mi = std::move(fresh);
@@ -748,7 +894,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             return mi;
         }
         std::string utf8;
-        append_utf8(utf8, b->text.data(), b->text.size());
+        b->text.each(0, b->text.size(), [&](const char32_t* p, std::size_t n) { append_utf8(utf8, p, n); });
         const std::string file = str(el::funcall_lisp(el::intern("buffer-file-name"), {buffer}));
         const std::string name = str(el::funcall_lisp(el::intern("buffer-name"), {buffer}));
         auto [it, _] = mirrors.try_emplace(b, utf8, core::lang_for(file.empty() ? name : file));
@@ -981,7 +1127,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 else out.push_back({static_cast<std::uint32_t>(ba), static_cast<std::uint32_t>(byte), sy, fid});
             }
         }
-        mi.doc = mi.doc.with_syntax(first, std::move(spans));
+        mi.doc = mi.over ? mi.doc.with_syntax_over(first, std::move(spans)) : mi.doc.with_syntax(first, std::move(spans));
     }
 
     static Layout layout_of(el::Value l) {
@@ -1024,6 +1170,48 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             for (el::Value b = nth(st, 3); el::consp(b); b = el::XCDR(b)) {
                 const el::Value r = el::XCAR(b);
                 Mirror& mi = mirror_of(nth(r, 0));
+                // The language is the mode's where a small mode names it (Change
+                // Language, a file with no ending), else the file's name's: as
+                // it is now, not as it was when the buffer was first shown
+                // (Save As gave an untitled buffer its name).
+                {
+                    const std::string hint = str(nth(r, 15)), file = str(nth(r, 2));
+                    core::Lang want = hint.empty() ? core::Lang::plain : core::lang_named(hint);
+                    if (want == core::Lang::plain) want = core::lang_for(file.empty() ? str(nth(r, 1)) : file);
+                    if (want != mi.doc.lang()) {
+                        auto* bo = el::native_of<el::BufferObj>(nth(r, 0));
+                        std::string now;
+                        bo->text.each(0, bo->text.size(), [&](const char32_t* p, std::size_t n) { append_utf8(now, p, n); });
+                        Mirror fresh(now, want);
+                        fresh.font_lock = mi.font_lock;
+                        fresh.gen = mi.gen;
+                        if (mi.doc.external_syntax()) fresh.doc = fresh.doc.with_external_syntax();
+                        mi = std::move(fresh);
+                    }
+                }
+                // ...but a file Emacs has no mode for (its grammar is still being built,
+                // or nobody wrote one) is not left white: the mirror's lexer knows
+                // its strings, numbers, comments and words until Lisp does. What Lisp
+                // does colour there (a language server's semantic tokens) is drawn
+                // over the lexer's colours, not instead of them.
+                static const el::Value q_lexer = el::intern("lexer");
+                const bool lexer = nth(r, 8) == q_lexer;
+                if ((lexer || el::nilp(nth(r, 8))) && mi.doc.lang() != core::Lang::plain) {
+                    if (lexer && mi.doc.external_syntax()) {   // (it had a mode of Emacs's before this one)
+                        auto* bo = el::native_of<el::BufferObj>(nth(r, 0));
+                        std::string now;
+                        bo->text.each(0, bo->text.size(), [&](const char32_t* p, std::size_t n) { append_utf8(now, p, n); });
+                        Mirror fresh(now, mi.doc.lang());
+                        fresh.gen = mi.gen;
+                        mi = std::move(fresh);
+                    }
+                    if (!mi.doc.external_syntax()) {
+                        mi.font_lock = false;
+                        mi.over = lexer;
+                        continue;
+                    }
+                }
+                mi.over = false;
                 if (!mi.doc.external_syntax()) mi.doc = mi.doc.with_external_syntax();
                 mi.font_lock = true;
             }
@@ -1031,7 +1219,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 const el::Value r = el::XCAR(w);
                 auto* bo = el::native_of<el::BufferObj>(nth(r, 1));
                 Mirror& mi = mirror_of(nth(r, 1));
-                if (mi.font_lock) {
+                if (mi.font_lock || mi.over) {
                     // the lines the window shows: folded / collapsed text (org,
                     // magit sections) takes no rows, so the shown lines reach
                     // further down the buffer; sync each shown stretch
@@ -1058,7 +1246,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     // The lines sticky scroll pins over the window open the
                     // blocks its first line is in: drawn, yet never on screen,
                     // so Lisp is asked to colour them (once: until they change)
-                    if (const int top = mi.pos(num(nth(r, 3), 1)).line; top > 0 && hidden.empty()) {
+                    if (const int top = mi.pos(num(nth(r, 3), 1)).line; mi.font_lock && top > 0 && hidden.empty()) {
                         if (mi.pinned_top != top || mi.pinned_gen != mi.gen || !mi.pinned_done) {
                             mi.pinned = core::sticky_lines(mi.doc, top, tab_width_of(nth(r, 1)), 5);
                             mi.pinned_top = top;
@@ -1214,11 +1402,11 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     v.category = str(nth(c, 3));
                     for (el::Value r = nth(c, 4); el::consp(r); r = el::XCDR(r)) {
                         const el::Value row = el::XCAR(r);
-                        core::CandidateView cv{.text = str(nth(row, 0)), .annotation = str(nth(row, 1)),
+                        core::CandidateView cand{.text = str(nth(row, 0)), .annotation = str(nth(row, 1)),
                                                .keys = str(nth(row, 2))};
                         for (el::Value i = nth(row, 3); el::consp(i); i = el::XCDR(i))
-                            cv.matches.push_back(static_cast<int>(num(el::XCAR(i))));
-                        v.rows.push_back(std::move(cv));
+                            cand.matches.push_back(static_cast<int>(num(el::XCAR(i))));
+                        v.rows.push_back(std::move(cand));
                     }
                 }
                 s->minibuffer = std::move(v);
@@ -1434,15 +1622,20 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             }
             s->extensions = extensions_page;
             s->find_page = find_page;
+            // (only when a key typed now starts a command: not while one reads its own keys)
+            if (const el::Value pk = nth(st, 21); el::consp(pk) && el::stringp(el::XCAR(pk)) && between_commands()) {
+                s->plain_chars = str(el::XCAR(pk));
+                s->plain_erase = !el::nilp(el::XCDR(pk));
+            }
             for (el::Value c = nth(st, 12); el::consp(c); c = el::XCDR(c)) {
-                const el::Value cv = el::XCAR(c);
-                s->child_frames.push_back({.window = static_cast<int>(num(nth(cv, 0))),
-                                           .left = static_cast<int>(num(nth(cv, 1))), .top = static_cast<int>(num(nth(cv, 2))),
-                                           .width = static_cast<int>(num(nth(cv, 3))), .height = static_cast<int>(num(nth(cv, 4))),
-                                           .border = static_cast<int>(num(nth(cv, 5), 1)),
-                                           .anchor = static_cast<int>(num(nth(nth(cv, 6), 0))),
-                                           .dx = static_cast<int>(num(nth(nth(cv, 6), 1))),
-                                           .dy = static_cast<int>(num(nth(nth(cv, 6), 2)))});
+                const el::Value cf = el::XCAR(c);
+                s->child_frames.push_back({.window = static_cast<int>(num(nth(cf, 0))),
+                                           .left = static_cast<int>(num(nth(cf, 1))), .top = static_cast<int>(num(nth(cf, 2))),
+                                           .width = static_cast<int>(num(nth(cf, 3))), .height = static_cast<int>(num(nth(cf, 4))),
+                                           .border = static_cast<int>(num(nth(cf, 5), 1)),
+                                           .anchor = static_cast<int>(num(nth(nth(cf, 6), 0))),
+                                           .dx = static_cast<int>(num(nth(nth(cf, 6), 1))),
+                                           .dy = static_cast<int>(num(nth(nth(cf, 6), 2)))});
             }
             if (faces_dirty) {
                 faces_dirty = false;
@@ -1472,6 +1665,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             snap = std::move(s);
             wake = on_publish;
         }
+        core::keylat::published(popped);
         cv.notify_all();
         if (wake) wake();
         (void)at_idle;
@@ -1637,7 +1831,11 @@ core::InitResult Engine::run_init(const std::filesystem::path& file) {
     return impl_->on_lisp([&] { return impl_->run_init(file); });
 }
 
-std::uint64_t Engine::send(const Key& k) { return impl_->push(k, "a key"); }
+std::uint64_t Engine::send(const Key& k) {
+    const auto seq = impl_->push(k, "a key");
+    core::keylat::sent(seq);
+    return seq;
+}
 
 std::uint64_t Engine::type(std::string_view utf8) {
     std::uint64_t seq = 0;
@@ -1694,9 +1892,12 @@ std::string Engine::eval(std::string_view source, bool* ok_out) {
 
 std::uint64_t Engine::post(std::string source) {
     std::string label = source.substr(0, 80);
-    return impl_->push(Impl::Job([this, src = std::move(source)] {
+    // (the frame's notes on what it was asked, awaiting_frame, are no click: no pause ends with them)
+    const bool input = !source.starts_with("(setq eemacs--frontend-answer");
+    return impl_->push(Impl::Job([this, input, src = std::move(source)] {
         const auto said = impl_->messages;
         impl_->guarded([&] { (void)impl_->rt->eval(src); });
+        if (!input) return;
         // a click is input: the pause it ends, and the one after it, count as a key's
         impl_->guarded([&] {
             static const el::Value moved = el::intern("eemacs--moved-p");
@@ -1744,14 +1945,15 @@ namespace {
 struct Link final : core::EngineLink {
     Engine& e;
     explicit Link(Engine& en) : e(en) {}
-    void send(const Key& k) override { keyed = e.send(k); }
-    void type(std::string_view utf8) override { if (const auto seq = e.type(utf8)) keyed = seq; }
+    void send(const Key& k) override { all = keyed = e.send(k); }
+    void type(std::string_view utf8) override { if (const auto seq = e.type(utf8)) all = keyed = seq; }
     [[nodiscard]] std::uint64_t keys_sent() const override { return keyed; }
-    std::uint64_t keyed = 0;
+    [[nodiscard]] std::uint64_t sent() const override { return all; }
+    std::uint64_t keyed = 0, all = 0;
     std::shared_ptr<const Snapshot> snapshot() const override { return e.snapshot(); }
     void resize(int columns, int lines, int text_columns, int text_left) override { e.resize(columns, lines, text_columns, text_left); }
     void set_on_publish(std::function<void()> f) override { e.set_on_publish(std::move(f)); }
-    void post(std::string lisp) override { (void)e.post(std::move(lisp)); }
+    void post(std::string lisp) override { all = e.post(std::move(lisp)); }
     void set_image_measure(ImageMeasure f, float cw, float ch) override { e.set_image_measure(std::move(f), cw, ch); }
 };
 } // namespace

@@ -89,27 +89,77 @@ over; editing it, or a double click, keeps it." :type 'boolean :group 'eemacs)
     (setq eemacs--pinned (not eemacs--pinned) eemacs--preview nil)
     (message "%s %s" (if eemacs--pinned "Pinned" "Unpinned") (buffer-name))))
 
-(defun eemacs-drop-tab (from to name &optional edge)
+(defun eemacs--pane-put (w b before)
+  "Give B a tab in pane W: in front of BEFORE's (a buffer), last (`end'),
+or after the one W shows (nil)."
+  (let* ((tabs (delq b (copy-sequence (eemacs--pane-list w)))) (i (and (bufferp before) (seq-position tabs before))))
+    (cond (i (set-window-parameter w 'eemacs-tabs (append (seq-take tabs i) (list b) (seq-drop tabs i))))
+          ((eq before 'end) (set-window-parameter w 'eemacs-tabs (append tabs (list b))))
+          (t (set-window-parameter w 'eemacs-tabs tabs) (eemacs--pane-add w b)))))
+
+(defun eemacs--new-pane (of side b)
+  "A pane on SIDE of pane OF (`left', `right', `above', `below') whose one tab is B's."
+  (let ((w (split-window of nil side)))
+    (set-window-parameter w 'eemacs-pane w)
+    (set-window-parameter w 'eemacs-tabs (list b))
+    (set-window-buffer w b)
+    (set-window-parameter w 'eemacs-tab-shown b)
+    w))
+
+(defun eemacs--drop-tab (src dst b edge before)
+  "B's tab leaves pane SRC for pane DST: in front of BEFORE's tab there (see
+`eemacs--pane-put'), or, with EDGE, in a new pane on that side of DST."
+  (when (and (window-live-p src) (window-live-p dst) (buffer-live-p b) (or edge before (not (eq src dst))))
+    (let ((next (eemacs--tab-beside (eemacs--pane-tabs src) b))
+          (alone (and (eq src dst) (null (cdr (eemacs--pane-list src)))))
+          (even (and (fboundp 'eemacs--panes-even-p) (eemacs--panes-even-p))))
+      (cond (alone nil)   ; its only tab, within its own pane: nothing would change
+            ((and (eq src dst) (not edge)) (eemacs--pane-put dst b before))   ; along its own strip
+            (t (if edge (setq dst (eemacs--new-pane dst edge b))
+                 (eemacs--pane-put dst b before)
+                 (set-window-buffer dst b)
+                 (set-window-parameter dst 'eemacs-tab-shown b))
+               (with-current-buffer b (setq eemacs--preview nil))
+               (set-window-parameter src 'eemacs-tabs (delq b (eemacs--pane-list src)))
+               (when (eq (window-buffer src) b) (eemacs--pane-settle src next))
+               (when (window-live-p dst) (select-window dst))
+               (when (and edge even) (balance-windows)))))))
+
+(defun eemacs-drop-tab (from to name &optional edge before)
   "NAME's tab was dragged from pane FROM and dropped on pane TO: it moves
-there.  Dropped near TO's right or bottom EDGE (`right', `below'), it gets
-a new pane of its own on that side."
+there.  Dropped near an EDGE of TO (`left', `right', `above', `below'), it
+gets a new pane of its own on that side.  Dropped on TO's tabs, it goes in
+front of the tab named BEFORE (`end': after the last)."
   (eemacs--leave-prompt
-    (let ((src (eemacs--window from)) (dst (eemacs--window to)) (b (get-buffer name)))
-      (when (and src dst b (or edge (not (eq src dst))))
-        (let ((next (eemacs--tab-beside (eemacs--pane-tabs src) b))
-              (alone (and (eq src dst) (null (cdr (eemacs--pane-list src))))))
-          (unless alone   ; its only tab, onto its own edge: nothing would change
-            (if (not edge) (eemacs--pane-add dst b)
-              (setq dst (split-window dst nil edge))
-              (set-window-parameter dst 'eemacs-pane dst)
-              (set-window-parameter dst 'eemacs-tabs (list b)))
-            (set-window-buffer dst b)
-            (set-window-parameter dst 'eemacs-tab-shown b)
-            (with-current-buffer b (setq eemacs--preview nil))
-            (set-window-parameter src 'eemacs-tabs (delq b (eemacs--pane-list src)))
-            (when (eq (window-buffer src) b) (eemacs--pane-settle src next))
-            (when (window-live-p dst) (select-window dst))
-            (balance-windows)))))))
+    (eemacs--drop-tab (eemacs--window from) (eemacs--window to) (get-buffer name) edge
+                      (if (stringp before) (get-buffer before) before))))
+
+(defun eemacs-drop-file (file to &optional edge)
+  "FILE was dragged from the project panel and dropped on pane TO: it opens
+there, to stay; near an EDGE of TO, in a new pane on that side."
+  (eemacs--leave-prompt
+    (when-let* ((dst (eemacs--window to)) ((file-regular-p file)))
+      (if (not edge)
+          (progn (select-window dst) (setq eemacs--keep-next t) (eemacs--visit-preview file))
+        (let ((even (and (fboundp 'eemacs--panes-even-p) (eemacs--panes-even-p)))
+              (b (find-file-noselect file)))
+          (select-window (eemacs--new-pane dst edge b))
+          (when even (balance-windows)))))))
+
+(defun eemacs--move-tab-toward (side)
+  "This tab goes to the pane on SIDE; where there is none, to a new one there."
+  (let* ((w (eemacs--pane)) (b (window-buffer w)) (to (window-in-direction side w)))
+    (cond ((and to (memq to (eemacs--panes))) (eemacs--drop-tab w to b nil nil))
+          ((cdr (eemacs--pane-list w)) (eemacs--drop-tab w w b side nil))
+          (t (message "This pane has only this tab: nothing to move it away from")))))
+(defun eemacs-move-tab-to-pane-right () "Move this tab to the pane on the right (a new one, if there is none)."
+       (interactive) (eemacs--move-tab-toward 'right))
+(defun eemacs-move-tab-to-pane-left () "Move this tab to the pane on the left (a new one, if there is none)."
+       (interactive) (eemacs--move-tab-toward 'left))
+(defun eemacs-move-tab-to-pane-above () "Move this tab to the pane above (a new one, if there is none)."
+       (interactive) (eemacs--move-tab-toward 'above))
+(defun eemacs-move-tab-to-pane-below () "Move this tab to the pane below (a new one, if there is none)."
+       (interactive) (eemacs--move-tab-toward 'below))
 
 (defun eemacs-focus-pane (id)
   (eemacs--leave-prompt (when-let* ((w (eemacs--window id))) (select-window w))))
@@ -134,6 +184,11 @@ a new pane of its own on that side."
       (funcall add "Split Down" (funcall in (eemacs--split-to 'below)))
       (funcall add "Split Left" (funcall in (eemacs--split-to 'left)))
       (funcall add "Split Up" (funcall in (eemacs--split-to 'above)))
+      (funcall add nil nil)
+      (funcall add "Move to Pane on the Right" (funcall in #'eemacs-move-tab-to-pane-right) "C-k M-<right>")
+      (funcall add "Move to Pane Below" (funcall in #'eemacs-move-tab-to-pane-below) "C-k M-<down>")
+      (funcall add "Move to Pane on the Left" (funcall in #'eemacs-move-tab-to-pane-left) "C-k M-<left>")
+      (funcall add "Move to Pane Above" (funcall in #'eemacs-move-tab-to-pane-above) "C-k M-<up>")
       (when file
         (funcall add nil nil)
         (funcall add "Copy Path" (lambda () (interactive) (kill-new file) (message "Copied %s" (abbreviate-file-name file))))

@@ -126,9 +126,11 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
          .add(Command::mark_whole_buffer).sep()
          .add(Command::find_text).add(Command::replace_text).add(Command::search_project).add(Command::replace_project).sep()
          .add(Command::toggle_comment).add(Command::duplicate_line);
+        if (easy) b.add(Command::delete_line).add(Command::join_lines).sep()
+                   .add(Command::expand_selection).add(Command::shrink_selection);
         break;
     case 2:
-        if (easy) b.add(Command::toggle_sidebar, on(m.sidebar)).add(Command::toggle_terminal).add(Command::new_terminal).sep();
+        if (easy) b.add(Command::toggle_sidebar, on(m.sidebar)).add(Command::outline_panel).add(Command::toggle_terminal).add(Command::new_terminal).sep();
         b.header("DISPLAY")
          .add(Command::toggle_line_numbers, "Line Numbers", on(shown(m).numbers != LineNumbers::off))
          .add(Command::toggle_hl_line, "Highlight Current Line", on(shown(m).hl_line))
@@ -136,8 +138,9 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
          .add(Command::toggle_sideline, easy ? "Inline Problems" : "Inline Diagnostics", on(shown(m).sideline))
          .add(Command::toggle_scroll_bar, "Scroll Bar", on(shown(m).scroll_bar))
          .add(Command::toggle_tab_line, easy ? "File Tabs" : "Tab Line", on(m.snapshot ? m.file_tabs : (w && w->tabs.has_value())))
-         .add(Command::toggle_header_line, "Breadcrumbs", on(m.snapshot ? m.breadcrumbs : (w && w->header_line)))
-         .sep().header("APPEARANCE")
+         .add(Command::toggle_header_line, "Breadcrumbs", on(m.snapshot ? m.breadcrumbs : (w && w->header_line)));
+        if (easy) b.add(Command::toggle_wrap).sep().add(Command::zoom_in).add(Command::zoom_out).add(Command::zoom_reset);
+        b.sep().header("APPEARANCE")
          .add(Command::load_theme, "Choose Theme\u2026").add(Command::next_theme, "Next Theme");
         if (easy) b.sep().header("PANES").add(Command::split_right).add(Command::split_below).add(Command::split_left)
                    .add(Command::split_up).add(Command::zoom_pane).add(Command::delete_window);
@@ -162,13 +165,15 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
             b.s.actions.emplace_back(Command::switch_buffer);
         }
         b.sep().add(Command::switch_buffer, easy ? "Switch Open File\u2026" : "Switch to Buffer\u2026");
-        if (easy) b.add(Command::quick_open).sep().add(Command::go_to_line).add(Command::go_to_symbol).add(Command::go_to_definition);
+        if (easy) b.add(Command::quick_open).sep()
+                   .add(Command::go_to_line).add(Command::go_to_symbol).add(Command::project_symbols).add(Command::go_to_definition);
         break;
     case 4:
         if (easy) {
             b.add(Command::execute_command).sep()
              .add(Command::go_to_definition).add(Command::find_references).add(Command::rename_symbol)
-             .add(Command::code_actions).add(Command::format_buffer).sep()
+             .add(Command::code_actions).add(Command::format_buffer).add(Command::choose_language).sep()
+             .add(Command::run_task).add(Command::run_again).sep()
              .add(Command::magit_status).add(Command::complete_at_point).add(Command::eldoc).add(Command::show_problems)
              .add(Command::next_problem).add(Command::prev_problem).sep()
              .add(Command::vc_diff).add(Command::next_change).add(Command::prev_change).sep()
@@ -413,17 +418,17 @@ template <class F> void each_code_window(Model& m, F&& f) {
     case Setting::panel_side:     return m.prefs.panel_side;
     default: break;
     }
-    if (const auto& d = eemacs::core::info(s); d.lisp) {
+    if (const auto& about = eemacs::core::info(s); about.lisp) {
         const auto it = m.lisp_prefs.find(s);
         if (it != m.lisp_prefs.end()) return it->second;
         // Emacs pairs nothing until asked to; a beginner's brackets close themselves
-        return s == Setting::auto_pairs && !beginner(m) ? 0 : d.fallback;
+        return s == Setting::auto_pairs && !beginner(m) ? 0 : about.fallback;
     } else if (const auto it = m.look_opts.find(s); it != m.look_opts.end()) {
         return it->second;   // a choice about the look (density, what a bar shows...)
     } else if (is_look_opt(s)) {
         // Emacs Mode is as Emacs draws: these are a beginner's until asked for
         if ((s == Setting::sticky_scroll || s == Setting::selection_whitespace) && !beginner(m)) return 0;
-        return d.fallback;
+        return about.fallback;
     }
     return 0;
 }
@@ -926,7 +931,8 @@ Look::Prefs look_prefs(const Model& m) {
             .spacing = spacing[std::clamp(p.line_spacing, 0, 2)],
             .corners = p.corners,
             .caret = static_cast<Look::Caret>(std::clamp(p.cursor_style, 0, 2)),
-            .blink = g_caret_blinks && p.cursor_blink,
+            .blink = g_caret_blinks && p.cursor_blink != 0,
+            .blink_smooth = p.cursor_blink == 2,
             .shadows = p.shadows,
             .sidebar_w = sidebar_width_of(m),
             .sidebar_right = p.panel_side == 1,

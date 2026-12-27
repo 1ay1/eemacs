@@ -44,7 +44,7 @@ Element FormatRow::view() const {
             while (i < s.size()) {
                 std::size_t j = i + 1;
                 while (j < s.size() && (static_cast<unsigned char>(s[j]) & 0xC0) == 0x80) ++j;
-                row.add(s.substr(i, j - i), cp == self.cursor ? st + Face::cursor : st);
+                row.add(s.substr(i, j - i), cp == self.cursor ? focus_caret(st) : st);
                 ++cp;
                 i = j;
             }
@@ -62,7 +62,7 @@ Element FormatRow::view() const {
         if (at < t.size()) add(t.substr(at), {});
         if (self.cursor >= cp) {
             row.pad(self.cursor - cp, base);
-            row.add(" ", base + Face::cursor);
+            row.add(" ", focus_caret(base));
         }
         row.pad_to(w, base);
         return std::move(row).element();

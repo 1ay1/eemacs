@@ -39,6 +39,7 @@ enum class Command : std::uint8_t {
     open_folder, new_terminal, debug_start, debug_breakpoint, debug_panel, debug_stop, debug_evaluate, debug_clear, find_callers,
     extensions,
     split_left, split_up, pane_left, pane_right, pane_up, pane_down, swap_left, swap_right, swap_up, swap_down,
+    move_tab_left, move_tab_right, move_tab_up, move_tab_down,
     previous_edit, next_edit, open_changed_files, terminal_here, find_in_folder, web_browser, compare_files, mail,
 };
 

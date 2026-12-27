@@ -25,11 +25,19 @@
 
 ;;; Zero-config eglot
 
+(defvar eemacs--perl-server 'unknown "Does this computer's perl have Perl::LanguageServer?")
 (defun eemacs--eglot-program ()
   "The server program eglot would run for this buffer, if it is installed."
   (when (and buffer-file-name (require 'eglot nil t))
     (let ((contact (ignore-errors (nth 3 (eglot--guess-contact)))))
-      (when (and (consp contact) (stringp (car contact)) (executable-find (car contact)))
+      (when (and (consp contact) (stringp (car contact)) (executable-find (car contact))
+                 ;; (perl is on every computer; the server is a module of it that is on few,
+                 ;; and without it every Perl file said the server couldn't start)
+                 (or (not (member "-MPerl::LanguageServer" contact))
+                     (progn (when (eq eemacs--perl-server 'unknown)
+                              (setq eemacs--perl-server
+                                    (eql 0 (ignore-errors (call-process (car contact) nil nil nil "-MPerl::LanguageServer" "-e" "1")))))
+                            eemacs--perl-server)))
         (car contact)))))
 
 (defvar eglot-sync-connect)
@@ -105,14 +113,16 @@ language opens on a server already up."
   ;; not `eglot-ensure': it waits for the next command in the buffer, so a
   ;; file opened from the shell or a click showed no problems until a key
   (when (and eemacs-auto-eglot (not (file-remote-p default-directory))
-             (derived-mode-p 'prog-mode))
+             ;; (code, and what is written like it: a page, a config file)
+             (derived-mode-p 'prog-mode 'conf-mode 'sgml-mode 'yaml-ts-mode 'toml-ts-mode 'tex-mode))
     (let ((b (current-buffer)))
       (run-at-time 0 nil
                    (lambda ()
                      (when (and (buffer-live-p b) (not (and (boundp 'eglot--managed-mode) (buffer-local-value 'eglot--managed-mode b))))
                        (with-current-buffer b
                          ;; asked here: loading eglot is time the file isn't on screen yet
-                         (when (eemacs--eglot-program)
+                         (if (not (eemacs--eglot-program))
+                             (when (fboundp 'eemacs--server-wanted) (eemacs--server-wanted))   ; fetched, when it can be
                          (condition-case err
                              (let ((inhibit-message t)
                                    ;; in the background: waiting for the server's
@@ -151,7 +161,108 @@ also gives way to the next click or key."
                              (user-error "The language server is busy; try again in a moment")
                            (signal (car err) (cdr err))))))
 
+(defvar eglot-move-to-linepos-function)
+(defvar eglot--semtok-state)
+(defvar eglot--docver)
+(declare-function eglot--semtok-decode-token "eglot")
+(declare-function eglot-semantic-tokens-mode "eglot")
+(declare-function eemacs--semtok-skip "seq_fast.cpp")
+
+(defun eemacs--semtok-paint (beg end data)
+  "`eglot--semtok-font-lock-1', begun at BEG's line.
+eglot's own walks DATA (the whole file's tokens) from the first, a line of
+the buffer at a time, for every stretch font-lock asks about: the further
+down a file, the slower its colours."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (with-silent-modifications
+        (remove-list-of-text-properties beg end '(eglot--semtok-token eglot--semtok-faces))
+        (let* ((at (eemacs--semtok-skip data (1- (line-number-at-pos beg t))))
+               (n (length data)) (i (car at)) (column 0) (napplied 0) (how 'normal))
+          (when at
+            (goto-char (point-min))
+            (forward-line (cdr at))
+            (while (< i n)
+              (when (and (> i (car at)) (> (aref data i) 0))
+                (setq column 0)
+                (forward-line (aref data i)))
+              (unless (< (point) beg)
+                (setq column (+ column (aref data (+ i 1))))
+                (funcall eglot-move-to-linepos-function column)
+                (if (> (point) end)
+                    (setq how 'early n 0)
+                  (let ((p-beg (point)) p-end decoded)
+                    (funcall eglot-move-to-linepos-function (+ column (aref data (+ i 2))))
+                    (setq p-end (point)
+                          decoded (eglot--semtok-decode-token (cons (aref data (+ i 3)) (aref data (+ i 4)))))
+                    (put-text-property p-beg p-end 'eglot--semtok-names (car decoded))
+                    (put-text-property p-beg p-end 'eglot--semtok-faces (cdr decoded))
+                    (dolist (f (cdr decoded))
+                      (add-face-text-property p-beg p-end f)))))
+              (setq napplied (1+ napplied) i (+ i 5))))
+          (cons napplied how))))))
+
+(defvar-local eemacs--semtok-asked nil "(DOCVER . WHEN) of the semantic tokens last asked for.")
+(defun eemacs--semtok-once (f beg end)
+  "Around `eglot--semtok-request': one request for one version of the text.
+font-lock reaches a second stretch before the first answer is in, eglot asks
+again, and each answer is every token of the file."
+  (let ((state eglot--semtok-state))
+    (if (and eemacs--semtok-asked (eq (car eemacs--semtok-asked) eglot--docver)
+             (< (- (float-time) (cdr eemacs--semtok-asked)) 30)
+             (plist-get state :regions)   ; not answered yet
+             (plist-get state :dispatched)
+             (eq (plist-get state :req-docver) eglot--docver))
+        (progn
+          (setq eglot--semtok-state
+                (plist-put state :regions (cons (cons (copy-marker beg) (copy-marker end)) (plist-get state :regions))))
+          'skipped)
+      (prog1 (funcall f beg end)
+        (setq eemacs--semtok-asked (cons eglot--docver (float-time)))))))
+
+(defconst eemacs--semtok-limit 2000000
+  "Characters of a file past which its server is not asked for colours.
+The answer is every token of the file at once, longer than the file: 29 MB
+for a 23 MB one, read while the keys wait.  The grammar's colours stay.")
+
+(declare-function eglot--signal-textDocument/didChange "eglot")
+(declare-function eglot--TextDocumentIdentifier "eglot")
+(declare-function eglot-server-capable "eglot")
+(defun eemacs--eglot-did-save ()
+  "`eglot--signal-textDocument/didSave', with the text only for a server that asked.
+eglot sends the whole file at every save (its own TODO); a server that did not
+set includeText has it already, change by change."
+  (eglot--signal-textDocument/didChange)
+  (let ((save (eglot-server-capable :textDocumentSync :save)))
+    (jsonrpc-notify
+     (eglot--current-server-or-lose) :textDocument/didSave
+     (nconc (and (consp save) (eq (plist-get save :includeText) t)
+                 (list :text (buffer-substring-no-properties (point-min) (point-max))))
+            (list :textDocument (eglot--TextDocumentIdentifier))))))
+
+(defvar eglot--recent-changes)
+(defun eemacs--eglot-only-made-changes (&rest _)
+  "Forget the changes eglot noted that were then never made, before it sends them.
+Making capitals of text that is capitals already announces a change
+(`before-change-functions') and makes none.  eglot would send its unfinished
+note of it as an edit: markers, which are not JSON, so the send fails, the note
+stays, and the server hears nothing more about the file."
+  (when (consp eglot--recent-changes)
+    (setq eglot--recent-changes
+          (cl-delete-if-not (lambda (c) (numberp (nth 2 c))) eglot--recent-changes))))
+
 (with-eval-after-load 'eglot
+  (advice-add 'eglot--signal-textDocument/didChange :before #'eemacs--eglot-only-made-changes)
+  (advice-add 'eglot--signal-textDocument/didSave :override #'eemacs--eglot-did-save '((name . eemacs-no-text)))
+  (advice-add 'eglot--semtok-font-lock-1 :override #'eemacs--semtok-paint '((name . eemacs-from-the-line)))
+  (advice-add 'eglot--semtok-request :around #'eemacs--semtok-once '((name . eemacs-once)))
+  (add-hook 'eglot-managed-mode-hook
+            (lambda ()
+              (when (and (eglot-managed-p) (> (buffer-size) eemacs--semtok-limit)
+                         (bound-and-true-p eglot-semantic-tokens-mode))
+                (eglot-semantic-tokens-mode -1)))
+            90)
   (advice-add 'eglot--request :around #'eemacs--eglot-bounded)
   ;; a completion comes with its brackets and its places to fill in: eglot
   ;; asks servers for that only with yasnippet installed; ours needs nothing

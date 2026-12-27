@@ -53,6 +53,17 @@ std::string plain_buffer_name(std::string_view name) {
     if (name == "*vc-dir*") return "Git";
     if (name == "*Group*") return "Mail and News";
     if (name.starts_with("*Ediff Control Panel")) return "Compare";
+    // "*Flymake diagnostics for `main.cpp'*": the list Problems… opens
+    if (name.starts_with("*Flymake diagnostics for ")) {
+        std::string_view of = name.substr(25);
+        if (of.ends_with("*")) of.remove_suffix(1);
+        if (of.ends_with("'")) of.remove_suffix(1);
+        if (of.starts_with("`")) of.remove_prefix(1);
+        if (of.ends_with("\u2019")) of.remove_suffix(3);   // (format-message's curved quotes)
+        if (of.starts_with("\u2018")) of.remove_prefix(3);
+        return of.empty() ? "Problems" : "Problems: " + std::string(of);
+    }
+    if (name == "*Flymake diagnostics*" || name.starts_with("*Flymake diag")) return "Problems";
     // Gnus: "*Summary nnimap+me@x.org:INBOX*" is the folder, "*Article ...*" a message in it
     if (name.starts_with("*Article ")) return "Message";
     if (name.starts_with("*Summary ") && name.ends_with("*")) {

@@ -48,6 +48,7 @@ struct Look {
     enum class Caret : unsigned char { block, bar, underline, none };
     Caret caret      = Caret::block;
     bool  blink      = false;   // the caret blinks for a while after it moves
+    bool  blink_smooth = false; // fading out and in, not off and on
     bool  shadows    = true;
     float sidebar_w  = 224.0f;
     bool  sidebar_right = false;   // the project panel is on the right of the windows
@@ -83,7 +84,7 @@ struct Look {
         float ui = 13.0f, code = 14.0f, spacing = 1.55f;
         int   corners = 1;
         Caret caret = Caret::block;
-        bool  blink = false;
+        bool  blink = false, blink_smooth = false;
         bool  shadows = true;
         float sidebar_w = 224.0f;
         bool  sidebar_right = false;

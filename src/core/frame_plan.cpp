@@ -1,5 +1,7 @@
 #include <eemacs/core/frame_plan.hpp>
 
+#include <cmath>
+
 namespace eemacs::core {
 
 bool is_page(std::string_view buffer) noexcept { return buffer == "Welcome" || buffer == "Settings" || buffer == "Extensions" || buffer == "Find in Project"; }
@@ -41,11 +43,41 @@ std::vector<float> lisp_split_weights(const Layout& split, float chrome_rows) {
     return out;
 }
 
+bool same_split_shares(const std::vector<float>& a, const std::vector<float>& b) noexcept {
+    if (a.size() != b.size() || a.empty()) return false;
+    if (a == b) return true;
+    float ta = 0, tb = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) ta += a[i], tb += b[i];
+    if (ta <= 0 || tb <= 0 || ta == tb) return false;   // (the same room shared out otherwise: a change)
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (std::fabs(b[i] - a[i] * tb / ta) > 1.0f) return false;
+    return true;
+}
+
 std::vector<float> choose_split_weights(const std::vector<float>& lisp, const std::vector<float>* prev_lisp,
-                                        const std::vector<float>* prev_weights) {
-    if (!lisp.empty() && (!prev_lisp || *prev_lisp != lisp)) return lisp;
+                                        const std::vector<float>* prev_weights, const std::vector<float>* asked) {
+    if (prev_weights && asked && same_split_shares(*asked, lisp)) return *prev_weights;
+    if (!lisp.empty() && (!prev_lisp || !same_split_shares(*prev_lisp, lisp))) return lisp;
     if (prev_weights) return *prev_weights;
     return lisp;
+}
+
+std::vector<int> lisp_pane_cells(const std::vector<float>& lisp, const std::vector<float>& weights, float chrome_rows) {
+    const std::size_t n = lisp.size();
+    if (n < 2 || weights.size() != n) return {};
+    float total = 0, sum = 0;
+    for (std::size_t i = 0; i < n; ++i) total += lisp[i], sum += weights[i];
+    if (sum <= 0) return {};
+    std::vector<int> out(n);
+    int left = static_cast<int>(std::lround(total - chrome_rows * static_cast<float>(n)));
+    bool same = true;
+    for (std::size_t i = 0; i < n; ++i) {
+        out[i] = i + 1 < n ? static_cast<int>(std::lround(total * weights[i] / sum - chrome_rows)) : left;
+        left -= out[i];
+        if (out[i] < 1) return {};
+        same = same && out[i] == static_cast<int>(std::lround(lisp[i] - chrome_rows));
+    }
+    return same ? std::vector<int>{} : out;
 }
 
 MinibufferPlace minibuffer_place(const Snapshot& s) noexcept {

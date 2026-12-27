@@ -25,9 +25,10 @@ on), LISP non-nil when `eemacs--setting' acts on it.")
 
 (defconst eemacs-settings--frame-draws
   '(display-line-numbers-type global-hl-line-mode show-trailing-whitespace
-    global-display-fill-column-indicator-mode fill-column scroll-bar-mode eemacs-inline-problems)
+    global-display-fill-column-indicator-mode fill-column scroll-bar-mode eemacs-inline-problems
+    cursor-type eemacs-cursor-blink)
   "Settings the terminal frame draws itself (line numbers, the current line,
-the guide ...): Lisp keeps the choice and tells the frame.")
+the guide, the cursor's shape ...): Lisp keeps the choice and tells the frame.")
 (defvar eemacs-settings--chosen nil "((SYMBOL . INDEX) ...): those, as chosen this session.")
 
 (defun eemacs-settings--publish ()

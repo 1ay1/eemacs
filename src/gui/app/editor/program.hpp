@@ -16,6 +16,7 @@
 #include "editor/vcs.hpp"
 
 #include <eemacs/core/bell.hpp>
+#include <eemacs/core/keylat.hpp>
 
 namespace eemacs::app {
 
@@ -43,6 +44,7 @@ struct App {
         if (g_engine) {   // the engine owns buffers and windows
             if (g_project) m.branch = g_project->branch();
             g_engine->post("(setq eemacs-has-panels t)");
+            g_engine->post("(setq eemacs--frontend-answered (car eemacs--frontend-request))");   // this frame says when it has done what Lisp asked
             // a beginner's terminals are the window's own (shell.hpp): Lisp asks for them by name
             if (shell::g_allowed.load() && shell::available()) {
                 g_engine->post("(setq eemacs-native-terminal t)");
@@ -86,6 +88,10 @@ struct App {
         }));
     }
     static Cmd update(Model& m, const EngineFrame&) {
+        struct Timed {   // EEMACS_KEYLAT
+            std::int64_t woke = eemacs::core::keylat::on() ? eemacs::core::keylat::now() : 0;
+            ~Timed() { if (woke) eemacs::core::keylat::folded(woke); }
+        } const timed;
         const int asked = m.snapshot ? m.snapshot->frontend_requests : 0;
         const auto was_profile = m.profile;
         if (g_project) m.branch = g_project->branch();   // a checkout from in here; one small file read
@@ -104,7 +110,11 @@ struct App {
             if (title != m.title) pics = Cmd::batch(std::move(pics), Cmd(mayag::SetTitle{m.title = title}));
         }
         if (m.snapshot && m.snapshot->frontend_requests != asked) {   // the palette picked one of ours (Choose Theme)
+            // what this asks of Lisp in turn (the list of themes) goes ahead of keys typed since the
+            // request, which are for it: the engine holds them between these two (engine.cpp awaiting_frame)
+            g_engine->post("(setq eemacs--frontend-answering t)");
             pics = Cmd::batch(std::move(pics), run_asked(m, m.snapshot->frontend_command));
+            g_engine->post("(setq eemacs--frontend-answering nil eemacs--frontend-answered " + std::to_string(m.snapshot->frontend_requests) + ")");
             persist_settings(m);   // what it chose is kept at once, as a click in Settings is
         }
         if (m.profile != was_profile) persist_settings(m);   // (Lisp switched the profile: the palette's Emacs Mode)
@@ -301,6 +311,10 @@ struct App {
     static Cmd update(Model& m, const KeyMsg& k) {
         warm_touch();   // the processor stays at speed while keys arrive (warm.hpp)
         m.said.reset();
+        if (m.tab_drag && m.tab_drag->moved) {   // a drag in flight: Escape calls it off (and no key types under it)
+            if (k.ev.key == mayag::Key::escape) m.tab_drag.reset();
+            return {};
+        }
         if (!m.theme_browse.typing) m.hover_theme.reset();   // a theme tried on with the pointer: a key ends it
         // the project panel had the keys and this isn't one of its: they are the file's again
         if (tree_has_keys(m) && !tree_owns_key(m, k.ev) && emacs_key(k.ev)) m.tree_cursor.reset();
@@ -313,7 +327,7 @@ struct App {
                 if (auto done = terminal_key(m, k.ev)) return std::move(*done);   // a terminal's keys go to its program
                 if (auto done = web_key(m, k.ev)) return std::move(*done);        // a web page's to the page
             }
-            if (auto key = emacs_key(k.ev)) g_engine->send(*key);
+            if (auto key = emacs_key(k.ev)) key_to_lisp(m, k.ev, *key);
             return {};
         }
         return persisted(m, k);
@@ -321,7 +335,7 @@ struct App {
     static Cmd update(Model& m, const Typed& t) {
         if (on_engine(m)) {
             if (!frame_owns_keys(m)) {
-                if (lisp_behind(m) || (!terminal_text(m, t.text) && !web_text(m, t.text))) g_engine->type(t.text);
+                if (lisp_behind(m) || (!terminal_text(m, t.text) && !web_text(m, t.text))) type_to_lisp(m, t.text);
             }
             else if ((m.tree_filter && m.tree_filter->typing) || m.theme_browse.typing || tree_has_keys(m)) return eemacs::app::update(m, t);   // the panel's filter and rows, Settings' theme search
             return {};   // a chooser or menu is up: text goes nowhere
@@ -344,10 +358,19 @@ struct App {
         // a menu this opens stays here (a submenu, in its menu's place)
         if (const auto t = decode(p.g.node); !t || !std::holds_alternative<target::MenuItem>(*t)) m.menu_at = m.pointer;
         m.tab_drag.reset();
-        if (const auto t = decode(p.g.node); t && p.g.button == mayag::MouseButton::left && beginner(m) && g_engine)
-            if (const auto* bt = std::get_if<target::BufferTab>(&*t))
+        m.tab_rects.clear();
+        if (const auto t = decode(p.g.node); t && p.g.button == mayag::MouseButton::left && beginner(m) && g_engine) {
+            // what can be dragged to a pane: a file's tab, and a file in the project panel
+            if (const auto* bt = std::get_if<target::BufferTab>(&*t)) {
                 if (const Window* w = find_window(m.tree, bt->window); w && w->tabs && bt->index < w->tabs->size())
                     m.tab_drag = Model::TabDrag{bt->window, (*w->tabs)[bt->index].name, false};
+            } else if (const auto* row = std::get_if<target::SidebarRow>(&*t); row && g_project) {
+                const auto rows = visible_tree(m);
+                if (row->index < rows.size())
+                    if (const auto i = static_cast<std::size_t>(rows[row->index]); !project_tree()[i].dir)
+                        m.tab_drag = Model::TabDrag{WindowId{}, std::string(project_tree()[i].name), false, g_project->absolute(i).string()};
+            }
+        }
         m.grab = grab::None{};
         // a chord waiting for its second key (Ctrl+K ...) ends with a click, as with Escape
         if (on_engine(m) && beginner(m) && g_engine) g_engine->post("(when (fboundp 'eemacs--end-chord) (eemacs--end-chord))");
@@ -359,15 +382,33 @@ struct App {
     static Cmd update(Model& m, const Release& r) {
         // what a press grabbed is let go: a later drag must not move it again
         const bool sized = std::holds_alternative<grab::PanelEdge>(m.grab);
+        const auto* seam = std::get_if<grab::Seam>(&m.grab);
+        const std::optional<SplitId> parted = seam ? std::optional<SplitId>(seam->split) : std::nullopt;
         m.grab = grab::None{};
         if (sized) persist_settings(m);   // the panel's new width is kept
+        if (parted) send_pane_sizes(m, *parted);
         if (auto done = terminal_release(m, r.g)) return std::move(*done);
         if (web_release(m, r.g)) return {};
         // a tab let go over another pane moves there; near a pane's right or bottom edge it gets a pane of its own
-        if (const auto drop = tab_drop(m); drop && g_engine)
-            g_engine->post("(eemacs-drop-tab " + std::to_string(std::to_underlying(m.tab_drag->window)) + " " +
-                           std::to_string(std::to_underlying(drop->to)) + " " + eemacs::core::mouse::lisp_str(m.tab_drag->name) +
-                           (drop->edge.empty() ? std::string() : " '" + std::string(drop->edge)) + ")");
+        // (a file from the project panel opens there)
+        if (const auto drop = tab_drop(m); drop && g_engine) {
+            using eemacs::core::mouse::lisp_str;
+            const std::string_view side = DropZone::side(drop->where);
+            const std::string edge = side.empty() ? "nil" : "'" + std::string(side);
+            const std::string to = std::to_string(std::to_underlying(drop->to));
+            if (!m.tab_drag->path.empty())
+                g_engine->post("(eemacs-drop-file " + lisp_str(m.tab_drag->path) + " " + to + " " + edge + ")");
+            else {
+                std::string before = "nil";   // on the tab strip: in front of this tab, or after the last
+                if (drop->where == DropZone::Where::strip) {
+                    const Window* w = find_window(m.tree, drop->to);
+                    before = w && w->tabs && drop->before >= 0 && drop->before < static_cast<int>(w->tabs->size())
+                                 ? lisp_str((*w->tabs)[static_cast<std::size_t>(drop->before)].name) : "'end";
+                }
+                g_engine->post("(eemacs-drop-tab " + std::to_string(std::to_underlying(m.tab_drag->window)) + " " + to + " " +
+                               lisp_str(m.tab_drag->name) + " " + edge + " " + before + ")");
+            }
+        }
         m.tab_drag.reset();
         return {};
     }
@@ -416,8 +457,15 @@ struct App {
         const mayag::Ctx& c = mayag::ctx();
         m.look = Look::of(c, current_theme(m), look_prefs(m));
         // measure every text area this frame, so update() can map the pointer
+        const bool dragging = m.tab_drag && m.tab_drag->moved;
         for_each_window(m.tree, [&](const Window& w) {
             c.track(m.text_rects[std::to_underlying(w.id)], encode(target::TextArea{w.id}));
+            c.track(m.pane_rects[std::to_underlying(w.id)], encode(target::Pane{w.id}));
+            // while something is dragged: each tab too, for where among them it would land
+            if (dragging && w.tabs && w.tabs->size() < 256)
+                for (std::size_t i = 0; i < w.tabs->size(); ++i)
+                    c.track(m.tab_rects[(std::uint32_t{std::to_underlying(w.id)} << 8) | static_cast<std::uint32_t>(i)],
+                            encode(target::BufferTab{w.id, static_cast<std::uint8_t>(i)}));
         });
         for (const auto& cf : m.child_frames)
             c.track(m.text_rects[std::to_underlying(cf.window.id)], encode(target::TextArea{cf.window.id}));

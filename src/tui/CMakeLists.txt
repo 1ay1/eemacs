@@ -42,6 +42,15 @@ if(TARGET eemacs_elisp)
     set_tests_properties(eemacs-tui-packages PROPERTIES TIMEOUT 60)
     add_test(NAME eemacs-tui-magit COMMAND eemacs-tui-snap ${CMAKE_CURRENT_BINARY_DIR}/magit-snap 140 40 live-magit)
     set_tests_properties(eemacs-tui-magit PROPERTIES TIMEOUT 90)
+    # what only a terminal shows (tests/tui/terminal.py): silent when idle, the caret its own cursor, its title
+    if(UNIX)
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME eemacs-tui-terminal
+                     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/tui/terminal.py $<TARGET_FILE:eemacs-tui>)
+            set_tests_properties(eemacs-tui-terminal PROPERTIES TIMEOUT 60)
+        endif()
+    endif()
 endif()
 
 eemacs_test(eemacs-tui-tests ${PROJECT_SOURCE_DIR}/tests/tui/tui_test.cpp LIBS eemacs_tui_app TIMEOUT 30)

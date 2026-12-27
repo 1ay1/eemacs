@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include <eemacs/core/edit.hpp>
+#include <mayag/font/bidi.hpp>
 
 namespace eemacs::core {
 
@@ -55,6 +56,29 @@ namespace {
     };
     const auto it = std::ranges::upper_bound(kMarks, c, {}, &std::pair<char32_t, char32_t>::first);
     return it != std::begin(kMarks) && c <= std::prev(it)->second;
+}
+
+/// The Indic scripts whose blocks are laid out alike (Devanagari to Malayalam): where in its block `c` stands.
+[[nodiscard]] constexpr bool indic(char32_t c) noexcept { return c >= 0x0900 && c <= 0x0D7F; }
+/// Does `c` join the consonant after it to the one before: a virama, where the script writes conjuncts
+/// (not Tamil, whose pulli is a dot over the letter and no more)?
+[[nodiscard]] constexpr bool conjoins(char32_t c) noexcept { return indic(c) && (c & 0x7F) == 0x4D && (c & ~0x7Fu) != 0x0B80; }
+[[nodiscard]] constexpr bool indic_consonant(char32_t c) noexcept {
+    const char32_t at = c & 0x7F;
+    return indic(c) && ((at >= 0x15 && at <= 0x39) || (at >= 0x58 && at <= 0x5F) || (at >= 0x78 && c < 0x0980));
+}
+/// A vowel sign (or a visarga, an anusvara) that has a cell of its own.
+[[nodiscard]] constexpr bool indic_sign(char32_t c) noexcept {
+    const char32_t at = c & 0x7F;
+    return indic(c) && ((at >= 0x3E && at <= 0x4C) || at == 0x02 || at == 0x03);
+}
+/// Does consonant `c`, joined to `before` by a virama, take a cell more? Not where the two are written
+/// as one letter in the scripts of the north (Devanagari, Bengali, Gujarati, Oriya): a ra after a
+/// consonant is a stroke on it (प्र, त्र), a ra before one a hook over it (र्क), and क्ष and ज्ञ are letters.
+[[nodiscard]] constexpr bool conjunct_cell(char32_t before, char32_t c) noexcept {
+    if (c >= 0x0B80) return true;
+    const char32_t a = before & 0x7F, b = c & 0x7F;
+    return !(b == 0x30 || a == 0x30 || (a == 0x15 && b == 0x37) || (a == 0x1C && b == 0x1E));
 }
 
 /// The character at byte `i` of `s` and how many bytes it is (a broken one: itself, one byte).
@@ -174,6 +198,28 @@ std::shared_ptr<const DisplayMap> DisplayMap::with_wrap(int cols) const {
     return m;
 }
 
+std::shared_ptr<const DisplayMap> DisplayMap::typed(const Document& doc, int l, int col, int n) const {
+    auto m = std::make_shared<DisplayMap>(*this);
+    m->doc_ = doc;
+    m->rows_.erase(l);
+    m->bidi_.erase(l);
+    const auto it = std::ranges::lower_bound(m->lines_, l, {}, &std::pair<int, std::vector<LineEdit>>::first);
+    if (it == m->lines_.end() || it->first != l) return m;
+    const int from = n < 0 ? col + n : col;   // what was taken out began here
+    for (auto& e : it->second) {
+        if (n > 0) {
+            if (e.beg >= col) e.beg += n, e.end += n;   // (what is shown at the cursor stays after what is typed)
+            else if (e.end > col) e.end += n;
+        } else {
+            const auto moved = [&](int c) { return c <= from ? c : std::max(from, c + n); };
+            e.beg = moved(e.beg), e.end = moved(e.end);
+        }
+    }
+    std::erase_if(it->second, [](const LineEdit& e) { return e.beg == e.end && e.text.empty() && !e.image; });
+    if (it->second.empty()) m->lines_.erase(it);
+    return m;
+}
+
 const DisplayMap::Rows& DisplayMap::rows(int l) const {
     static const Rows one;
     if (!wrap_ || l < 0 || l >= doc_.line_count()) return one;
@@ -220,7 +266,119 @@ const DisplayMap::Rows& DisplayMap::rows(int l) const {
     return out;
 }
 
+namespace {
+/// Might these bytes hold right-to-left text, or a mark that orders it? (A
+/// little wide of it, never short: the levels decide.)
+[[nodiscard]] bool rtl_bytes(std::string_view s) noexcept {
+    const auto* p = reinterpret_cast<const unsigned char*>(s.data());
+    const std::size_t n = s.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        const unsigned char c = p[i];
+        if (c < 0xD6) continue;
+        if (c <= 0xDF) return true;   // U+0580..U+07FF: Hebrew, Arabic, Syriac, Thaana, N'Ko
+        if (i + 2 >= n) break;
+        const unsigned char d = p[i + 1], e = p[i + 2];
+        if (c == 0xE0 && d >= 0xA0 && d <= 0xA3) return true;   // U+0800..U+08FF
+        if (c == 0xE2 && ((d == 0x80 && ((e >= 0xAA && e <= 0xAE) || e == 0x8F)) || (d == 0x81 && e >= 0xA6 && e <= 0xA9))) return true;   // embeddings, isolates, RLM
+        if (c == 0xEF && ((d >= 0xAC && d <= 0xB7) || (d >= 0xB9 && d <= 0xBB))) return true;   // presentation forms
+        if (c == 0xF0 && (d == 0x90 || d == 0x9E) && e >= 0xA0) return true;   // U+10800.., U+1E800..
+    }
+    return false;
+}
+} // namespace
+
+bool DisplayMap::rtl(int l) const {
+    if (l < 0 || l >= doc_.line_count()) return false;
+    const std::string_view s = doc_.line(l);
+    return s.size() < 4096 && rtl_bytes(s) && bidi(l) != nullptr;
+}
+
+std::vector<std::uint8_t> DisplayMap::levels(int l) const {
+    const Bidi* b = l >= 0 && l < doc_.line_count() && doc_.line(l).size() < 4096 && rtl_bytes(doc_.line(l)) ? bidi(l) : nullptr;
+    return b ? b->level : std::vector<std::uint8_t>{};
+}
+
+const DisplayMap::Bidi* DisplayMap::bidi(int l) const {
+    if (const auto it = bidi_.find(l); it != bidi_.end()) return it->second.level.empty() ? nullptr : &it->second;
+    Bidi& b = bidi_[l];
+    const std::string_view s = doc_.line(l);
+    std::vector<char32_t> text;
+    for (std::size_t i = 0; i < s.size();) {
+        const auto [c, len] = decode_at(s, i);
+        text.push_back(c);
+        i += std::max<std::size_t>(1, len);
+    }
+    const int n = static_cast<int>(text.size());
+    namespace bd = mayag::typo::bidi;
+    const bd::Paragraph para = bd::resolve(text, bd::Direction::ltr);
+    std::vector<std::uint8_t> lv = bd::line_levels(text, para, 0, text.size());
+    if (std::ranges::all_of(lv, [](std::uint8_t v) { return v == 0; })) return nullptr;   // (b.level stays empty: asked once)
+    // each column's display column, as display_col gives it, in one walk
+    std::vector<int> dcol(static_cast<std::size_t>(n) + 1);
+    {
+        const auto es = edits(l);
+        std::size_t ei = 0;
+        int shift = 0;
+        for (int c = 0; c <= n; ++c) {
+            int d = -1;
+            while (ei < es.size() && es[ei].beg <= c) {
+                const auto& e = es[ei];
+                if (e.beg == e.end) { shift += e.width; ++ei; continue; }
+                if (c < e.end) { d = e.beg + shift; break; }
+                shift += e.width - (e.end - e.beg);
+                ++ei;
+            }
+            dcol[static_cast<std::size_t>(c)] = d >= 0 ? d : c + shift;
+        }
+    }
+    b.row.assign(static_cast<std::size_t>(n), 0);
+    b.x.assign(static_cast<std::size_t>(n), 0);
+    b.w.assign(static_cast<std::size_t>(n), 0);
+    for (int c = 0; c < n; ++c) b.w[static_cast<std::size_t>(c)] = std::max(0, dcol[static_cast<std::size_t>(c) + 1] - dcol[static_cast<std::size_t>(c)]);
+    const Rows& r = rows(l);
+    for (std::size_t k = 0; k <= r.next.size(); ++k) {   // L2, a row at a time
+        const int from = k == 0 ? 0 : r.next[k - 1].col, to = k < r.next.size() ? r.next[k].col : n;
+        int xv = k == 0 ? dcol[0] : r.indent;
+        b.start.push_back(xv);
+        if (to > from) {
+            const auto ord = bd::visual_order(std::span<const std::uint8_t>(lv).subspan(static_cast<std::size_t>(from), static_cast<std::size_t>(to - from)));
+            for (const std::uint32_t o : ord) {
+                const auto c = static_cast<std::size_t>(from) + o;
+                b.row[c] = static_cast<int>(k);
+                b.x[c] = xv;
+                xv += b.w[c];
+            }
+        }
+        b.end.push_back(xv);
+    }
+    b.level = std::move(lv);
+    return &b;
+}
+
+DisplayMap::Span DisplayMap::span_of(int l, int col) const {
+    if (const Bidi* b = rtl(l) ? bidi(l) : nullptr; b && col >= 0 && col < static_cast<int>(b->x.size())) {
+        const auto c = static_cast<std::size_t>(col);
+        return {b->row[c], b->x[c], b->w[c]};
+    }
+    const Cell at = cell_of(l, col);
+    return {at.row, at.x, display_col(l, col + 1) - display_col(l, col)};
+}
+
 DisplayMap::Cell DisplayMap::cell_of(int l, int col) const {
+    if (const Bidi* b = rtl(l) ? bidi(l) : nullptr) {
+        const int n = static_cast<int>(b->x.size());
+        if (col >= n || col < 0) return Cell{static_cast<int>(b->end.size()) - 1, b->end.back()};
+        const auto c = static_cast<std::size_t>(col);
+        // Before a letter read left to right: its left edge. Before one read
+        // right to left: the right edge of what comes before it when that reads
+        // left to right (or the row's start), else its own right edge, where
+        // reading it begins. So the two ends of a right-to-left stretch are two
+        // places, not one: before its first letter, and after its last.
+        if (!(b->level[c] & 1)) return Cell{b->row[c], b->x[c]};
+        if (col == 0 || b->row[c - 1] != b->row[c]) return Cell{b->row[c], b->start[static_cast<std::size_t>(b->row[c])]};
+        if (!(b->level[c - 1] & 1)) return Cell{b->row[c], b->x[c - 1] + b->w[c - 1]};
+        return Cell{b->row[c], b->x[c] + b->w[c]};
+    }
     const Rows& r = rows(l);
     const int d = display_col(l, col);
     int k = static_cast<int>(r.next.size());
@@ -229,6 +387,34 @@ DisplayMap::Cell DisplayMap::cell_of(int l, int col) const {
 }
 
 int DisplayMap::col_at(int l, int row, int x) const {
+    if (const Bidi* b = rtl(l) ? bidi(l) : nullptr) {
+        // the place between two cells (cell_of's rule, the other way)
+        const int n = static_cast<int>(b->x.size());
+        const int k = std::clamp(row, 0, static_cast<int>(b->end.size()) - 1);
+        const bool last_row = k + 1 == static_cast<int>(b->end.size());
+        int left = -1, right = -1, first = -1, last = -1;   // the columns whose cells end / begin at x; the row's first and last
+        for (int c = 0; c < n; ++c) {
+            const auto i = static_cast<std::size_t>(c);
+            if (b->row[i] != k) continue;
+            if (first < 0) first = c;
+            last = c;
+            if (b->w[i] == 0) continue;
+            if (b->x[i] + b->w[i] == x || (b->x[i] < x && x < b->x[i] + b->w[i] && 2 * (x - b->x[i]) >= b->w[i])) left = c;
+            else if (b->x[i] == x || (b->x[i] < x && x < b->x[i] + b->w[i])) right = c;
+        }
+        if (first < 0) return n;
+        // the position whose caret stands exactly there
+        for (int c = first; c <= last; ++c)
+            if (const Cell at = cell_of(l, c); at.row == k && at.x == x) return c;
+        if (last_row && b->end.back() == x) return n;
+        const auto odd = [&](int c) { return (b->level[static_cast<std::size_t>(c)] & 1) != 0; };
+        const auto after = [&](int c) { return last_row ? c + 1 : std::min(c + 1, last); };
+        if (right >= 0 && !odd(right)) return right;
+        if (left < 0 && right >= 0) return first;          // the row's start
+        if (left >= 0 && !odd(left)) return after(left);
+        if (left >= 0) return left;
+        return x <= b->start[static_cast<std::size_t>(k)] ? first : last_row ? n : last;   // past the row's text
+    }
     const Rows& r = rows(l);
     const int k = std::clamp(row, 0, static_cast<int>(r.next.size()));
     int from = 0;
@@ -313,17 +499,37 @@ std::vector<DisplayMap::LineEdit> DisplayMap::edits(int l) const {
                 if (two_cells(c)) w = 2;
                 // what is read as one is one: a letter and its accents, a face and its skin tone,
                 // the people a joiner makes a family, the two letters of a flag. Drawn apart,
-                // each part was a glyph of its own in a cell of its own.
+                // each part was a glyph of its own in a cell of its own. And a conjunct is one:
+                // the consonant after a virama is written with the one before it (न्द, क्ष, স্ত),
+                // and the syllable's vowel signs with the two (स्थि: the sign stands before both).
                 const bool flag = c >= 0x1F1E6 && c <= 0x1F1FF;
+                char32_t last = c, consonant = c;
+                bool conjunct = false;
                 for (std::size_t j = i + len; j < s.size();) {
                     const auto [n, nlen] = decode_at(s, j);
                     if (flag && more == 0 && n >= 0x1F1E6 && n <= 0x1F1FF) { j += nlen, ++more; break; }
-                    if (!joins_before(n)) break;
+                    if (!joins_before(n)) {
+                        const bool same = (n & ~0x7Fu) == (last & ~0x7Fu);
+                        const bool joined = same && conjoins(last) && indic_consonant(n);
+                        if (joined || (same && conjunct && indic_sign(n))) {
+                            if (!joined || conjunct_cell(consonant, n)) ++w;
+                            if (joined) consonant = n;
+                            conjunct = true;
+                            last = n;
+                            j += nlen, ++more;
+                            continue;
+                        }
+                        break;
+                    }
                     j += nlen, ++more;
+                    last = n;
                     if (n == 0xFE0F) w = 2;   // (shown as a picture)
                     if (n == 0x200D && j < s.size()) {   // a joiner takes what follows it too
                         const auto [z, zlen] = decode_at(s, j);
-                        if (z >= 0x80) j += zlen, ++more;
+                        if (z >= 0x80) {
+                            j += zlen, ++more;
+                            if (indic_consonant(z)) ++w, conjunct = true, last = consonant = z;   // क्‍ष: the half form, asked for
+                        }
                     }
                 }
             } else if (i + 1 < s.size() && static_cast<unsigned char>(s[i + 1]) >= 0xCC) {   // a plain letter with an accent

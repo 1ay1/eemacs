@@ -75,9 +75,9 @@ using S = maya::ThemeSlot;
     X(fringe_warning,        fg(S::Warning))                                          \
     X(fringe_breakpoint,     fg(S::Error).with_bold())                                \
     /* ── problems (flymake) ───────────────────────────────────────────────── */       \
-    X(flymake_error,         fg(S::Error).with_underline())                           \
-    X(flymake_warning,       fg(S::Warning).with_underline())                         \
-    X(flymake_note,          fg(S::Info).with_underline())                            \
+    X(flymake_error,         fg(S::Error).with_curly_underline())                     \
+    X(flymake_warning,       fg(S::Warning).with_curly_underline())                   \
+    X(flymake_note,          fg(S::Info).with_curly_underline())                      \
     X(sideline_error,        fg(S::Error).with_italic())                              \
     X(sideline_warning,      fg(S::Warning).with_italic())                            \
     X(sideline_note,         fg(S::Info).with_italic())                               \
@@ -253,6 +253,28 @@ inline constexpr std::array<std::string_view, kFaceCount> names{{
 [[nodiscard]] constexpr maya::Style operator+(Face a, Face b) noexcept {
     return style(a).merge(style(b));
 }
+
+/// The caret of whatever the keys go to: a pane's text, a prompt's field.
+enum class CaretShape : std::uint8_t { block, bar, underline };
+/// How it is drawn. A program that owns a terminal lets the terminal draw it,
+/// as its own cursor: a thin bar is then a thin bar, it blinks as the terminal
+/// blinks, an input method opens its window beside it, and it turns hollow
+/// when the terminal loses the keyboard. Drawn headlessly (a snapshot, a test:
+/// there is no cursor in text) it is painted, a cell in the cursor face.
+struct TerminalCaret {
+    bool       own = false;                 ///< the terminal's cursor is the caret
+    CaretShape shape = CaretShape::block;   ///< the Settings cursor style: a prompt's field has it too
+    bool       blink = true;
+};
+inline TerminalCaret g_caret;
+/// The style of the cell the caret is on, over what the cell shows.
+[[nodiscard]] inline maya::Style focus_caret(maya::Style under, CaretShape shape) noexcept {
+    if (!g_caret.own) return shape == CaretShape::block ? under + Face::cursor : under.with_underline();
+    // DECSCUSR: 1 a block, 3 an underline, 5 a bar; the next number is each, steady
+    const int code = (shape == CaretShape::block ? 1 : shape == CaretShape::underline ? 3 : 5) + (g_caret.blink ? 0 : 1);
+    return under.with_caret_anchor().with_caret_shape(static_cast<std::uint8_t>(code));
+}
+[[nodiscard]] inline maya::Style focus_caret(maya::Style under) noexcept { return focus_caret(under, g_caret.shape); }
 
 /// A face's colour as a slot, for the few places maya wants a Color (box
 /// backgrounds, border colours). Late-bound, like everything else here.

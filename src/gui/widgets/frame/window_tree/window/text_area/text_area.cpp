@@ -6,10 +6,16 @@
 #include <eemacs/core/display.hpp>
 #include <eemacs/core/brackets.hpp>
 #include <eemacs/gui/core/target.hpp>
+#include <eemacs/gui/widgets/controls/wash/wash.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/text_area/caret/caret.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/text_area/extra_caret/extra_caret.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/text_area/gutter/lisp_mark/lisp_mark.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/text_area/inline_image/inline_image.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/text_area/minimap/minimap.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/text_area/selection/selection.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/text_area/sideline/sideline.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/text_area/sideways_bar/sideways_bar.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/text_area/squiggle/squiggle.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/text_area/sticky/sticky.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/text_area/text_line/text_line.hpp>
 
@@ -176,7 +182,8 @@ void TextArea::scroll_sideways(Viewport& vp, float dx, const Look& l) {
 
 void TextArea::reveal_column(Viewport& vp, const Look& l) {
     if (vp.wrap && vp.text->line(vp.point.line).size() <= 20000) { vp.left = 0; return; }
-    const int col = vp.display ? vp.display->display_col(vp.point.line, vp.point.col) : vp.point.col;
+    const int col = vp.display && vp.display->rtl(vp.point.line) ? vp.display->cell_of(vp.point.line, vp.point.col).x
+                    : vp.display ? vp.display->display_col(vp.point.line, vp.point.col) : vp.point.col;
     const float x = static_cast<float>(col) * l.cell_w, w = text_width(vp, l), room = std::min(4 * l.cell_w, w / 4);
     if (x + l.cell_w <= w) vp.left = std::min(vp.left, x < vp.left + room ? 0.0f : vp.left);   // the line's start again
     if (x - room < vp.left) vp.left = std::max(0.0f, x - room);
@@ -194,34 +201,6 @@ void TextArea::drag_side_bar(Viewport& vp, float x, const Look& l) {
     const float w = side_thumb(vw, 0, most).second;
     vp.left = std::clamp((x - w / 2) / std::max(1.0f, vw - w), 0.0f, 1.0f) * most;
 }
-
-namespace {
-/// A wavy line `w` wide under a problem, crisp at any scale: every wave the
-/// same, starting in phase, so those of neighbouring words line up.
-[[nodiscard]] Node squiggle(Token ink, float w) {
-    mayag::Style st;
-    st.layout.width = mayag::px(w);
-    st.layout.height = mayag::px(4.0f);
-    // the colour rides in the node's own style, so the theme resolves it
-    st.text.color = mayag::Color<mayag::Srgb>(ink);
-    st.text.set |= mayag::text_bits::color;
-    return Node::make_canvas(
-        [](mayag::DrawList& dl, const mayag::Rect& f, const void* u) {
-            const auto col = static_cast<const mayag::Style*>(u)->text.color;
-            const float k = f.size.y / 4.0f;   // device pixels a point
-            const float wave = 6.0f * k, amp = 1.15f * k, mid = f.origin.y + f.size.y / 2, end = f.origin.x + f.size.x;
-            constexpr int kSteps = 8;
-            mayag::Vec2 prev{f.origin.x, mid};
-            for (int i = 1; prev.x < end; ++i) {
-                const float x = std::min(end, f.origin.x + wave * static_cast<float>(i) / kSteps);
-                const mayag::Vec2 at{x, mid - amp * std::sin(6.28318531f * (x - f.origin.x) / wave)};
-                dl.line(prev, at, 1.1f * k, col);
-                prev = at;
-            }
-        },
-        static_cast<const void*>(nullptr), std::move(st));
-}
-} // namespace
 
 Node TextArea::view(const Ctx& c) const {
     const Text& t = *vp.text;
@@ -262,13 +241,14 @@ Node TextArea::view(const Ctx& c) const {
     std::vector<std::pair<int, bool>> looked;
     const auto dm_of = [&](int line) -> const eemacs::core::DisplayMap* {
         if (!dm || line < 0 || line >= n || t.line(line).size() < 4096) return dm;
-        for (const auto& [l, plain] : looked)
-            if (l == line) return plain ? nullptr : dm;
+        for (const auto& [seen, plain] : looked)
+            if (seen == line) return plain ? nullptr : dm;
         looked.emplace_back(line, dm->plain(line));
         return looked.back().second ? nullptr : dm;
     };
     const auto lcol_x = [&](int line, int col) {
         const auto* d = dm_of(line);
+        if (d && d->rtl(line)) return tx + static_cast<float>(d->cell_of(line, col).x) * cw;   // (as drawn: DisplayMap::rtl)
         return tx + static_cast<float>(d ? d->display_col(line, col) : col) * cw;
     };
     // a wrapped line's rows: what is on it is placed cell by cell
@@ -280,6 +260,31 @@ Node TextArea::view(const Ctx& c) const {
     };
     /// The boxes columns [a, b) of a line cover, one a row: f(x, y, width).
     const auto boxes = [&](int line, int a, int b, auto f) {
+        if (const auto* d = dm_of(line); d && d->rtl(line)) {
+            // read right to left, a stretch of columns is not one stretch of cells:
+            // a box for each run of cells side by side
+            const int cols = col_count(t.line(line));
+            int row = -1, x0 = 0, x1 = 0;
+            const auto out = [&] {
+                if (row >= 0 && x1 > x0) f(tx + static_cast<float>(x0) * cw, row_y(line) + static_cast<float>(row) * lh, static_cast<float>(x1 - x0) * cw);
+            };
+            const auto add = [&](int r, int x, int w) {
+                if (w <= 0) return;
+                if (r == row && x <= x1 && x + w >= x0) { x0 = std::min(x0, x); x1 = std::max(x1, x + w); return; }
+                out();
+                row = r, x0 = x, x1 = x + w;
+            };
+            for (int c = std::max(0, a); c < std::min(b, cols); ++c) {
+                const auto sp = d->span_of(line, c);
+                add(sp.row, sp.x, sp.w);
+            }
+            if (b > cols) {   // past the text: the cell after it
+                const auto end = d->cell_of(line, cols);
+                add(end.row, end.x, b - cols);
+            }
+            out();
+            return;
+        }
         if (!wraps(line)) { f(lcol_x(line, a), row_y(line), lcol_x(line, b) - lcol_x(line, a)); return; }
         const auto& rows = dm->rows(line).next;
         for (std::size_t k = 0; k <= rows.size(); ++k) {
@@ -311,16 +316,15 @@ Node TextArea::view(const Ctx& c) const {
 
     // hl-line
     if (display.hl_line && selected && point.line >= first && point.line < last)
-        layers.push_back((box() | size(vp_w, high(point.line)) | bg(face::hl_line) | absolute(0, row_y(point.line))).build());
+        layers.push_back(Wash{.at = {0, row_y(point.line)}, .size = {vp_w, high(point.line)}, .ink = face::hl_line}.view(c));
     if (vp.debug)   // the line the program is stopped at
         for (const auto& [line, kind] : *vp.debug)
             if ((kind & 2) && line >= first && line < last && shown(line))
-                layers.push_back((box() | size(vp_w, high(line)) | bg(face::fade(face::fg_warning, 0.09f)) | absolute(0, row_y(line))).build());
+                layers.push_back(Wash{.at = {0, row_y(line)}, .size = {vp_w, high(line)}, .ink = face::fade(face::fg_warning, 0.09f)}.view(c));
 
     // fill-column rule
     if (display.fill_column)
-        layers.push_back((box() | size(1, vp_h) | bg(face::fill_column) |
-                          absolute(snap(col_x(*display.fill_column)), 0)).build());
+        layers.push_back(Wash{.at = {snap(col_x(*display.fill_column)), 0}, .size = {1, vp_h}, .ink = face::fill_column}.view(c));
 
     // indent guides (the guide of the block containing point is brighter)
     if (display.indent_guides) {
@@ -360,8 +364,8 @@ Node TextArea::view(const Ctx& c) const {
         const auto close = [&](int k) {
             Run& r = open[k];
             if (!r.open) return;
-            layers.push_back((box() | size(1, r.y1 - r.y0) | bg(face::fade(face::fg_default, r.hot ? 0.20f : 0.065f)) |
-                              absolute(snap(col_x(k * unit) + 1), r.y0)).build());
+            layers.push_back(Wash{.at = {snap(col_x(k * unit) + 1), r.y0}, .size = {1, r.y1 - r.y0},
+                                  .ink = face::fade(face::fg_default, r.hot ? 0.20f : 0.065f)}.view(c));
             r.open = false;
         };
         // A line far deeper than the code above it is not that many blocks in:
@@ -402,6 +406,31 @@ Node TextArea::view(const Ctx& c) const {
     // search / paren highlights: each visible line asks the index for its own
     struct Tagged { int line, beg, end; OverlayKind kind; };
     std::vector<Tagged> tagged;   // unused / deprecated: drawn over the text, below
+    // Blinks as Emacs's does: steady while it moves, then on and off each half
+    // second, and steady again after ten: an editor left alone draws nothing.
+    // (Every cursor of several blinks as the one typed at does.)
+    float glow = 1.0f;
+    if (selected && l.blink) {
+        auto& k = *vp.caret_clock;
+        if (k.line != point.line || k.col != point.col || c.time < k.since) k = {point.line, point.col, c.time};
+        const double age = c.time - k.since;
+        if (age < 10.0) {
+            const long phase = static_cast<long>(age / 0.5);
+            const bool lit = phase % 2 == 0;
+            glow = lit ? 1.0f : 0.0f;
+            double next = k.since + static_cast<double>(phase + 1) * 0.5;
+            // Smooth: each half second opens with a short fade and then holds, so
+            // a blink is a dozen frames and not every frame of ten seconds. (It
+            // shows at once where it has just gone: only the blinking fades.)
+            constexpr double kFade = 0.11;
+            if (const double into = age - static_cast<double>(phase) * 0.5; l.blink_smooth && phase > 0 && into < kFade) {
+                const float u = static_cast<float>(into / kFade), e = u * u * (3.0f - 2.0f * u);
+                glow = lit ? e : 1.0f - e;
+                next = c.time + 0.008;
+            }
+            mayag::request_frame_at(next);
+        }
+    }
     {
         std::vector<eemacs::core::OverlayOnLine> on;
         for (int li = first; li < last; ++li) {
@@ -423,13 +452,13 @@ Node TextArea::view(const Ctx& c) const {
             const int cols = col_count(t.line(li));
             for (std::size_t oi = 0; oi < on.size(); ++oi) {
                 const auto& o = on[oi];
-                if (o.kind == OverlayKind::cursor) {   // another cursor: a bar like the caret
-                    layers.push_back((box() | size(2, lh - 2) | radius(corner(1)) | bg(face::cursor) |
-                                      absolute(place_on(li, o.beg).x - 1, place_on(li, o.beg).y + 1)).build());
+                if (o.kind == OverlayKind::cursor) {   // another cursor: the caret's shape, and its blink
+                    if (l.caret != Look::Caret::none)
+                        layers.push_back(ExtraCaret{.look = l, .at = place_on(li, o.beg), .glow = glow}.view(c));
                     continue;
                 }
                 if (o.kind == OverlayKind::scope) {   // the lines a replace is kept to: the whole row, faintly
-                    layers.push_back((box() | size(vp_w, high(li)) | bg(face::fade(face::region, 0.38f)) | absolute(0, row_y(li))).build());
+                    layers.push_back(Wash{.at = {0, row_y(li)}, .size = {vp_w, high(li)}, .ink = face::fade(face::region, 0.38f)}.view(c));
                     continue;
                 }
                 if (o.kind == OverlayKind::face) {
@@ -437,12 +466,12 @@ Node TextArea::view(const Ctx& c) const {
                     const auto x = t.faces->styles[o.face].bg;
                     const auto ink = mayag::rgb8(static_cast<std::uint8_t>(x >> 16), static_cast<std::uint8_t>(x >> 8), static_cast<std::uint8_t>(x));
                     if (o.beg == 0 && o.end > cols) {   // whole lines: the whole row
-                        layers.push_back((box() | size(vp_w, high(li)) | bg(ink) | absolute(0, row_y(li))).build());
+                        layers.push_back(Wash{.at = {0, row_y(li)}, .size = {vp_w, high(li)}, .ink = ink}.view(c));
                         continue;
                     }
                     if (const int b = std::min(o.end, cols); b > o.beg)
                         boxes(li, o.beg, b, [&](float x0, float y, float w) {
-                            layers.push_back((box() | size(w, lh) | radius(corner(3)) | bg(ink) | absolute(x0, y)).build());
+                            layers.push_back(Wash{.at = {x0, y}, .size = {w, lh}, .ink = ink, .radius = 3}.view(c));
                         });
                     continue;
                 }
@@ -450,8 +479,8 @@ Node TextArea::view(const Ctx& c) const {
                     const int b = std::min(o.end, cols + 1);
                     if (b <= o.beg) continue;
                     boxes(li, o.beg, b, [&](float x, float y, float w) {
-                        layers.push_back((box() | size(w, lh) | radius(corner(4)) | bg(selected ? face::region : face::region_dim) |
-                                          absolute(x, y)).build());
+                        layers.push_back(Wash{.at = {x, y}, .size = {w, lh}, .ink = selected ? face::region : face::region_dim,
+                                              .radius = 4}.view(c));
                     });
                     continue;
                 }
@@ -471,8 +500,8 @@ Node TextArea::view(const Ctx& c) const {
                 }
                 const bool at = o.kind == OverlayKind::current_match;
                 boxes(li, o.beg, b, [&](float x, float y, float w) {
-                    auto mark = box() | size(w + 2, lh - 2) | radius(corner(3)) | bg(highlight_token(o.kind)) | absolute(x - 1, y + 1);
-                    layers.push_back(at ? (std::move(mark) | border(1, face::fade(face::fg_default, 0.55f))).build() : std::move(mark).build());
+                    layers.push_back(Wash{.at = {x - 1, y + 1}, .size = {w + 2, lh - 2}, .ink = highlight_token(o.kind), .radius = 3,
+                                          .edge = at ? std::optional<Wash::Ink>(face::fade(face::fg_default, 0.55f)) : std::nullopt}.view(c));
                 });
             }
         }
@@ -515,7 +544,7 @@ Node TextArea::view(const Ctx& c) const {
                     ++at;
                     while (at < s.size() && (static_cast<unsigned char>(s[at]) & 0xC0) == 0x80) ++at;
                 }
-                if (any)
+                if (any && !(d && d->rtl(li)))   // (in a line read right to left its spaces are not where a row of dots would put them)
                     marks.push_back((h(text_owned(std::move(dots)) | font(l.code) | monospace | no_ligatures | clip_text |
                                         fg(face::fade(face::fg_default, 0.22f))) |
                                       height(lh) | align(mayag::Align::center) | absolute(lcol_x(li, sp.first), row_y(li))).build());
@@ -542,8 +571,8 @@ Node TextArea::view(const Ctx& c) const {
                 for (const auto& ed : dm->edits(li))
                     if (ed.end > a || (ed.beg == ed.end && ed.beg >= a && ed.width > 0)) a = std::max(a, ed.end);
             if (a >= b) continue;
-            layers.push_back((box() | size(static_cast<float>(b - a) * cw, lh - 4) | radius(corner(2)) | bg(face::trailing_ws) |
-                              absolute(place_on(li, a).x, place_on(li, a).y + 2)).build());
+            layers.push_back(Wash{.at = {place_on(li, a).x, place_on(li, a).y + 2}, .size = {static_cast<float>(b - a) * cw, lh - 4},
+                                  .ink = face::trailing_ws, .radius = 2}.view(c));
         }
 
     // Lisp's mouse-face under the pointer: a wash behind its text (its own
@@ -559,14 +588,12 @@ Node TextArea::view(const Ctx& c) const {
                 const int b = li == hr.end.line ? hr.end.col : col_count(t.line(li));
                 if (b <= a) continue;
                 boxes(li, a, b, [&](float bx, float by, float bw) {
-                auto box_ = box() | size(bw, lh) | radius(corner(3)) | absolute(bx, by);
+                Wash wash{.at = {bx, by}, .size = {bw, lh}, .ink = face::bg_selected, .radius = 3};
                 if (own_bg) {
                     const auto x = (*styles)[hr.face].bg;
-                    layers.push_back((std::move(box_) | bg(mayag::rgb8(static_cast<std::uint8_t>(x >> 16), static_cast<std::uint8_t>(x >> 8),
-                                                                        static_cast<std::uint8_t>(x)))).build());
-                } else {
-                    layers.push_back((std::move(box_) | bg(face::bg_selected)).build());
+                    wash.ink = mayag::rgb8(static_cast<std::uint8_t>(x >> 16), static_cast<std::uint8_t>(x >> 8), static_cast<std::uint8_t>(x));
                 }
+                layers.push_back(wash.view(c));
                 });
             }
     }
@@ -582,8 +609,8 @@ Node TextArea::view(const Ctx& c) const {
         if (mk.right && !mk.fringe && vp.right_margin == 0) continue;
         const float mw = static_cast<float>(mk.right ? vp.right_margin : vp.left_margin) * cw;
         const float x = mk.right ? (vp.right_margin > 0 && !mk.fringe ? vp_w - mw - 4 : vp_w - 16) : kTextX;
-        layers.push_back((h(mark_node(mk, t.faces.get(), l, std::max(14.0f, mk.fringe ? 14.0f : mw), lh)) |
-                          absolute(x, row_y(mk.line))).build());
+        layers.push_back(LispMark{.look = l, .mark = &mk, .faces = t.faces.get(), .at = {x, row_y(mk.line)},
+                                    .width = std::max(14.0f, mk.fringe ? 14.0f : mw), .height = lh}.view(c));
     }
 
     // bracket colours: the depth each line on screen begins at, counted from
@@ -677,10 +704,10 @@ Node TextArea::view(const Ctx& c) const {
     for (const auto& tg : tagged)
         boxes(tg.line, tg.beg, tg.end, [&](float x, float y, float w) {
             if (tg.kind == OverlayKind::deprecated)
-                layers.push_back((box() | size(w, 1) | bg(face::fade(face::fg_default, 0.7f)) | absolute(x, y + std::round(lh * 0.52f))).build());
+                layers.push_back(Wash{.at = {x, y + std::round(lh * 0.52f)}, .size = {w, 1}, .ink = face::fade(face::fg_default, 0.7f)}.view(c));
             else if (l.inactive_code < 1.0f)
-                layers.push_back((box() | size(w, lh) | bg(face::fade(selected ? face::bg_window : face::bg_window_dim, 1.0f - l.inactive_code)) |
-                                  absolute(x, y)).build());
+                layers.push_back(Wash{.at = {x, y}, .size = {w, lh},
+                                      .ink = face::fade(selected ? face::bg_window : face::bg_window_dim, 1.0f - l.inactive_code)}.view(c));
         });
 
     // images (insert-image, put-image, svg.el): drawn where their text was,
@@ -695,11 +722,7 @@ Node TextArea::view(const Ctx& c) const {
                 shift += e.width - (e.end - e.beg);
                 if (!e.image) continue;
                 const float iw = e.px_w > 0 ? e.px_w : cw, ih = e.px_h > 0 ? e.px_h : lh;
-                if (e.handle)
-                    layers.push_back((image(e.handle) | size(iw, ih) | absolute(x, row_y(li))).build());
-                else
-                    layers.push_back((box() | size(iw, ih) | radius(corner(3)) | bg(face::fade(face::fg_default, 0.06f)) |
-                                      absolute(x, row_y(li))).build());
+                layers.push_back(InlineImage{.handle = e.handle, .at = {x, row_y(li)}, .size = {iw, ih}}.view(c));
             }
         }
 
@@ -713,7 +736,7 @@ Node TextArea::view(const Ctx& c) const {
         const int a = std::min(d.range.beg.col, eol);
         const int b = d.range.end.line == li ? std::clamp(d.range.end.col, a + 1, std::max(a + 1, eol)) : std::max(a + 1, eol);
         boxes(li, a, b, [&](float bx, float by, float bw) {
-            layers.push_back((h(node(squiggle(tok, std::max(cw, bw)))) | absolute(bx, by + lh - 5)).build());
+            layers.push_back(Squiggle{.ink = tok, .at = {bx, by + lh - 5}, .width = std::max(cw, bw)}.view(c));
         });
         if (!display.sideline || std::ranges::contains(sidelined, li)) continue;
         if (d.severity == Severity::note) continue;   // "to match this '{'": the mark is enough, the card has the words
@@ -742,27 +765,34 @@ Node TextArea::view(const Ctx& c) const {
     if (point.line >= first && point.line < last) {
         const float x = place_on(point.line, point.col).x, y = place_on(point.line, point.col).y;
         const std::string_view s = t.line(point.line);
-        const std::size_t b = byte_of_col(s, point.col);
-        std::size_t e = b;
-        if (e < s.size()) { ++e; while (e < s.size() && (static_cast<unsigned char>(s[e]) & 0xC0) == 0x80) ++e; }
+        // what is read as one character (a letter and its accents, a flag's two
+        // letters, a conjunct) is one for the cursor too: it is on all of it
+        int c0 = point.col, c1 = point.col + 1;
+        if (const auto* d = dm_of(point.line))
+            for (const auto& ed : d->edits(point.line))
+                if (ed.own && ed.beg <= point.col && point.col < ed.end) { c0 = ed.beg, c1 = ed.end; break; }
+        const std::size_t b = byte_of_col(s, c0);
+        std::size_t e = std::min(s.size(), std::max(b, byte_of_col(s, c1)));
+        if (e == b && e < s.size()) { ++e; while (e < s.size() && (static_cast<unsigned char>(s[e]) & 0xC0) == 0x80) ++e; }
         const std::string under = e > b && s[b] != '\t' ? std::string(s.substr(b, e - b)) : std::string(" ");
-        // Blinks as Emacs's does: steady while it moves, then on and off each half
-        // second, and steady again after ten: an editor left alone draws nothing.
-        bool lit = true;
-        if (selected && l.blink) {
-            auto& k = *vp.caret_clock;
-            if (k.line != point.line || k.col != point.col || c.time < k.since) k = {point.line, point.col, c.time};
-            if (const double age = c.time - k.since; age < 10.0) {
-                const long phase = static_cast<long>(age / 0.5);
-                lit = phase % 2 == 0;
-                mayag::request_frame_at(k.since + static_cast<double>(phase + 1) * 0.5);
-            }
+        // a block, an underline and another pane's box are on the character: on
+        // all its cells (語, an emoji), and where it is drawn (right-to-left text,
+        // where the place a letter is typed at is its other edge)
+        const bool bar = l.caret == Look::Caret::bar;   // (a bar is between two characters, in a pane without the keys too)
+        mayag::Vec2 at{bar ? snap(x) : x, y};   // a bar is two crisp pixels
+        int cells = 1;
+        if (!bar && e > b && s[b] != '\t') {
+            bool taken = false;
+            boxes(point.line, c0, c1, [&](float bx, float by, float bw) {
+                if (taken) return;
+                taken = true;
+                at = {bx, by};
+                cells = std::clamp(static_cast<int>(std::lround(bw / cw)), 1, 4);   // (a conjunct of three consonants)
+            });
         }
         if (selected || display.cursor)
-            layers.push_back(Caret{.look = l, .window = window,
-                                   .at = {selected && l.caret == Look::Caret::bar ? snap(x) : x, y},   // a bar is two crisp pixels
-                                   .under = under, .selected = selected,
-                                   .lit = lit}.view(c));
+            layers.push_back(Caret{.look = l, .window = window, .at = at, .under = under, .cells = cells, .selected = selected,
+                                   .glow = glow}.view(c));
     }
 
     if (!pinned.empty())
@@ -772,12 +802,7 @@ Node TextArea::view(const Ctx& c) const {
     // the sideways bar, when a line on screen doesn't fit
     if (const float most = std::max(max_left(vp, l), vp.left); most > 0 && display.scroll_bar) {
         const auto [x, w] = side_thumb(vp_w, vp.left, most);
-        layers.push_back((h_list(std::vector<Node>{(box() | size(w, 6) | radius(corner(3)) | bg(face::fade(face::fg_default, 0.18f)) |
-                                                    group_hovered(bg(face::fade(face::fg_default, 0.38f))) | transition() |
-                                                    absolute(x, 3)).build()})
-                          | size(vp_w, kSideBar) | group() | cursor(mayag::CursorShape::arrow) | on(target::SideBar{window}) |
-                          absolute(0, vp_h - kSideBar) | role(mayag::a11y::Role::slider) | label("sideways scroll bar"))
-                             .build());
+        layers.push_back(SidewaysBar{.window = window, .width = vp_w, .top = vp_h - kSideBar, .thumb_x = x, .thumb_w = w}.view(c));
     }
 
     // The view node: a scroll viewport only so layout measures its size into
@@ -800,7 +825,10 @@ Node TextArea::view(const Ctx& c) const {
     cols.push_back(g.view(c));
     cols.push_back(std::move(body));
     // the file in miniature: for a file of code, in a pane with room for it
-    if (l.minimap && display.sticky && n > 1 && vp_w > 420)
+    // (room for it: by the width the text and the map have between them, whichever is drawn now)
+    const bool map = l.minimap && display.sticky && n > 1 && vp_w + (*vp.minimap_shown ? Minimap::kWidth : 0.0f) > kMinimapFrom;
+    *vp.minimap_shown = map;
+    if (map)
         cols.push_back(Minimap{
             .window = window, .look = l, .text = &t,
             .top = vp.pos.top + static_cast<double>(frac / lh), .rows = static_cast<double>(vp_h / lh), .height_px = vp_h,

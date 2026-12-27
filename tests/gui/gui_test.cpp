@@ -17,6 +17,7 @@
 #include "editor/images.hpp"
 #include "editor/program.hpp"
 
+#include <eemacs/gui/gui.hpp>
 #include <eemacs/gui/widgets/controls/prose/prose.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/text_area/sticky/sticky.hpp>
 
@@ -407,9 +408,9 @@ void test_chrome_clicks() {
         // menu title opens its dropdown, an item runs its command
         app.click(encode(t_::MenuTitle{eemacs::gui::MenuId{2}}));
         CHECK(app.model().open_menu == eemacs::gui::MenuId{2});
-        CHECK(app.node_rect(encode(t_::MenuItem{eemacs::gui::MenuId{2}, 5})).has_value());
+        CHECK(app.node_rect(encode(t_::MenuItem{eemacs::gui::MenuId{2}, 6})).has_value());
         const bool hl = eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line;
-        app.click(encode(t_::MenuItem{eemacs::gui::MenuId{2}, 6}));   // "Highlight Current Line" (after Project Panel, Terminal, New Terminal, —, DISPLAY)
+        app.click(encode(t_::MenuItem{eemacs::gui::MenuId{2}, 7}));   // "Highlight Current Line" (after Project Panel, Outline Panel, Terminal, New Terminal, —, DISPLAY, Line Numbers)
         CHECK(!app.model().open_menu.has_value());
         CHECK(eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1})->display.hl_line != hl);
 
@@ -1401,6 +1402,15 @@ void test_engine_frame() {
         app.send(Wheel{mayag::Scrolled{.node = ta, .local = {100, 100}, .delta = {0, -60}}});
         CHECK(!fake.posted.empty() && fake.posted.back().starts_with("(eemacs-scroll-to 1 "));
         CHECK(app.model().undo.depth() == 0);
+        // with Shift held the same turn goes sideways: the lines stay, and Lisp is told of no scroll; the next plain turn scrolls again
+        {
+            const auto told = fake.posted.size();
+            app.send(SideWheel{});
+            app.send(Wheel{mayag::Scrolled{.node = ta, .local = {100, 100}, .delta = {0, -60}}});
+            CHECK(fake.posted.size() == told && !app.model().side_wheel);
+            app.send(Wheel{mayag::Scrolled{.node = ta, .local = {100, 100}, .delta = {0, 60}}});
+            CHECK(fake.posted.size() == told + 1 && fake.posted.back().starts_with("(eemacs-scroll-to 1 "));
+        }
 
         // Lisp split the window and opened the minibuffer: the frame follows
         auto s = std::make_shared<eemacs::core::Snapshot>(*fake.snap);
@@ -1607,6 +1617,13 @@ void test_every_setting() {
         const auto& l = app.model().look;
         CHECK(l.ui > l0.ui && l.code > l0.code && l.line_h > l0.line_h && l.menu_h > l0.menu_h);
         CHECK(l.radius < l0.radius && l.caret == eemacs::gui::Look::Caret::bar && l.sidebar_w > panel0);
+        // the cursor fades unless Settings says it blinks on and off
+        CHECK(l.blink_smooth);
+        eemacs::app::change_setting(mm, S::cursor_blink, 1);
+        app.tick();
+        CHECK(!app.model().look.blink_smooth);
+        eemacs::app::change_setting(mm, S::cursor_blink, 2);
+        app.tick();
         {
             const auto issues = mayag::layout::audit(app.tree());
             if (!issues.empty()) std::printf("%s", mayag::layout::format_issues(issues, 10).c_str());
@@ -1637,17 +1654,154 @@ void test_every_setting() {
         eemacs::app::change_setting(mm, S::animations, 0);
         CHECK(eemacs::app::App::theme(app.model()).depth_scale == 0.0f && eemacs::app::App::theme(app.model()).motion_scale == 0.0f);
         // all of it is written to custom.el as Emacs variables, and read back
+        eemacs::app::change_setting(mm, S::cursor_blink, 1);
         const auto snap = eemacs::app::settings_snapshot(app.model());
+        CHECK(snap.get("eemacs-cursor-blink") == "t");
         CHECK(snap.get("eemacs-ui-font-size") == "16" && snap.get("line-spacing") == "0.5");
         CHECK(snap.get("menu-bar-mode") == "nil" && snap.get("tab-bar-show") == "t" && snap.get("cursor-type") == "'bar");
         CHECK(snap.get("fill-column") == "120" && snap.get("eldoc-idle-delay") == "nil" && snap.get("eemacs-shadows") == "nil");
         eemacs::app::Model fresh = eemacs::app::initial_model();
         CHECK(eemacs::app::restore_settings(fresh, snap));
         CHECK(fresh.prefs.ui_font_size == 3 && fresh.prefs.code_font_size == 4 && fresh.prefs.corners == 0 &&
-              !fresh.prefs.menu_bar && fresh.prefs.status_bar == 2 && fresh.prefs.panel_width == 2 && !fresh.prefs.shadows);
+              !fresh.prefs.menu_bar && fresh.prefs.status_bar == 2 && fresh.prefs.panel_width == 2 && !fresh.prefs.shadows &&
+              fresh.prefs.cursor_blink == 1);
     });
     // init.el's numbers snap to the nearest option
     CHECK(eemacs::core::setting_parse(S::fill_width, "90") == 1 && eemacs::core::setting_parse(S::code_font_size, "15").has_value());
+}
+
+/// An engine that counts what it is handed, as the real one does.
+struct CountingEngine final : eemacs::core::EngineLink {
+    std::shared_ptr<const eemacs::core::Snapshot> snap = std::make_shared<eemacs::core::Snapshot>();
+    std::uint64_t n = 0, keyed = 0;
+    std::string typed;
+    int keys = 0;
+    void send(const eemacs::core::Key&) override { ++keys; keyed = ++n; }
+    void type(std::string_view s) override { typed += s; keyed = ++n; }
+    [[nodiscard]] std::uint64_t keys_sent() const override { return keyed; }
+    [[nodiscard]] std::uint64_t sent() const override { return n; }
+    std::shared_ptr<const eemacs::core::Snapshot> snapshot() const override { return snap; }
+    void resize(int, int, int, int) override {}
+    void set_on_publish(std::function<void()>) override {}
+    void post(std::string) override { ++n; }
+};
+
+/// A letter typed into a file is drawn in the frame its key comes in, before
+/// Lisp has run it; Lisp's frame takes its place.
+void test_keys_ahead() {
+    std::printf("keys ahead: a letter is drawn before Lisp answers, where Lisp said it only types\n");
+    using eemacs::core::SyntaxSpan;
+    using eemacs::core::Syntax;
+    CountingEngine eng;
+    const auto frame = [&](std::string text, Pos point, std::uint64_t seq, std::string plain) {
+        auto s = std::make_shared<eemacs::core::Snapshot>();
+        s->selected = 1;
+        s->seq = seq;
+        s->layout = {.kind = eemacs::core::Layout::Kind::window, .window = 1};
+        auto b = buffer_of(7, "hello.c", std::move(text));
+        // coloured by Lisp: `return' a keyword, the note at the line's end a comment
+        b.doc = b.doc.with_external_syntax();
+        std::vector<std::vector<SyntaxSpan>> runs;
+        const std::string line(b.doc.line(1));
+        runs.push_back({SyntaxSpan{2, 8, Syntax::keyword, 0}});
+        if (const auto c = line.find("//"); c != std::string::npos)
+            runs.back().push_back(SyntaxSpan{static_cast<std::uint32_t>(c), static_cast<std::uint32_t>(line.size()), Syntax::comment, 0});
+        b.doc = b.doc.with_syntax(1, std::move(runs));
+        const auto semi = static_cast<int>(line.find(';'));
+        b.diagnostics.push_back({.beg = {1, semi}, .end = {1, semi + 1}, .message = "expected expression"});
+        std::vector<eemacs::core::DisplayEdit> hint{{.beg = {1, semi}, .end = {1, semi}, .text = ": int"}};
+        eemacs::core::WindowView v{.id = 1, .buffer = 7, .point = {point.line, point.col}};
+        v.display = eemacs::core::DisplayMap::build(hint, b.doc);
+        s->buffers.push_back(std::move(b));
+        s->windows.push_back(std::move(v));
+        s->plain_chars = std::move(plain);
+        s->plain_erase = true;
+        eng.snap = s;
+    };
+    const std::string plain_keys = "abxy_0 .";
+    frame("int main() {\n  return 0;  // done\n}\n", {1, 8}, 0, plain_keys);
+    eemacs::app::g_engine = &eng;
+    with_app([&](auto& app) {
+        const auto win = [&] { return eemacs::gui::find_window(app.model().tree, eemacs::gui::WindowId{1}); };
+        const auto line = [&] { return std::string(win()->vp.text->line(1)); };
+        // Lisp's frame once it has run everything it was handed
+        const auto lisp = [&](std::string text, Pos point, std::string plain) {
+            for (int i = 0; i < 4; ++i) {
+                const auto n = eng.n;
+                frame(text, point, n, plain);
+                app.send(EngineFrame{});
+                if (eng.n == n) break;   // (the frame asked nothing more of it)
+            }
+        };
+        const std::string was = "int main() {\n  return 0;  // done\n}\n";
+        lisp(was, {1, 8}, plain_keys);
+        CHECK(win() && line() == "  return 0;  // done" && app.model().snapshot->seq == eng.n);
+
+        // a letter at the end of a word: in the text at once, the cursor after it, the word's colour over it,
+        // and what stands after it on the line (a hint, a problem's underline) moved along
+        const auto before = eng.n;
+        app.send(Typed{"x"});
+        CHECK(eng.typed == "x");   // Lisp gets it all the same
+        CHECK(line() == "  returnx 0;  // done" && win()->vp.point == (Pos{1, 9}));
+        CHECK(app.model().ahead.size() == 1 && win()->buffer.modified);
+        {
+            const auto runs = win()->vp.text->syntax(1);
+            CHECK(runs.size() == 2 && runs[0].beg == 2 && runs[0].end == 9 && runs[1].beg == 14 && runs[1].end == 21);
+            CHECK(win()->vp.diagnostics.size() == 1 && win()->vp.diagnostics[0].range.beg == (Pos{1, 11}) &&
+                  win()->vp.diagnostics[0].range.end == (Pos{1, 12}));
+            const auto shown = win()->vp.display->edits(1);
+            CHECK(shown.size() == 1 && shown[0].beg == 11 && shown[0].text == ": int");
+        }
+        // ... and the next, though Lisp has answered neither
+        app.send(Typed{"y"});
+        CHECK(line() == "  returnxy 0;  // done" && app.model().ahead.size() == 2 && eng.n == before + 2);
+
+        // a frame from before them (a timer's): they stay drawn
+        frame(was, {1, 8}, before, plain_keys);
+        app.send(EngineFrame{});
+        CHECK(line() == "  returnxy 0;  // done" && win()->vp.point == (Pos{1, 10}) && app.model().ahead.size() == 2);
+        // Lisp has run the first: the second is drawn over its frame
+        frame("int main() {\n  returnx 0;  // done\n}\n", {1, 9}, before + 1, plain_keys);
+        app.send(EngineFrame{});
+        CHECK(line() == "  returnxy 0;  // done" && app.model().ahead.size() == 1);
+        // and the second: the frame is Lisp's, nothing is owed
+        lisp("int main() {\n  returnxy 0;  // done\n}\n", {1, 10}, plain_keys);
+        CHECK(line() == "  returnxy 0;  // done" && app.model().ahead.empty());
+
+        // Backspace takes a letter out the same way; a space it leaves to Lisp (it may be a level of indentation)
+        app.send(KeyMsg{key(mayag::Key::backspace)});
+        CHECK(eng.keys == 1 && line() == "  returnx 0;  // done" && win()->vp.point == (Pos{1, 9}) && app.model().ahead.size() == 1);
+        CHECK(win()->vp.text->syntax(1).size() == 2 && win()->vp.text->syntax(1)[0].end == 8 && win()->vp.text->syntax(1)[1].beg == 14);
+        lisp("int main() {\n  returnx 0;  // done\n}\n", {1, 2}, plain_keys);
+        app.send(KeyMsg{key(mayag::Key::backspace)});
+        CHECK(eng.keys == 2 && line() == "  returnx 0;  // done" && app.model().ahead.empty());
+
+        // a key Lisp has more to do for (a bracket: its pair closes) waits for Lisp, and so does what is typed after it
+        lisp("int main() {\n  returnx 0;  // done\n}\n", {1, 9}, plain_keys);
+        app.send(Typed{"("});
+        CHECK(line() == "  returnx 0;  // done" && app.model().ahead.empty());
+        app.send(Typed{"a"});
+        CHECK(line() == "  returnx 0;  // done" && app.model().ahead.empty());
+        lisp("int main() {\n  returnx(a) 0;  // done\n}\n", {1, 11}, plain_keys);
+        CHECK(line() == "  returnx(a) 0;  // done");
+
+        // at the end of a comment that runs to the end of the line, anything typed is more of it
+        lisp(was, {1, 20}, plain_keys);
+        app.send(Typed{"."});
+        CHECK(line() == "  return 0;  // done." && win()->vp.text->syntax(1).back().end == 21);
+
+        // nothing is drawn ahead where Lisp names no plain key: a prompt is up, a chord waits, the file is read-only
+        lisp(was, {1, 8}, "");
+        app.send(Typed{"x"});
+        CHECK(line() == "  return 0;  // done" && app.model().ahead.empty());
+        // ... nor after something else went to Lisp that it has not answered (a click moves the cursor)
+        lisp(was, {1, 8}, plain_keys);
+        eng.post("(goto-char 1)");
+        app.send(Typed{"x"});
+        CHECK(line() == "  return 0;  // done" && app.model().ahead.empty());
+        CHECK(audit_clean(app.tree()));
+    });
+    eemacs::app::g_engine = nullptr;
 }
 
 /// The terminal panel's own shells (shell.hpp): a real program on a pty, its
@@ -1875,13 +2029,112 @@ void test_prose() {
         CHECK(all.find("function ") != std::string::npos && all.find("area|") != std::string::npos);
         CHECK(all.find("square|") != std::string::npos && all.find("two|") != std::string::npos);
         CHECK(all.find("public") != std::string::npos && all.find("```") == std::string::npos && all.find("**") == std::string::npos);
+        // a page: an alert says what it is, what is under an item and in a quote is drawn there, names and
+        // character references are meant, a picture's words stand for it, a footnote is at the end
+        const std::string page = "> [!WARNING]\n> Mind the *gap*\n>\n> - in it\n> > deeper\n\n1. first\n\n   under it\n\n   ```c\n   int x;\n   ```\n\n"
+                                 "| l | c | r |\n|:--|:-:|--:|\n| 1 | 2 | 3 |\n\nAT&amp;T [docs][d] ![logo](l.png)[^n] <kbd>Esc</kbd>\n\n[d]: http://d.x\n[^n]: the note\n";
+        const mayag::Node pn = eemacs::gui::Prose{.look = l, .source = page, .column = 600, .links = true}.view(c);
+        all.clear();
+        walk(walk, pn);
+        CHECK(all.find("Warning|") != std::string::npos && all.find("[!") == std::string::npos && all.find("gap") != std::string::npos);
+        CHECK(all.find("deeper|") != std::string::npos && all.find("under ") != std::string::npos && all.find("int") != std::string::npos);
+        CHECK(all.find("AT&T ") != std::string::npos && all.find("docs|") != std::string::npos && all.find("\u25a3 ") != std::string::npos);
+        CHECK(all.find("[1]|") != std::string::npos && all.find("Esc|") != std::string::npos && all.find("[d]:") == std::string::npos &&
+              all.find("the ") != std::string::npos && all.find("[^n]") == std::string::npos);
     });
+}
+
+/// Everything drawn is a widget (cmake/widgets.cmake checks the sources; this, the types).
+void test_widgets() {
+    std::printf("widgets: every part of the frame is one, and builds a node\n");
+    using namespace eemacs::gui;
+    // the parts that were drawn in passing, each now a widget of its own
+    static_assert(Widget<Wash> && Widget<MatchedText> && Widget<ExtraCaret> && Widget<SidewaysBar> && Widget<InlineImage>);
+    static_assert(Widget<Squiggle> && Widget<LispMark> && Widget<MinimapBars> && Widget<MatchLine> && Widget<LispLinesView>);
+    static_assert(Widget<SplitView> && Widget<TreeNodeView> && Widget<ChildFrameView> && Widget<Window> && Widget<WindowTree>);
+    static_assert(SizedWidget<DropZone> && Widget<DragGhost> && Widget<Divider> && Widget<Frame>);
+    // ...and the ones drawn around what they are given
+    static_assert(Container<Chip, mayag::Node> && Container<ListRow, std::vector<mayag::Node>> && Container<Backdrop, mayag::Node>);
+    with_app([&](auto& app) {
+        const auto& c = mayag::ctx();
+        const auto& l = app.model().look;
+        const std::vector<int> hits{0, 2};
+        const eemacs::core::WindowView::Mark mark{.line = 0, .text = "!"};
+        const std::vector<eemacs::core::FormatLine> lines(2);
+        const std::vector<mayag::Node> built = {
+            Wash{.at = {4, 5}, .size = {30, 10}, .radius = 3, .edge = Wash::Ink(face::fg_accent)}.view(c),
+            MatchedText{.text = "abc", .matches = &hits}.view(c),
+            ExtraCaret{.look = l, .at = {8, 0}}.view(c),
+            SidewaysBar{.window = WindowId{1}, .width = 300, .top = 100, .thumb_x = 10, .thumb_w = 60}.view(c),
+            InlineImage{.at = {0, 0}, .size = {20, 20}}.view(c),
+            Squiggle{.at = {0, 10}, .width = 40}.view(c),
+            LispMark{.look = l, .mark = &mark, .height = l.line_h}.view(c),
+            MinimapBars{.data = std::make_shared<MinimapBars::Bars>()}.view(c),
+            LispLinesView{.look = l, .lines = &lines}.view(c),
+            DropZone{.look = l, .where = DropZone::Where::right, .size = {200, 300}}.view(c),
+            DropZone{.look = l, .where = DropZone::Where::strip, .size = {3, 26}}.view(c),
+            DragGhost{.look = l, .name = "main.py", .hint = "A new pane on the right"}.view(c),
+        };
+        CHECK(built.size() == 12);
+        // the window tree is widgets all the way down: a split draws its windows, each with the frame's look
+        WindowNode root{Window{.id = WindowId{1}}};
+        CHECK(split_window(root, WindowId{1}, Axis::row, Window{.id = WindowId{2}}, SplitId{1}));
+        const mayag::Node tree = TreeNodeView{.node = &root, .look = l}.view(c);
+        CHECK(tree.find(encode(target::Pane{WindowId{1}})) && tree.find(encode(target::Pane{WindowId{2}})));
+        CHECK(tree.find(encode(target::Divider{SplitId{1}, 0})) && tree.find(encode(target::Split{SplitId{1}})));
+        // the status in a narrow window: whole parts go, the least needed first, never half of one
+        FrameStatus fs{.window = WindowId{1}, .point = {9, 3}};
+        fs.buffer.major_mode = "C++";
+        fs.buffer.vc_branch = "main";
+        fs.buffer.modified = true;
+        fs.buffer.diagnostics.errors = 2;
+        const auto has = [&](const mayag::Node& n, ModeSeg s) { return n.find(encode(target::ModeLineSeg{WindowId{1}, s})) != nullptr; };
+        const mayag::Node whole = Status{.look = l, .status = fs}.view(c);
+        CHECK(has(whole, ModeSeg::diagnostics) && has(whole, ModeSeg::position) && has(whole, ModeSeg::vc) &&
+              has(whole, ModeSeg::major_mode) && has(whole, ModeSeg::state));
+        const mayag::Node some = Status{.look = l, .status = fs, .room = 150}.view(c);
+        CHECK(has(some, ModeSeg::diagnostics) && has(some, ModeSeg::position) && !has(some, ModeSeg::state) && !has(some, ModeSeg::vc));
+        const mayag::Node least = Status{.look = l, .status = fs, .room = 10}.view(c);
+        CHECK(has(least, ModeSeg::position) && !has(least, ModeSeg::diagnostics) && !has(least, ModeSeg::major_mode));
+    });
+}
+
+/// Dragging a tab or a file onto a pane: what a drop at each place means, and what is lit for it.
+void test_drop_zones() {
+    std::printf("drop zones: the edge a drop is near, the half it would take\n");
+    using eemacs::gui::DropZone;
+    using W = DropZone::Where;
+    const mayag::Rect pane{{100, 50}, {800, 634}};   // its tab strip is the top 34
+    const float tab = 34;
+    CHECK(DropZone::where_at(pane, {500, 60}, tab) == W::strip && DropZone::where_at(pane, {101, 83}, tab) == W::strip);
+    CHECK(DropZone::where_at(pane, {500, 380}, tab) == W::centre);
+    CHECK(DropZone::where_at(pane, {120, 380}, tab) == W::left && DropZone::where_at(pane, {880, 380}, tab) == W::right);
+    CHECK(DropZone::where_at(pane, {500, 100}, tab) == W::above && DropZone::where_at(pane, {500, 670}, tab) == W::below);
+    // a corner goes to the nearer edge, measured as a share of the pane
+    CHECK(DropZone::where_at(pane, {110, 300}, tab) == W::left && DropZone::where_at(pane, {300, 90}, tab) == W::above);
+    // just inside the middle on every side
+    CHECK(DropZone::where_at(pane, {100 + 800 * 0.25f, 50 + 34 + 600 * 0.25f}, tab) == W::centre);
+    // what is lit: half the pane on that side, all of it for the middle, a thin mark on the strip
+    const auto half = [&](W w) { return DropZone::area(pane, w, tab); };
+    CHECK(half(W::left).origin.x == 100 && half(W::left).size.x == 400 && half(W::left).size.y == 634);
+    CHECK(half(W::right).origin.x == 500 && half(W::right).size.x == 400);
+    CHECK(half(W::above).origin.y == 50 && half(W::above).size.y == 317 && half(W::above).size.x == 800);
+    CHECK(half(W::below).origin.y == 367 && half(W::below).size.y == 317);
+    CHECK(half(W::centre).origin.x == 100 && half(W::centre).size.x == 800 && half(W::centre).size.y == 634);
+    const mayag::Rect mark = DropZone::area(pane, W::strip, tab, 340);
+    CHECK(mark.size.x == DropZone::kMark && std::abs(mark.origin.x - (340 - DropZone::kMark / 2)) < 0.01f && mark.size.y == tab - 8);
+    CHECK(DropZone::area(pane, W::strip, tab, 5000).origin.x <= 900 - DropZone::kMark);   // (kept within the pane)
+    // Lisp's names for the sides (split-window's)
+    CHECK(DropZone::side(W::left) == "left" && DropZone::side(W::right) == "right" && DropZone::side(W::above) == "above" &&
+          DropZone::side(W::below) == "below" && DropZone::side(W::centre).empty() && DropZone::side(W::strip).empty());
 }
 
 } // namespace
 
 int main() {
     test_target_codec();
+    test_widgets();
+    test_drop_zones();
     test_themes();
     test_wrapped_height();
     test_lisp_pictures();
@@ -1905,6 +2158,7 @@ int main() {
     test_typing();
     test_every_setting();
     test_engine_frame();
+    test_keys_ahead();
     test_terminal();
     test_sticky_lines();
     test_minimap();

@@ -38,7 +38,11 @@ Node CompletionPopup::view(const Ctx& c) const {
         std::vector<Node> said;
         said.push_back((text_owned(it.label + " " + it.annotation) | font(l.code - 1) | monospace | fg(face::fl_function) | ellipsis).build());
         said.push_back(Hairline{}.view(c));
-        said.push_back((text_owned(*it.doc) | font(l.ui) | fg(face::fg_dim) | wrap_text | line_height(1.45f)).build());
+        // as many whole lines as the card holds, the last ending in an ellipsis
+        // (cut by the card's edge it ended mid-letter)
+        const float line = l.ui * 1.45f;
+        const int fit = std::max(2, static_cast<int>((height(10) - 22.0f - (l.code - 1) * 1.4f - 17.0f) / line));
+        said.push_back((text_owned(*it.doc) | font(l.ui) | fg(face::fg_dim) | wrap_text | line_height(1.45f) | clamp_lines(fit)).build());
         Node doc = (h(node(Surface{.look = l, .pad = 11, .gap = 8, .width = std::min(320.0f, doc_room), .label = "documentation",
                                    .role = mayag::a11y::Role::dialog}.view(c, std::move(said)))) | max_size(320, height(10)) | clip).build();
         return (h(node(std::move(panel)), node(std::move(doc))) | gap(6) | align(above ? mayag::Align::end : mayag::Align::start)).build();

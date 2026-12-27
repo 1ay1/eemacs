@@ -161,9 +161,13 @@ Element TextArea::line(int li, int width) const {
     }
 
     const auto caret_face = selected ? Face::cursor : Face::cursor_inactive;
-    // the caret's shape: bar / underline as an underlined cell (a terminal
-    // cell has no thin bar), none: not drawn
-    const auto with_caret = [&](maya::Style st) {
+    // the caret being typed at is the terminal's own cursor, in its shape; any
+    // other is painted: bar / underline as an underlined cell (a cell has no
+    // thin bar), none: not drawn
+    const auto with_caret = [&](maya::Style st, bool point = false) {
+        if (point && selected && keys && display.caret != Display::Caret::none)
+            return focus_caret(st, display.caret == Display::Caret::bar ? CaretShape::bar
+                                   : display.caret == Display::Caret::underline ? CaretShape::underline : CaretShape::block);
         switch (display.caret) {
         case Display::Caret::block: return st + caret_face;
         case Display::Caret::bar:
@@ -178,7 +182,8 @@ Element TextArea::line(int li, int width) const {
         if (col >= trail_from) st = st + Face::trailing_whitespace;
         for (const auto& [sp, f] : decos) if (in(sp, col)) st = st + f;
         if (in(region_span, col)) st = st + Face::region;
-        if ((cur_line && col == vp.point.col) || other_caret(col)) st = with_caret(st);
+        if (cur_line && col == vp.point.col) st = with_caret(st, true);
+        else if (other_caret(col)) st = with_caret(st);
         return st;
     };
 
@@ -243,7 +248,7 @@ Element TextArea::line(int li, int width) const {
     if (cur_line && vp.point.col >= eol_col && used < width) {
         const int gap = std::min(vp.point.col - eol_col, width - used - 1);
         row.pad(gap, in(region_span, eol_col) ? base + Face::region : base);
-        row.add(" ", with_caret(base));
+        row.add(" ", with_caret(base, true));
         used += gap + 1;
     } else if (other_caret(eol_col) && used < width) {
         row.add(" ", with_caret(region_span.last == kEol ? base + Face::region : base));

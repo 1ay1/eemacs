@@ -5,7 +5,7 @@
 #include <mayag/widget/file_icon.hpp>
 #include <mayag/widget/icons.hpp>
 
-#include <eemacs/gui/core/matched.hpp>
+#include <eemacs/gui/widgets/controls/matched_text/matched_text.hpp>
 #include <eemacs/gui/widgets/controls/badge/badge.hpp>
 #include <eemacs/gui/face/face.hpp>
 #include <eemacs/gui/widgets/controls/hairline/hairline.hpp>
@@ -37,7 +37,7 @@ Node CandidateRow::view(const Ctx& c) const {
         lead += 18 + l.pad;
         cells.push_back(symbol_badge(l, cand.kind).view(c));
     }
-    cells.push_back((h(node(matched_text(cand.text, cand.matches, l.ui + 0.5f, face::fg_default, face::fg_accent))) |
+    cells.push_back((h(node(MatchedText{.text = cand.text, .matches = &cand.matches, .size = l.ui + 0.5f, .base = face::fg_default, .hit = face::fg_accent}.view(c))) |
                      width(std::max(40.0f, text_w - lead)) | min_size(0, 0) | clip).build());
     if (!cand.annotation.empty())
         cells.push_back((text_owned(cand.annotation) | font(l.ui_small) | fg(face::fg_faint) | ellipsis | shrink()).build());

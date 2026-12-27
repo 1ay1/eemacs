@@ -258,9 +258,13 @@ none left closes."
 (defun eemacs-format ()
   "Format the file (with the language server when there is one)."
   (interactive)
-  (if (and (fboundp 'eglot-managed-p) (eglot-managed-p))
-      (call-interactively #'eglot-format-buffer)
-    (indent-region (point-min) (point-max))))
+  (cond ((and (fboundp 'eglot-managed-p) (eglot-managed-p)) (call-interactively #'eglot-format-buffer))
+        ;; no server: the mode's own indentation, where it has one (plain text's
+        ;; lines up each line with the words above it)
+        ((or (not (derived-mode-p 'prog-mode 'sgml-mode 'nxml-mode 'conf-mode)) (derived-mode-p 'eemacs-code-mode)
+             (memq indent-line-function '(indent-relative indent-relative-first-indent-point)))
+         (message "Nothing here formats %s: its language server would" (eemacs--mode-name)))
+        (t (indent-region (point-min) (point-max)))))
 
 (defun eemacs-quick-fix ()
   "Fixes and refactorings the language server offers here."

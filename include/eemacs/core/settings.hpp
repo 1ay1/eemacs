@@ -39,6 +39,8 @@ enum class Setting : std::uint8_t {
     selection_whitespace, sticky_scroll, minimap, fade_unused,
     // (Lisp's too: its syntax tables say how deep a line starts)
     bracket_colors,
+    // (Lisp's: a language's server is fetched when its first file opens)
+    fetch_servers,
 };
 
 /// Themes are per frontend (their theme lists differ), so the theme setting

@@ -49,6 +49,14 @@ struct TuiHost final : accept::Host {
         }
     }
     void restore() override {   // the start page can switch Emacs Mode
+        // a test's reset, not something a user does: the panel as it starts
+        m.sidebar = easy;
+        m.sidebar_top = 0;
+        m.tree_filter.reset();
+        if (live::g_project) {
+            m.tree_open = eemacs::core::initial_open(live::g_project->tree());
+            m.tree_rows = eemacs::core::visible_rows(live::g_project->tree(), m.tree_open);
+        }
         if (e.snapshot()->beginner == easy) return;
         (void)e.eval(std::string("(eemacs-set-profile '") + (easy ? "beginner" : "emacs") + " 'pc)");
         settle();

@@ -139,6 +139,8 @@ foreach(dir IN ITEMS core elisp gui tui)
     endforeach()
 endforeach()
 add_test(NAME eemacs-layers COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${PROJECT_SOURCE_DIR}/cmake/layers.cmake)
+# ...and everything drawn is a widget: no node is built anywhere else (cmake/widgets.cmake)
+add_test(NAME eemacs-widgets COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${PROJECT_SOURCE_DIR}/cmake/widgets.cmake)
 
 # ── check: `ninja -C build check` builds everything and runs every test ──────────────────
 # (`accept`: only the acceptance harness, include/eemacs/elisp/acceptance.hpp)

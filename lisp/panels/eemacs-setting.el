@@ -35,6 +35,9 @@ they are: nothing is formatted or tidied behind your back.)"
      (when (fboundp 'eemacs--indent-like-file)
        (dolist (b (buffer-list)) (with-current-buffer b (eemacs--indent-like-file)))))
     ('eemacs-inline-hints (dolist (b (buffer-list)) (with-current-buffer b (eemacs--inline-hints))))
+    ('eemacs-auto-install-servers   ; switched on: the files already open get theirs
+     (when (and value (fboundp 'eemacs--maybe-eglot))
+       (dolist (b (buffer-list)) (with-current-buffer b (when buffer-file-name (eemacs--maybe-eglot))))))
     ('eemacs-terminal-scrollback (setq term-buffer-maximum-size value))
     ('eemacs-terminal-height
      (when-let* ((w (eemacs--terminal-window)))

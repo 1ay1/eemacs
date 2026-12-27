@@ -109,5 +109,27 @@ Point stays where it is when it is still on screen, as with the wheel."
       (with-selected-window w
         (set-window-start w (save-excursion (eemacs--goto-line line) (point)) t)))))
 
+(defun eemacs-pane-sizes (side-by-side sizes)
+  "A divider was dragged.  SIZES is ((ID . CELLS) ...): a window of each
+pane it parts, in their order, and the columns (SIDE-BY-SIDE) or lines that
+pane has now.  The windows take those sizes: what counts in them (a page
+down, the lines on screen to highlight a match in) counts what is there."
+  (let* ((leaves (mapcar (lambda (s) (eemacs--window (car s))) sizes))
+         (parent (and (cdr leaves) (not (memq nil leaves))
+                      (let ((up nil) (w (car leaves)) (p (cadr leaves)))
+                        (while (setq w (window-parent w)) (push w up))
+                        (while (and p (not (memq (window-parent p) up))) (setq p (window-parent p)))
+                        (and p (window-parent p)))))
+         (kids (and parent
+                    (mapcar (lambda (w)
+                              (while (and w (not (eq (window-parent w) parent))) (setq w (window-parent w)))
+                              w)
+                            leaves)))
+         (window-size-fixed nil))
+    (unless (or (null kids) (memq nil kids))
+      (cl-loop for w in (butlast kids) for s in sizes
+               for by = (- (cdr s) (window-total-size w side-by-side))
+               unless (zerop by) do (ignore-errors (adjust-window-trailing-edge w by side-by-side))))))
+
 (provide 'eemacs-frame-mouse)
 ;;; eemacs-frame-mouse.el ends here

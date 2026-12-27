@@ -23,6 +23,7 @@ struct Window : widget {
     WindowId    id{};
     int         number = 1;          // winum badge
     bool        selected = false;
+    bool        keys = true;         // the keys go to its text when it is selected (not to a prompt over it)
     BufferInfo  buffer{};
     Viewport    vp{};
     Display     display{};

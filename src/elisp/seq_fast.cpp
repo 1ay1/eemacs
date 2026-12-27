@@ -56,6 +56,26 @@ using namespace el;
 
 EL_INIT(seq_fast) {
 
+// A language server's semantic tokens are five numbers each (lines down from
+// the token before, columns, length, type, modifiers), the whole file's in
+// one vector. To colour a screenful, eglot walks them from the first, moving
+// point a line at a time: at the end of a 10 000 line file that is 50 000
+// tokens for 200 wanted. This finds where LINE's begin: (INDEX . ITS-LINE)
+// of the first token on LINE (from 0) or after it, nil when there is none.
+DEFUN("eemacs--semtok-skip", (Value data, Value line) -> Value {
+    if (!vectorp(data) || !fixnump(line)) return Qnil;
+    const Value* v = xvector(data)->items();
+    const std::uint64_t n = xvec(data)->size;
+    const std::int64_t want = xfixnum(line);
+    std::int64_t at = 0;
+    for (std::uint64_t i = 0; i + 4 < n; i += 5) {
+        if (!fixnump(v[i])) return Qnil;
+        at += xfixnum(v[i]);
+        if (at >= want) return cons(make_fixnum(std::int64_t(i)), make_fixnum(at));
+    }
+    return Qnil;
+});
+
 DEFUN("eemacs--seq-some", (Value pred, Value s) -> Value {
     if (!plain(s)) { Value a[] = {pred, s}; return generic("seq-some/generic", a, 2); }
     Value got = Qnil;

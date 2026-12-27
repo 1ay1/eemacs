@@ -114,5 +114,11 @@ std::string column_select(int window, int line, int col, int to_line, int to_col
 }
 std::string select_line(int window, int line) { return at(window, line, 0, "eemacs-select-word-or-line", "3"); }
 std::string completion_wheel(bool down) { return down ? "(eemacs-complete-next)" : "(eemacs-complete-previous)"; }
+std::string pane_sizes(bool side_by_side, const std::vector<int>& windows, const std::vector<int>& cells) {
+    std::string s = side_by_side ? "(eemacs-pane-sizes t '(" : "(eemacs-pane-sizes nil '(";
+    for (std::size_t i = 0; i < windows.size() && i < cells.size(); ++i)
+        s += "(" + std::to_string(windows[i]) + " . " + std::to_string(cells[i]) + ")";
+    return s + "))";
+}
 
 } // namespace eemacs::core::mouse

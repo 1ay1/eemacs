@@ -6,7 +6,7 @@
 # static initialisers, so their objects must reach the executable directly
 # (out of a static archive the linker would drop them). Link an app with
 # eemacs_link_elisp(target); core and the widget tests never link it.
-add_library(eemacs_elisp OBJECT engine.cpp js_parse.cpp css_scan.cpp css_match.cpp web_text.cpp js_compile.cpp js_runtime.cpp js_lib.cpp seq_fast.cpp drivers.cpp mirror.cpp init_runner.cpp gnu_batch.cpp)
+add_library(eemacs_elisp OBJECT engine.cpp js_parse.cpp css_scan.cpp css_match.cpp html_scan.cpp web_text.cpp js_compile.cpp js_runtime.cpp js_lib.cpp seq_fast.cpp drivers.cpp mirror.cpp init_runner.cpp gnu_batch.cpp)
 target_include_directories(eemacs_elisp PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(eemacs_elisp PUBLIC eemacs::core PRIVATE elispp::lisp)
 eemacs_warnings(eemacs_elisp)

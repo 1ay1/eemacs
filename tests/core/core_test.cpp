@@ -27,6 +27,7 @@
 #include <eemacs/core/quit.hpp>
 #include <eemacs/core/edit.hpp>
 #include <eemacs/core/document.hpp>
+#include <eemacs/core/language_words.hpp>
 #include <eemacs/core/brackets.hpp>
 #include <eemacs/core/overlay.hpp>
 #include <eemacs/core/line_scroll.hpp>
@@ -34,6 +35,8 @@
 #include <eemacs/core/display.hpp>
 #include <eemacs/core/file_index.hpp>
 #include <eemacs/core/markdown.hpp>
+#include <eemacs/core/frame_plan.hpp>
+#include <eemacs/core/mouse.hpp>
 
 namespace {
 
@@ -339,10 +342,313 @@ void test_table() {
         bool same3 = true;
         for (int i = 0; same3 && i < fresh3.line_count(); ++i) same3 = std::ranges::equal(fresh3.syntax(i), d3.syntax(i));
         CHECK(same3);
+        {   // a server's colours over the lexer's: the lexer's stay where the server said nothing
+            const Document lexed = Document::from("const total = \"a\"; // c\n/* x", Lang::typescript);
+            const Document over = lexed.with_syntax_over(0, {{{6, 11, Syntax::function, 7}, {15, 16, Syntax::text, 9}}});
+            const auto at = [](const Document& d, std::uint32_t byte) {
+                for (const SyntaxSpan& s : d.syntax(0)) if (s.beg <= byte && byte < s.end) return s;
+                return SyntaxSpan{};
+            };
+            CHECK(at(over, 0).syntax == Syntax::keyword && at(over, 0).face == 0 && at(over, 6).syntax == Syntax::function &&
+                  at(over, 6).face == 7 && at(over, 10).face == 7 && at(over, 11).face == 0 && at(over, 14).syntax == Syntax::string &&
+                  at(over, 14).face == 0 && at(over, 15).syntax == Syntax::string && at(over, 15).face == 9 &&
+                  at(over, 16).syntax == Syntax::string && at(over, 16).face == 0 && at(over, 20).syntax == Syntax::comment);
+            CHECK(over.stamp(0).version == lexed.stamp(0).version + 1 && over.stamp(1) == lexed.stamp(1) && !over.external_syntax() &&
+                  std::ranges::equal(over.with_syntax_over(0, {{}}).syntax(0), lexed.syntax(0)) &&
+                  std::ranges::equal(over.apply(replace_range(over, {0, 0}, {0, 0}, " ")).syntax(1), lexed.syntax(1)));
+        }
         // elisp: strings across lines, special forms, quoted symbols
         const Document el = Document::from("(defun my/go (x)\n  \"Doc\nstring\"\n  'sym)", Lang::elisp);
         CHECK(el.syntax(0).size() >= 2 && el.syntax(2).front().syntax == Syntax::string);
         CHECK(lang_for("CMakeLists.txt") == Lang::cmake && lang_for("x.hpp") == Lang::cpp && lang_for("init.el") == Lang::elisp);
+        CHECK(lang_for("k.cu") == Lang::cpp && lang_for("m.ixx") == Lang::cpp && lang_for("a/Jenkinsfile") == Lang::groovy &&
+              lang_for("a/justfile") == Lang::code_hash && lang_for("x.gleam") == Lang::gleam &&
+              lang_for("x.cabal") == Lang::code_dash && lang_for("u.network") == Lang::config);
+        CHECK(lang_for("A.KT") == Lang::kotlin && lang_for("p/go.mod") == Lang::code_slash && lang_for("x.vue") == Lang::html &&
+              lang_for(".gitignore") == Lang::ignore && lang_for("requirements.txt") == Lang::ignore &&
+              lang_for("Dockerfile.dev") == Lang::dockerfile && lang_for(".env.local") == Lang::config &&
+              lang_for("Makefile") == Lang::makefile && lang_for("notes.txt") == Lang::plain && lang_for("*scratch*") == Lang::elisp &&
+              lang_for("a.R") == Lang::r && lang_for("a.S") == Lang::code_semi);
+        CHECK(lang_named("C++") == Lang::cpp && lang_named("python") == Lang::python && lang_named("typescriptreact") == Lang::tsx && lang_for("a.tsx") == Lang::tsx && lang_for("a.jsx") == Lang::tsx &&
+              lang_for("a.ts") == Lang::typescript && lang_named("javascript") == Lang::typescript && lang_named("tsx") == Lang::tsx &&
+              lang_named("sh") == Lang::shell && lang_named("kt") == Lang::kotlin && lang_named("C#") == Lang::csharp &&
+              lang_named("nonsense") == Lang::plain && lang_named("") == Lang::plain);
+        CHECK(lang_id(Lang::kotlin) == "kotlin" && lang_id(Lang::code_slash) == "code-slash" && lang_id(Lang::plain).empty());
+        const auto has = [](std::string_view of, std::string_view w) { return std::ranges::contains(language_words(of), w); };
+        CHECK(has("x.kt", "suspend") && has("kotlin", "suspend") && has("x.sql", "select") && language_words("x.thrift").empty() &&
+              language_words("notes.txt").empty());
+    }
+    {   // each language by its own words and its own way of writing a comment, a string, a name
+        // what WORD is, where it first stands in TEXT read as L
+        const auto is = [](Lang l, std::string_view text, std::string_view word) {
+            const Document d = Document::from(text, l);
+            for (int li = 0; li < d.line_count(); ++li) {
+                const auto at = d.line(li).find(word);
+                if (at == std::string_view::npos) continue;
+                for (const auto& sp : d.syntax(li))
+                    if (sp.beg <= at && at < sp.end) return sp.syntax;
+                return Syntax::text;
+            }
+            return Syntax::heading;   // (not there: no check means this)
+        };
+        const auto K = Syntax::keyword;
+        const auto F = Syntax::function;
+        const auto T = Syntax::type;
+        const auto C = Syntax::comment;
+        const auto S = Syntax::string;
+        const auto N = Syntax::constant;
+        const auto P = Syntax::property;
+        const auto X = Syntax::text;
+        const std::string_view kt = "suspend fun <T> load(id: Int): T? = null // note\n/* a /* b */ still */ val x = 1";
+        CHECK(is(Lang::kotlin, kt, "suspend") == K && is(Lang::kotlin, kt, "load") == F && is(Lang::kotlin, kt, "Int") == T &&
+              is(Lang::kotlin, kt, "null") == N && is(Lang::kotlin, kt, "note") == C && is(Lang::kotlin, kt, "still") == C &&
+              is(Lang::kotlin, kt, "val") == K);
+        const std::string_view java = "@Override public record Point(int x) implements shape {}";
+        CHECK(is(Lang::java, java, "@Override") == Syntax::preproc && is(Lang::java, java, "record") == K &&
+              is(Lang::java, java, "Point") == T && is(Lang::java, java, "int") == T && is(Lang::java, java, "shape") == T);
+        CHECK(is(Lang::swift, "guard let x = y else { return nil }", "guard") == K && is(Lang::swift, "return nil", "nil") == N);
+        CHECK(is(Lang::csharp, "#region Tools\nforeach (var x in xs) {}", "#region") == Syntax::preproc &&
+              is(Lang::csharp, "foreach (var x in xs) {}", "foreach") == K);
+        const std::string_view php = "#[Route('/')]\nfunction go($x) { return $x; } # one\n// two";
+        CHECK(is(Lang::php, php, "#[Route") == Syntax::preproc && is(Lang::php, php, "function") == K && is(Lang::php, php, "go") == F &&
+              is(Lang::php, php, "$x") == Syntax::builtin && is(Lang::php, php, "one") == C && is(Lang::php, php, "two") == C);
+        const std::string_view rb = "def save!(x) = @name.nil? ? :ok : x # note\ndef self.build\nmodule tools";
+        CHECK(is(Lang::ruby, rb, "def") == K && is(Lang::ruby, rb, "save!") == F && is(Lang::ruby, rb, "@name") == Syntax::preproc &&
+              is(Lang::ruby, rb, ":ok") == N && is(Lang::ruby, rb, "note") == C && is(Lang::ruby, rb, "build") == F &&
+              is(Lang::ruby, rb, "tools") == T);
+        const std::string_view lua = "local function M.go(a) --[[ in ]] return [[raw]] end -- after\n--[[\nmany\n]] y = nil";
+        CHECK(is(Lang::lua, lua, "function") == K && is(Lang::lua, lua, "go") == F && is(Lang::lua, lua, "in") == C &&
+              is(Lang::lua, lua, "raw") == S && is(Lang::lua, lua, "after") == C && is(Lang::lua, lua, "many") == C &&
+              is(Lang::lua, lua, "nil") == N);
+        const std::string_view sql = "select Count(*) FROM t WHERE a = 'x' -- note";
+        CHECK(is(Lang::sql, sql, "select") == K && is(Lang::sql, sql, "FROM") == K && is(Lang::sql, sql, "Count") == F &&
+              is(Lang::sql, sql, "'x'") == S && is(Lang::sql, sql, "note") == C);
+        const std::string_view hs = "foldl' f z xs = x' where {- a {- b -} deep -} n = 'a' -- note";
+        CHECK(is(Lang::haskell, hs, "foldl'") == X && is(Lang::haskell, hs, "where") == K && is(Lang::haskell, hs, "deep") == C &&
+              is(Lang::haskell, hs, "'a'") == S && is(Lang::haskell, hs, "note") == C);
+        const std::string_view ml = "let rec f x' = (* a (* b *) deep *) match x' with 'a' -> \"s\"\ntype shape = Circle";
+        CHECK(is(Lang::ocaml, ml, "let") == K && is(Lang::ocaml, ml, "deep") == C && is(Lang::ocaml, ml, "match") == K &&
+              is(Lang::ocaml, ml, "'a'") == S && is(Lang::ocaml, ml, "shape") == T);
+        const std::string_view clj = "(defn greet [name] (str \"hi \" :kw name)) ; note";
+        CHECK(is(Lang::clojure, clj, "defn") == K && is(Lang::clojure, clj, "greet") == F && is(Lang::clojure, clj, "str") == F &&
+              is(Lang::clojure, clj, ":kw") == N && is(Lang::clojure, clj, "note") == C);
+        const std::string_view ex = "defmodule Foo.Bar do\n  def run(x), do: :ok # note\nend";
+        CHECK(is(Lang::elixir, ex, "defmodule") == K && is(Lang::elixir, ex, "Foo") == T && is(Lang::elixir, ex, "run") == F &&
+              is(Lang::elixir, ex, ":ok") == N && is(Lang::elixir, ex, "note") == C);
+        const std::string_view css = "a:hover {\n  margin-top: 10px; /* note */\n  --gap: 1;\n  display: inline-block;\n}";
+        CHECK(is(Lang::css, css, "a:hover") == T && is(Lang::css, css, "margin-top") == P && is(Lang::css, css, "note") == C &&
+              is(Lang::css, css, "gap") == P && is(Lang::css, css, "inline-block") == N);
+        CHECK(is(Lang::css, "background: url(http://x.y/z.png);", "x.y") != C && is(Lang::scss, "$gap: 1; // note", "note") == C);
+        const std::string_view rule = "nav:hover { margin-top: 4px; color: #fab387; } #main { top: 0 }";
+        CHECK(is(Lang::css, rule, "nav") == T && is(Lang::css, rule, "margin-top") == P && is(Lang::css, rule, "#fab387") == Syntax::number);
+        const std::string_view html = "<div class=\"a\" @click=\"go\">x &amp; y <!-- note\nmore --></div>\n<img\n  src='b'>";
+        CHECK(is(Lang::html, html, "div") == K && is(Lang::html, html, "class") == P && is(Lang::html, html, "\"a\"") == S &&
+              is(Lang::html, html, "@click") == P && is(Lang::html, html, "x ") == X && is(Lang::html, html, "&amp;") == N &&
+              is(Lang::html, html, "note") == C && is(Lang::html, html, "more") == C && is(Lang::html, html, "/div") == Syntax::punct &&
+              is(Lang::html, html, "src") == P && is(Lang::html, html, "'b'") == S);
+        const std::string_view nix = "x = ''\n  if then\n''; y = null; # note";
+        CHECK(is(Lang::nix, nix, "if then") == S && is(Lang::nix, nix, "null") == N && is(Lang::nix, nix, "note") == C);
+        // Perl's documentation runs from a line that begins =word to the line that begins =cut; an = elsewhere is no such thing
+        const std::string_view pod = "my $x = 1;\n=head1 NAME\n\nsub hidden {}\n=cut\nsub shown { return $y =~ s/a/b/; }\n$z =pod;";
+        CHECK(is(Lang::perl, pod, "my") == K && is(Lang::perl, pod, "NAME") == C && is(Lang::perl, pod, "hidden") == C &&
+              is(Lang::perl, pod, "=cut") == C && is(Lang::perl, pod, "shown") == F && is(Lang::perl, pod, "return") == K &&
+              is(Lang::perl, pod, "pod") != C);
+        const std::string_view raku = "=begin pod\nwords\n=end pod\nmulti sub my-name($x) { say $x } # note";
+        CHECK(lang_for("a.raku") == Lang::raku && lang_for("a.pl") == Lang::perl && lang_named("raku") == Lang::raku &&
+              is(Lang::raku, raku, "words") == C && is(Lang::raku, raku, "multi") == K && is(Lang::raku, raku, "my-name") == F &&
+              is(Lang::raku, raku, "note") == C);
+        // where a function stands before its argument, a name before a bracket is no call: Just (x) is the constructor it looks like
+        const std::string_view jux = "module Main (run) where\nrun x = Just (go x) <> wrap(x)";
+        CHECK(is(Lang::haskell, jux, "Main") == T && is(Lang::haskell, jux, "Just") == T && is(Lang::haskell, jux, "go") == X &&
+              is(Lang::haskell, jux, "wrap") == F && is(Lang::ocaml, "let y = Some (f x)", "Some") == T &&
+              is(Lang::kotlin, "val y = Some (x)", "Some") == F);
+        const std::string_view zig = "const s =\n    \\\\one \"two\" // three\n    ;\nconst c = '\\\\'; // four";
+        CHECK(is(Lang::zig, zig, "one") == S && is(Lang::zig, zig, "three") == S && is(Lang::zig, zig, "const c") == K &&
+              is(Lang::zig, zig, "four") == C);
+        // CMake's bracket comment takes lines; a file's name in a file of commands is no member of anything
+        const std::string_view cm = "#[[ one\ntwo ]] add_executable(app main.cpp) # three\n# four";
+        CHECK(is(Lang::cmake, cm, "one") == C && is(Lang::cmake, cm, "two") == C && is(Lang::cmake, cm, "add_executable") == F &&
+              is(Lang::cmake, cm, "cpp") == X && is(Lang::cmake, cm, "three") == C && is(Lang::cmake, cm, "four") == C &&
+              is(Lang::shell, "tar xf a.tgz", "tgz") == X && is(Lang::dockerfile, "COPY a.txt /b", "txt") == X &&
+              is(Lang::makefile, "app: main.o", "o") == X && is(Lang::cpp, "x = a.size;", "size") == P);
+        CHECK(is(Lang::toml, "[[bin]]\nname = 1", "]]") == T && is(Lang::toml, "[a.b]\nname = 1", "a.b") == T &&
+              is(Lang::toml, "[[bin]]\nname = 1", "name") == P);
+        // D's second comment nests, over lines; Rust's raw string ends at its own count of #, lines later
+        const std::string_view dl = "/+ one /+ two +/\nthree +/ int x; /* four */ auto y = 1 + 2;";
+        CHECK(is(Lang::d, dl, "one") == C && is(Lang::d, dl, "three") == C && is(Lang::d, dl, "int") == T && is(Lang::d, dl, "four") == C &&
+              is(Lang::d, dl, "auto") == K);
+        const std::string_view raw = "let s = r#\"one \"two\"\nthree // four\"# + br\"five\"; // six\nlet r = 1;";
+        CHECK(is(Lang::rust, raw, "one") == S && is(Lang::rust, raw, "two") == S && is(Lang::rust, raw, "four") == S &&
+              is(Lang::rust, raw, "five") == S && is(Lang::rust, raw, "six") == C && is(Lang::rust, raw, "let r") == K &&
+              is(Lang::rust, "let r#type = return_it(r);", "return_it") == F);
+        // the name a keyword introduces is what it says, whatever follows it
+        CHECK(is(Lang::go, "type shape struct {", "shape") == T && is(Lang::go, "func (r *ring) area(x int) int {", "area") == F &&
+              is(Lang::go, "func (r *ring) area(x int) int {", "ring") == X && is(Lang::python, "class point(base):", "point") == T &&
+              is(Lang::typescript, "function pick<T>(x: T) {}", "pick") == F && is(Lang::typescript, "f(function (x) {})", "x") == X &&
+              is(Lang::cpp, "struct point { int x; };", "point") == T && is(Lang::c, "enum color c = red;", "color") == T &&
+              is(Lang::lean, "theorem add_zero (n : Nat) : n + 0 = n", "add_zero") == F);
+        // a rule's selector, in its parts; a value of many lines is no selector
+        const std::string_view sel = ".card > a:hover::after,\n#main.wide:not(.x) {\n  transition: color 1s,\n    margin 2s;\n}";
+        CHECK(is(Lang::css, sel, ".card") == T && is(Lang::css, sel, ":hover") == K && is(Lang::css, sel, "::after") == K &&
+              is(Lang::css, sel, "#main") == N && is(Lang::css, sel, ".wide") == T && is(Lang::css, sel, ":not") == K &&
+              is(Lang::css, sel, ".x") == T && is(Lang::css, sel, "transition") == P && is(Lang::scss, "&.on { top: .5em }", ".on") == T);
+        const std::string_view nest = "@media (min-width: 600px) { .card > a:hover { color: #fab387; top: 0 } #main { width: calc(#{$w} + 1px) } }";
+        CHECK(is(Lang::scss, nest, ".card") == T && is(Lang::scss, nest, ":hover") == K && is(Lang::scss, nest, "color") == P &&
+              is(Lang::scss, nest, "#fab387") == Syntax::number && is(Lang::scss, nest, "top") == P && is(Lang::scss, nest, "#main") == N &&
+              is(Lang::scss, nest, "width: calc") == P && is(Lang::scss, nest, "min-width") == X && is(Lang::css, "  color: red", "color") == P);
+        const std::string_view mk = "app: main.o\n\t$(CC) -o $@ $^ $(shell ls)";
+        CHECK(is(Lang::makefile, mk, "$(CC)") == Syntax::builtin && is(Lang::makefile, mk, "CC") == Syntax::builtin &&
+              is(Lang::makefile, mk, "$@") == Syntax::builtin && is(Lang::makefile, mk, "^") == Syntax::builtin &&
+              is(Lang::makefile, mk, "shell") != Syntax::builtin);
+        const std::string_view typ = "= A Title\n#let f(x) = x + 1 // note\nsome #emph[text] a = b";
+        CHECK(is(Lang::typst, typ, "Title") == Syntax::heading && is(Lang::typst, typ, "#let") == Syntax::preproc &&
+              is(Lang::typst, typ, "note") == C && is(Lang::typst, typ, "#emph") == Syntax::preproc && is(Lang::typst, typ, "b") == X);
+        CHECK(is(Lang::lisp, "(let ((x 1)) (car x))", "x") == X && is(Lang::lisp, "(let ((x 1)) (car x))", "car") == F &&
+              is(Lang::fish, "set -l x (math 1 + 2)", "x") == X && is(Lang::shell, "greet() { echo hi; }", "greet") == F);
+        // a heredoc is a string to the line that is its terminator, and no further
+        const std::string_view sh = "cat <<EOF # note\nif $x then\n  EOF\nEOF\nfi; cat <<-'END'\n\tbody\n\tEND\ndone";
+        CHECK(is(Lang::shell, sh, "EOF") == S && is(Lang::shell, sh, "note") == C && is(Lang::shell, sh, "if $x") == S &&
+              is(Lang::shell, sh, "  EOF") == S && is(Lang::shell, sh, "fi;") == K && is(Lang::shell, sh, "body") == S &&
+              is(Lang::shell, sh, "done") == K && is(Lang::shell, "cat <<< word\nfor x", "for") == K &&
+              is(Lang::shell, "x=$((1<<2)); y=$(( x << y ))\nfor x", "for") == K);
+        const std::string_view phph = "$a = <<<EOT\n  if x\n  EOT;\nreturn 1 << 2;\nwhile";
+        CHECK(is(Lang::php, phph, "if") == S && is(Lang::php, phph, "return") == K && is(Lang::php, phph, "while") == K);
+        const std::string_view rbh = "x = <<~SQL\n  select if\n  SQL\nclass << self\ndef f; a <<b; end\nwhile";
+        CHECK(is(Lang::ruby, rbh, "if") == S && is(Lang::ruby, rbh, "class") == K && is(Lang::ruby, rbh, "def") == K &&
+              is(Lang::ruby, rbh, "while") == K);
+        // a literal of words, a regular expression: where a value could begin (after a value they divide)
+        const std::string_view rbl = "names = %w[if else] + %i[a b]; r = 5 % w; t = %(a \"q\" b)\nX = %w[\n  unless [x]\n]\nreturn";
+        CHECK(is(Lang::ruby, rbl, "if") == S && is(Lang::ruby, rbl, "% w") != S && is(Lang::ruby, rbl, "q") == S &&
+              is(Lang::ruby, rbl, "unless") == S && is(Lang::ruby, rbl, "return") == K);
+        const std::string_view rbr = "if line =~ /^#\\s*\"(\\w+)\"/i then half = n / 2 / 3 end; puts /x y/";
+        CHECK(is(Lang::ruby, rbr, "#") == S && is(Lang::ruby, rbr, "then") == K && is(Lang::ruby, rbr, "/ 3") != S &&
+              is(Lang::ruby, rbr, "end") == K && is(Lang::ruby, rbr, "x y") == S);
+        const std::string_view js = "const t = s.replace(/\"/g, '') + other, re = /[/\"]+/, half = a / 2 / b; // c";
+        CHECK(is(Lang::typescript, js, "/\"/g") == S && is(Lang::typescript, js, "other") == X && is(Lang::typescript, js, "[/") == S &&
+              is(Lang::typescript, js, "half") == X && is(Lang::typescript, js, "/ b") != S && is(Lang::typescript, js, "c") == K &&
+              is(Lang::typescript, js, "// c") == C &&
+              is(Lang::typescript, "const el = <b>x</b>; let next = <i>/</i>", "let") == K);
+        const std::string_view pl = "my @a = qw(if else); $s =~ s/unless/until/g; my $h = $x{s}; my $t = q{while (1)}; tr/a-z/A-Z/;\n"
+                                    "my @p = split /,for/, $line / 2;\nprint <<\"END\";\nforeach\nEND\nreturn";
+        CHECK(is(Lang::perl, pl, "if") == S && is(Lang::perl, pl, "unless") == S && is(Lang::perl, pl, "until") == S &&
+              is(Lang::perl, pl, "my $h") == K && is(Lang::perl, pl, "while") == S && is(Lang::perl, pl, "a-z") == S &&
+              is(Lang::perl, pl, "for") == S && is(Lang::perl, pl, "/ 2") != S && is(Lang::perl, pl, "foreach") == S &&
+              is(Lang::perl, pl, "return") == K);
+        const std::string_view exs = "x = ~r/if\\d+/i; y = ~w[else end]a; z = ~s(a \"do\" b)\n~S\"\"\"\ndef g\n\"\"\"\ndefp f, do: 1";
+        CHECK(is(Lang::elixir, exs, "if") == S && is(Lang::elixir, exs, "else") == S && is(Lang::elixir, exs, "do") == S &&
+              is(Lang::elixir, exs, "def g") == S && is(Lang::elixir, exs, "defp") == K);
+        const std::string_view rawc = "auto s = R\"sql(select \"x\" )\" from)sql\"; int after;\nauto t = u8R\"(\nint inside;\n)\"; int outside;";
+        CHECK(is(Lang::cpp, rawc, "from") == S && is(Lang::cpp, rawc, "after") == X && is(Lang::cpp, rawc, "int inside") == S &&
+              is(Lang::cpp, rawc, "int outside") == T);
+        // a style sheet and a script in a page are read as what they are, to their closing tag
+        const std::string_view page = "<style>\na:hover { color: red; } /* note */\n</style>\n<script lang=\"ts\">\n"
+                                      "const x: number = `a\n</b>` + 1; // c </script><p class=\"k\">if</p>\n"
+                                      "<script type=\"application/json\">{\"key\": true}</script><br/><script src=\"x.js\" />\nwhile";
+        CHECK(is(Lang::html, page, "style") == K && is(Lang::html, page, "hover") == K && is(Lang::html, page, "color") == P &&
+              is(Lang::html, page, "note") == C && is(Lang::html, page, "const") == K && is(Lang::html, page, "number") == T &&
+              is(Lang::html, page, "</b>") == S && is(Lang::html, page, "// c") == C && is(Lang::html, page, "p class") == K &&
+              is(Lang::html, page, "class") == P && is(Lang::html, page, "if") == X && is(Lang::html, page, "\"key\"") == P &&
+              is(Lang::html, page, "true") == N && is(Lang::html, page, "while") == X &&
+              is(Lang::xml, "<script>\nconst x = 1\n</script>", "const") == X);
+        // the code in a fence is read as the language the fence names
+        const std::string_view md = "# T\n```cpp\nint x = 1; // c\n# not a heading\n```\n# U\n~~~ {.python}\ndef f(): # d\n```\n~~~\n"
+                                    "```nonsense\nwhile\n```\n# V";
+        CHECK(is(Lang::markdown, md, "# T") == Syntax::heading && is(Lang::markdown, md, "int") == T && is(Lang::markdown, md, "// c") == C &&
+              is(Lang::markdown, md, "# not") == Syntax::preproc && is(Lang::markdown, md, "# U") == Syntax::heading &&
+              is(Lang::markdown, md, "def") == K && is(Lang::markdown, md, "# d") == C && is(Lang::markdown, md, "while") == S &&
+              is(Lang::markdown, md, "# V") == Syntax::heading);
+        // what a string holds that is code: "${x}", "#{x}", "\(x)", f"{x}", $"{x}", a template over lines
+        const std::string_view ktl = "val s = \"sum ${a + sum(b)} of $name\"\nval t = \"\"\"\n  if ${x.size} then\n\"\"\"\nwhile";
+        CHECK(is(Lang::kotlin, ktl, "sum") == S && is(Lang::kotlin, ktl, "a +") == X && is(Lang::kotlin, ktl, "sum(") == F &&
+              is(Lang::kotlin, ktl, "$name") == Syntax::builtin && is(Lang::kotlin, ktl, "if") == S && is(Lang::kotlin, ktl, "size") == P &&
+              is(Lang::kotlin, ktl, "then") == S && is(Lang::kotlin, ktl, "while") == K);
+        const std::string_view rbi = "x = \"a #{h[\"k\"] + cnt} b\"\ny = <<~EOS\n  total #{qty} unless\nEOS\nputs 'c #{no}'\nwhile";
+        CHECK(is(Lang::ruby, rbi, "k") == S && is(Lang::ruby, rbi, "cnt") == X && is(Lang::ruby, rbi, " b") == S &&
+              is(Lang::ruby, rbi, "qty") == X && is(Lang::ruby, rbi, "unless") == S && is(Lang::ruby, rbi, "no") == S &&
+              is(Lang::ruby, rbi, "while") == K);
+        CHECK(is(Lang::swift, "let s = \"a \\(b + 1) c\"", "b") == X && is(Lang::swift, "let s = \"a \\(b + 1) c\"", " c") == S);
+        const std::string_view phpi = "$s = \"a {$obj->name} and $who b\";\n$t = 'c $not';";
+        CHECK(is(Lang::php, phpi, "$obj") == Syntax::builtin && is(Lang::php, phpi, "name") == P && is(Lang::php, phpi, "and") == S &&
+              is(Lang::php, phpi, "$who") == Syntax::builtin && is(Lang::php, phpi, " b") == S && is(Lang::php, phpi, "$not") == S);
+        const std::string_view pyf = "x = rb'if' + f\"{name} for {{k}}\"\ns = f'''\n  {total} while\n'''\nreturn";
+        CHECK(is(Lang::python, pyf, "rb") == S && is(Lang::python, pyf, "if") == S && is(Lang::python, pyf, "name") == X &&
+              is(Lang::python, pyf, "for") == S && is(Lang::python, pyf, "k") == S && is(Lang::python, pyf, "total") == X &&
+              is(Lang::python, pyf, "while") == S && is(Lang::python, pyf, "return") == K);
+        const std::string_view csi = "var s = $\"a {b.Length} c\" + @\"C:\\dir\\\" + d;";
+        CHECK(is(Lang::csharp, csi, "b.") == X && is(Lang::csharp, csi, "Length") == P && is(Lang::csharp, csi, " c") == S &&
+              is(Lang::csharp, csi, "$") == S && is(Lang::csharp, csi, "dir") == S && is(Lang::csharp, csi, "d;") == X);
+        const std::string_view nixi = "x = ''\n  echo ${zed.out}/bin if\n'';\ny = \"a ${zed}\";\nwith";
+        CHECK(is(Lang::nix, nixi, "echo") == S && is(Lang::nix, nixi, "zed") == X && is(Lang::nix, nixi, "if") == S &&
+              is(Lang::nix, nixi, "a ") == S && is(Lang::nix, nixi, "with") == K);
+        const std::string_view sci = "val a = s\"sum ${x + 1} of $name\"; val b = \"plain $not ${no}\"; val c = raw\"\"\"\n  if $who\n\"\"\"";
+        CHECK(is(Lang::scala, sci, "sum") == S && is(Lang::scala, sci, "x +") == X && is(Lang::scala, sci, "$name") == Syntax::builtin &&
+              is(Lang::scala, sci, "$not") == S && is(Lang::scala, sci, "no}") == S && is(Lang::scala, sci, "if") == S &&
+              is(Lang::scala, sci, "$who") == Syntax::builtin && is(Lang::scala, sci, "val c") == K);
+        // a string that says it is as written holds no code; one that says it holds code does
+        const std::string_view drt = "var t = r'raw $no \\' + other; var u = 'a $yes';";
+        CHECK(is(Lang::dart, drt, "$no") == S && is(Lang::dart, drt, "other") == X && is(Lang::dart, drt, "$yes") == Syntax::builtin);
+        const std::string_view swr = "let t = #\"raw \\(no) \"q\" \"# + other; let m = ##\"\"\"\n if \"\"\"# while\n\"\"\"## + last";
+        CHECK(is(Lang::swift, swr, "no") == S && is(Lang::swift, swr, "q") == S && is(Lang::swift, swr, "other") == X &&
+              is(Lang::swift, swr, "if") == S && is(Lang::swift, swr, "while") == S && is(Lang::swift, swr, "last") == X);
+        const std::string_view nixe = "y = ''\n  f ''${no} ''' g\n''; z = 1;";
+        CHECK(is(Lang::nix, nixe, "no") == S && is(Lang::nix, nixe, "g") == S && is(Lang::nix, nixe, "z") == X &&
+              is(Lang::nix, nixe, "1") == Syntax::number);
+        const std::string_view csv = "var s = @\"a \"\"if\"\" c\" + d; var t = $@\"x \"\"for\"\" {y}\" + e;";
+        CHECK(is(Lang::csharp, csv, "if") == S && is(Lang::csharp, csv, " c") == S && is(Lang::csharp, csv, "d;") == X &&
+              is(Lang::csharp, csv, "for") == S && is(Lang::csharp, csv, "y}") == X && is(Lang::csharp, csv, "e;") == X);
+        const std::string_view lni = "#eval \"s {no}\" ++ s!\"a {yes + 1} b\" ++ rest";
+        CHECK(is(Lang::lean, lni, "no") == S && is(Lang::lean, lni, "yes") == X && is(Lang::lean, lni, " b") == S &&
+              is(Lang::lean, lni, "rest") == X);
+        CHECK(is(Lang::typescript, "f({...rest, a: b.c})", "rest") == X && is(Lang::typescript, "f({...rest, a: b.c})", "c}") == P &&
+              is(Lang::rust, "for i in 0..len {}", "len") == X);
+        const std::string_view tpl = "const t = `a ${n + 1}\n  b ${f(`c ${d}`)} e`; return";
+        CHECK(is(Lang::typescript, tpl, "a ") == S && is(Lang::typescript, tpl, "n +") == X && is(Lang::typescript, tpl, "b ") == S &&
+              is(Lang::typescript, tpl, "f(") == F && is(Lang::typescript, tpl, "c ") == S && is(Lang::typescript, tpl, "d}") == X &&
+              is(Lang::typescript, tpl, " e") == S && is(Lang::typescript, tpl, "return") == K);
+        // Lua's long brackets close at their own level
+        const std::string_view lul = "local s = [==[\nif ]] x\n]==] local t = 1 --[=[ while\n]] ]=] return";
+        CHECK(is(Lang::lua, lul, "if") == S && is(Lang::lua, lul, "local t") == K && is(Lang::lua, lul, "while") == C &&
+              is(Lang::lua, lul, "return") == K);
+        // JSX: an element's attributes, its text, its {code}; a generic is no element
+        const std::string_view jsx = "export const A = ({n}: P) => (\n  <div className=\"c\" onClick={() => go(n)}>\n"
+                                     "    it's for {n} <b>while</b> /x/\n  </div>\n);\nconst f = <T,>(v: T) => v; if (n < 1) return";
+        CHECK(is(Lang::tsx, jsx, "div") == K && is(Lang::tsx, jsx, "className") == P && is(Lang::tsx, jsx, "\"c\"") == S &&
+              is(Lang::tsx, jsx, "go") == F && is(Lang::tsx, jsx, "it's") == X && is(Lang::tsx, jsx, "for") == X &&
+              is(Lang::tsx, jsx, "while") == X && is(Lang::tsx, jsx, "/x/") == X && is(Lang::tsx, jsx, "const f") == K &&
+              is(Lang::tsx, jsx, "if") == K && is(Lang::tsx, jsx, "return") == K);
+        const std::string_view jl = "function f!(x)::Int #= a #= b =# deep =# return x' end\ny = :sym; r = a[1:n]";
+        CHECK(is(Lang::julia, jl, "function") == K && is(Lang::julia, jl, "f!") == F && is(Lang::julia, jl, "deep") == C &&
+              is(Lang::julia, jl, "return") == K && is(Lang::julia, jl, ":sym") == N && is(Lang::julia, jl, ":n") != N);
+        const std::string_view ps = "Function Get-Thing { Param($x) <# note #> }";
+        CHECK(is(Lang::powershell, ps, "Function") == K && is(Lang::powershell, ps, "Get-Thing") == F &&
+              is(Lang::powershell, ps, "$x") == Syntax::builtin && is(Lang::powershell, ps, "note") == C);
+        const std::string_view tex = "\\section{A} 50\\% done % note";
+        CHECK(is(Lang::tex, tex, "\\section") == K && is(Lang::tex, tex, "done") == X && is(Lang::tex, tex, "note") == C);
+        CHECK(is(Lang::ignore, "data/ # note\nbuild#x", "data") == X && is(Lang::ignore, "data/ # note", "note") == C &&
+              is(Lang::ignore, "build#x", "#x") == X);
+        // a # is a comment's where a word could begin: not a colour's, nor a URL's
+        CHECK(is(Lang::config, "color=#fff", "#fff") != C && is(Lang::yaml, "url: http://x/#top", "#top") != C &&
+              is(Lang::yaml, "a: 1 # note", "note") == C && is(Lang::python, "x = f(1)# note", "note") == C &&
+              is(Lang::shell, "echo $# # note", "$#") == Syntax::builtin && is(Lang::shell, "echo $# # note", "note") == C);
+        // a language with no table of its own: the words most share, and the name a def gives
+        CHECK(is(Lang::code_slash, "struct point { } // note", "point") == T && is(Lang::code_slash, "struct point { } // note", "note") == C &&
+              is(Lang::code_hash, "proc main =", "main") == F);
+        CHECK(is(Lang::erlang, "go(X) -> ok. % note", "note") == C && is(Lang::zig, "const x = @import(\"std\");", "@import") == Syntax::preproc &&
+              is(Lang::hcl, "resource \"a\" \"b\" { count = 1 } // note", "note") == C && is(Lang::hcl, "x = 1 # note", "note") == C &&
+              is(Lang::nim, "proc run*(x: int) #[ a #[ b ]# deep ]#", "run") == F && is(Lang::nim, "proc run*(x: int) #[ a #[ b ]# deep ]#", "deep") == C &&
+              is(Lang::ada, "Procedure Main is X'Length -- note", "Main") == F && is(Lang::ada, "Procedure Main is X'Length -- note", "note") == C &&
+              is(Lang::lisp, "(define (area r) (* pi r)) ; note", "area") == F && is(Lang::graphql, "type Query { user(id: ID!): User }", "Query") == T &&
+              is(Lang::proto, "message point { int32 x = 1; }", "point") == T && is(Lang::proto, "message point { int32 x = 1; }", "int32") == T);
+        // every language's table is there, and what an edit relexes is what lexing afresh gives
+        for (int l = static_cast<int>(Lang::java); l <= static_cast<int>(Lang::ignore); ++l) {
+            const std::string src = "a /* b\n(* c {- d\n--[[ e #= f\n<!-- g ''\nh */ *) -} ]] =# --> ''\nclass k \"s\" 'c' 1.5 x' :y @z $w";
+            const Document d = Document::from(src, static_cast<Lang>(l));
+            const Document e = d.apply(replace_range(d, {0, 0}, {0, 1}, "q"));
+            const Document fresh = Document::from(e.text(), static_cast<Lang>(l));
+            bool same = e.line_count() == fresh.line_count();
+            for (int i = 0; same && i < fresh.line_count(); ++i) same = std::ranges::equal(fresh.syntax(i), e.syntax(i));
+            CHECK(same && !lang_id(static_cast<Lang>(l)).empty());
+        }
     }
     {   // overlays: per-line lookup, ruler density, and edits that move lines without touching every entry
         std::vector<Overlay> v;
@@ -527,6 +833,54 @@ void test_wrap() {
     CHECK(back);
 }
 
+void test_pane_sizes() {
+    std::printf("frame plan: a dragged divider's sizes for Lisp\n");
+    // side by side, 49 + 49 columns, dragged to 30% / 70%
+    CHECK((lisp_pane_cells({49, 49}, {0.3f, 0.7f}, 0) == std::vector<int>{29, 69}));
+    CHECK(lisp_pane_cells({49, 49}, {1, 1}, 0).empty());            // as they stand: nothing to say
+    CHECK(lisp_pane_cells({49, 49}, {0.001f, 1}, 0).empty());       // no cell left for one
+    // stacked, 19 + 19 lines, each with two rows of its own on screen: (21, 21) dragged to 1 : 3
+    CHECK((lisp_pane_cells({21, 21}, {1, 3}, 2) == std::vector<int>{9, 29}));
+    CHECK((lisp_pane_cells({30, 30, 30}, {1, 2, 3}, 0) == std::vector<int>{15, 30, 45}));
+    CHECK(mouse::pane_sizes(true, {3, 5}, {29, 69}) == "(eemacs-pane-sizes t '((3 . 29)(5 . 69)))");
+    // Lisp answering with what it was asked for leaves the divider where it was let go
+    const std::vector<float> was{49, 49}, mine{0.3f, 0.7f}, asked{29, 69};
+    CHECK(choose_split_weights({29, 69}, &was, &mine, &asked) == mine);
+    CHECK((choose_split_weights({30, 68}, &was, &mine, &asked) == std::vector<float>{30, 68}));   // its own mind: followed
+    CHECK(choose_split_weights({49, 49}, &was, &mine, &asked) == mine);                            // no answer yet
+    // the frame got wider (a minimap went): the same shares of more columns move no divider
+    CHECK(choose_split_weights({54, 55}, &was, &mine) == mine);
+    CHECK(choose_split_weights({32, 77}, &was, &mine, &asked) == mine);                            // the answer, at the new width
+    CHECK((choose_split_weights({50, 48}, &was, &mine) == std::vector<float>{50, 48}));            // one column given away: a change
+    CHECK(same_split_shares({21, 21}, {26, 25}) && !same_split_shares({21, 21}, {30, 21}) && !same_split_shares({1, 2}, {1, 2, 3}));
+}
+
+void test_bidi() {
+    std::printf("display: right-to-left text in visual order\n");
+    // ab "שלום" cd | אבג 12 דה x | plain | abc אבג
+    const auto doc = Document::from("ab \"\u05e9\u05dc\u05d5\u05dd\" cd\n\u05d0\u05d1\u05d2 12 \u05d3\u05d4 x\nplain\nabc \u05d0\u05d1\u05d2\n", Lang::plain);
+    const auto m = DisplayMap::build({}, doc, 4)->with_cells();
+    CHECK(m->rtl(0) && m->rtl(1) && !m->rtl(2) && m->levels(2).empty());
+    // line 0: columns 4..7 are the Hebrew, drawn in cells 7..4
+    CHECK(m->span_of(0, 4).x == 7 && m->span_of(0, 7).x == 4 && m->span_of(0, 3).x == 3 && m->span_of(0, 8).x == 8);
+    CHECK(m->cell_of(0, 3).x == 3 && m->cell_of(0, 4).x == 4);   // before its first letter: after the quote
+    CHECK(m->cell_of(0, 5).x == 7 && m->cell_of(0, 7).x == 5);   // inside: a letter's right edge
+    CHECK(m->cell_of(0, 8).x == 8 && m->cell_of(0, 11).x == 11);  // after its last: before the closing quote
+    // line 1 begins right to left; the number inside it reads left to right
+    const auto lv = m->levels(1);
+    CHECK(lv.size() == 11 && lv[0] == 1 && lv[4] == 2 && lv[5] == 2 && lv[7] == 1 && lv[10] == 0);
+    CHECK(m->span_of(1, 0).x == 8 && m->span_of(1, 4).x == 3 && m->span_of(1, 5).x == 4 && m->span_of(1, 8).x == 0);
+    CHECK(m->cell_of(1, 0).x == 0);                              // the line's start is its left end
+    CHECK(m->cell_of(3, 7).x == 7 && m->cell_of(3, 4).x == 4);   // a line that ends right to left: its end is its right end
+    bool back = true;   // every position is found again where its caret stands
+    for (int l = 0; l < 4; ++l)
+        for (int c = 0; c <= code_points(doc.line(l)); ++c) {
+            const auto at = m->cell_of(l, c);
+            if (m->col_at(l, at.row, at.x) != c) back = false, std::printf("  line %d col %d at %d -> %d\n", l, c, at.x, m->col_at(l, at.row, at.x));
+        }
+    CHECK(back);
+}
+
 void test_markdown() {
     std::printf("markdown: blocks and spans\n");
     namespace md = markdown;
@@ -540,6 +894,31 @@ void test_markdown() {
         CHECK(d[2].kind == K::item && d[2].level == 0 && d[3].level == 1 && d[3].marker == "\u2611" && d[4].marker == "3.");
         CHECK(d[5].kind == K::quote && d[5].spans[0].text == "quoted more" && d[6].kind == K::code && d[6].lang == "cpp" && d[6].text == "int x;");
         CHECK(d[7].kind == K::table && d[7].rows.size() == 2 && d[7].rows[1].size() == 2 && d[7].rows[1][1][0].text == "2|3" && d[8].kind == K::rule);
+        CHECK(d[0].line == 0 && d[1].line == 2 && d[5].line == 9 && d[5].quote == 1 && d[6].line == 12 && d[0].anchor == "a-b-title");
+    }
+    // what a README is written with beyond that: names for links, footnotes, pictures, character references, HTML
+    const auto r = md::parse("---\ntitle: x\n---\nSee [the docs][Docs], [docs] and ![a *logo*](img/l(1).png \"t\")[^n].\n\n[docs]: <https://d.x/y z> \"Docs\"\n[^n]: A *note*.\n\n"
+                             "AT&amp;T &copy; &#169; &#x2014; &nope; <kbd>Ctrl</kbd>+<kbd>C</kbd><br>next <b>bold</b> <a href=\"u\">l</a> <me@x.org> <img src=\"p.png\" alt=\"P\">\n");
+    CHECK(r.size() == 4);
+    if (r.size() == 4) {
+        const auto& p = r[0].spans;
+        CHECK(r[0].line == 3 && p.size() == 8 && p[1].text == "the docs" && p[1].link == "https://d.x/y z" && p[3].text == "docs" && p[3].link == p[1].link);
+        CHECK(p.size() == 8 && p[5].image && p[5].text == "a logo" && p[5].link == "img/l(1).png" && p[6].text == "[1]" && p[6].link == "#fn-n");
+        const auto& q = r[1].spans;
+        CHECK(q.size() == 12 && q[0].text == "AT&T \u00a9 \u00a9 \u2014 &nope; " && q[1].code && q[1].text == "Ctrl" && q[3].code && q[4].text == "\nnext ");
+        CHECK(q.size() == 12 && q[5].bold && q[7].link == "u" && q[7].text == "l" && q[9].link == "mailto:me@x.org" && q[11].image && q[11].link == "p.png" && q[11].text == "P");
+        CHECK(r[2].kind == K::rule && r[3].kind == K::item && r[3].marker == "1." && r[3].anchor == "fn-n" && r[3].spans.size() == 3 && r[3].spans[1].italic);
+    }
+    // quotes hold blocks, alerts name themselves, what is under an item is the item's, a table's columns have sides
+    const auto n = md::parse("> [!WARNING]\n> Mind\n> the gap\n>\n> - one\n> > deeper\n> ```sh\n> ls\n> ```\n\n1. first\n\n   more of it\n\n   ```c\n   int x;\n   ```\n2. second\n\nout\n\n| l | c | r |\n|:--|:-:|--:|\n| 1 | 2 | 3 |\n\n````md\n```\nin\n```\n````\n");
+    CHECK(n.size() == 11);
+    if (n.size() == 11) {
+        CHECK(n[0].kind == K::quote && n[0].quote == 1 && n[0].alert == "warning" && n[0].spans[0].text == "Mind the gap" && n[0].line == 1);
+        CHECK(n[1].kind == K::item && n[1].quote == 1 && n[1].alert == "warning" && n[2].kind == K::quote && n[2].quote == 2 && n[2].alert.empty());
+        CHECK(n[3].kind == K::code && n[3].quote == 1 && n[3].lang == "sh" && n[3].text == "ls" && n[3].line == 6);
+        CHECK(n[4].kind == K::item && n[4].quote == 0 && n[5].kind == K::paragraph && n[5].indent == 1 && n[6].kind == K::code && n[6].indent == 1 && n[6].text == "int x;");
+        CHECK(n[7].kind == K::item && n[7].marker == "2." && n[8].kind == K::paragraph && n[8].indent == 0 && n[9].kind == K::table && n[9].align == "lcr");
+        CHECK(n[10].kind == K::code && n[10].lang == "md" && n[10].text == "```\nin\n```");
     }
 }
 
@@ -606,10 +985,25 @@ void test_display_map() {
     CHECK(c->buffer_col(0, 1) == 0 && c->buffer_col(0, 3) == 1 && c->buffer_col(0, 4) == 1 && c->buffer_col(0, 8) == 3);
     CHECK(c->display_col(1, 1) == 2 && c->buffer_col(1, 2) == 1);
     CHECK(c->edits(2).empty() && c->display_col(2, 3) == 3);
+    // a conjunct is one, with its vowel signs (न्दी: two consonants and a sign, three cells); a consonant and its
+    // sign alone are as they were; Tamil's pulli joins nothing
+    const auto deva = Document::from("a\u0928\u094D\u0926\u0940b\n\u0939\u093F\n\u0B95\u0BCD\u0B95\n", Lang::plain);
+    const auto dv = DisplayMap::build({}, deva, 4)->with_cells();
+    const auto de = dv->edits(0);
+    CHECK(de.size() == 1 && de[0].own && de[0].beg == 1 && de[0].end == 5 && de[0].width == 3 && dv->display_col(0, 5) == 4);
+    CHECK(dv->edits(1).empty());
+    const auto te = dv->edits(2);
+    CHECK(te.size() == 1 && te[0].beg == 0 && te[0].end == 2 && te[0].width == 1);
+    // क्ष, प्र and र्क are written as one letter: one cell each
+    const auto one = Document::from("\u0915\u094D\u0937\u092A\u094D\u0930\u0930\u094D\u0915\n", Lang::plain);
+    const auto oe = DisplayMap::build({}, one, 4)->with_cells()->edits(0);
+    CHECK(oe.size() == 3 && oe[0].width == 1 && oe[0].end == 3 && oe[1].width == 1 && oe[1].beg == 3 && oe[2].width == 1 && oe[2].end == 9);
 }
 
 int main() {
     test_wrap();
+    test_bidi();
+    test_pane_sizes();
     test_markdown();
     test_columns();
     test_file_index();

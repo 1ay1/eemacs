@@ -275,6 +275,16 @@ opens the popup when it says, if the cursor is still here."
     (setq s (replace-regexp-in-string "^```.*\n?" "" (substring-no-properties s)))
     (setq s (replace-regexp-in-string "\\\\\\([_*<>#`\\[]\\|\\]\\)" "\\1" s))
     (setq s (replace-regexp-in-string "[@\\\\]brief[ \t]+" "" s))   ; doxygen's, as clangd passes it on
+    ;; ...and its other commands, as words: "@param n How many" is "n: How many"
+    (setq s (replace-regexp-in-string "[@\\\\]t?param\\(?:\\[[a-z,]*\\]\\)?[ \t]+\\([^ \t\n]+\\)[ \t]*" "\\1: " s))
+    (setq s (replace-regexp-in-string "[@\\\\]returns?[ \t]+" "Returns: " s))
+    (setq s (replace-regexp-in-string "[@\\\\]throws?[ \t]+" "Throws: " s))
+    (setq s (replace-regexp-in-string "[@\\\\]note[ \t]+" "Note: " s))
+    (setq s (replace-regexp-in-string "[@\\\\]warning[ \t]+" "Warning: " s))
+    (setq s (replace-regexp-in-string "[@\\\\]see[ \t]+" "See: " s))
+    (setq s (replace-regexp-in-string "\\(^\\|[ \t(]\\)[@\\\\][cape][ \t]+" "\\1" s))
+    (when (derived-mode-p 'c-mode 'c++-mode 'c-ts-base-mode)   ; "%vector": a name doxygen is told not to link
+      (setq s (replace-regexp-in-string "%\\([a-z_]\\{4,\\}\\)" "\\1" s)))
     (setq s (string-trim s))
     (cond ((string-empty-p s) nil)
           ((> (length s) 600) (concat (substring s 0 600) "…"))
@@ -315,8 +325,29 @@ panel beside the list (asked without waiting when it isn't known yet)."
 (defun eemacs-popup--word-start ()
   (save-excursion (skip-chars-backward "[:alnum:]_") (point)))
 
+(defvar-local eemacs-popup--names nil "(TICK . NAMES): this buffer's names, for the popup of another file.")
+(defun eemacs-popup--names-of (b)
+  "The names in buffer B's first stretch, read once for each state of its text."
+  (with-current-buffer b
+    (let ((tick (buffer-chars-modified-tick)))
+      (unless (eql (car eemacs-popup--names) tick)
+        (let ((seen (make-hash-table :test 'equal)) (out nil) (case-fold-search nil))
+          (save-excursion
+            (save-match-data
+              (save-restriction
+                (widen)
+                (goto-char (point-min))
+                (while (re-search-forward "[[:alpha:]_][[:alnum:]_]\\{2,\\}" (min (point-max) 200000) t)
+                  (let ((w (match-string-no-properties 0)))
+                    (unless (gethash w seen) (puthash w t seen) (push w out)))))))
+          (setq eemacs-popup--names (cons tick (nreverse out)))))
+      (cdr eemacs-popup--names))))
+
+(declare-function eemacs--language-words "engine.cpp")
 (defun eemacs-popup--words ()
-  "The names in the file around point, the nearest first."
+  "The names a file no language server reads can offer: those in it, the
+nearest first; then those of the other open files in its language; then the
+language's own words (its keywords and types)."
   (let ((seen (make-hash-table :test 'equal)) (out nil) (here (point))
         (lo (max (point-min) (- (point) 60000))) (hi (min (point-max) (+ (point) 60000)))
         (case-fold-search nil))
@@ -329,7 +360,18 @@ panel beside the list (asked without waiting when it isn't known yet)."
               (let* ((w (match-string-no-properties 0)) (d (abs (- b here))) (had (gethash w seen)))
                 (when (or (null had) (< d had)) (puthash w d seen))))))))
     (maphash (lambda (w d) (push (cons d w) out)) seen)
-    (mapcar #'cdr (sort out (lambda (a b) (< (car a) (car b)))))))
+    (let ((mine (mapcar #'cdr (sort out (lambda (a b) (< (car a) (car b)))))) (more nil) (n 0)
+          (mode major-mode) (me (current-buffer)))
+      (dolist (b (buffer-list))
+        (when (and (< n 12) (not (eq b me)) (buffer-file-name b) (eq (buffer-local-value 'major-mode b) mode)
+                   (< (buffer-size b) 2000000))
+          (setq n (1+ n))
+          (dolist (w (eemacs-popup--names-of b))
+            (unless (gethash w seen) (puthash w t seen) (push w more)))))
+      (when (and (or buffer-file-name (bound-and-true-p eemacs--code-language)) (fboundp 'eemacs--language-words))
+        (dolist (w (eemacs--language-words (or (bound-and-true-p eemacs--code-language) buffer-file-name)))
+          (unless (or (< (length w) 3) (gethash w seen)) (puthash w t seen) (push w more))))
+      (nconc mine (nreverse more)))))
 
 (defun eemacs-popup-words-at-point ()
   "A `completion-at-point-functions' entry of last resort for code: the

@@ -39,7 +39,7 @@ Node Prose::view(const Ctx& c) const {
     const float lead = compact ? 1.42f : 1.5f;
     int link_no = 0;
     // a paragraph: a node a word, so it wraps between them
-    const auto words = [&](const std::vector<md::Span>& spans, float px, float width_, auto ink, bool heavy) {
+    const auto words = [&](const std::vector<md::Span>& spans, float px, float width_, auto ink, bool heavy, mayag::Justify side = mayag::Justify::start) {
         std::vector<Node> out;
         for (const auto& s : spans) {
             const int link = s.link.empty() ? -1 : link_no++;
@@ -66,7 +66,8 @@ Node Prose::view(const Ctx& c) const {
                 else out.push_back(std::move(t).build());
             };
             if (s.code && l.advance(c, s.text, px * 0.9f, true) + 8 <= width_) { one(s.text); continue; }
-            std::string w;
+            // (a picture is not drawn here: what stands for it, marked, leads to it)
+            std::string w = s.image ? "\u25a3 " : "";
             for (const char ch : s.text) {
                 if (ch == '\n') {
                     if (!w.empty()) one(std::exchange(w, {}));
@@ -78,26 +79,18 @@ Node Prose::view(const Ctx& c) const {
             }
             if (!w.empty()) one(std::move(w));
         }
-        return (h_list(std::move(out)) | wrap | width(width_)).build();   // every word is a line high: tops align as baselines do
+        return (h_list(std::move(out)) | wrap | width(width_) | justify(side)).build();   // every word is a line high: tops align as baselines do
     };
-    const auto code = [&](const md::Block& b) {
+    const auto code = [&](const md::Block& b, float bw) {
         const float px = compact ? l.code - 1 : l.code * 0.95f;
         const float row_h = compact ? std::round(px * 1.45f) : l.line_h;
         // what follows ``` is a language's name as often as a file's ending: "python", "c++", "javascript"
-        std::string as = b.lang.substr(0, b.lang.find(' '));
-        for (char& ch : as) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        static constexpr std::pair<std::string_view, std::string_view> kNames[] = {
-            {"python", "py"}, {"python3", "py"}, {"c++", "cpp"}, {"cxx", "cpp"}, {"rust", "rs"}, {"shell", "sh"}, {"console", "sh"},
-            {"javascript", "js"}, {"jsx", "js"}, {"typescript", "ts"}, {"golang", "go"}, {"elisp", "el"}, {"emacs-lisp", "el"},
-            {"lisp", "el"}, {"markdown", "md"}, {"jsonc", "json"}};
-        for (const auto& [name, ext] : kNames)
-            if (as == name) { as = ext; break; }
-        const auto t = Text::of(eemacs::core::Document::from(b.text, eemacs::core::lang_for("x." + as)));
+        const auto t = Text::of(eemacs::core::Document::from(b.text, eemacs::core::lang_named(b.lang.substr(0, b.lang.find(' ')))));
         std::vector<Node> rows;
         // in a card a long line goes on under itself, indented (the whole of a
         // signature is what was asked for); on a page it runs to the edge
         const float cell = l.advance(c, "0", px, true);
-        const int most = compact && cell > 0 ? static_cast<int>((col_w - 20) / cell) : 0;
+        const int most = compact && cell > 0 ? static_cast<int>((bw - 20) / cell) : 0;
         for (int i = 0; i < t->line_count(); ++i) {
             const std::string_view s = t->line(i);
             if (i + 1 == t->line_count() && s.empty()) break;   // the text's last newline is not a row
@@ -143,7 +136,7 @@ Node Prose::view(const Ctx& c) const {
                 rows.push_back((h_list(std::move(runs)) | height(row_h) | align(mayag::Align::center)).build());
             }
         }
-        auto block = h(v_list(std::move(rows))) | width(col_w) | clip | bg(face::fade(face::fg_default, 0.05f));
+        auto block = h(v_list(std::move(rows))) | width(bw) | clip | bg(face::fade(face::fg_default, 0.05f));
         return compact ? (std::move(block) | pad(6, 10) | radius(corner(6))).build()
                        : (std::move(block) | pad(10, 14) | radius(corner(8)) | border(1, face::line_border)).build();
     };
@@ -156,6 +149,12 @@ Node Prose::view(const Ctx& c) const {
         const bool list = b.kind == K::item && i > 0 && doc[i - 1].kind == K::item;
         Node n = box().build();
         float above = i == 0 ? 0.0f : list ? (compact ? 2.0f : 4.0f) : compact ? 8.0f : 14.0f;
+        // what is under a list's item starts where the item's text does; what is in a quote, beside its bars
+        const auto item_in = [&](int level) { return (compact ? 2.0f : 8.0f) + (compact ? 16.0f : 22.0f) * static_cast<float>(level); };
+        const float item_mark = compact ? 18.0f : 24.0f;
+        const float quote_w = compact ? 13.0f : 17.0f;
+        const float under = b.indent > 0 && b.kind != K::item ? item_in(b.indent - 1) + item_mark : 0.0f;
+        const float bw = std::max(120.0f, col_w - quote_w * static_cast<float>(b.quote) - under);
         switch (b.kind) {
             case K::heading: {
                 static constexpr float kSize[] = {26, 21, 17.5f, 15.5f, 14, 13};
@@ -163,26 +162,24 @@ Node Prose::view(const Ctx& c) const {
                 const int lv = std::clamp(b.level, 1, 6) - 1;
                 const float size_ = compact ? l.ui + kCard[lv] : kSize[lv] + (l.ui - 13);
                 if (i > 0) above = compact ? 10.0f : b.level <= 2 ? 26.0f : 20.0f;
-                n = words(b.spans, size_, col_w, face::fg_default, true);
-                if (b.level <= 2 && !compact) n = (v(node(std::move(n)), box() | size(col_w, 1) | bg(face::line_border)) | gap(6)).build();
+                n = words(b.spans, size_, bw, face::fg_default, true);
+                if (b.level <= 2 && !compact) n = (v(node(std::move(n)), box() | size(bw, 1) | bg(face::line_border)) | gap(6)).build();
                 break;
             }
-            case K::paragraph: n = words(b.spans, body, col_w, compact ? face::fg_dim : face::fg_default, false); break;
+            case K::paragraph: n = words(b.spans, body, bw, compact ? face::fg_dim : face::fg_default, false); break;
             case K::item: {
-                const float in = (compact ? 2.0f : 8.0f) + (compact ? 16.0f : 22.0f) * static_cast<float>(b.level);
-                const float mark = compact ? 18.0f : 24.0f;
+                const float in = item_in(b.level);
+                const float mark = item_mark;
                 n = (h(box() | size(in, 1), h(text_owned(b.marker) | font(body) | line_height(lead) | fg(face::fg_dim)) | size(mark, body * lead),
-                       node(words(b.spans, body, col_w - in - mark, compact ? face::fg_dim : face::fg_default, false)))
+                       node(words(b.spans, body, bw - in - mark, compact ? face::fg_dim : face::fg_default, false)))
                      | align(mayag::Align::start)).build();
                 break;
             }
             case K::quote:
-                n = (h(box() | width(3) | radius(1.5f) | bg(face::fade(face::fg_accent, 0.5f)),
-                       node(words(b.spans, body, col_w - 18, face::fg_dim, false)))
-                     | gap(compact ? 10 : 14) | align(mayag::Align::stretch)).build();
+                n = words(b.spans, body, bw, b.alert.empty() ? face::fg_dim : face::fg_default, false);
                 break;
-            case K::code: n = code(b); break;
-            case K::rule: n = (box() | size(col_w, 1) | bg(face::line_border)).build(); break;
+            case K::code: n = code(b, bw); break;
+            case K::rule: n = (box() | size(bw, 1) | bg(face::line_border)).build(); break;
             case K::table: {
                 std::size_t cols = 1;
                 for (const auto& r : b.rows) cols = std::max(cols, r.size());
@@ -196,21 +193,49 @@ Node Prose::view(const Ctx& c) const {
                     }
                 float total = 0;
                 for (const float x : w) total += x;
-                if (total > col_w)
-                    for (float& x : w) x = std::max(48.0f, x * col_w / total);
+                if (total > bw)
+                    for (float& x : w) x = std::max(48.0f, x * bw / total);
                 std::vector<Node> rows;
                 for (std::size_t r = 0; r < b.rows.size(); ++r) {
                     std::vector<Node> line;
                     for (std::size_t k = 0; k < cols; ++k)
                         line.push_back((h(node(words(k < b.rows[r].size() ? b.rows[r][k] : std::vector<md::Span>{}, body, w[k] - 24,
-                                                     face::fg_default, r == 0))) | pad(compact ? 4 : 6, 12) | width(w[k])).build());
+                                                     face::fg_default, r == 0,
+                                                     k < b.align.size() && b.align[k] == 'c' ? mayag::Justify::center
+                                                     : k < b.align.size() && b.align[k] == 'r' ? mayag::Justify::end : mayag::Justify::start)))
+                                        | pad(compact ? 4 : 6, 12) | width(w[k])).build());
                     auto row = h_list(std::move(line));
                     rows.push_back(r == 0 ? (std::move(row) | bg(face::fade(face::fg_default, 0.05f))).build() : std::move(row).build());
-                    if (r + 1 < b.rows.size()) rows.push_back((box() | height(1) | width(std::min(total, col_w)) | bg(face::line_border)).build());
+                    if (r + 1 < b.rows.size()) rows.push_back((box() | height(1) | width(std::min(total, bw)) | bg(face::line_border)).build());
                 }
                 n = (v_list(std::move(rows)) | border(1, face::line_border) | radius(corner(6)) | clip).build();
                 break;
             }
+        }
+        if (under > 0) n = (h(box() | size(under, 1), node(std::move(n))) | align(mayag::Align::start)).build();
+        if (b.quote > 0) {
+            // a quote's bars run down beside everything in it, the room between its blocks too;
+            // an alert (> [!NOTE]) has its colour and says what it is over its first block
+            const bool goes_on = i > 0 && doc[i - 1].quote > 0;
+            const bool named = !b.alert.empty() && !(goes_on && doc[i - 1].alert == b.alert);
+            const auto tone = b.alert == "tip" ? face::git_added : b.alert == "important" ? face::fl_keyword : b.alert == "warning" ? face::git_modified
+                              : b.alert == "caution" ? face::git_removed : face::fg_accent;
+            std::vector<Node> inside;
+            if (goes_on && above > 0) inside.push_back((box() | size(1, above)).build());
+            if (named) {
+                std::string title = b.alert;
+                title[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(title[0])));
+                inside.push_back((text_owned(std::move(title)) | font(body) | line_height(lead) | semibold | fg(tone)).build());
+            }
+            inside.push_back(std::move(n));
+            std::vector<Node> row;
+            for (int q = 0; q < b.quote; ++q) {
+                row.push_back((box() | width(3) | radius(1.5f) | bg(b.alert.empty() ? face::fade(face::fg_accent, 0.5f) : face::fade(tone, 0.85f))).build());
+                row.push_back((box() | size(quote_w - 3, 1)).build());
+            }
+            row.push_back((v_list(std::move(inside)) | align(mayag::Align::start)).build());
+            n = (h_list(std::move(row)) | align(mayag::Align::stretch)).build();
+            if (goes_on) above = 0;
         }
         if (above > 0) col.push_back((box() | size(1, above)).build());
         col.push_back(std::move(n));

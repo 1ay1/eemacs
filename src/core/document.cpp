@@ -12,7 +12,7 @@
 #include <atomic>
 #include <cctype>
 
-#include <mayag/editor/syntax.hpp>
+#include "languages.hpp"
 
 namespace eemacs::core {
 
@@ -20,30 +20,11 @@ namespace {
 
 namespace ed = mayag::editor;
 
-struct LexState {   // the carried lexer state (what flows from one line into the next)
-    ed::LineState lex{};
-    std::uint8_t  lisp_string = 0;   // elisp: inside a multi-line string
+struct LexState {   // the carried lexer state (what flows from one line into the next): eight bytes
+    ed::LineState lex{};   // (elisp: `string` says a string is still open)
     friend constexpr bool operator==(LexState, LexState) = default;
 };
-
-[[nodiscard]] const ed::Language* language_of(Lang l) {
-    switch (l) {
-    case Lang::cpp:        return &ed::language_named("C++");
-    case Lang::c:          return &ed::language_named("C++");
-    case Lang::python:     return &ed::language_named("Python");
-    case Lang::rust:       return &ed::language_named("Rust");
-    case Lang::shell:      return &ed::language_named("Shell");
-    case Lang::json:       return &ed::language_named("JSON");
-    case Lang::cmake:      return &ed::language_named("CMake");
-    case Lang::markdown:   return &ed::language_named("Markdown");
-    case Lang::go:         return &ed::language_named("Go");
-    case Lang::typescript: return &ed::language_named("TypeScript");
-    case Lang::toml:       return &ed::language_named("TOML");
-    case Lang::yaml:       return &ed::language_named("YAML");
-    case Lang::plain: case Lang::elisp: return nullptr;
-    }
-    return nullptr;
-}
+static_assert(sizeof(LexState) == 8);   // (two a line: what it starts in, what it leaves)
 
 [[nodiscard]] constexpr Syntax syntax_of(ed::Tok t) noexcept {
     switch (t) {
@@ -82,13 +63,13 @@ LexState lex_lisp(std::string_view s, LexState in, std::vector<SyntaxSpan>& out)
     };
     std::size_t i = 0;
     const std::size_t n = s.size();
-    if (in.lisp_string) {   // a string still open from above
+    if (in.lex.string) {   // a string still open from above
         std::size_t j = 0;
         while (j < n && s[j] != '"') j += s[j] == '\\' ? 2 : 1;
         emit(0, std::min(j + 1, n), Syntax::string);
         if (j >= n) return in;
         i = j + 1;
-        in.lisp_string = 0;
+        in.lex.string = 0;
     }
     bool after_def = false;
     while (i < n) {
@@ -98,7 +79,7 @@ LexState lex_lisp(std::string_view s, LexState in, std::vector<SyntaxSpan>& out)
             std::size_t j = i + 1;
             while (j < n && s[j] != '"') j += s[j] == '\\' ? 2 : 1;
             emit(i, std::min(j + 1, n), Syntax::string);
-            if (j >= n) { in.lisp_string = 1; return in; }
+            if (j >= n) { in.lex.string = 1; return in; }
             i = j + 1;
             continue;
         }
@@ -140,6 +121,16 @@ LexState lex_lisp(std::string_view s, LexState in, std::vector<SyntaxSpan>& out)
 /// Lex one line from `in`; append its spans (plain text left out, adjacent
 /// runs of the same kind merged) and return the state the next line starts in.
 LexState lex(Lang lang, std::string_view s, LexState in, std::vector<SyntaxSpan>& out, std::vector<ed::Span>& scratch) {
+    // A line this long is a file without line breaks (minified, generated,
+    // data): its start is coloured, the rest is plain, and the next line starts
+    // afresh. All of it was lexed again at every key (2 MB: 20 ms a key).
+    constexpr std::size_t kLongest = 20'000;
+    if (s.size() > kLongest) {
+        std::size_t cut = kLongest;
+        while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) --cut;
+        (void)lex(lang, s.substr(0, cut), in, out, scratch);
+        return {};
+    }
     if (lang == Lang::elisp) return lex_lisp(s, in, out);
     const ed::Language* L = language_of(lang);
     if (!L) return in;
@@ -423,6 +414,53 @@ Document Document::with_syntax(int first, std::vector<std::vector<SyntaxSpan>> s
     return splice(first + lo, first + hi, std::move(lines));
 }
 
+Document Document::with_syntax_over(int first, std::vector<std::vector<SyntaxSpan>> over) const {
+    first = std::max(0, first);
+    const int n = std::min(static_cast<int>(over.size()), count_ - first);
+    if (n <= 0) return *this;
+    over.resize(static_cast<std::size_t>(n));
+    std::vector<ed::Span> scratch;
+    std::vector<SyntaxSpan> base, merged;
+    for (int k = 0; k < n; ++k) {
+        const Line& line = at(first + k);
+        auto& runs = over[static_cast<std::size_t>(k)];
+        base.clear();
+        (void)lex(lang_, line.text, line.in, base, scratch);
+        if (runs.empty()) { runs = base; continue; }
+        merged.clear();
+        const auto put = [&](std::uint32_t a, std::uint32_t z, Syntax sy, std::uint16_t face) {
+            if (z <= a) return;
+            if (!merged.empty() && merged.back().end == a && merged.back().syntax == sy && merged.back().face == face) merged.back().end = z;
+            else merged.push_back({a, z, sy, face});
+        };
+        std::size_t bi = 0;
+        std::uint32_t done = 0;   // what is before here is decided
+        const auto base_to = [&](std::uint32_t to) {
+            for (; bi < base.size() && base[bi].beg < to; ++bi) {
+                put(std::max(base[bi].beg, done), std::min(base[bi].end, to), base[bi].syntax, base[bi].face);
+                if (base[bi].end > to) break;
+            }
+            done = std::max(done, to);
+        };
+        for (const SyntaxSpan& r : runs) {
+            base_to(r.beg);
+            std::size_t b = bi;
+            for (std::uint32_t p = std::max(r.beg, done); p < r.end;) {
+                while (b < base.size() && base[b].end <= p) ++b;
+                const bool inside = b < base.size() && base[b].beg <= p;
+                const std::uint32_t z = std::min(r.end, b >= base.size() ? r.end : inside ? base[b].end : base[b].beg);
+                put(p, z, r.syntax == Syntax::text && inside ? base[b].syntax : r.syntax, r.face);
+                p = z;
+            }
+            done = std::max(done, r.end);
+            while (bi < base.size() && base[bi].end <= done) ++bi;
+        }
+        base_to(static_cast<std::uint32_t>(line.text.size()));
+        runs = merged;
+    }
+    return with_syntax(first, std::move(over));
+}
+
 Document Document::splice(int first, int next, std::vector<std::shared_ptr<const Line>> lines) const {
     // Old lines [first, next) become `lines`. Only the chunks that hold them
     // are rebuilt, only the groups holding those chunks are copied, and the
@@ -477,25 +515,6 @@ Document Document::splice(int first, int next, std::vector<std::shared_ptr<const
     }
     d.set_groups(std::move(root));
     return d;
-}
-
-Lang lang_for(std::string_view name) noexcept {
-    const auto dot = name.rfind('.');
-    const std::string_view ext = dot == std::string_view::npos ? std::string_view{} : name.substr(dot + 1);
-    if (name.ends_with("CMakeLists.txt") || ext == "cmake") return Lang::cmake;
-    if (ext == "cpp" || ext == "hpp" || ext == "cc" || ext == "hh" || ext == "cxx" || ext == "h") return Lang::cpp;
-    if (ext == "c") return Lang::c;
-    if (ext == "el" || name == "*scratch*") return Lang::elisp;
-    if (ext == "py") return Lang::python;
-    if (ext == "rs") return Lang::rust;
-    if (ext == "sh" || ext == "bash" || ext == "zsh") return Lang::shell;
-    if (ext == "json") return Lang::json;
-    if (ext == "md") return Lang::markdown;
-    if (ext == "go") return Lang::go;
-    if (ext == "ts" || ext == "tsx" || ext == "js") return Lang::typescript;
-    if (ext == "toml") return Lang::toml;
-    if (ext == "yaml" || ext == "yml") return Lang::yaml;
-    return Lang::plain;
 }
 
 }  // namespace eemacs::core

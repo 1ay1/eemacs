@@ -8,6 +8,7 @@
 #include <mayag/widget/icons.hpp>
 
 #include <eemacs/gui/core/target.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/text_area/gutter/lisp_mark/lisp_mark.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/text_area/sticky/sticky.hpp>
 
 namespace eemacs::gui {
@@ -32,44 +33,6 @@ constexpr float kBarX = 3, kDotX = 9, kNumX = 18, kTrail = 14;
 }
 
 } // namespace
-
-/// One Lisp margin / fringe mark as a node, `w` wide and `h` tall: margin
-/// text in its face; a fringe bitmap by its name (Emacs's standard ones:
-/// bars and rectangles as a bar, exclamation and question marks as the
-/// glyph, arrows as a chevron, anything else a small square).
-Node mark_node(const eemacs::core::WindowView::Mark& mk, const eemacs::core::FaceSet* faces, const Look& l, float w, float ht) {
-    using namespace mayag::dsl;
-    const eemacs::core::FaceStyle* fs = faces && mk.face < faces->styles.size() && mk.face ? &faces->styles[mk.face] : nullptr;
-    const auto colour = [&](auto node_) {
-        if (fs && fs->has_fg)
-            return std::move(node_) | fg(mayag::rgb8(static_cast<std::uint8_t>(fs->fg >> 16), static_cast<std::uint8_t>(fs->fg >> 8),
-                                                      static_cast<std::uint8_t>(fs->fg)));
-        return std::move(node_) | fg(face::fg_dim);
-    };
-    const auto tint = [&]() -> mayag::Color<mayag::Srgb> {
-        if (fs && fs->has_fg)
-            return mayag::rgb8(static_cast<std::uint8_t>(fs->fg >> 16), static_cast<std::uint8_t>(fs->fg >> 8), static_cast<std::uint8_t>(fs->fg));
-        if (fs && fs->has_bg)
-            return mayag::rgb8(static_cast<std::uint8_t>(fs->bg >> 16), static_cast<std::uint8_t>(fs->bg >> 8), static_cast<std::uint8_t>(fs->bg));
-        return mayag::rgb<0x888888>;
-    };
-    std::string glyph = mk.text;
-    if (mk.fringe) {
-        const std::string& b = mk.text;
-        const auto has = [&](std::string_view x) { return b.find(x) != std::string::npos; };
-        if (has("bar") || has("rectangle") || has("line")) {
-            const float bw = has("filled-rectangle") ? 5.0f : 3.0f;
-            return (h(box() | size(bw, ht) | radius(1.5f) | bg(tint())) | size(w, ht) | justify(mayag::Justify::center)).build();
-        }
-        glyph = has("double-exclamation") ? "\u203c" : has("exclamation") ? "!" : has("question") ? "?"
-              : has("arrow") || has("triangle") ? "\u203a" : "";
-        if (glyph.empty())
-            return (h(box() | size(5, 5) | radius(1) | bg(tint())) | size(w, ht) | align(mayag::Align::center) |
-                    justify(mayag::Justify::center)).build();
-    }
-    auto t = colour(text_owned(std::move(glyph)) | font(l.code * 0.9f) | monospace | no_ligatures | semibold | clip_text);
-    return (h(std::move(t).build()) | size(w, ht) | align(mayag::Align::center) | justify(mayag::Justify::center)).build();
-}
 
 float Gutter::px_width() const noexcept {
     const int d = numbers == LineNumbers::off ? 0 : std::max(3, digits(std::max(1, total_lines)));
@@ -137,7 +100,7 @@ Node Gutter::view(const Ctx& c) const {
                                           transition() | absolute(kDotX - 8, y) | on(target::QuickFix{window}) |
                                           role(mayag::a11y::Role::button) | label("quick fix")).build());
                     else
-                        layers.push_back((h(mark_node(mk, faces, l, 14, l.line_h)) | absolute(kDotX - 7, y)).build());
+                        layers.push_back(LispMark{.look = l, .mark = &mk, .faces = faces, .at = {kDotX - 7, y}, .width = 14, .height = l.line_h}.view(c));
                     lisp_mark = true;
                     break;
                 }

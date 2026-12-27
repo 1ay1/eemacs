@@ -148,7 +148,7 @@
 (Gnus waits to be told which: a new account showed nothing.)"
   (let ((mail (sort (seq-filter (lambda (g) (string-prefix-p "nnimap" g)) (hash-table-keys gnus-active-hashtb))
                     (lambda (a b) (let ((x (string-suffix-p ":INBOX" a t)) (y (string-suffix-p ":INBOX" b t))) (if (eq x y) (string< a b) x))))))
-    (dolist (g (append mail (and (consp gnus-default-subscribed-newsgroups) gnus-default-subscribed-newsgroups)))
+    (dolist (g (append mail (let ((own (bound-and-true-p gnus-default-subscribed-newsgroups))) (and (consp own) own))))
       (unless (gethash g gnus-newsrc-hashtb)
         (ignore-errors
           (unless (gethash g gnus-active-hashtb) (gnus-activate-group g))

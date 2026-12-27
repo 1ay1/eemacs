@@ -1,4 +1,4 @@
-#include <eemacs/gui/widgets/frame/window_tree/window/mode_line/format_line.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/mode_line/format_line/format_line.hpp>
 
 #include <eemacs/gui/core/target.hpp>
 #include <eemacs/gui/face/face.hpp>

@@ -22,10 +22,10 @@ Element Minibuffer::view() const {
     if (at < input.size()) {
         std::size_t next = at;
         (void)maya::decode_utf8(input, next);
-        r.add(std::string_view(input).substr(at, next - at), Face::cursor);
+        r.add(std::string_view(input).substr(at, next - at), focus_caret(style(Face::minibuffer_input)));
         r.add(std::string_view(input).substr(next), Face::minibuffer_input);
     } else {
-        r.add(" ", Face::cursor);
+        r.add(" ", focus_caret(maya::Style{}));
     }
     if (default_value && input.empty())
         r.add(" (default " + *default_value + ")", Face::minibuffer_default);

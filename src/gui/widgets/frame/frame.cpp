@@ -1,5 +1,7 @@
 #include <eemacs/gui/widgets/frame/frame.hpp>
 
+#include <eemacs/gui/widgets/frame/child_frame/child_frame.hpp>
+
 #include <eemacs/gui/widgets/controls/resizer/resizer.hpp>
 
 namespace eemacs::gui {
@@ -19,6 +21,8 @@ Layer layer_of(const Popup& p) noexcept {
         [](const Chooser&) { return Layer::dialog; },
         [](const FindBar&) { return Layer::completion_doc; },
         [](const ThemeMenu&) { return Layer::dropdown; },
+        [](const DropZone&) { return Layer::drop_zone; },
+        [](const DragGhost&) { return Layer::drag_ghost; },
     }, p);
 }
 
@@ -34,6 +38,7 @@ Node Frame::view(const Ctx& c) const {
     {
         WindowTree wt = windows;
         wt.look = l;
+        for_each_window(wt.root, [&](Window& w) { w.look = l; });
         // project panel | windows. Below ~960px the panel would squeeze the
         // code, so it steps aside (the toggle brings it back on a wider window).
         std::vector<Node> body;
@@ -74,14 +79,8 @@ Node Frame::view(const Ctx& c) const {
     // contents are drawn; clicks in it go to its window, as in Emacs.
     int z_ = 10;
     for (const auto& cf : child_frames) {
-        Window w = cf.window;
         const float cw = l.cell_w, lh = l.line_h;
-        const float bw = static_cast<float>(std::max(0, cf.border));
-        Node body = (h(node(w.view(c, l))) | size(static_cast<float>(cf.width) * cw + TextArea::kTextX * 2 + Gutter{.look = l, .numbers = LineNumbers::off}.px_width(),
-                                                     static_cast<float>(cf.height) * lh + 4) |
-                     clip | bg(face::bg_popup) | border(bw, face::line_strong) | radius(l.radius) |
-                     shadow(18, mayag::rgba<0x00000055>))
-                        .build();
+        Node body = ChildFrameView{.look = l, .window = &cf.window, .width = cf.width, .height = cf.height, .border = cf.border}.view(c);
         mayag::Overlay o{};
         o.id = encode(target::Popup{Layer::tooltip}) ^ (0xC417D000ULL + static_cast<std::uint64_t>(z_));
         o.layer = z_++;
@@ -113,10 +112,12 @@ Node Frame::view(const Ctx& c) const {
                 o.anchor_id = encode(a.target);
                 o.placement = mayag::Placement::below_start;
                 o.offset = 4;
+                o.edge = 6;
             },
             [&](const anchor::At& a) {
                 o.placement = mayag::Placement::cursor;
                 o.at = a.point;
+                o.edge = 6;   // a menu opened by the window's edge slides in clear of it
             },
             [&](const anchor::Under& a) {
                 o.anchor_rect = a.rect;
@@ -143,6 +144,11 @@ Node Frame::view(const Ctx& c) const {
                 o.dismiss = mayag::Dismiss::never;   // a click beside it goes to the text; Escape (Lisp's) closes it
                 // (the bar itself takes the pointer: its fields and buttons are for clicking)
             },
+            [&](const anchor::Exactly& a) {
+                o.anchor_rect = mayag::Rect{a.at, {0, 0}};
+                o.placement = mayag::Placement::over_start;
+                o.offset = 0;
+            },
             [&](const anchor::Docked&) {
                 o.anchor_id = encode(target::EchoArea{});
                 o.placement = mayag::Placement::above_start;
@@ -152,7 +158,7 @@ Node Frame::view(const Ctx& c) const {
                 }, p);
             },
         }, f.anchor);
-        if (layer == Layer::tooltip) {
+        if (layer == Layer::tooltip || layer == Layer::drop_zone || layer == Layer::drag_ghost) {
             o.dismiss = mayag::Dismiss::never;
             o.passthrough = true;
         }

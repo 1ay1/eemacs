@@ -91,6 +91,7 @@ Frame frame(const Model& m) {
     std::optional<FrameStatus> status;
     for_each_window(f.windows.root, [&](Window& w) {
         w.selected = w.id == m.selected;
+        w.keys = !m.minibuffer && !(m.tree_filter && m.tree_filter->typing);
         w.number = n++;
         w.recording = m.macro && w.selected ? std::optional<std::string>("Def") : std::nullopt;
         if (w.buffer.name == "Welcome") w.page = welcome_page(m);

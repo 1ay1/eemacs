@@ -194,9 +194,10 @@ but this very line, the project is searched for the name as a word."
 (defun eemacs-choose-language ()
   "Choose the language this file is highlighted and checked as."
   (interactive)
-  (let* ((offered (seq-filter (lambda (l) (eemacs--language-mode (cdr l))) eemacs--languages))
+  (let* ((offered (seq-filter (lambda (l) (eemacs--language-mode (cdr l)))
+                              (append eemacs--languages (eemacs--code-language-modes))))
          (completion-ignore-case t)
-         (names (sort (mapcar #'car offered) #'string-collate-lessp))
+         (names (sort (delete-dups (mapcar #'car offered)) #'string-collate-lessp))
          (name (completing-read "Language: "
                                 (lambda (s p a) (if (eq a 'metadata) '(metadata (display-sort-function . identity))
                                                   (complete-with-action a names s p)))

@@ -62,11 +62,13 @@ template <class F> void each_code_window(Model& m, F&& f) {
     case Setting::which_key:      return m.prefs.which_key;
     case Setting::fill_width:     return m.prefs.fill_width;
     case Setting::panel_width:    return m.prefs.panel_width;
+    case Setting::cursor_style:   return d.caret == Display::Caret::bar ? 1 : d.caret == Display::Caret::underline ? 2 : 0;
+    case Setting::cursor_blink:   return g_caret.blink ? 1 : 0;
     default: break;
     }
-    if (const auto& d = eemacs::core::info(s); d.lisp) {
+    if (const auto& info = eemacs::core::info(s); info.lisp) {
         const auto it = m.lisp_prefs.find(s);
-        return it != m.lisp_prefs.end() ? it->second : d.fallback;
+        return it != m.lisp_prefs.end() ? it->second : info.fallback;
     }
     return 0;
 }
@@ -106,6 +108,13 @@ void set(Model& m, Setting s, int v) {
         each_code_window(m, [&](Window& w) { if (w.display.fill_column) w.display.fill_column = fill_column_of(m); });
         break;
     case Setting::panel_width:    m.prefs.panel_width = v; break;
+    case Setting::cursor_style:
+        g_caret.shape = v == 1 ? CaretShape::bar : v == 2 ? CaretShape::underline : CaretShape::block;
+        each_code_window(m, [&](Window& w) {
+            w.display.caret = v == 1 ? Display::Caret::bar : v == 2 ? Display::Caret::underline : Display::Caret::block;
+        });
+        break;
+    case Setting::cursor_blink:   g_caret.blink = v != 0; break;
     default:
         if (const auto& d = eemacs::core::info(s); d.lisp) {
             m.lisp_prefs[s] = v;

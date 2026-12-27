@@ -25,9 +25,8 @@ Node TextLine::view(const Ctx&) const {
     const int li = line;
     const Look& l = look;
     const eemacs::core::DisplayMap* dm = display;
-    std::size_t to = this->to;
     const std::string_view s = t.line(li);
-    to = std::min(to, s.size());   // the bytes to draw: of a long line, what is on screen
+    const std::size_t upto = std::min(to, s.size());   // the bytes to draw: of a long line, what is on screen
     const auto spans = t.syntax(li);
     std::vector<Node> runs;
     // Runs with a background, side by side in one colour, share ONE rect the
@@ -49,6 +48,11 @@ Node TextLine::view(const Ctx&) const {
     };
     const auto plain = [&](Node run) { flush(); runs.push_back(std::move(run)); };
     std::size_t tab_cells = 4;   // what the tab being drawn covers
+    // Inside a right-to-left piece a run is shaped as one: between two marks
+    // of that direction, so a bracket or a comma that is a run of its own (its
+    // colour) is turned round and mirrored as within the words around it.
+    bool rtl = false;
+    const auto directed = [&](std::string seg) { return rtl ? "\u200F" + seg + "\u200F" : seg; };
     // bracket colours: three, in turn, by how deep the bracket is nested
     std::vector<eemacs::core::BracketAt> brackets;
     if (depth >= 0) (void)eemacs::core::bracket_levels(s, spans, depth, &brackets);
@@ -73,7 +77,7 @@ Node TextLine::view(const Ctx&) const {
         const auto one = [&](std::size_t x, std::size_t y, const Token* ink) {
             std::string seg;
             for (char ch : s.substr(x, y - x)) seg += ch == '\t' ? std::string(tab_cells, ' ') : shown(ch);
-            auto run = text_owned(std::move(seg)) | font(l.code) | monospace | ligatures(l.ligatures) | clip_text;
+            auto run = text_owned(directed(std::move(seg))) | font(l.code) | monospace | ligatures(l.ligatures) | clip_text;
             auto rgb = [](std::uint32_t c) {
                 return mayag::rgb8(static_cast<std::uint8_t>(c >> 16), static_cast<std::uint8_t>(c >> 8), static_cast<std::uint8_t>(c));
             };
@@ -94,7 +98,7 @@ Node TextLine::view(const Ctx&) const {
     const auto run_of = [&](std::size_t a, std::size_t b, Token tok, bool italic_) {
         std::string seg;
         for (char ch : s.substr(a, b - a)) seg += ch == '\t' ? std::string(tab_cells, ' ') : shown(ch);
-        auto run = text_owned(std::move(seg)) | font(l.code) | monospace | ligatures(l.ligatures) | clip_text | fg(tok);
+        auto run = text_owned(directed(std::move(seg))) | font(l.code) | monospace | ligatures(l.ligatures) | clip_text | fg(tok);
         plain(italic_ ? (std::move(run) | italic).build() : std::move(run).build());
     };
     const auto push = [&](std::size_t a, std::size_t b, Token tok, bool italic_) {
@@ -147,32 +151,105 @@ Node TextLine::view(const Ctx&) const {
             plain((text_owned(std::move(seg)) | font(l.code) | monospace | ligatures(l.ligatures) | clip_text | fg(face::fg_faint)).build());
         }
     };
-    std::size_t at = from;
-    if (dm)
-        for (const auto& e : dm->edits(li)) {
-            const std::size_t eb = byte_of_col(s, e.beg), ee = byte_of_col(s, e.end);
-            if (eb < from) continue;
-            if (eb >= to && to < s.size()) break;
-            text_runs(at, eb);
-            if (e.own) {   // the buffer's own character, in the cells it covers
-                flush();
-                const std::size_t had = runs.size();
-                tab_cells = static_cast<std::size_t>(e.width);
-                text_runs(eb, ee);
-                flush();
-                if (s[eb] != '\t' && runs.size() == had + 1) {
-                    Node glyph = std::move(runs.back());
-                    runs.back() = (h(node(std::move(glyph))) | size(static_cast<float>(e.width) * l.cell_w, l.line_h) | center).build();
-                }
-            } else if (e.image) {   // the picture is its own layer (TextArea::view): keep its columns
-                flush();
-                runs.push_back((box() | size(static_cast<float>(e.width) * l.cell_w, l.line_h)).build());
-            } else
-                shown_text(e);
-            at = std::max(at, ee);
+    // [lo, hi) of the line: its text, and what the window shows in it
+    const auto emit = [&](std::size_t lo, std::size_t hi) {
+        std::size_t at = lo;
+        if (dm)
+            for (const auto& e : dm->edits(li)) {
+                const std::size_t eb = byte_of_col(s, e.beg), ee = byte_of_col(s, e.end);
+                if (eb < lo) continue;
+                if (eb >= hi && hi < s.size()) break;
+                text_runs(at, eb);
+                if (e.own) {   // the buffer's own character, in the cells it covers
+                    flush();
+                    const std::size_t had = runs.size();
+                    tab_cells = static_cast<std::size_t>(e.width);
+                    text_runs(eb, ee);
+                    flush();
+                    if (s[eb] != '\t' && runs.size() == had + 1) {
+                        Node glyph = std::move(runs.back());
+                        runs.back() = (h(node(std::move(glyph))) | size(static_cast<float>(e.width) * l.cell_w, l.line_h) | center).build();
+                    }
+                } else if (e.image) {   // the picture is its own layer (TextArea::view): keep its columns
+                    flush();
+                    runs.push_back((box() | size(static_cast<float>(e.width) * l.cell_w, l.line_h)).build());
+                } else
+                    shown_text(e);
+                at = std::max(at, ee);
+            }
+        text_runs(at, hi);
+        flush();
+    };
+    // Right-to-left text (DisplayMap::levels): the line is cut where its level
+    // changes, the pieces put in the order they are read on screen (UAX #9's
+    // L2), and within a right-to-left piece its words, and a word's runs. Each
+    // run's letters the shaper turns round itself. So a letter stands in the
+    // cell the cursor and a click take it to be in, however the piece is
+    // coloured.
+    if (const auto lv = dm ? dm->levels(li) : std::vector<std::uint8_t>{}; !lv.empty()) {
+        struct Piece { std::size_t lo, hi; std::uint8_t level; int col_lo, col_hi; };
+        std::vector<Piece> pieces;
+        std::size_t b = 0;
+        int col = 0;
+        const auto step = [&] { ++b; while (b < s.size() && (static_cast<unsigned char>(s[b]) & 0xC0) == 0x80) ++b; ++col; };
+        while (b < from && b < s.size()) step();
+        while (b < upto && col < static_cast<int>(lv.size())) {
+            const std::size_t lo = b;
+            const int col_lo = col;
+            const std::uint8_t level = lv[static_cast<std::size_t>(col)];
+            while (b < upto && col < static_cast<int>(lv.size()) && lv[static_cast<std::size_t>(col)] == level) step();
+            pieces.push_back({lo, std::min(b, upto), level, col_lo, col});
         }
-    text_runs(at, to);
-    flush();
+        if (pieces.empty()) pieces.push_back({from, upto, 0, 0, 0});
+        pieces.back().hi = upto;
+        std::vector<std::uint8_t> levels;
+        for (const auto& p : pieces) levels.push_back(p.level);
+        std::vector<std::vector<Node>> drawn(pieces.size());
+        for (std::size_t k = 0; k < pieces.size(); ++k) {
+            runs.clear();
+            if ((pieces[k].level & 1) == 0) {
+                emit(pieces[k].lo, pieces[k].hi);
+                drawn[k] = std::move(runs);
+                continue;
+            }
+            // Word by word, each in the cells its letters are counted in: these
+            // scripts' letters are not a cell wide (Arabic's join, and the font
+            // that has them is not the code's), so a piece drawn as one came out
+            // short of its cells, and a cursor far into it stood off its letter.
+            rtl = true;
+            std::vector<Node> words;
+            std::size_t w = pieces[k].lo;
+            for (int wc = pieces[k].col_lo; w < pieces[k].hi;) {
+                const bool space = s[w] == ' ';
+                std::size_t e = w;
+                int ec = wc;
+                while (e < pieces[k].hi && (s[e] == ' ') == space) {
+                    ++e;
+                    while (e < s.size() && (static_cast<unsigned char>(s[e]) & 0xC0) == 0x80) ++e;
+                    ++ec;
+                }
+                runs.clear();
+                emit(w, e);
+                std::ranges::reverse(runs);
+                const int cells = dm->display_col(li, ec) - dm->display_col(li, wc);
+                if (cells > 0 && !runs.empty())
+                    words.push_back((h_list(std::move(runs)) | size(static_cast<float>(cells) * l.cell_w, l.line_h) |
+                                     align(mayag::Align::center) | justify(mayag::Justify::center)).build());
+                else
+                    for (auto& n : runs) words.push_back(std::move(n));
+                w = e;
+                wc = ec;
+            }
+            rtl = false;
+            std::ranges::reverse(words);
+            drawn[k] = std::move(words);
+        }
+        runs.clear();
+        for (const std::uint32_t k : mayag::typo::bidi::visual_order(levels))
+            for (auto& n : drawn[k]) runs.push_back(std::move(n));
+        return (h_list(std::move(runs)) | align(mayag::Align::center)).build();
+    }
+    emit(from, upto);
     return (h_list(std::move(runs)) | align(mayag::Align::center)).build();
 }
 

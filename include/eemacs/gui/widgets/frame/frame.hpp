@@ -21,7 +21,7 @@
 #include <eemacs/gui/widgets/frame/echo_area/echo_area.hpp>
 #include <eemacs/gui/widgets/frame/menu_bar/menu_bar.hpp>
 #include <eemacs/gui/widgets/frame/popup/popup.hpp>
-#include <eemacs/gui/widgets/frame/sidebar/side_panel.hpp>
+#include <eemacs/gui/widgets/frame/sidebar/side_panel/side_panel.hpp>
 #include <eemacs/gui/widgets/frame/sidebar/sidebar.hpp>
 #include <eemacs/gui/widgets/frame/tab_bar/tab_bar.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window_tree.hpp>

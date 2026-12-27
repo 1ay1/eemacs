@@ -456,6 +456,14 @@ struct Snapshot {
     /// Lisp is in the Beginner profile (`eemacs-zed-mode`): frontends draw
     /// the palette, plain names and Zed keys. One answer for GUI and TUI.
     bool                          beginner = false;
+    /// The keys a frontend may draw before Lisp has run them (`eemacs--plain-keys`):
+    /// the characters that, typed now, go into the selected window's text at its
+    /// cursor and nothing else happens (no pair closes, no line is indented again,
+    /// no selection goes), and whether Backspace after one of them takes just it
+    /// out. Empty: every key waits for Lisp's frame (a prompt, a chord, a mode of
+    /// single-key commands).
+    std::string                   plain_chars;
+    bool                          plain_erase = false;
     bool                          alive = true;    // false once kill-emacs ran
 
     [[nodiscard]] const WindowView* window(int id) const noexcept {
@@ -480,6 +488,9 @@ struct EngineLink {
     /// The place in Lisp's input of the last key or text handed to it (`Snapshot::seq`
     /// reaches it once Lisp has dealt with it); 0: none yet, or not counted.
     [[nodiscard]] virtual std::uint64_t keys_sent() const { return 0; }
+    /// The same of anything handed to it, a key or a form (`post`): a snapshot
+    /// whose `seq` has reached it is Lisp with nothing of ours left to run.
+    [[nodiscard]] virtual std::uint64_t sent() const { return keys_sent(); }
     /// Each character of `utf8` as a key (typing, an IME commit).
     virtual void type(std::string_view utf8) = 0;
     [[nodiscard]] virtual std::shared_ptr<const Snapshot> snapshot() const = 0;

@@ -52,7 +52,7 @@ Element Sidebar::view() const {
             fl.pad(1, fb).add(glyph::search, fb + Face::minibuffer_prompt).pad(1, fb);
             const int room = inner - fl.width() - width_of(f.count) - 3;
             fl.add(fit(f.query, std::max(1, room)), fb + Face::minibuffer_input);
-            if (f.typing) fl.add(" ", fb + Face::cursor);
+            if (f.typing) fl.add(" ", focus_caret(fb));
             fl.pad_to(inner - width_of(f.count) - 1, fb).add(f.count, fb + Face::minibuffer_count);
             fl.pad_to(inner, fb);
             lines.push_back(chip(std::move(fl), ft));

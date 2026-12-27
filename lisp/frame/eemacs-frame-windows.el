@@ -61,6 +61,9 @@ lines, which the frontend keeps the proportions of."
           ;; a newcomer sees the language, as Zed shows it
           ((and (bound-and-true-p eemacs-beginner) (string-match "\\`\\([^/]+\\)/" s))
            (match-string 1 s))
+          ;; image-mode's "Image[png]"
+          ((and (bound-and-true-p eemacs-beginner) (string-match "\\`Image\\[\\([[:alnum:]]+\\)\\]\\'" s))
+           (concat (upcase (match-string 1 s)) " image"))
           (t s))))
 
 (defconst eemacs--overlay-kinds

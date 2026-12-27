@@ -67,6 +67,7 @@ Look Look::of(const Ctx& c, const EmacsTheme& t, const Prefs& p) {
     l.line_h = std::round(l.code * p.spacing);
     l.caret = p.caret;
     l.blink = p.blink;
+    l.blink_smooth = p.blink_smooth;
     l.shadows = p.shadows;
     l.sidebar_w = p.sidebar_w;
     l.sidebar_right = p.sidebar_right;

@@ -63,6 +63,11 @@ struct Viewport {
     /// blinks from there. Shared by copies.
     struct CaretClock { int line = -1, col = -1; double since = 0; };
     std::shared_ptr<CaretClock> caret_clock = std::make_shared<CaretClock>();
+    /// Whether the minimap was drawn last frame. Its room comes out of the
+    /// text's, and whether there is room for it is judged by the text's
+    /// measured width: without this the two took turns, every frame, in a
+    /// pane a little wider than the least that has one. Shared by copies.
+    std::shared_ptr<bool>       minimap_shown = std::make_shared<bool>(false);
     bool                        wrap = false;   // long lines continue on the next row (TextArea::shown)
     /// The display map wrapped to the width last asked for, shared by copies.
     struct Wrapped { std::shared_ptr<const eemacs::core::DisplayMap> from, map; int cols = 0, told = 0; };   // told: the width Lisp knows

@@ -36,20 +36,23 @@ Node FileTab::view(const Ctx& c) const {
     // a shell's tab is a terminal's, not a file with no type
     Node glyph = terminal ? icon(c, Icon::terminal, 13, Rgb_(is_cur ? face::fg_accent : face::fg_dim))
                           : file_icon(c.theme, tab.name, 12).build();
+    // a short tab (a narrow pane's) is its name first: the icon goes, then the
+    // close button (Ctrl+W and a middle click still close it)
+    const bool tight = width < 104, tiny = width < 72;
     std::vector<Node> cells;
-    if (l.tab_icons || terminal) cells.push_back(std::move(glyph));   // Settings › Icons in tabs
+    if ((l.tab_icons || terminal) && !tight) cells.push_back(std::move(glyph));   // Settings › Icons in tabs
     cells.push_back(std::move(name));
-    cells.push_back(std::move(mark));
+    if (!tiny) cells.push_back(std::move(mark));
     auto body = h_list(std::move(cells), 7)
-                | pad(0, 10) | height(l.tab_h) | mayag::dsl::width(width - 1) |
+                | pad(0, tiny ? 8.0f : 10.0f) | height(l.tab_h) | mayag::dsl::width(width - 1) | clip |
                 align(mayag::Align::center) | group() | pointer_cursor | on(target::BufferTab{window, index}) |
                 role(mayag::a11y::Role::tab) | label(tab.text());
     if (!tab.tip.empty()) body = std::move(body) | tooltip(tab.tip);
     if (is_cur)
         return (z(node((std::move(body) | bg(active ? face::bg_window : face::bg_window_dim)).build()),
                   box() | mayag::dsl::width(pct(100)) | height(2) | bg(active ? face::fg_accent : face::fg_faint) |
-                      absolute(0, 0))).build();
-    return (std::move(body) | hovered(bg(face::fade(face::fg_default, 0.04f))) | transition()).build();
+                      absolute(0, 0)) | when(lifted, opacity(0.35f))).build();
+    return (std::move(body) | hovered(bg(face::fade(face::fg_default, 0.04f))) | transition() | when(lifted, opacity(0.35f))).build();
 }
 
 } // namespace eemacs::gui

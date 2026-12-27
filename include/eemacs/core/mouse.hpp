@@ -90,5 +90,8 @@ inline constexpr int kWheelLines = 3;
 [[nodiscard]] std::string select_line(int window, int line);
 /// The wheel over the completion list: the next / previous candidate.
 [[nodiscard]] std::string completion_wheel(bool down);
+/// A divider was dragged: one window of each pane it parts (side by side, or
+/// stacked) and the columns or lines that pane has now.
+[[nodiscard]] std::string pane_sizes(bool side_by_side, const std::vector<int>& windows, const std::vector<int>& cells);
 
 } // namespace eemacs::core::mouse

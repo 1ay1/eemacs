@@ -15,19 +15,19 @@ Node Selection::view(const Ctx& c) const {
     const auto snap = [&](float v) { return std::round(v * dpi) / dpi; };
     const float r = std::max(0.0f, snap(corner(radius)));
     constexpr float kEps = 0.5f;
-    std::vector<Span> spans;
-    spans.reserve(this->spans.size());
-    for (const Span& s : this->spans) {
+    std::vector<Span> rows;   // the spans, on whole pixels
+    rows.reserve(spans.size());
+    for (const Span& s : spans) {
         const float x = snap(s.x), right = snap(s.x + s.w);
-        spans.push_back({x, s.y, std::max(1.0f / dpi, right - x)});
+        rows.push_back({x, s.y, std::max(1.0f / dpi, right - x)});
     }
     std::vector<Node> boxes;
     // rows that touch are one shape; a gap (a folded line, a hidden row) starts another
-    const auto joined = [&](std::size_t a, std::size_t b) { return std::abs(spans[a].y + lh - spans[b].y) < kEps; };
-    for (std::size_t i = 0; i < spans.size(); ++i) {
-        const Span& s = spans[i];
-        const Span* up = i > 0 && joined(i - 1, i) ? &spans[i - 1] : nullptr;
-        const Span* dn = i + 1 < spans.size() && joined(i, i + 1) ? &spans[i + 1] : nullptr;
+    const auto joined = [&](std::size_t a, std::size_t b) { return std::abs(rows[a].y + lh - rows[b].y) < kEps; };
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const Span& s = rows[i];
+        const Span* up = i > 0 && joined(i - 1, i) ? &rows[i - 1] : nullptr;
+        const Span* dn = i + 1 < rows.size() && joined(i, i + 1) ? &rows[i + 1] : nullptr;
         const float right = s.x + s.w;
         // a corner is the shape's own (rounded) unless the row beyond it covers it
         const auto covers = [&](const Span* o, float x) { return o && o->x <= x + kEps && o->x + o->w >= x - kEps; };
@@ -44,10 +44,10 @@ Node Selection::view(const Ctx& c) const {
                          bg(std::abs(row_y - lit_y) < kEps ? lit : ground) | absolute(x, y)).build());
     };
     if (r >= 2.0f)
-        for (std::size_t i = 0; i + 1 < spans.size(); ++i) {
+        for (std::size_t i = 0; i + 1 < rows.size(); ++i) {
             if (!joined(i, i + 1)) continue;
-            const Span& a = spans[i];
-            const Span& b = spans[i + 1];
+            const Span& a = rows[i];
+            const Span& b = rows[i + 1];
             const float ar = a.x + a.w, br = b.x + b.w;
             if (br - ar >= 2 * r) ease(ar, a.y + lh - r, a.y, 0, 0, 0, r);          // the lower row ends further right
             else if (ar - br >= 2 * r) ease(br, b.y, b.y, r, 0, 0, 0);              // the upper row does

@@ -124,6 +124,10 @@ Frame frame(const Model& m) {
     std::optional<FrameStatus> status;
     for_each_window(f.windows.root, [&](Window& w) {
         w.selected = w.id == m.selected;
+        // a tab on its way elsewhere is faint where it was
+        if (m.tab_drag && m.tab_drag->moved && m.tab_drag->path.empty() && w.id == m.tab_drag->window && w.tabs)
+            for (std::size_t i = 0; i < w.tabs->size(); ++i)
+                if ((*w.tabs)[i].name == m.tab_drag->name) w.lifted_tab = static_cast<int>(i);
         if (w.app_buffer) {
             w.display.numbers = LineNumbers::off;
             w.display.fill_column.reset();
@@ -158,20 +162,23 @@ Frame frame(const Model& m) {
             w.mode_line = false;
             if (w.selected) {
                 status = FrameStatus{.window = w.id, .buffer = w.buffer, .point = w.vp.point,
-                                     .page = w.page.has_value() || w.markdown || is_terminal(w.buffer.name),   // a shell has no problems or language to report
+                                     .page = w.page.has_value() || w.find_page.has_value() || w.markdown || is_terminal(w.buffer.name),   // a shell or a search has no problems or language to report
                                      .problems = look_opt(m, eemacs::core::Setting::status_problems) != 0,
                                      .position = look_opt(m, eemacs::core::Setting::status_position) != 0,
                                      .branch = look_opt(m, eemacs::core::Setting::status_branch) != 0,
                                      .language = look_opt(m, eemacs::core::Setting::status_language) != 0};
+                // a terminal, Settings, a search: no file of the project, but still in it (the bar
+                // doesn't go blank when the keys move to the terminal)
+                if (status->page && !status->buffer.vc_branch && g_project) status->buffer.vc_branch = m.branch;
                 if (w.vp.mark && *w.vp.mark != w.vp.point && w.vp.text) {
                     const Range r = Range{*w.vp.mark, w.vp.point}.ordered();
                     const Text& t = *w.vp.text;
                     const int last = std::min(r.end.line, t.line_count() - 1);
                     status->sel_lines = last - r.beg.line + 1;
                     if (status->sel_lines <= 200000) {   // (a newline is a character too)
-                        long n = 0;
-                        for (int li = r.beg.line; li <= last; ++li) n += (li == last ? r.end.col : col_count(t.line(li)) + 1) - (li == r.beg.line ? r.beg.col : 0);
-                        status->sel_chars = static_cast<int>(std::clamp(n, 0L, 2000000000L));
+                        long chars = 0;
+                        for (int li = r.beg.line; li <= last; ++li) chars += (li == last ? r.end.col : col_count(t.line(li)) + 1) - (li == r.beg.line ? r.beg.col : 0);
+                        status->sel_chars = static_cast<int>(std::clamp(chars, 0L, 2000000000L));
                     }
                     if (r.end.col == 0 && status->sel_lines > 1) --status->sel_lines;   // whole lines: the last one's start is not a line of it
                 }
@@ -181,7 +188,8 @@ Frame frame(const Model& m) {
         }
     });
     f.echo = EchoArea{.state = on_engine(m) ? engine_echo(m) : echo_state(m), .keys = pretty_keys(m.keys, key_style(m)), .status = std::move(status),
-                      .dock = beginner(m) && on_engine(m) && look_opt(m, eemacs::core::Setting::dock_buttons) != 0 ? std::optional(!m.sidebar ? 0 : m.panel == "git" ? 2 : m.panel == "outline" ? 3 : m.panel == "debug" ? 4 : 1) : std::nullopt};
+                      .dock = beginner(m) && on_engine(m) && look_opt(m, eemacs::core::Setting::dock_buttons) != 0 ? std::optional(!m.sidebar ? 0 : m.panel == "git" ? 2 : m.panel == "outline" ? 3 : m.panel == "debug" ? 4 : 1) : std::nullopt,
+                      .frame_w = m.size.x};
     if (m.minibuffer && beginner(m))
         f.floats.push_back({palette_of(m), anchor::Docked{}});
     if (auto p = engine_palette(m)) f.floats.push_back({std::move(*p), anchor::Docked{}});
@@ -189,8 +197,11 @@ Frame frame(const Model& m) {
     if (auto tm = theme_menu(m)) f.floats.push_back({std::move(tm->first), anchor::Below{tm->second}});
     if (auto pop = engine_popup(m)) {
         // under the word being completed, its names in line with the letters typed: it
-        // stays put as the word grows (34: the list's edge to its names)
-        const float back = static_cast<float>(col_count(m.snapshot->popup->typed)) * m.look.cell_w + 34.0f;
+        // stays put as the word grows (34: the list's edge to its names), also under
+        // the letters drawn before Lisp has them (ahead.cpp)
+        int typed = col_count(m.snapshot->popup->typed);
+        for (const auto& a : m.ahead) typed += a.text.empty() ? -1 : col_count(a.text);
+        const float back = static_cast<float>(std::max(0, typed)) * m.look.cell_w + 34.0f;
         // over the line where a whole list wouldn't fit under it: decided by the longest it
         // can be, so it doesn't change sides as it gets shorter
         const auto it = m.text_rects.find(std::to_underlying(m.selected));
@@ -266,11 +277,21 @@ Frame frame(const Model& m) {
         }
 
     if (m.tab_drag && m.tab_drag->moved && m.pointer) {   // what letting go here would do
+        using Where = DropZone::Where;
         const auto drop = tab_drop(m);
-        f.floats.push_back({Tooltip{.title = m.tab_drag->name, .code_title = false,
-                                    .body = {!drop ? "Drag to another pane, or to a pane's right or bottom edge"
-                                             : drop->edge == "right" ? "Let go: a new pane at the right"
-                                             : drop->edge == "below" ? "Let go: a new pane below" : "Let go: move to this pane"}},
+        const bool file = !m.tab_drag->path.empty();
+        if (drop) {
+            const mayag::Rect a = DropZone::area(drop->pane, drop->where, m.look.tab_h, drop->mark_x);
+            f.floats.push_back({DropZone{.where = drop->where, .size = a.size}, anchor::Exactly{a.origin}});
+        }
+        const std::string_view says = !drop ? "Drop on a pane, or near its edge for a new one"
+                                      : drop->where == Where::left ? "A new pane on the left"
+                                      : drop->where == Where::right ? "A new pane on the right"
+                                      : drop->where == Where::above ? "A new pane above"
+                                      : drop->where == Where::below ? "A new pane below"
+                                      : drop->where == Where::strip ? "Move here"
+                                      : file ? "Open in this pane" : "Move to this pane";
+        f.floats.push_back({DragGhost{.name = m.tab_drag->name, .hint = std::string(says), .can = drop.has_value()},
                             anchor::At{mayag::Vec2{m.pointer->x + 14, m.pointer->y + 18}}});
     }
     if (m.open_menu) {

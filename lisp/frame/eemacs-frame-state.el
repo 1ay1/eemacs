@@ -64,6 +64,69 @@ propertized strings, as the window would show them."
                 (not (equal (buffer-name) "*scratch*")) (not (derived-mode-p 'prog-mode 'text-mode))))
        t))
 
+(defvar eemacs--plain-cache nil
+  "((KEY CHARS ERASE)...): what `eemacs--plain-keys' worked out, and what for,
+the latest first (the popup's keys come and go with every word typed).")
+(defconst eemacs--plain-erasers
+  '(delete-backward-char backward-delete-char backward-delete-char-untabify c-electric-backspace
+    python-indent-dedent-line-backspace)
+  "Commands that, on Backspace after a letter, take that letter out and nothing else.")
+(defvar electric-pair-pairs)
+(defvar electric-pair-text-pairs)
+(defvar electric-layout-rules)
+
+(defun eemacs--plain-chars ()
+  "The characters that, typed in this buffer, go into its text and nothing more:
+no pair closes, no line is indented again, no abbreviation is spelled out."
+  (let ((out nil)
+        (words-only (bound-and-true-p abbrev-mode))
+        (electric (append (and (bound-and-true-p electric-indent-mode) electric-indent-chars)
+                          (and (bound-and-true-p electric-layout-mode) (mapcar #'car-safe electric-layout-rules))
+                          (and (bound-and-true-p electric-quote-mode) '(?' ?`))
+                          (and (bound-and-true-p electric-pair-mode)
+                               (apply #'append (mapcar (lambda (p) (list (car p) (cdr p)))
+                                                       (append electric-pair-pairs electric-pair-text-pairs))))
+                          (and auto-fill-function '(?\s)))))
+    (cl-loop for c from ?\s to ?~ do
+             (let ((word (memq (char-syntax c) '(?w ?_))))
+               (when (and (or word (and (not words-only) (memq (char-syntax c) '(?. ?\s ?' ?\\ ?/))))
+                          (not (memq c electric))
+                          (eq (key-binding (string c) t) 'self-insert-command))
+                 (push c out))))
+    (concat (nreverse out))))
+
+(defun eemacs--plain-keys (sel mini)
+  "What a key typed now does that the frame may draw before Lisp has run it:
+nil, or (CHARS . ERASE).  CHARS, a string: the characters that go into SEL's
+text where its cursor is and nothing else happens (`eemacs--plain-chars');
+ERASE: Backspace after one of them takes it out.  The frame draws such a key
+in the frame it arrives in; Lisp's own frame, a moment later, is the same
+text with what the language's mode and its server know of it."
+  (unless (or mini (not (eq sel (selected-window))) prefix-arg executing-kbd-macro
+              overriding-terminal-local-map overriding-local-map
+              (> (length (this-single-command-keys)) 0))   ; a chord waits for its second key
+    (with-current-buffer (window-buffer sel)
+      (unless (or buffer-read-only (region-active-p) overwrite-mode current-input-method
+                  (bound-and-true-p eemacs-mc--cursors) (bound-and-true-p eemacs-snippet--stops)
+                  (/= (point) (window-point sel))
+                  (get-char-property (point) 'read-only) (get-char-property (point) 'invisible)
+                  (and (> (point) (point-min)) (get-char-property (1- (point)) 'read-only)))
+        (let* ((key (nconc (list major-mode (syntax-table) electric-indent-chars auto-fill-function
+                                 (bound-and-true-p abbrev-mode) (bound-and-true-p electric-pair-mode)
+                                 (bound-and-true-p electric-indent-mode) (bound-and-true-p electric-layout-mode)
+                                 (bound-and-true-p electric-quote-mode))
+                           (current-active-maps t)))
+               (n (length key))
+               (hit (cl-find-if (lambda (e) (and (= n (length (car e))) (cl-every #'eq key (car e))))
+                                eemacs--plain-cache)))
+          (unless hit
+            (setq hit (list key (eemacs--plain-chars)
+                            (and (memq (key-binding (kbd "DEL") t) eemacs--plain-erasers)
+                                 (not (bound-and-true-p c-hungry-delete-key))
+                                 t)))
+            (setq eemacs--plain-cache (cons hit (seq-take eemacs--plain-cache 7))))
+          (cons (nth 1 hit) (nth 2 hit)))))))
+
 (defun eemacs--frame-state ()
   "(SELECTED LAYOUT WINDOWS BUFFERS MINIBUFFER TABS CLIPBOARD RECENT WORKSPACES ALL-BUFFERS).
 SELECTED: the id of the selected ordinary window (the one the minibuffer
@@ -96,8 +159,11 @@ FIND: `eemacs--find-state' in the selected window."
                     (eemacs--fontify-window w)
                     (unless (memq b bufs) (push b bufs))
                     (list (eemacs--window-id w) b (window-point w) (window-start w)
-                          (with-current-buffer b
-                            (and (region-active-p) (mark t)))
+                          ;; (the selection is the selected pane's: another pane on the same
+                          ;; file drew one too, from its own cursor to this one's mark)
+                          (and (or (eq w sel) (bound-and-true-p highlight-nonselected-windows))
+                               (with-current-buffer b
+                                 (and (region-active-p) (mark t))))
                           (eemacs--part overlays (eemacs--window-overlays w))
                           (eemacs--part display (eemacs--window-display w))
                           (eemacs--part format-lines (eemacs--format-lines w))
@@ -121,7 +187,17 @@ FIND: `eemacs--find-state' in the selected window."
                             (and (fboundp 'eemacs--buffer-diagnostics)
                                  (eemacs--part diagnostics (eemacs--buffer-diagnostics)))
                             (and (fboundp 'eglot-managed-p) (eglot-managed-p) t)
-                            (and font-lock-mode t)
+                            ;; (a file Emacs has no mode for is coloured by the frontend's
+                            ;; own simpler rules: `fundamental-mode' has none to give, nor
+                            ;; have the small modes of eemacs-languages.el.  What gives such a
+                            ;; buffer faces all the same, with no keywords of its own (a server's
+                            ;; semantic tokens, whose mode sets the defaults to (nil t)), is
+                            ;; drawn over those colours)
+                            (cond ((and (null (car-safe font-lock-defaults))
+                                        (or (and buffer-file-name (eq major-mode 'fundamental-mode))
+                                            (derived-mode-p 'eemacs-code-mode)))
+                                   'lexer)
+                                  (font-lock-mode t))
                             ;; the buffer's own line numbers, when its Lisp chose
                             (and (local-variable-p 'display-line-numbers)
                                  (pcase display-line-numbers
@@ -141,7 +217,10 @@ FIND: `eemacs--find-state' in the selected window."
                                      ('nil 'none) ((or 'bar) 'bar) ((or 'hbar) 'underline)
                                      (_ 'block))))
                             (and (fboundp 'eemacs--wrap-p) (eemacs--wrap-p) t)
-                            (and (bound-and-true-p eemacs--document-of) t))))
+                            (and (bound-and-true-p eemacs--document-of) t)
+                            ;; the language a small mode is for, as the lexer calls it:
+                            ;; the file's name may not say (Change Language)
+                            (bound-and-true-p eemacs--code-language))))
                   (nreverse bufs))
           (and mini
                (with-current-buffer (window-buffer mini)
@@ -225,7 +304,9 @@ FIND: `eemacs--find-state' in the selected window."
                      ;; (eemacs-web.el) (ID URL TITLE BACK FORWARD LOADING) a window that shows a web page
                      (and (fboundp 'eemacs--web-state) (eemacs--part web (eemacs--web-state ws)))
                      ;; (eemacs-app-bar.el) (ID (LABEL ICON ENABLED PRIMARY KEYS)...) a window over an app
-                     (and (fboundp 'eemacs--app-state) (eemacs--part app-bar (eemacs--app-state ws))))))))
+                     (and (fboundp 'eemacs--app-state) (eemacs--part app-bar (eemacs--app-state ws)))))
+          ;; the keys the frame may draw before Lisp has run them: (CHARS . ERASE) or nil
+          (eemacs--plain-keys sel mini))))
 
 (provide 'eemacs-frame-state)
 ;;; eemacs-frame-state.el ends here

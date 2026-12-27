@@ -93,6 +93,11 @@ class DisplayMap {
     /// broken after a space where there is one and indented as the line is
     /// (soft wrap). Lines of tens of thousands of characters stay on one row.
     [[nodiscard]] std::shared_ptr<const DisplayMap> with_wrap(int cols) const;
+    /// This map after `n` characters were typed into line `l` at column `col`
+    /// (n < 0: the -n before `col` taken out), over `doc`, the text since: the
+    /// line's edits from there on move with its text. What a frontend shows of
+    /// a key until Lisp's own map of it comes.
+    [[nodiscard]] std::shared_ptr<const DisplayMap> typed(const Document& doc, int l, int col, int n) const;
     /// Where a wrapped line's rows after the first start: the buffer column
     /// and its display column. Empty: the line is on one row.
     struct RowStart { int col = 0, dcol = 0; };
@@ -103,6 +108,19 @@ class DisplayMap {
     [[nodiscard]] Cell cell_of(int l, int col) const;
     /// The buffer column at cell `x` of row `row`.
     [[nodiscard]] int col_at(int l, int row, int x) const;
+
+    /// Right-to-left text. A line that has any (Hebrew, Arabic...) is drawn in
+    /// visual order: UAX #9 with the line's base direction left to right, as
+    /// code is. `levels` is each column's embedding level, empty when the line
+    /// has none to reorder (found by a scan of its bytes: nearly every line).
+    /// For such a line cell_of says where the caret of a position stands (the
+    /// right edge of a right-to-left letter: where reading it begins) and
+    /// col_at which position a place between two cells is.
+    [[nodiscard]] bool rtl(int l) const;
+    [[nodiscard]] std::vector<std::uint8_t> levels(int l) const;
+    /// The cells column `col`'s character is drawn in.
+    struct Span { int row = 0, x = 0, w = 0; };
+    [[nodiscard]] Span span_of(int l, int col) const;
 
     [[nodiscard]] bool empty() const noexcept { return hidden_.empty() && lines_.empty(); }
     /// Rows line `l` takes beyond its own (a tall image on it, soft wrap).
@@ -136,6 +154,13 @@ class DisplayMap {
     bool                                                cells_ = false;
     int                                                 wrap_ = 0;
     mutable std::unordered_map<int, Rows>               rows_;     // worked out so far (one thread's map)
+    struct Bidi {   // a right-to-left line as drawn, by column
+        std::vector<std::uint8_t> level;
+        std::vector<int>          row, x, w;   // each column's row, first cell and cells
+        std::vector<int>          start, end;  // each row's first cell, and the one after its last
+    };
+    mutable std::unordered_map<int, Bidi>               bidi_;
+    [[nodiscard]] const Bidi* bidi(int l) const;
     [[nodiscard]] const std::vector<LineEdit>* find(int l) const noexcept;
 };
 

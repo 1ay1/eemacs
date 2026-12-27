@@ -31,6 +31,14 @@ concept Widget = std::copy_constructible<W> && requires(const W& w, const Ctx& c
     { w.view(c) } -> std::same_as<Node>;
 };
 
+/// A widget that is drawn around what it is given: a row around its cells, a
+/// card around its rows, the dimmed backdrop around a panel. Its view takes
+/// those (built by other widgets) after the context.
+template <class W, class... Inside>
+concept Container = std::copy_constructible<W> && requires(const W& w, const Ctx& c, Inside... inside) {
+    { w.view(c, std::move(inside)...) } -> std::same_as<Node>;
+};
+
 /// Widgets that float (popups) must know their size before layout so the
 /// overlay layer can place, flip and clamp them.
 template <class W>

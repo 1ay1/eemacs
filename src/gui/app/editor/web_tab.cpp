@@ -292,7 +292,7 @@ void take_scrolls(Tab& t) {
 } // namespace
 
 bool start(const std::string& name) {
-    end(name);
+    (void)end(name);
     std::error_code ec;
     const auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
     if (ec) return false;

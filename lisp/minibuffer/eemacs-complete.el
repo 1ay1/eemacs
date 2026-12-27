@@ -143,6 +143,21 @@ depends on.  (One defined since by hand is found as soon as you type.)"
   (and eemacs-beginner (equal (minibuffer-prompt) "M-x ") (null read-extended-command-predicate)
        (list (length features) (length load-history))))
 
+(defvar read-extended-command-predicate)
+(defun eemacs-complete--warm ()
+  "Make the palette's list of commands before it is first opened: finding
+them among every symbol, and leaving Emacs's jargon out, was 0.1 s at the
+first Ctrl+Shift+P."
+  (when (and eemacs-beginner (null eemacs-complete--commands)
+             (null (bound-and-true-p read-extended-command-predicate))
+             (not (input-pending-p)) (not (active-minibuffer-window)))
+    (let ((minibuffer-history-variable 'extended-command-history))
+      (setq eemacs-complete--commands
+            (cons (list (length features) (length load-history))
+                  (eemacs-complete--plain-only
+                   (eemacs-complete--sort (all-completions "" obarray #'commandp) "")))))))
+(unless noninteractive (run-with-idle-timer 2 nil #'eemacs-complete--warm))
+
 (defun eemacs-complete--compute-table ()
   (let* ((key (and (string-empty-p (minibuffer-contents-no-properties)) (eemacs-complete--commands-key)))
          (known (and key (equal key (car eemacs-complete--commands)) (cdr eemacs-complete--commands))))
@@ -162,12 +177,24 @@ depends on.  (One defined since by hand is found as soon as you type.)"
          (pt (max 0 (- (point) (minibuffer-prompt-end))))
          (md (completion-metadata (substring input 0 (min pt (length input)))
                                   minibuffer-completion-table minibuffer-completion-predicate))
-         ;; (a beginner's "Calculator" finds `calculator': nobody types a command's name in its own case)
-         (cands (let ((completion-ignore-case (or completion-ignore-case (and eemacs-beginner (eq (completion-metadata-get md 'category) 'command)))))
+         (command (eq (completion-metadata-get md 'category) 'command))
+         ;; The palette's own list, made when it opened (every command a beginner is
+         ;; shown), is what a letter narrows: asking each of Emacs's 60 000 symbols
+         ;; whether it is a command, and each command's name whether it is jargon, at
+         ;; every key was 20 ms a letter.
+         (known (and command eemacs-beginner (not key) (cdr eemacs-complete--commands)
+                     (equal (eemacs-complete--commands-key) (car eemacs-complete--commands))
+                     (cdr eemacs-complete--commands)))
+         (all (lambda (table pred)
+                ;; (a beginner's "Calculator" finds `calculator': nobody types a command's name in its own case)
+                (let ((completion-ignore-case (or completion-ignore-case (and eemacs-beginner command))))
                   (condition-case nil
-                      (completion-all-completions input minibuffer-completion-table
-                                                  minibuffer-completion-predicate pt md)
-                    (error nil))))
+                      (completion-all-completions input table pred pt md)
+                    (error nil)))))
+         ;; (nothing in the list: a command defined since, by hand, is still found)
+         (cands (or (and known (funcall all known nil))
+                    (progn (setq known nil)
+                           (funcall all minibuffer-completion-table minibuffer-completion-predicate))))
          (last (last cands))
          (base (or (and last (cdr last)) 0)))
     (when last (setcdr last nil))
@@ -182,7 +209,8 @@ depends on.  (One defined since by hand is found as soon as you type.)"
       ;; (nor the lock on a file being edited, ".#main.py": a link to nowhere)
       (setq cands (seq-remove (lambda (c) (string-prefix-p ".#" c)) (delete "./" (delete "../" cands)))))
     (when eemacs-beginner (setq cands (delete "*Rescan*" cands)))
-    (when (and eemacs-beginner (eq eemacs-complete--category 'command)) (setq cands (eemacs-complete--plain-only cands)))
+    (when (and eemacs-beginner (eq eemacs-complete--category 'command) (not known))
+      (setq cands (eemacs-complete--plain-only cands)))
     (when (and key cands (eq eemacs-complete--category 'command))
       (setq eemacs-complete--commands (cons key (copy-sequence cands))))
     (when (and (eq eemacs-complete--category 'command) eemacs-beginner)
@@ -402,6 +430,7 @@ minibuffer itself."
                  (and minibuffer-completion-table (not (eq minibuffer-completion-table t)))))
     (setq-local eemacs-complete--active t)
     (setq-local eemacs-complete--input nil)
+    (setq-local eemacs-complete--notes (make-hash-table :test 'equal))
     (use-local-map (make-composed-keymap eemacs-complete-map (current-local-map)))
     (add-hook 'post-command-hook #'eemacs-complete--post-command nil t)
     (eemacs-complete--compute)))
@@ -443,11 +472,18 @@ command a beginner reaches through a wrapper shows the wrapper's key."
       (or (cl-find-if (lambda (k) (and (= (length k) 1) (not (memq (aref k 0) '(open find copy cut paste undo again XF86Open))))) keys)
           (cl-find-if (lambda (k) (not (memq (aref k 0) '(?\C-x ?\C-c ?\C-h ?\e)))) keys)))))
 
+(defvar-local eemacs-complete--notes nil
+  "A command's name to its annotation, while one palette is open: the list is
+drawn again at every key and arrow, and a command's key and first line of
+documentation (two walks of every keymap, a handful of regexps) are the same.")
+
 (defun eemacs-complete--annotate (cand)
   "Marginalia for CAND: a command's key and docstring, a buffer's mode/file."
   (pcase eemacs-complete--category
     ('command
-     (let* ((sym (intern-soft cand))
+     (or (and eemacs-complete--notes (gethash cand eemacs-complete--notes))
+      (let* ((notes eemacs-complete--notes)
+            (sym (intern-soft cand))
             ;; the keys where the command would run: the window the palette
             ;; came from (the minibuffer filters the editor's keys out)
             (key (and sym (let ((w (minibuffer-selected-window)))
@@ -457,8 +493,10 @@ command a beginner reaches through a wrapper shows the wrapper's key."
                               (eemacs-complete--key-for sym)))))
             (doc (and sym (fboundp sym)
                       (let ((d (ignore-errors (documentation sym t))))
-                        (and d (eemacs-complete--plain-doc (car (split-string d "\n"))))))))
-       (list (or doc "") (and key (key-description key)))))
+                        (and d (eemacs-complete--plain-doc (car (split-string d "\n")))))))
+            (note (list (or doc "") (and key (key-description key)))))
+        (when notes (puthash cand note notes))
+        note)))
     ('buffer
      (let ((b (get-buffer cand)))
        (list (if b (with-current-buffer b

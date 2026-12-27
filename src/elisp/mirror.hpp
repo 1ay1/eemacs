@@ -54,6 +54,7 @@ struct Mirror {
     core::Document doc;
     LineIndex      index;
     bool           font_lock = false;   // coloured by Lisp's faces, not core's lexer
+    bool           over = false;        // coloured by core's lexer, with Lisp's faces over it (semantic tokens)
     std::int64_t   gen = -1;            // the buffer's text_gen this equals
     /// Changes since it was last asked for. A flood of them (a terminal
     /// printing a build's log) isn't followed one by one: the mirror goes

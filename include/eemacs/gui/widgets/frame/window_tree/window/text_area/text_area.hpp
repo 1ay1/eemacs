@@ -69,6 +69,8 @@ struct TextArea {
     /// Scroll sideways as little as possible so `vp.point` is on screen.
     static void reveal_column(Viewport& vp, const Look& l);
     static constexpr float kSideBar = 12.0f;   // the sideways bar's height
+    /// A pane has the minimap when its text and the map together are wider than this.
+    static constexpr float kMinimapFrom = 420.0f + Minimap::kWidth;
     /// Its thumb, (x, width), in a view this wide with `most` to scroll.
     [[nodiscard]] static std::pair<float, float> side_thumb(float view_w, float left, float most) noexcept;
     /// Centre the thumb under the pointer at bar-local `x`.

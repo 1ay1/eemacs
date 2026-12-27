@@ -32,7 +32,10 @@ enum class ModeSeg : std::uint8_t {
 };
 
 /// Floating layers, by kind: their overlay ids (a click outside → Left).
-enum class Layer : std::uint8_t { menu, context_menu, completion, completion_doc, which_key, transient, tooltip, palette, dialog, dropdown };
+enum class Layer : std::uint8_t {
+    menu, context_menu, completion, completion_doc, which_key, transient, tooltip, palette, dialog, dropdown,
+    drop_zone, drag_ghost,   // a drag in flight: where it would land, and what is dragged (clicks pass through both)
+};
 
 /// What the chrome's buttons do (`target::Act`); `arg` is a row or a button.
 enum class Do : std::uint8_t {
@@ -67,6 +70,7 @@ struct BufferTab       { WindowId window; std::uint8_t index; };
 struct BufferTabClose  { WindowId window; std::uint8_t index; };
 struct HeaderCrumb     { WindowId window; std::uint8_t index; };
 struct TextArea        { WindowId window; };
+struct Pane            { WindowId window; };                 // a whole window, tabs to mode line: measured, never hit
 struct Cursor          { WindowId window; };                 // anchor for popups at point
 struct Gutter          { WindowId window; };
 struct ScrollBar       { WindowId window; };
@@ -105,7 +109,7 @@ using Target = std::variant<
     target::TransientSuffix, target::PageAction, target::PageRecent, target::Backdrop,
     target::PageSetting, target::ChooserOption, target::SidebarRow, target::SidebarFilter, target::SidebarGround, target::PageTab,
     target::FormatLinePart, target::FrameRoot, target::FindStep, target::SideBar, target::Act, target::FoldMark, target::BreakAt,
-    target::PaneAct, target::AppAct, target::PanelEdge, target::QuickFix, target::StickyLine, target::Minimap>;
+    target::PaneAct, target::AppAct, target::PanelEdge, target::QuickFix, target::StickyLine, target::Minimap, target::Pane>;
 
 namespace target_detail {
 

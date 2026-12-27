@@ -1,4 +1,4 @@
-#include <eemacs/gui/widgets/frame/sidebar/side_panel.hpp>
+#include <eemacs/gui/widgets/frame/sidebar/side_panel/side_panel.hpp>
 
 #include <eemacs/gui/core/target.hpp>
 #include <eemacs/gui/face/face.hpp>

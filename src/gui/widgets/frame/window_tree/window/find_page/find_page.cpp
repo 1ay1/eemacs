@@ -13,6 +13,7 @@
 #include <eemacs/gui/widgets/controls/list_row/list_row.hpp>
 #include <eemacs/gui/widgets/controls/text_field/text_field.hpp>
 #include <eemacs/gui/widgets/controls/toggle_chip/toggle_chip.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/find_page/match_line/match_line.hpp>
 
 namespace eemacs::gui {
 
@@ -20,36 +21,6 @@ namespace {
 using Row = eemacs::core::Snapshot::FindPage::Row;
 using Rgb_ = mayag::Color<mayag::Srgb>;
 
-/// A match's line: the match marked, and beside it what would replace it.
-[[nodiscard]] Node line_of(const Ctx&, const Look& l, const Row& r, const std::string* with, bool selected) {
-    using namespace mayag::dsl;
-    std::vector<Node> runs;
-    const auto plain = [&](std::string_view s) {
-        if (!s.empty())
-            runs.push_back((text_owned(std::string(s)) | font(l.code - 1) | monospace | fg(selected ? face::fg_default : face::fg_dim)).build());
-    };
-    int at = 0;
-    const int n = col_count(r.text);
-    const auto slice = [&](int a, int b) {
-        const auto x = byte_of_col(r.text, a), y = byte_of_col(r.text, b);
-        return std::string_view(r.text).substr(x, y - x);
-    };
-    for (const auto& [b0, e0] : r.spans) {
-        const int b = std::clamp(b0, at, n), e = std::clamp(e0, b, n);
-        plain(slice(at, b));
-        auto hit = text_owned(std::string(slice(b, e))) | font(l.code - 1) | monospace;
-        if (with) {
-            runs.push_back((h(std::move(hit) | strikethrough | fg(face::fg_error)) | radius(corner(3)) | bg(face::fade(face::fg_error, 0.14f))).build());
-            if (!with->empty())
-                runs.push_back((h(text_owned(*with) | font(l.code - 1) | monospace | fg(face::fg_success)) | radius(corner(3)) |
-                                bg(face::fade(face::fg_success, 0.16f))).build());
-        } else
-            runs.push_back((h(std::move(hit) | fg(face::fg_default)) | radius(corner(3)) | bg(face::lazy_highlight)).build());
-        at = e;
-    }
-    plain(slice(at, n));
-    return (h_list(std::move(runs), 0) | grow() | min_size(0, 0) | clip).build();
-}
 } // namespace
 
 Node FindPage::view(const Ctx& c) const {
@@ -135,7 +106,7 @@ Node FindPage::view(const Ctx& c) const {
         } else {
             cells.push_back((text_owned(r.detail) | font(l.ui_small) | monospace | fg(face::fg_faint) | width(44) |
                              text_align(mayag::TextAlign::right)).build());
-            cells.push_back(line_of(c, l, r, preview ? &s.replace : nullptr, sel));
+            cells.push_back(MatchLine{.look = l, .row = &r, .with = preview ? &s.replace : nullptr, .selected = sel}.view(c));
         }
         list.push_back(ListRow{.look = l, .target = act(Do::find_row, i), .height = kRow, .gap = r.file ? 7.0f : 14.0f, .pad_l = 8, .pad_r = 10,
                                .selected = sel, .label = r.text}.view(c, std::move(cells)));

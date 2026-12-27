@@ -19,6 +19,8 @@
 
 #include <eemacs/core/engine_view.hpp>
 
+#include <eemacs/gui/widgets/frame/popup/drop_zone/drop_zone.hpp>
+
 #include "editor/model.hpp"
 
 namespace eemacs::app {
@@ -56,6 +58,19 @@ bool page_scroll_key(Model& m, const mayag::KeyEvent& k, bool act) noexcept;
 /// Draw this snapshot: buffers, windows, layout, echo area, minibuffer.
 void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> s);
 
+/// Keys drawn ahead of Lisp (ahead.cpp). A letter typed into a file goes to
+/// Lisp, which runs the command, its hooks and whatever the language's mode
+/// and server hang on them, and sends a frame: a few milliseconds, more when
+/// it is in the middle of a server's answer. The letter does not wait for
+/// that: where Lisp said such a key only puts its character in the text
+/// (`Snapshot::plain_chars`), the window puts it there itself, in the frame
+/// the key arrives in, and Lisp's frame of it takes its place when it comes.
+/// Both send the key to Lisp, drawn ahead or not.
+void type_to_lisp(Model& m, std::string_view text);
+void key_to_lisp(Model& m, const mayag::KeyEvent& ev, const eemacs::core::Key& key);
+/// The last step of apply_snapshot: what Lisp has not run yet, drawn again.
+void replay_ahead(Model& m);
+
 /// The echo row: the engine's message, or its minibuffer and candidates.
 [[nodiscard]] EchoState engine_echo(const Model& m);
 /// A beginner sees a completing minibuffer as the centred palette.
@@ -67,15 +82,25 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> s);
 
 /// The frame's size in character cells, for the engine (what C-v scrolls by).
 void send_frame_size(const Model& m);
+/// A divider was let go (or its panes evened out): Lisp's windows take the panes' sizes.
+void send_pane_sizes(Model& m, SplitId split);
 
 /// Mouse input. Everything that is buffer state goes to Lisp: a press,
 /// click or drag in text, the gutter, the mode line's buffer segments, the
 /// header line's crumbs, file tabs, minibuffer candidates. The wheel scrolls
 /// the view here and sets Lisp's window-start. Returns false for chrome the
 /// frame owns (dividers, menus, the project panel, workspace tabs, pages).
-/// Where the tab being dragged would land if let go now: the pane under the
-/// pointer, and `edge` "right" or "below" when near that side (a new pane).
-struct TabDrop { WindowId to{}; std::string_view edge{}; };
+/// Where what is being dragged would land if let go now: the pane under the
+/// pointer (its rect, tabs to mode line) and the part of it (DropZone): the
+/// middle, a side (a new pane there), or its tab strip, in front of tab
+/// `before` (-1: after the last) at `mark_x`.
+struct TabDrop {
+    WindowId        to{};
+    DropZone::Where where = DropZone::Where::centre;
+    mayag::Rect     pane{};
+    int             before = -1;
+    float           mark_x = 0;
+};
 [[nodiscard]] std::optional<TabDrop> tab_drop(const Model& m);
 /// A shell of the terminal panel ("*Terminal*", "*Terminal 2*")?
 [[nodiscard]] inline bool is_terminal(std::string_view buffer) noexcept { return buffer.starts_with("*Terminal"); }

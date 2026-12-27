@@ -111,6 +111,15 @@ when it was reported; its overlay went with the text since."
 
 (defvar show-paren--overlay) (defvar show-paren--overlay-1) (defvar eemacs--blame) (defvar eemacs--blame-key)
 
+(defun eemacs--paren-far-is-not-wrong (r)
+  "A bracket whose pair lies beyond `blink-matching-paren-distance' has one:
+the search stopped there, which GNU's paints as a bracket without a pair."
+  (unless (and (nth 4 r) (null (nth 2 r)) (integerp (car r)) (integerp blink-matching-paren-distance)
+               (> (if (eq (syntax-class (syntax-after (car r))) 4) (- (point-max) (car r)) (- (car r) (point-min)))
+                  blink-matching-paren-distance))
+    r))
+(advice-add 'show-paren--default :filter-return #'eemacs--paren-far-is-not-wrong)
+
 ;;; ── A language server's hints between the words ─────────────────────────
 
 (defvar-local eemacs--hints-wanted nil "(FROM . TO), markers: where hints are to be asked for again.")

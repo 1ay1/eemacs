@@ -23,6 +23,7 @@ struct App {
         if (g_engine) {
             refresh_vc(m);
             apply_snapshot(m, g_engine->snapshot());
+            return outside(m);
         }
         return {};
     }
@@ -44,6 +45,35 @@ struct App {
         if (g_engine) apply_snapshot(m, g_engine->snapshot());
         if (m.snapshot && !m.snapshot->alive) return Cmd::quit(0);   // kill-emacs
         sync_frame_size(m, m.cols, m.lines);   // last frame's text rects
+        return outside(m);
+    }
+    /// What the snapshot asks of the terminal itself. Its window is named for
+    /// the project and the file, as the GUI's is (a tab bar, a task switcher
+    /// and tmux's status line show it); a kill goes to the system clipboard
+    /// (OSC 52: also from the far end of an ssh session).
+    static Cmd outside(Model& m) {
+        if (!m.snapshot) return {};
+        const auto& s = *m.snapshot;
+        Cmd out;
+        std::string title = g_project ? g_project->name() : std::string("eemacs");
+        const auto* v = s.window(s.selected);
+        const auto* b = v ? s.buffer(v->buffer) : nullptr;
+        if (b && !b->file.empty()) title = b->name + " \u2014 " + title;
+        // (a prompt has the keys: the title stays the file's)
+        if (((b && !s.minibuffer) || m.title.empty()) && title != m.title) out = Cmd(maya::SetTitle{m.title = title});
+        if (s.clipboard_seq != m.clipboard_seq) {
+            m.clipboard_seq = s.clipboard_seq;
+            out = Cmd::batch(std::move(out), Cmd(maya::WriteClipboard{s.clipboard}));
+        }
+        return out;
+    }
+    /// Leaving the terminal saves (where Settings says so); coming back, git and the
+    /// folder may have moved under the files: the branch, the change bars and the
+    /// panel's tree are read again.
+    static Cmd update(Model& m, Focused f) {
+        if (!g_engine) return {};
+        if (!f.focused) g_engine->post("(eemacs-autosave-focus-lost)");
+        else { refresh_vc(m); rescan_project(m); }
         return {};
     }
     static Cmd update(Model& m, Resized r) {
@@ -53,11 +83,19 @@ struct App {
         return {};
     }
     static Cmd update(Model& m, const Key& k) {
+        m.hover.reset();           // typing puts a hover card away
+        m.hover_pending.reset();
         if (frame_owns_keys(m)) frame_key(m, k.ev);
         else if (!menu_bar_key(m, k.ev)) send_key(k.ev);
         return {};
     }
-    static Cmd update(Model& m, const Mouse& e) { send_mouse(m, e.ev); return {}; }
+    static Cmd update(Model& m, const Mouse& e) {
+        send_mouse(m, e.ev);
+        if (const auto seq = hover_moved(m, e.ev))
+            return Cmd::after(maya::task_key("hover"), std::chrono::milliseconds(450), Msg{HoverFire{*seq}});
+        return {};
+    }
+    static Cmd update(Model& m, HoverFire h) { hover_fire(m, h.seq); return {}; }
     static Cmd update(Model&, const Paste& p) {
         if (g_engine && !p.text.empty()) g_engine->type(p.text);
         return {};
@@ -68,6 +106,7 @@ struct App {
     static std::optional<Msg> on(const Model&, const maya::KeyEvent& k)    { return Key{k}; }
     static std::optional<Msg> on(const Model&, const maya::MouseEvent& e)  { return Mouse{e}; }
     static std::optional<Msg> on(const Model&, const maya::PasteEvent& e)  { return Paste{e.content}; }
+    static std::optional<Msg> on(const Model&, const maya::FocusEvent& f)  { return Focused{f.focused}; }
     static std::optional<Msg> on(const Model&, const maya::ResizeEvent& r) {
         return Resized{r.width.value, r.height.value};
     }

@@ -36,8 +36,20 @@
 namespace eemacs::core {
 
 /// The languages the document lexes. `elisp` has its own fontifier; the rest
-/// map onto the shared lexer's language tables.
-enum class Lang : std::uint8_t { plain, cpp, c, elisp, python, rust, shell, json, cmake, markdown, go, typescript, toml, yaml };
+/// map onto the shared lexer's language tables (src/core/languages.cpp: its
+/// words, how it writes a comment and a string, what a name is). The `code_*`
+/// ones are any language with no table of its own, told apart by how it
+/// writes a comment (`//`, `#`, `--`, `;`, `%`): strings, numbers, comments
+/// and the words most languages share are coloured from the first frame,
+/// before (or without) a grammar of its own.
+enum class Lang : std::uint8_t {
+    plain, cpp, c, elisp, python, rust, shell, json, cmake, markdown, go, typescript, toml, yaml,
+    dockerfile, makefile, config, code_slash, code_hash, code_dash, code_semi, code_percent,
+    java, csharp, kotlin, swift, php, zig, scala, dart, groovy, proto, glsl, wgsl, solidity, fsharp, d, odin, objc,
+    css, scss, html, xml, ruby, crystal, perl, raku, r, julia, elixir, nim, powershell, fish, nix, hcl, graphql, gdscript,
+    haskell, lean, lua, sql, ada, clojure, lisp, erlang, ocaml, llvm, wat, gleam, tex, typst, tsx,
+    ignore,   // (the last: languages.cpp sizes its tables by it)
+};
 
 /// What a run of a line is (font-lock's faces, frontend-neutral). Each
 /// frontend maps it to its own face once.
@@ -116,6 +128,10 @@ class Document {
     /// Lines [first, first + spans.size()) get these runs (sorted, byte
     /// offsets); lines whose runs differ get a new version.
     [[nodiscard]] Document with_syntax(int first, std::vector<std::vector<SyntaxSpan>> spans) const;
+    /// The same lines, lexed here, with `over` drawn over what the lexer made of them (a language
+    /// server's semantic tokens over a language with no mode of its own): where a run of `over`
+    /// names no kind, the lexer's kind shows through its style.
+    [[nodiscard]] Document with_syntax_over(int first, std::vector<std::vector<SyntaxSpan>> over) const;
 
     /// Same text, versions and ids? (Versions share structure, so this is
     /// usually a pointer compare.)
@@ -157,5 +173,11 @@ class Document {
 
 /// The language a file name suggests (whole name first: CMakeLists.txt).
 [[nodiscard]] Lang lang_for(std::string_view file_name) noexcept;
+/// The language called NAME: a mode's id ("kotlin", "typescriptreact"), what
+/// follows ``` in Markdown ("python", "c++", "sh"), or a file ending.
+[[nodiscard]] Lang lang_named(std::string_view name) noexcept;
+/// What `l` is called ("kotlin", "cpp"; "code-slash" for a language with no
+/// table of its own); empty for plain text.
+[[nodiscard]] std::string_view lang_id(Lang l) noexcept;
 
 }  // namespace eemacs::core

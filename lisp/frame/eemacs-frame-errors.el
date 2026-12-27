@@ -55,6 +55,7 @@ read-only buffer, C-g) isn't one.")
 
 (defconst eemacs--refusals
   '(("\\`Attempt to delete minibuffer or sole ordinary window" . "This is the only pane")
+    ("too small for splitting" . "This pane is too small to split")
     ("\\`Kill ring is empty" . "Nothing to paste yet")
     ("\\`Unknown terminal type" . "eemacs has one window: split it, or open a new workspace")
     ("not under version control" . "This file isn't in version control")

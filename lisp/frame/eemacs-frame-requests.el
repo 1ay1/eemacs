@@ -8,6 +8,11 @@
   "(COUNT . NAME): the frontend runs its own command NAME when COUNT moves.")
 (defun eemacs--run-in-frontend (name)
   (setq eemacs--frontend-request (cons (1+ (car eemacs--frontend-request)) name)))
+(defvar eemacs--frontend-answered nil
+  "The COUNT of `eemacs--frontend-request' the frame has acted on, in a frame
+that says so (the window's).  Until it has, keys typed after the request
+wait: they are for what it opens (a list of themes), not for the file.")
+(defvar eemacs--frontend-answering nil "Non-nil while the frame is doing what was asked (it sets this).")
 
 (defvar eemacs--tui-themes nil
   "((TITLE . NAME) ...): the terminal frontend's themes (nil in the window one,

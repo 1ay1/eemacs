@@ -32,9 +32,15 @@ Node TabLine::view(const Ctx& c) const {
     // none is highlighted; the range starts from the first.)
     const int cur = std::clamp(current, 0, std::max(0, n - 1));
     const bool any_current = current >= 0 && current < n;
-    const float budget = avail - kMore - (buttons ? 4 * 24 + 16 : 0);
+    // A narrow pane (three side by side, a third of a tiled screen) keeps its
+    // tab: back / forward go first, then new file / split (the menus and the
+    // keys still do all four), and nothing is drawn over anything else.
+    const bool term = buttons && buttons->terminal;
+    const bool nav = buttons && !term && avail >= 300;
+    const bool acts = buttons && avail >= (term ? 120.0f : 200.0f);
+    const float budget = avail - kMore - (nav ? 2 * 24 + 8 : 0) - (acts ? (term ? 24 : 2 * 24) + 8 : 0);
     // the current tab is always shown; on a narrow pane it shrinks (its label ellipsizes)
-    if (n > 0) w[static_cast<std::size_t>(cur)] = std::max(60.0f, std::min(w[static_cast<std::size_t>(cur)], budget));
+    if (n > 0) w[static_cast<std::size_t>(cur)] = std::max(44.0f, std::min(w[static_cast<std::size_t>(cur)], budget));
     int lo = cur, hi = cur + 1;
     float used = n > 0 ? w[static_cast<std::size_t>(cur)] : 0;
     for (bool grew = true; grew;) {
@@ -48,7 +54,7 @@ Node TabLine::view(const Ctx& c) const {
     for (int k = lo; k < hi; ++k) {
         kids.push_back(FileTab{.look = l, .window = window, .index = static_cast<std::uint8_t>(k),
                                .tab = tabs[static_cast<std::size_t>(k)], .current = any_current && k == cur, .active = active,
-                               .terminal = buttons && buttons->terminal, .width = w[static_cast<std::size_t>(k)]}.view(c));
+                               .terminal = buttons && buttons->terminal, .lifted = k == lifted, .width = w[static_cast<std::size_t>(k)]}.view(c));
         kids.push_back(Hairline{.down = true, .length = l.tab_h - 14}.view(c));
     }
     if (hidden > 0) {
@@ -66,14 +72,14 @@ Node TabLine::view(const Ctx& c) const {
         return IconButton{.icon = i, .target = target::PaneAct{window, what}, .tip = std::string(tip), .keys = std::string(keys),
                           .enabled = enabled}.view(c);
     };
-    Node before = buttons && !buttons->terminal ? (h(node(button(Icon::chevron_left, Do::back, buttons->back, "Go Back", "Ctrl+Alt+-")),
+    Node before = nav ? (h(node(button(Icon::chevron_left, Do::back, buttons->back, "Go Back", "Ctrl+Alt+-")),
                                node(button(Icon::chevron_right, Do::forward, buttons->forward, "Go Forward", "Ctrl+Alt+_")))
                              | pad(0, 4) | align(mayag::Align::center)).build()
                           : box().build();
-    Node after = buttons && buttons->terminal
+    Node after = acts && term
                      ? (h(node(button(Icon::plus, Do::new_terminal, true, "New Terminal", "Ctrl+Shift+`"))) | pad(0, 4) |
                         align(mayag::Align::center)).build()
-                 : buttons ? (h(node(button(Icon::plus, Do::new_file, true, "New File", "Ctrl+N")),
+                 : acts ? (h(node(button(Icon::plus, Do::new_file, true, "New File", "Ctrl+N")),
                               node(button(Icon::split_h, Do::split, true, "Split Pane", "Ctrl+\\")))
                             | pad(0, 4) | align(mayag::Align::center)).build()
                          : box().build();

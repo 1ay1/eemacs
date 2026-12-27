@@ -76,8 +76,10 @@ struct Display {
     bool               trailing_whitespace = true;
     bool               scroll_bar = true;
     bool               sideline = true;   // inline problems at the end of their line
-    /// The cursor's shape (a buffer's own cursor-type): bar and underline draw
-    /// as an underlined cell, none draws nothing.
+    /// The cursor's shape (the Settings style, or a buffer's own cursor-type).
+    /// Where the keys go it is the terminal's cursor in that shape; any other
+    /// (another pane's, a second cursor) is painted: a block as a cell in the
+    /// cursor face, a bar or an underline as an underlined cell. None: nothing.
     enum class Caret : std::uint8_t { block, bar, underline, none };
     Caret              caret = Caret::block;
 };
@@ -85,6 +87,7 @@ struct Display {
 struct TextArea : widget {
     WindowId    window{};
     bool        selected = true;
+    bool        keys = true;       ///< selected, and no prompt has the keys: its caret is the one being typed at
     Viewport    vp{};
     Display     display{};
     Interaction ix{};

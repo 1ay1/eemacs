@@ -24,9 +24,11 @@ Node Backdrop::view(const Ctx&, Node panel) const {
     // A window-sized strip: it centres the panel without percentages (an
     // overlay is measured against the window), darkens the frame behind it,
     // fading in with the panel, and a click on it closes what it holds.
+    using Black = mayag::Color<mayag::Srgb>;
     auto strip = h(spacer(), v(node(std::move(panel))) | pad(centred ? 0.0f : top, 0, 0, 0), spacer()) |
                  size(window.x, window.y) | align(centred ? mayag::Align::center : mayag::Align::start) |
-                 bg(mayag::Color<mayag::Srgb>(0, 0, 0, dim ? 0.45f : 0.0f));
+                 bg(Black(0, 0, 0, dim ? 0.45f : 0.0f)) |
+                 starting(bg(Black(0, 0, 0, 0.0f))) | transition(mayag::transition_props::color);
     return target ? (std::move(strip) | on(*target)).build() : std::move(strip).build();
 }
 

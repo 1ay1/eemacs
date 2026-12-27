@@ -121,6 +121,8 @@ using mayag::Key;
     return t;
 }
 
+constexpr float kChromeRows = 2.0f;   // a stacked window's own rows Lisp doesn't know: tab line, breadcrumbs
+
 struct Build {
     Model&                         m;
     const eemacs::core::Snapshot&  s;
@@ -136,11 +138,12 @@ struct Build {
         for (const auto& k : l.kids) sp.children.push_back(node(k));
         // Lisp's proportions until a divider is dragged (core decides; two rows
         // of native chrome per stacked window: tab line + breadcrumbs)
-        auto lisp = eemacs::core::lisp_split_weights(l, 2.0f);
+        auto lisp = eemacs::core::lisp_split_weights(l, kChromeRows);
         const auto* prev = split_in(old, sp.id);
         const bool same_shape = prev && prev->children.size() == sp.children.size();
         sp.weights = eemacs::core::choose_split_weights(lisp, same_shape ? &prev->lisp_weights : nullptr,
-                                                        same_shape ? &prev->weights : nullptr);
+                                                        same_shape ? &prev->weights : nullptr, same_shape ? &prev->asked : nullptr);
+        if (same_shape && eemacs::core::same_split_shares(prev->lisp_weights, lisp)) sp.asked = prev->asked;   // (its answer is still to come)
         sp.lisp_weights = std::move(lisp);
         return WindowNode{std::move(sp)};
     }
@@ -384,6 +387,15 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
             m.shown_file = sb->file;
             reveal_in_tree(m, sb->file);
         }
+    // A card explains a word of the file its pane showed. Another file there (Lisp
+    // opened it, a jump, a timer: a key or a click has dropped the card already)
+    // and it explained a line of something else: clang's error over a Go file.
+    if ((m.hover || m.hover_pending) && m.snapshot) {
+        const int id = std::to_underlying((m.hover ? *m.hover : *m.hover_pending).window);
+        const auto* was = m.snapshot->window(id);
+        const auto* now = snap->window(id);
+        if (!was || !now || was->buffer != now->buffer) m.hover.reset(), m.hover_pending.reset();
+    }
     m.snapshot = snap;
     const auto& s = *snap;
     if (s.minibuffer) m.hover.reset(), m.hover_pending.reset();   // the answer may change what a card explains
@@ -476,7 +488,7 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
         const auto* v = s.window(static_cast<int>(std::to_underlying(w.id)));
         const auto* b = v ? s.buffer(v->buffer) : nullptr;
         if (b && !is_page(b->name)) apply_change_bars(m, w, b->file);
-        w.display.sticky = b && !b->file.empty() && !is_page(b->name) && !w.utility;   // sticky scroll: files only
+        w.display.sticky = b && !b->file.empty() && !b->special && !is_page(b->name) && !w.utility;   // sticky scroll and the minimap: files of text only (not a picture, a PDF, an archive's list)
         w.header_line = m.breadcrumbs && !is_page(w.buffer.name);   // a setting, not window state
         if (beginner(m) && b && (b->file.empty() || !w.app_bar.empty())) w.header_line = false;   // no path to show: the tab names it
         // a utility window (which-key, transient, a package's " *popup*"): an
@@ -518,6 +530,7 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
         for (std::size_t i = 0; i < w.tabs->size(); ++i)
             if ((*w.tabs)[i].name == w.buffer.name) w.current_tab = static_cast<int>(i);
     });
+    replay_ahead(m);
 }
 
 namespace {
@@ -696,6 +709,28 @@ void send_frame_size(const Model& m) {
     g_engine->resize(cols, lines, m.text_cols > 0 ? m.text_cols : -1, m.text_left);
 }
 
+void send_pane_sizes(Model& m, SplitId id) {
+    if (!on_engine(m) || !g_engine) return;
+    Split* sp = find_split(m.tree, id);
+    if (!sp || sp->lisp_weights.size() != sp->children.size()) return;
+    // Lisp counts in its windows' lines and columns (a page down, what is on
+    // screen to highlight a match in): they are the panes' again
+    const float chrome = sp->axis == Axis::row ? 0.0f : kChromeRows;
+    auto weights = sp->weights;
+    weights.resize(sp->children.size(), 1.0f);
+    const auto cells = eemacs::core::lisp_pane_cells(sp->lisp_weights, weights, chrome);
+    if (cells.empty()) return;
+    std::vector<int> ids;
+    for (const auto& k : sp->children) {
+        int first = -1;
+        for_each_window(k, [&](const Window& w) { if (first < 0) first = std::to_underlying(w.id); });
+        ids.push_back(first);
+    }
+    sp->asked.clear();
+    for (const int c : cells) sp->asked.push_back(static_cast<float>(c) + chrome);
+    g_engine->post(eemacs::core::mouse::pane_sizes(sp->axis == Axis::row, ids, cells));
+}
+
 namespace {
 
 [[nodiscard]] eemacs::core::mouse::Button btn(mayag::MouseButton b) noexcept {
@@ -714,17 +749,43 @@ namespace {
 
 std::optional<TabDrop> tab_drop(const Model& m) {
     if (!m.tab_drag || !m.tab_drag->moved || !m.pointer) return std::nullopt;
+    using Where = DropZone::Where;
     std::optional<TabDrop> out;
     const mayag::Vec2 at = *m.pointer;
+    const bool file = !m.tab_drag->path.empty();   // from the project panel: it has no pane it leaves
     for_each_window(m.tree, [&](const Window& w) {
-        const auto it = m.text_rects.find(std::to_underlying(w.id));
-        if (out || !w.tabs || it == m.text_rects.end() || !it->second.ready()) return;
-        const mayag::Vec2 o = it->second.position.target(), sz = it->second.extent.target();
-        // the pane: its text, with the numbers at its left and the tabs above
-        if (at.x < o.x - 90 || at.x >= o.x + sz.x || at.y < o.y - 70 || at.y >= o.y + sz.y) return;
-        const std::string_view edge = at.x > o.x + sz.x * 0.72f ? "right" : at.y > o.y + sz.y * 0.72f ? "below" : "";
-        if (w.id == m.tab_drag->window && (edge.empty() || w.tabs->size() < 2)) return;   // nothing would change
-        out = TabDrop{w.id, edge};
+        const auto it = m.pane_rects.find(std::to_underlying(w.id));
+        if (out || !w.tabs || (w.tab_buttons && w.tab_buttons->terminal) || it == m.pane_rects.end() || !it->second.ready()) return;
+        const mayag::Rect pane{it->second.position.target(), it->second.extent.target()};
+        if (at.x < pane.origin.x || at.x >= pane.origin.x + pane.size.x || at.y < pane.origin.y || at.y >= pane.origin.y + pane.size.y) return;
+        TabDrop d{w.id, DropZone::where_at(pane, at, m.look.tab_h), pane};
+        const bool own = !file && w.id == m.tab_drag->window;
+        const int n = static_cast<int>(w.tabs->size());
+        if (d.where == Where::strip) {
+            if (file) d.where = Where::centre;   // (it opens here; where its tab goes is the pane's business)
+            else {
+                // in front of the first tab whose middle is right of the pointer; else after the last
+                int mine = -1, last = -1;
+                float end = pane.origin.x;
+                for (int i = 0; i < n; ++i) {
+                    if (own && (*w.tabs)[static_cast<std::size_t>(i)].name == m.tab_drag->name) mine = i;
+                    const auto tr = m.tab_rects.find((std::uint32_t{std::to_underlying(w.id)} << 8) | static_cast<std::uint32_t>(i));
+                    if (tr == m.tab_rects.end() || !tr->second.ready()) continue;
+                    const float x = tr->second.position.target().x, wd = tr->second.extent.target().x;
+                    if (x < pane.origin.x || x >= pane.origin.x + pane.size.x || wd <= 0) continue;   // (folded into "+N": not on screen)
+                    if (d.before < 0 && at.x < x + wd / 2) { d.before = i; d.mark_x = x; }
+                    if (i > last) { last = i; end = x + wd; }
+                }
+                if (d.before < 0) {
+                    d.mark_x = end;
+                    if (last >= 0 && last + 1 < n) d.before = last + 1;   // (where the mark is: in front of the tabs "+N" holds)
+                }
+                // where it is already: nothing would change
+                if (own && (d.before == mine || d.before == mine + 1 || (d.before < 0 && mine == n - 1))) return;
+            }
+        }
+        if (own && (d.where == Where::centre || n < 2)) return;   // nothing would change
+        out = d;
     });
     return out;
 }

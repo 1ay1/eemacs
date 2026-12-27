@@ -33,10 +33,20 @@ Everything drawn is a widget — props and a `view(Ctx)` — and a widget's fold
 holds the widgets it is made of. `src/gui/` mirrors `include/eemacs/gui/` file
 for file, one small translation unit a widget.
 
+**Everything is a widget**, and a test keeps it so (`cmake/widgets.cmake`,
+run by ctest as `eemacs-widgets`): no function returns a `Node` but a
+widget's `view`; the program (`src/gui/app/`) builds no node, it fills
+widgets in and asks the Frame for the view; every header under `widgets/`
+declares one, has its code beside it under `src/`, is named for its folder
+and is in `gui.hpp`. So what was once drawn in passing has a name and a
+place: the band on the current line and a match's highlight are a `Wash`,
+the wavy line under a problem a `Squiggle`, a second cursor an `ExtraCaret`,
+a split of the window tree a `SplitView`, a posframe a `ChildFrameView`.
+
 ```
 include/eemacs/gui/
 ├── core/    the vocabulary: geometry · widget · target (typed node ids) · look
-│            (measured metrics) · sheet (state-aware styles) · text · matched
+│            (measured metrics) · sheet (state-aware styles) · text
 ├── face/    face (Emacs faces → mayag named tokens) · themes (palettes → faces)
 └── widgets/
     ├── controls/                        the design system: leaves any widget may use
@@ -49,12 +59,14 @@ include/eemacs/gui/
     │   ├── prose/                       Prose: Markdown as a document (a page, a hover card)
     │   ├── surface/ backdrop/           Surface · Card · PanelHeader · Backdrop · Thumb
     │   ├── brand_mark/ hairline/        BrandMark · IconTile · Hairline
+    │   ├── wash/ matched_text/          Wash (a patch of colour at a place) · MatchedText (a name, its matched letters lit)
     │   └── resizer/                     Resizer: the edge two things share, dragged to size them
     └── frame/                           Frame
         ├── menu_bar/                    ├── MenuBar ── CommandSearch
         ├── tab_bar/                     ├── TabBar ── WorkspaceTab*
         ├── sidebar/                     ├── Sidebar ── TreeRow* | SidePanel ── PanelRow* · Resizer
         ├── window_tree/                 ├── WindowTree ::= Window | Split[WindowNode]
+        │   ├── split_view/              │   ├── TreeNodeView ::= Window | SplitView (its children in their shares)
         │   ├── divider/                 │   ├── Divider (a Resizer between panes; dbl-click balances)
         │   └── window/                  │   └── Window
         │       ├── tab_line/            │       ├── TabLine ── FileTab* (overflow folds into +N)
@@ -65,7 +77,10 @@ include/eemacs/gui/
         │       │   ├── selection/       │       │   ├── Selection (one shape: outer corners round, inner ones eased)
         │       │   ├── sticky/          │       │   ├── StickyLines (the lines that open the blocks you are in, pinned)
         │       │   ├── minimap/         │       │   ├── Minimap (the file in miniature: one canvas, press or drag to go)
-        │       │   ├── gutter/          │       │   ├── Gutter (VCS bars, diag dots, numbers)
+        │       │   │   └── minimap_bars/        MinimapBars (its picture: thousands of bars, one node)
+        │       │   ├── gutter/          │       │   ├── Gutter (VCS bars, diag dots, numbers) ── LispMark (a mark of Lisp's)
+        │       │   ├── extra_caret/ squiggle/ inline_image/ sideways_bar/
+        │       │   │                    │       │   ├── ExtraCaret · Squiggle · InlineImage · SidewaysBar
         │       │   └── scroll_bar/      │       │   └── ScrollBar (overview ruler)
         │       ├── markdown/            │       ├── Markdown (a file as a document)
         │       ├── terminal/            │       ├── Terminal (a program's cells)
@@ -73,15 +88,18 @@ include/eemacs/gui/
         │       │   ├── hero/ action_card/ recent_row/ search_box/ section_tabs/
         │       │   ├── extension_row/ footer/
         │       │   └── setting_row/ ── theme_grid/      SettingRow ── Switch | Choices | ThemeGrid
-        │       └── mode_line/           │       └── ModeLine (segments drop by priority)
+        │       ├── find_page/           │       ├── FindPage ── MatchLine (a found line, its matches marked)
+        │       └── mode_line/           │       └── ModeLine (segments drop by priority) · FormatLineBar
+        ├── child_frame/                 ├── ChildFrameView (a posframe: a Window in a raised box)
         ├── echo_area/                   ├── EchoArea ::= Idle | Message | Prompt
         │   ├── dock/ key_caps/ status/  │   ├── Dock · KeyCaps · Status   (the bottom bar)
-        │   ├── minibuffer/              │   ├── Minibuffer
+        │   ├── minibuffer/ lisp_lines/  │   ├── Minibuffer · LispLinesView (vertico's lines, faces kept)
         │   └── completions/             │   └── Completions ── CandidateRow* (vertico + marginalia + orderless)
         └── popup/                       └── [Float{Popup, Anchor}]  (mayag overlay layer)
             ├── menu/ completion_popup/      Menu ── MenuItem* | CompletionPopup ── PopupItem* |
             ├── which_key/ transient/        WhichKey | Transient | Tooltip |
-            └── tooltip/ palette/ chooser/ find_bar/     Palette | Chooser | FindBar
+            ├── tooltip/ palette/ chooser/ find_bar/     Palette | Chooser | FindBar |
+            └── drop_zone/ drag_ghost/       DropZone | DragGhost (a drag in flight)
 ```
 
 How a widget looks in each state — rest, hover, pressed, selected, switched
@@ -98,7 +116,8 @@ Settings › Appearance: theme (639: a dropdown with a search box and All / Dark
 pointer on a theme tries it on the whole window before a click keeps it),
 accent, contrast, code font, interface
 font, both text sizes, line spacing, ligatures in code, text smoothing
-(greyscale or subpixel), text weight, cursor and blink, corners, density,
+(greyscale or subpixel), text weight, cursor and blink (off, on and off, or
+fading out and in), corners, density,
 shadows, animations, window opacity. Settings › Window: every bar (menu bar,
 its command search, workspace tabs, status bar or mode lines, each status
 segment, the panel buttons), tabs (icons, close buttons), the project panel
@@ -110,6 +129,30 @@ custom.el, so init.el can set any of them: `(setq eemacs-density 'compact)`.
 
 Every panel is sized with the mouse: the project panel by its inner edge
 (remembered), the bottom panel and every split by the Resizer between them.
+A divider let go tells Lisp (`eemacs-pane-sizes`): its windows take the
+panes' lines and columns, so a page down, a search's matches on screen and
+a program asking `window-width` count what is there. It stays where it was
+let go: Lisp answering in whole cells, a frame resized, a minimap coming
+and taking columns give each window its share again (`choose_split_weights`,
+elispp `scale_window`), and a new split halves the pane it is made in unless
+all panes were even (then they stay even).
+
+**Panes are arranged by dragging**, as in Zed and VS Code. A file's tab, or
+a file in the project panel, is picked up with the mouse; while it is held a
+`DragGhost` beside the pointer names it and says what letting go would do,
+and a `DropZone` lights the place: the half of a pane a new pane would take
+(any of its four sides), the whole pane (the tab joins its tabs), or a mark
+between two tabs (it goes there: tabs are put in order this way). The tab
+left behind is faint. Escape calls the drag off. The geometry is the
+widget's (`DropZone::where_at`, `area`), used by the frame that draws the
+zone and by the release that acts on it (`tab_drop`, backend.cpp), so the
+two cannot disagree; Lisp does the move (`eemacs-drop-tab`,
+`eemacs-drop-file`). The same from the keyboard: Ctrl+K Alt+arrow sends the
+tab to the pane that way, or to a new one when there is none (also in a
+tab's menu). A pane narrower than the text and the minimap need together
+has no minimap, decided by what the two have between them: judged by the
+text's width alone they took turns every frame in a pane of just that width
+(54% of a core, idle; now 10%).
 A click outside a menu or a completion list closes it and still lands on what
 it was aimed at; only a dialog and the dimmed palette keep the mouse.
 
@@ -168,12 +211,112 @@ Go to Line says how many lines there are and which one the cursor is on.
 **What is read as one character is one**: a letter and its accents, an emoji
 with its skin tone, a family joined by joiners, the two letters of a flag are
 one cell-run to draw, one stop for the cursor and one step for a selection
-(`core/display.cpp`, `eemacs-keys-typing.el`). **A big file stays quick to
+(`core/display.cpp`, `eemacs-keys-typing.el`). **Right-to-left text is where
+it reads**: a line with Hebrew or Arabic in it is laid out by UAX #9 with
+the line's direction left to right, as code is (`DisplayMap::levels`,
+mayag's `bidi.hpp`). The line is cut where its level changes and the pieces
+drawn in the order they are read (`text_line.cpp`), each right-to-left piece
+word by word in the cells its letters are counted in (these scripts' fonts
+are not a cell a letter: a word stands in the middle of its cells, so the
+caret is never more than a part of a cell off a letter, and what follows
+keeps its columns), each run of it shaped as right-to-left text, so a
+bracket coloured on its own is still the mirrored one; `cell_of` and
+`col_at` answer in those cells, so a click lands on
+the letter under it, the caret stands where the next letter typed will
+join, and a selection across the two directions is drawn as the stretches
+of cells it is. At a meeting of directions the caret stands at the
+left-to-right neighbour's edge: before a right-to-left stretch's first
+letter and after its last are two places. **The cursor is on what it is
+on**: a block or an underline covers every cell of its character (two on
+語 or an emoji, the whole of a flag or a letter with its accents, which the
+block shows whole) and, in right-to-left text, the letter's own cell, not
+the one beside the place typing joins at (`caret/`, `text_area.cpp`). It
+glides to where it goes, shows at once where it has gone, and then blinks
+as Settings › Cursor blinks says; with several cursors each has the
+caret's shape and they blink together. **Every file has colours**, from the
+first frame: before Emacs's mode for it is up, and where Emacs has none,
+it is coloured by the frame's own lexer (`core/document.cpp`) from its
+language's table (`core/languages.cpp`): its own keywords, types and
+constants, and its own way of writing things, for some seventy languages
+(Kotlin's nested comments, Haskell's `x'`, Lua's `--[[ ]]` and `[[ ]]`,
+Nix's `'' ''`, Ruby's `:atoms` and `save!`, SQL in either case, CSS's
+properties, a tag's attributes). A language with no table has the words
+most languages share and its way of writing a comment. The code in a
+Markdown page or a hover card is coloured the same way, by the name after
+its fence. The language is the buffer's mode's, not only its file name's:
+Change Language on an untitled buffer colours it, and Save As under a new
+ending does. **And every language is
+edited as one**: Kotlin, Swift, Zig, Haskell and some hundred more that Emacs
+has no mode for get a small one (`lisp/code/eemacs-languages.el`): Ctrl+/
+writes their comment, a new line is indented by the brackets around it, the
+outline lists their functions and types, and their language server starts if
+it is installed. A package for the language takes over when it is installed.
+Format Document changes nothing in a file nothing here has rules for.
+**A language's server comes by itself**, as in Zed: the first file of
+Python, JavaScript or TypeScript, JSON, CSS, HTML, YAML, a shell script, a
+Dockerfile, Svelte, PHP, Go, C or C++, Rust, Lua, TOML, LaTeX, Typst, Zig,
+CMake, Clojure, GLSL, WGSL, Just, Odin, Gleam, Starlark, Protocol Buffers,
+GraphQL, Prisma, Solidity, Elm, ReScript, Graphviz, Perl, AWK, Fortran,
+Terraform or jq
+whose server is not on this computer fetches it in the background (by npm,
+pip or go, or as the download its makers publish for Linux; nothing of a
+package runs while it installs) into eemacs's own folder, and
+the open files of the language are taken up by it when it is there
+(`lisp/code/eemacs-servers.el`; Settings › Editor › Get language servers
+turns it off; a server you installed yourself is the one used). JSON and
+YAML files of well-known names (package.json, tsconfig.json, a GitHub
+workflow) are completed and checked against their schemas. Where
+there is no server, the popup offers the names in the file, then those in
+the other open files of the language, then the language's keywords. **A
+file is known by its mark** in the tree, on its tab and wherever it is
+listed: two letters in the language's colour for some hundred and twenty
+kinds of file (mayag's `file_icon`), or the Nerd Font's glyph where the
+theme asks for those.
+**A letter is on screen before Lisp has run it** (`app/editor/ahead.cpp`):
+a key typed into a file goes to Lisp, which runs the command, its hooks and
+what the language's mode and its server hang on them, and sends a frame; a
+few milliseconds, tens when a server's answer is being read. The letter
+does not wait for that. Lisp's frames say which characters, typed now, only
+go into the text at the cursor (`eemacs--plain-keys`: not a bracket whose
+pair closes, not a character the mode indents the line for, nothing while a
+prompt, a chord, a selection, several cursors or a snippet's place is up),
+and the window puts such a letter there itself in the frame its key arrives
+in, with Backspace after one: the line's text, the colour of the token it
+is typed into (and, once Lisp has coloured the same word or operator after
+the same thing, that colour), the hints and the problems' underlines after
+it moved along, the list of completions kept where it is. Lisp gets the key
+all the same and its frame is the truth: whatever was drawn ahead is drawn
+again over a frame that does not have the key yet, and dropped for one that
+does. `eemacs-gui-latency PROJECT FILE --live` types code at a person's
+pace with the language server up and says how many keys were drawn ahead,
+how often Lisp's frame then had other text (never, on C++ with clangd) or
+other colours, and what Lisp's own frame took; `EEMACS_KEYLAT=1` prints the
+same for each key of the running editor (queued, Lisp, woken, folded in),
+on the clock of mayag's `MAYAG_PHOTON=3`.
+**Keys typed ahead go where they were meant**: after a command that asks
+the frame for something of its own (Choose Theme's list), what is typed
+next waits for the frame to open it instead of landing in the file
+(`engine.cpp` `awaiting_frame`). **A big file stays quick to
 type in**: nothing a key asks of the parser waits for it; a parse that would
 take longer runs on another thread and the tree so far answers meanwhile
-(elispp `treesit-defer-slow-parses`). `EEMACS_STALL=MS` prints what Lisp is
-in, Lisp functions first, whenever it has kept the keys waiting MS
-milliseconds. The palette also has Sort Lines (and Z to A), Remove Duplicate
+(elispp `treesit-defer-slow-parses`). A buffer's text has a gap where the
+typing is (elispp `editor/gap_text.hpp`), so a letter in the middle of a
+23 MB file moves nothing; a file is read, searched and saved without a copy
+made of it whole; and a language server is not asked for the colours of a
+file past 2 000 000 characters (its answer is every token at once, longer
+than the file: the grammar's colours stay), is told a saved file's text only
+if it asked, and is sent a long text as its pipe takes it. On that 23 MB
+file `eemacs-gui-latency` says: a key 0.3 ms of Lisp (it was 21), a save
+0.15 s (1.2), opening it 0.42 s (0.88). A file that is one line (2 MB of
+minified JSON) is coloured for its first 20 000 bytes and plain after: the
+frame's lexer read the whole line again at every key (a key 25 ms of Lisp,
+now 4), and a bracket whose pair is further than Emacs looks for one is not
+painted as a wrong one. `EEMACS_STALL=MS` prints what Lisp
+is in, Lisp functions first, whenever it has kept the keys waiting MS
+milliseconds; with `EEMACS_STALL_EVERY=MS` it says so again every MS while
+the wait lasts, which counted is a profile (`EEMACS_STALL_NATIVE=1` adds the
+machine's frames, and can hang: the unwinder is not for signal handlers).
+The palette also has Sort Lines (and Z to A), Remove Duplicate
 Lines, Reverse Lines, Trim Trailing Spaces, Uppercase, Lowercase, Title Case
 and Delete Line: on the selection, else the file (lines) or the word.
 
@@ -301,6 +444,14 @@ Nothing waits that doesn't have to (`src/gui/app/main.cpp`, `launch.cpp`):
   server wrote (Markdown) with the `Prose` control — headings, inline code,
   lists, code blocks coloured by their language — the same control that
   draws a Markdown file's preview, and the card is as wide as what it says.
+  The preview (Ctrl+Shift+V, or Ctrl+K V beside the text; it follows what is
+  typed) reads what a README is written with: tables with their columns'
+  sides, task lists, quotes that hold lists and code as deep as they are
+  written, GitHub's alerts (`> [!NOTE]`) in their colours, what is written
+  under a list's item, links by name and footnotes, character references,
+  `<kbd>` `<br>` `<img>`. A picture is not drawn yet: its words stand for it
+  and lead to it. A link to a heading of the same page does not scroll to it,
+  and the page does not follow the cursor in the text.
   A long signature wraps inside the card; a card with no room under its word
   opens over it instead of covering it.
 - **While a word is being completed** its line's problem is underlined but not

@@ -18,7 +18,22 @@ Save Without Formatting leaves everything as it is.)"
       (save-restriction
         (widen)
         (unless (derived-mode-p 'markdown-mode 'markdown-ts-mode 'eemacs-markdown-mode)
-          (let ((delete-trailing-lines nil)) (delete-trailing-whitespace (point-min) (point-max))))
+          ;; (spaces and tabs, found as those characters.  `delete-trailing-whitespace'
+          ;; asks each character's syntax, which has the mode work out the syntax of
+          ;; the whole file first: 50 ms of every save of a 3 MB C file.)
+          ;; (As two plain strings: those are found by skipping, a regexp is
+          ;; tried at every space of the file.)
+          (dolist (tail '(" \n" "\t\n"))
+            (goto-char (point-min))
+            (while (search-forward tail nil t)
+              (backward-char 1)
+              (let ((end (point)))
+                (skip-chars-backward " \t")
+                (delete-region (point) end))))
+          (goto-char (point-max))   ; (a last line with no newline after it)
+          (let ((end (point)))
+            (skip-chars-backward " \t")
+            (delete-region (point) end)))
         ;; one newline at the end, whatever was there
         (goto-char (point-max))
         (skip-chars-backward "\n")

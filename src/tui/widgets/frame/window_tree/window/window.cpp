@@ -52,7 +52,7 @@ Element Window::view() const {
         if (no_trailing) d.trailing_whitespace = false;
         if (caret) d.caret = *caret;
         rows.push_back(TextArea{
-            .window = id, .selected = selected, .vp = vp, .display = d, .ix = ix,
+            .window = id, .selected = selected, .keys = keys, .vp = vp, .display = d, .ix = ix,
         });
     }
     if (lisp_mode_line) lisp_row(*lisp_mode_line, selected ? Face::mode_line : Face::mode_line_inactive, 0);

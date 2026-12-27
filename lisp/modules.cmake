@@ -29,6 +29,8 @@ set(EEMACS_LISP_MODULES
     code/eemacs-blame.el
     code/eemacs-treesit.el
     code/eemacs-indent.el
+    code/eemacs-languages.el
+    code/eemacs-servers.el
     code/eemacs-hunks.el
     code/eemacs-signature.el
     code/eemacs-diagnostics.el

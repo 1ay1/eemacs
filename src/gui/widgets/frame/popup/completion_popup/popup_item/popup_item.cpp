@@ -1,6 +1,6 @@
 #include <eemacs/gui/widgets/frame/popup/completion_popup/popup_item/popup_item.hpp>
 
-#include <eemacs/gui/core/matched.hpp>
+#include <eemacs/gui/widgets/controls/matched_text/matched_text.hpp>
 #include <eemacs/gui/face/face.hpp>
 #include <eemacs/gui/widgets/controls/badge/badge.hpp>
 #include <eemacs/gui/widgets/controls/list_row/list_row.hpp>
@@ -40,7 +40,7 @@ Node PopupItem::view(const Ctx& c) const {
                                   ? item.label.find('(') : at;
     const std::string_view name = std::string_view(item.label).substr(0, paren);
     std::vector<Node> said;
-    said.push_back(matched_text(name, item.matches, l.code - 0.5f, face::fg_default, face::fg_accent, true));
+    said.push_back(MatchedText{.text = name, .matches = &item.matches, .size = l.code - 0.5f, .base = face::fg_default, .hit = face::fg_accent, .mono = true}.view(c));
     if (paren != std::string::npos)
         said.push_back((text_owned(item.label.substr(paren)) | font(l.code - 0.5f) | monospace | no_ligatures | fg(face::fg_dim) |
                         ellipsis | shrink() | min_size(0, 0)).build());

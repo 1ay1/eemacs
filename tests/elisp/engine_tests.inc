@@ -463,7 +463,9 @@ void test_engine() {
             CHECK(answered && jumping < 1.5);
             std::printf("  open while starting %.2f s, save %.2f s, click during a jump %.2f s\n", starting, saving, jumping);
             (void)e.eval("(progn (dolist (p (process-list)) (when (member \"4\" (process-command p)) (delete-process p)))"
-                         " (dolist (n '(\"one.c\" \"two.c\")) (with-current-buffer n (set-buffer-modified-p nil) (kill-buffer)))"
+                         // (by their files: another test's one.c gives this one a longer name)
+                         " (dolist (f '(\"" + (root / "one.c").string() + "\" \"" + (root / "two.c").string() + "\"))"
+                         "   (when-let* ((b (get-file-buffer f))) (with-current-buffer b (set-buffer-modified-p nil) (kill-buffer))))"
                          " (setq eglot-server-programs eemacs--test-programs)"
                          " (eemacs-set-profile (if eemacs--test-profile 'beginner 'emacs) 'pc))");
         }
@@ -918,7 +920,7 @@ void test_engine() {
         // what Emacs's own reports read
         CHECK(e.eval("(let ((g (garbage-collect))) (list (> (nth 2 (assq 'conses g)) 1000) (numberp (nth 1 (assq 'vector-slots g))) (file-directory-p exec-directory)))") == "(t t t)");
         // what isn't text to edit gets no line numbers, guides or whitespace marks
-        for (const std::string open : {"(dired \"" + dir.string() + "\")", std::string("(customize-group 'recentf)"), std::string("(calendar)")}) {
+        for (const std::string& open : {"(dired \"" + dir.string() + "\")", std::string("(customize-group 'recentf)"), std::string("(calendar)")}) {
             (void)e.eval("(progn " + open + " nil)");
             e.wait_idle();
             const auto* app = shown(*e.snapshot());
@@ -1319,6 +1321,36 @@ void test_engine() {
         clean();
     }
     {
+        std::printf("engine: where Emacs has no mode, a server's tokens are drawn over the lexer's colours\n");
+        (void)e.eval("(progn (switch-to-buffer (get-buffer-create \"over.kt\")) (erase-buffer)"
+                     " (insert \"val total = \\\"a\\\" // c\\n\") (emacs-lisp-mode) (goto-char 1))");
+        CHECK(e.wait_idle(10));
+        {
+            const auto s = e.snapshot();
+            const auto* b = shown(*s);
+            CHECK(b && b->doc.external_syntax());   // (a mode of Emacs's colours it)
+        }
+        // (a semantic tokens mode sets the defaults so, and font-lock has been here)
+        (void)e.eval("(progn (eemacs-kotlin-mode) (setq-local font-lock-defaults '(nil t))"
+                     " (with-silent-modifications (put-text-property (point-min) (point-max) 'fontified t)"
+                     "   (put-text-property 5 10 'face '(eglot-semantic-class))))");
+        CHECK(e.wait_idle(10));
+        const auto s = e.snapshot();
+        const auto* b = shown(*s);
+        using S = eemacs::core::Syntax;
+        auto kind = [&](std::string_view word) {
+            if (!b) return S::text;
+            const auto text = b->doc.line(0);
+            for (const auto& sp : b->doc.syntax(0))
+                if (text.substr(sp.beg, sp.end - sp.beg) == word) return sp.syntax;
+            return S::text;
+        };
+        CHECK(b && b->doc.lang() == eemacs::core::Lang::kotlin && !b->doc.external_syntax());
+        CHECK(kind("val") == S::keyword && kind("total") == S::type && kind("\"a\"") == S::string && kind("// c") == S::comment);
+        (void)e.eval("(kill-buffer \"over.kt\")");
+        clean();
+    }
+    {
         std::printf("engine: invisible text, display strings and overlay strings reach the window\n");
         (void)e.eval("(progn (switch-to-buffer (get-buffer-create \"*disp*\")) (erase-buffer)"
                      " (insert \"* Heading\\nbody one\\nbody two\\n* Next\\nint f(int x);\\nSECRET tail\\n\")"
@@ -1427,6 +1459,145 @@ void test_engine() {
         CHECK(e.eval("(progn (require 'eglot) (condition-case err (eglot--current-server-or-lose) (error (eemacs--refusal err))))") ==
               "\"The language server isn't running for this file\"");
         CHECK(e.eval("(condition-case err (jsonrpc-error \"boom\") (error (eemacs--refusal err)))") == "nil");
+        // a change that was announced and never made (capitals of capitals) is not sent to the server
+        CHECK(e.eval("(with-temp-buffer (insert \"abc\") (setq-local eglot--recent-changes"
+                     " (list (list '(:line 0 :character 0) '(:line 0 :character 3) (cons 1 (point-min-marker)) (cons 4 (point-max-marker)))"
+                     "       (list '(:line 0 :character 0) '(:line 0 :character 1) 1 \"a\")))"
+                     " (eemacs--eglot-only-made-changes) (list (length eglot--recent-changes) (nth 2 (car eglot--recent-changes))))") == "(1 1)");
+        CHECK(e.eval("(advice-member-p 'eemacs--eglot-only-made-changes 'eglot--signal-textDocument/didChange)") != "nil");
+        // keys typed after a command asked the frame for something of its own (Choose Theme)
+        // wait for what the frame opens: they are its answer, not text for the file
+        (void)e.eval("(progn (setq eemacs--frontend-answered (car eemacs--frontend-request) eemacs--test-got nil)"
+                     " (global-set-key (kbd \"<f5>\") (lambda () (interactive) (eemacs--run-in-frontend \"test\"))))");
+        (void)e.keys("<f5>");
+        (void)e.type("ab");
+        (void)e.post("(setq eemacs--frontend-answering t)");   // as the frame does when it sees the request
+        (void)e.post("(setq eemacs--test-got (read-string \"? \"))");
+        (void)e.post("(setq eemacs--frontend-answering nil eemacs--frontend-answered (car eemacs--frontend-request))");
+        CHECK(e.wait_for(e.keys("RET")));
+        CHECK(e.eval("eemacs--test-got") == "\"ab\"");
+        // ...and nothing else jumps the queue: a job that is not the frame's answer runs after the keys before it
+        (void)e.eval("(with-current-buffer (get-buffer-create \"*held*\") (erase-buffer) (switch-to-buffer (current-buffer)))");
+        (void)e.keys("<f5>");
+        (void)e.type("xy");
+        (void)e.post("(setq eemacs--test-got (buffer-string))");
+        CHECK(e.wait_for(e.post("(setq eemacs--frontend-answered (car eemacs--frontend-request))"), 5));
+        CHECK(e.eval("eemacs--test-got") == "\"xy\"");
+        (void)e.eval("(progn (setq eemacs--frontend-answered nil) (global-unset-key (kbd \"<f5>\")) (kill-buffer \"*held*\"))");
+        // a language Emacs has no mode for: its comments, and new lines indented by its brackets
+        CHECK(e.eval("(with-temp-buffer (let ((buffer-file-name \"/tmp/a.kt\")) (delay-mode-hooks (set-auto-mode)) (list major-mode comment-start)))") ==
+              "(eemacs-kotlin-mode \"// \")");
+        CHECK(e.eval("(with-temp-buffer (eemacs-kotlin-mode) (setq-local standard-indent 4) (insert \"fun f() {\\n\") (indent-according-to-mode) (current-column))") == "4");
+        CHECK(e.eval("(with-temp-buffer (eemacs-kotlin-mode) (insert \"fun f() {\\n    g()\\n    }\") (indent-according-to-mode) (current-indentation))") == "0");
+        CHECK(e.eval("(with-temp-buffer (eemacs-kotlin-mode) (insert \"  foo(a,\\n      b)\\n\") (indent-according-to-mode) (current-column))") == "2");
+        // (a line with text on it stays where its writer put it)
+        CHECK(e.eval("(with-temp-buffer (eemacs-haskell-mode) (insert \"f x =\\n    y\") (indent-according-to-mode) (current-indentation))") == "4");
+        CHECK(e.eval("(with-temp-buffer (eemacs-ocaml-mode) (insert \"x\\n\") (goto-char 1) (setq buffer-file-name \"/tmp/a.ml\") (eemacs-comment)"
+                     " (prog1 (buffer-string) (setq buffer-file-name nil) (set-buffer-modified-p nil)))") == "\"(* x *)\n\"");
+        CHECK(e.eval("(mapcar (lambda (n) (with-temp-buffer (let ((buffer-file-name n)) (delay-mode-hooks (set-auto-mode)) major-mode)))"
+                     " '(\"/tmp/a.mm\" \"/tmp/a.ml\" \"/tmp/x.service\" \"/tmp/a.ms\" \"/tmp/Jenkinsfile\" \"/tmp/a.conf.j2\"))") ==
+              "(objc-mode eemacs-ocaml-mode conf-unix-mode nroff-mode eemacs-groovy-mode conf-mode)");
+        // every one of them is a language the lexer knows by that id, and each of its files is that language's
+        CHECK(e.eval("(let (bad) (pcase-dolist (`(,_ ,id ,files . ,_) eemacs--code-languages)"
+                     "  (let ((as (eemacs--language-of (symbol-name id))))"
+                     "    (unless as (push id bad))"
+                     "    (dolist (f files)"
+                     "      (unless (equal as (eemacs--language-of (if (string-prefix-p \"/\" f) (concat \"/tmp\" f) (concat \"/tmp/x.\" f))))"
+                     "        (push (cons id f) bad)))))"
+                     " bad)") == "nil");
+        CHECK(e.eval("(list (eemacs--language-of \"/tmp/a.kt\") (eemacs--language-of \"c++\") (eemacs--language-of \"/tmp/a.thrift\") (eemacs--language-of \"/tmp/notes.txt\")"
+                     " (and (member \"suspend\" (eemacs--language-words \"kotlin\")) t) (eemacs--language-words \"/tmp/a.thrift\")"
+                     " (with-temp-buffer (eemacs-kotlin-mode) eemacs--code-language)"
+                     " (mapcar (lambda (n) (with-temp-buffer (let ((buffer-file-name n)) (delay-mode-hooks (set-auto-mode)) major-mode)))"
+                     "  '(\"/tmp/a.jsonl\" \"/tmp/a.pgsql\" \"/tmp/Snakefile\" \"/tmp/a.luau\" \"/tmp/a.res\" \"/tmp/requirements.txt\" \"/tmp/a.sml\")))") ==
+              "(\"kotlin\" \"cpp\" \"code-slash\" nil t nil \"kotlin\""
+              " (js-json-mode sql-mode python-mode lua-mode eemacs-rescript-mode eemacs-requirements-mode eemacs-sml-mode))");
+        // whether a grammar knows a keyword is asked once
+        CHECK(e.eval("(let ((n 0)) (clrhash eemacs--ts-valid)"
+                     " (list (eemacs--ts-valid-once (lambda (&rest _) (setq n (1+ n)) t) 'c \"q\")"
+                     "       (eemacs--ts-valid-once (lambda (&rest _) (setq n (1+ n)) t) 'c \"q\")"
+                     "       (eemacs--ts-valid-once (lambda (&rest _) (setq n (1+ n)) nil) 'c \"r\")"
+                     "       (eemacs--ts-valid-once (lambda (&rest _) (setq n (1+ n)) t) 'c \"r\") n))") == "(t t nil nil 2)");
+        // saving tidies: spaces and tabs at line ends go (the last line's too), one newline ends the file
+        CHECK(e.eval("(with-temp-buffer (insert \"a  \\nb\\t\\n c \\t \\n\\n  \\nd e\\t \") (setq buffer-file-name \"/tmp/tidy.txt\")"
+                     " (let ((eemacs-beginner t) (eemacs-tidy-on-save t)) (eemacs--tidy-before-save))"
+                     " (prog1 (buffer-string) (setq buffer-file-name nil) (set-buffer-modified-p nil)))") == "\"a\nb\n c\n\n\nd e\n\"");
+        // Format Document leaves a file nothing here has rules for
+        CHECK(e.eval("(with-temp-buffer (text-mode) (insert \"a b\\n  c\\nd\\n\") (eemacs-format) (buffer-string))") == "\"a b\n  c\nd\n\"");
+        // a file whose grammar is not built yet is edited in the small mode, not `fundamental-mode'
+        CHECK(e.eval("(with-temp-buffer (let ((buffer-file-name \"/tmp/a.go\")) (delay-mode-hooks (set-auto-mode))"
+                     " (and (memq major-mode '(go-ts-mode eemacs-go-mode)) t)))") == "t");
+        // with no language server: the language's own words, where the lexer has its table
+        CHECK(e.eval("(list (and (member \"def\" (eemacs--language-words \"/x/a.py\")) t) (eemacs--language-words \"/x/a.thrift\"))") == "(t nil)");
+        CHECK(e.eval("(with-temp-buffer (insert \"alpha beta\\n\") (setq buffer-file-name \"/x/a.py\")"
+                     " (prog1 (let ((w (eemacs-popup--words))) (list (car w) (and (member \"lambda\" w) t)))"
+                     "   (setq buffer-file-name nil)))") == "(\"beta\" t)");
+        // a server is fetched without running anything of the package, into eemacs's own folder; never from a test
+        CHECK(e.eval("(let ((c (eemacs--server-command '(\"x-server\" \"X\" (x-mode) npm \"x-pkg\"))))"
+                     " (list (car c) (and (member \"--ignore-scripts\" c) t) (car (last c)) (and (member (eemacs--server-dir) c) t)))") ==
+              "(\"npm\" t \"x-pkg\" t)");
+        CHECK(e.eval("(let ((c (eemacs--server-command (assoc \"lua-language-server\" eemacs--server-recipes))))"
+                     " (list (car c) (and (member \"LuaLS/lua-language-server\" c) t) (seq-some (lambda (a) (string-match-p \"%[AX]\" a)) (nthcdr 3 c))))") ==
+              "(\"sh\" t nil)");
+        // the code in a Markdown file's fence is coloured as its language: a comment in it is no heading
+        CHECK(e.eval("(eemacs--lex \"python\" \"x = 1 # \u00e9\\ndef f\")") == "((2 3 . 8) (4 5 . 4) (6 9 . 6) (10 13 . 1) (14 15 . 3))");
+        CHECK(e.eval("(list (eemacs--lex \"nonsense\" \"a\") (eemacs--lex \"kt\" \"\"))") == "(nil nil)");
+        CHECK(e.eval("(with-temp-buffer (insert \"# T\\n```python\\ndef f(): # c\\n    return None\\n```\\n# U `x`\\n~~~\\n# plain\\n\")"
+                     " (eemacs-markdown-mode) (font-lock-ensure)"
+                     " (mapcar (lambda (s) (goto-char (point-min)) (search-forward s) (get-text-property (match-beginning 0) 'face))"
+                     "  '(\"# T\" \"def\" \"f(\" \"# c\" \"None\" \"# U\" \"# plain\")))") ==
+              "(font-lock-keyword-face font-lock-keyword-face font-lock-function-name-face font-lock-comment-face"
+              " font-lock-constant-face font-lock-keyword-face nil)");
+        // a page's style sheet is marked as CSS without losing that it is coloured (it was coloured again, alone,
+        // from the middle of its line: the <style> before it went plain)
+        CHECK(e.eval("(with-temp-buffer (insert \"<p>\\n  <style>a { color: red }\\n  b { top: 0 }\\n  </style>\\n</p>\\n\") (mhtml-mode)"
+                     " (put-text-property (point-min) (point-max) 'fontified t)"
+                     " (syntax-propertize (point-max))"
+                     " (goto-char (point-min)) (search-forward \"color\")"
+                     " (list (get-text-property (point) 'fontified) (and (get-text-property (point) 'mhtml-submode) t)"
+                     "  (text-property-any (point-min) (point-max) 'fontified nil)))") == "(t t nil)");
+        // a script, a script of JSON and a style sheet that each take one line are coloured as what they are,
+        // and the tags around them as tags
+        CHECK(e.eval("(with-temp-buffer (insert \"<script>const a = true;</script>\\n\""
+                     " \"<script type=\\\"application/ld+json\\\">{\\\"k\\\": null}</script>\\n<style>a { color: red; }</style>\\n\")"
+                     " (mhtml-mode) (font-lock-ensure)"
+                     " (append (mapcar (lambda (s) (goto-char (point-min)) (search-forward s) (get-text-property (match-beginning 0) 'face))"
+                     "          '(\"const\" \"true\" \"script>\\n\" \"null\" \"color\" \"style>\\n\"))"
+                     "  (mapcar (lambda (s) (goto-char (point-min)) (search-forward s)"
+                     "            (mhtml--submode-name (get-text-property (match-beginning 0) 'mhtml-submode)))"
+                     "          '(\"const\" \"null\" \"color\"))))") ==
+              "(font-lock-keyword-face font-lock-constant-face font-lock-function-name-face font-lock-constant-face css-property"
+              " font-lock-function-name-face \"JS\" \"JSON\" \"CSS\")");
+        // every recipe makes a whole command (no sign left for the computer's kind), and the release that is
+        // on its maker's own site is asked for by its version; a tool this computer lacks is mentioned once
+        CHECK(e.eval("(let (bad) (dolist (r eemacs--server-recipes)"
+                     "  (let ((c (eemacs--server-command r)))"
+                     "    (unless (and (consp c) (seq-every-p #'stringp c)"
+                     "                 (not (seq-some (lambda (a) (string-match-p \"%[A-Z]\" a)) (if (equal (car c) \"sh\") (nthcdr 3 c) c))))"
+                     "      (push (car r) bad))))"
+                     " (list bad (length eemacs--server-recipes)"
+                     "  (car (last (eemacs--server-command (assoc \"terraform-ls\" eemacs--server-recipes)) 3))))") ==
+              "(nil 38 \"https://releases.hashicorp.com/terraform-ls/{v}/terraform-ls_{v}_linux_amd64.zip\")");
+        CHECK(e.eval("(let ((eemacs--server-said 'unread)) (list (eemacs--server-said-p \"Xlang\") (and (eemacs--server-said-p \"Xlang\") t)"
+                     " (let ((eemacs--server-said 'unread)) (and (eemacs--server-said-p \"Xlang\") t))"
+                     " (progn (delete-file (expand-file-name \"mentioned\" (eemacs--server-dir))) nil)))") == "(nil t t nil)");
+        // package.json is completed against its schema, unless the project says what its servers are told
+        CHECK(e.eval("(progn (require 'eglot) (and (plist-get (plist-get (default-value 'eglot-workspace-configuration) :json) :schemas) t))") == "t");
+        // what a recipe fetches is what one of its modes runs (a server nothing starts is a download for nothing),
+        // and CMake's is started the way it reads its arguments
+        CHECK(e.eval("(let (bad) (dolist (r eemacs--server-recipes)"
+                     "  (let ((name (regexp-quote (prin1-to-string (car r)))) hit)"
+                     "    (dolist (e eglot-server-programs)"
+                     "      (let* ((k (car e)) (modes (mapcar (lambda (x) (if (consp x) (car x) x))"
+                     "                (cond ((symbolp k) (list k)) ((keywordp (cadr k)) (list (car k))) (t k)))))"
+                     "        (when (and (seq-intersection modes (nth 2 r))"
+                     "                   (or (functionp (cdr e)) (string-match-p name (prin1-to-string (cdr e)))))"
+                     "          (setq hit t))))"
+                     "    (unless hit (push (car r) bad))))"
+                     " (list bad (and (string-match-p (regexp-quote \"(\\\"neocmakelsp\\\" \\\"stdio\\\")\") (prin1-to-string eglot-server-programs)) t)))") ==
+              "(nil t)");
+        CHECK(e.eval("(with-temp-buffer (setq buffer-file-name \"/tmp/a.py\") (python-mode) (eemacs--server-wanted)"
+                     " (prog1 (list eemacs--server-queue (process-live-p eemacs--server-process)) (setq buffer-file-name nil)))") == "(nil nil)");
         // a click in a no-focus child frame runs the binding there, and the
         // selected window stays the parent's (corfu's candidate clicks)
         CHECK(e.eval("(let* ((p (selected-frame)) (before (selected-window)) (picked nil)"

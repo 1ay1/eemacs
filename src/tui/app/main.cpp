@@ -83,6 +83,7 @@ int main(int argc, char** argv) {
     // a saved setup answers the first-run question; --emacs / --beginner pick
     // one for this launch; --no-config reads and writes nothing
     g_config = eemacs::core::config_dir().string();
+    eemacs::tui::g_caret.own = true;   // a terminal: its cursor is the caret
     std::filesystem::path emacs_init = eemacs::core::emacs_init_file();
     std::vector<std::string> args;   // folders and files to open
     for (int i = 1; i < argc; ++i) {
@@ -104,6 +105,7 @@ int main(int argc, char** argv) {
         return maya::run<live::App>({
             .title        = "eemacs",
             .mouse        = true,
+            .hover_motion = true,   // a card for the word the pointer rests on
             .theme        = eemacs::tui::themes::fallback(),
         });
     }

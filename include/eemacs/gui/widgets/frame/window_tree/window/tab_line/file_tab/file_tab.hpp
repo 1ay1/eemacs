@@ -38,6 +38,7 @@ struct FileTab {
     bool         current = false;    ///< the one its window shows
     bool         active = true;      ///< its window is the selected one
     bool         terminal = false;   ///< a shell's tab
+    bool         lifted = false;     ///< being dragged elsewhere: faint where it was
     float        width = 160;
 
     /// What a tab takes beside its name: pad + icon + gap + gap + close + pad (+ separator).

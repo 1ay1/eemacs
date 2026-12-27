@@ -155,8 +155,12 @@ Cached on the active keymaps: `menu-bar-keymap' is too dear per keystroke."
   (let* ((w (if (minibufferp (window-buffer (selected-window)))
                 (or (minibuffer-selected-window) (frame-first-window))
               (selected-window)))
-         (all (if (eq w (selected-window)) (eemacs--menu-bar-extras-1)
-                (with-selected-window w (eemacs--menu-bar-extras-1)))))
+         ;; (in the window's own buffer: a file opened from a timer or a server's
+         ;; answer left another one current, and its mode's menu, "C/C++", stood
+         ;; in the bar over a Go file)
+         (all (with-current-buffer (window-buffer w)
+                (if (eq w (selected-window)) (eemacs--menu-bar-extras-1)
+                  (with-selected-window w (eemacs--menu-bar-extras-1))))))
     (if (not (bound-and-true-p eemacs-beginner)) all
       (delq nil (mapcar (lambda (it)
                           (let ((rename (assoc (cadr it) eemacs--beginner-menu-labels))

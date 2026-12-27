@@ -14,6 +14,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -99,6 +100,16 @@ struct HoverTarget {
 struct Model {
     /// The engine's latest picture (backend.hpp); null only on the bench.
     std::shared_ptr<const eemacs::core::Snapshot> snapshot;
+    /// Keys drawn before Lisp ran them (ahead.cpp), oldest first: where each is in
+    /// Lisp's input, and what it typed ("": Backspace). One leaves when a snapshot
+    /// has it; what is left is drawn again over a snapshot that has not.
+    struct Ahead { std::uint64_t seq = 0; std::string text; };
+    std::vector<Ahead>       ahead;
+    /// What colour Lisp gave a word or an operator drawn ahead, by what it was
+    /// and what it followed (ahead.cpp), for the next time the same is typed;
+    /// and the faces those colours are numbers of.
+    std::unordered_map<std::string, std::uint32_t> ahead_seen;
+    std::shared_ptr<const eemacs::core::FaceSet>   ahead_faces;
     int                      engine_profile = -1;   // the profile Lisp was last told
     bool                     profile_asked = false; // ... and hasn't shown yet (until then its own isn't followed)
     /// The faces Lisp last reported, and the frame theme made from them
@@ -199,7 +210,7 @@ struct Model {
         bool restore_session = true;
         bool animations = true;
         int  cursor_style = 0;     // block / bar / underline
-        bool cursor_blink = true;
+        int  cursor_blink = 2;     // off / on and off / fading
         int  accent = 0;           // the theme's own / one of its hues (EmacsTheme::hues, 1-based)
         int  code_font = 0;        // automatic / a family (Setting::code_font's options)
         int  panel_side = 0;       // left / right
@@ -252,8 +263,9 @@ struct Model {
     std::optional<HoverTarget> hover;           // the card on screen
     std::optional<mayag::Vec2> pointer;         // where it last was
     std::optional<mayag::Vec2> menu_at;         // ... at the press that opened a context menu: it stays there
-    /// A file tab being dragged to another pane (`moved`: far enough to mean it).
-    struct TabDrag { WindowId window{}; std::string name; bool moved = false; };
+    /// A file being dragged to a pane: its tab, from pane `window`; or, from
+    /// the project panel, the file at `path` (`moved`: far enough to mean it).
+    struct TabDrag { WindowId window{}; std::string name; bool moved = false; std::string path{}; };
     std::optional<TabDrag>     tab_drag;
     std::string                title;                  // the OS window's, as last set
     bool                       side_wheel = false;     // the wheel turning now has Shift held: sideways
@@ -263,6 +275,10 @@ struct Model {
     /// Each window's text rect as layout last placed it (registered in view()),
     /// so a raw pointer position maps to a buffer position in update().
     mutable std::map<std::uint16_t, mayag::Tracked> text_rects;
+    /// Each pane (tabs to mode line) likewise; and, while a tab is dragged,
+    /// each tab's (window id << 8 | its index), for where it would land.
+    mutable std::map<std::uint16_t, mayag::Tracked> pane_rects;
+    mutable std::map<std::uint32_t, mayag::Tracked> tab_rects;
     /// The terminals the window runs itself (shell.hpp): the last of Lisp's
     /// requests done, where each one's cells were drawn (for the pointer),
     /// and the part of a row the wheel has turned so far.

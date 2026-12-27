@@ -28,6 +28,7 @@ struct FrameStatus {
 struct Status {
     Look        look{};
     FrameStatus status{};
+    float       room = 0;   ///< the width it may take (0: any); what doesn't fit is left out, least needed first
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

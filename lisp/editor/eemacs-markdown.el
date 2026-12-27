@@ -5,6 +5,49 @@
 (require 'cl-lib)
 (require 'seq)
 
+(declare-function eemacs--lex "engine.cpp")
+
+(defconst eemacs--lex-faces
+  [nil font-lock-keyword-face font-lock-type-face font-lock-function-name-face font-lock-number-face
+       font-lock-string-face font-lock-comment-face font-lock-constant-face font-lock-operator-face
+       font-lock-punctuation-face font-lock-preprocessor-face font-lock-property-use-face font-lock-builtin-face
+       font-lock-keyword-face]
+  "The face of each kind of run `eemacs--lex' tells of.")
+
+(defconst eemacs--md-fence "^ \\{0,3\\}\\(?:```+\\|~~~+\\)[ \t]*\\([^ \t\n`{]*\\)"
+  "A line that opens or closes a block of code; group 1 is the language an opening one names.")
+
+(defun eemacs--md-fences (limit)
+  "Colour the code in every fence between point and LIMIT as its language.
+The code is not Markdown: a `# comment' in it is no heading, nor `*args' the
+start of emphasis.  Font-lock's matcher: it paints, and matches nothing."
+  (let ((from (point)) open lang)
+    ;; the fence point is in, if it is in one: the lines above say
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward eemacs--md-fence from t)
+        (if open (setq open nil)
+          (setq lang (match-string-no-properties 1) open (min (point-max) (1+ (line-end-position)))))))
+    (save-excursion
+      (while (or open
+                 (and (< (point) limit) (re-search-forward eemacs--md-fence limit t)
+                      (setq lang (match-string-no-properties 1) open (min (point-max) (1+ (line-end-position))))))
+        (goto-char open)
+        (let* ((end (if (re-search-forward eemacs--md-fence nil t) (line-beginning-position) (point-max)))
+               (lo (max open from)) (hi (min end limit)))
+          (when (< lo hi)
+            (put-text-property lo hi 'face nil)
+            ;; (what is above in the block says what this is; a block of thousands of lines is
+            ;; somebody's data, left as it is)
+            (when (and (fboundp 'eemacs--lex) (not (string-empty-p lang)) (< (- hi open) 60000))
+              (pcase-dolist (`(,b ,e . ,kind) (eemacs--lex lang (buffer-substring-no-properties open hi)))
+                (let ((b (+ open b)) (e (+ open e)) (face (aref eemacs--lex-faces kind)))
+                  (when (and face (< b hi) (> e lo))
+                    (put-text-property (max b lo) (min e hi) 'face face))))))
+          (goto-char (if (< end (point-max)) (min (point-max) (1+ (save-excursion (goto-char end) (line-end-position)))) end))
+          (setq open nil)))))
+  nil)
+
 (define-derived-mode eemacs-markdown-mode text-mode "Markdown"
   "Markdown with its headings, emphasis, code and links coloured."
   (setq-local font-lock-defaults
@@ -15,10 +58,13 @@
                  ("`[^`\n]+`" 0 'font-lock-string-face)
                  ("\\*\\*[^*\n]+\\*\\*\\|__[^_\n]+__" 0 'bold)
                  ("\\(?:^\\|[^*\\w]\\)\\(\\*[^* \n][^*\n]*\\*\\)" 1 'italic)
-                 ("!?\\[\\([^]\n]*\\)\\](\\([^)\n]*\\))" (1 'font-lock-function-name-face) (2 'font-lock-constant-face)))
+                 ("!?\\[\\([^]\n]*\\)\\](\\([^)\n]*\\))" (1 'font-lock-function-name-face) (2 'font-lock-constant-face))
+                 (eemacs--md-fences))
                 t)
               imenu-generic-expression '((nil "^#\\{1,6\\} +\\(.*?\\)#* *$" 1))
-              comment-start "<!-- " comment-end " -->"))
+              comment-start "<!-- " comment-end " -->")
+  ;; a fence typed or taken away changes what everything under it is
+  (setq-local jit-lock-contextually t))
 ;; Emacs has a Markdown mode only with a grammar or a package installed
 (unless (seq-some (lambda (e) (and (stringp (car e)) (string-match-p (car e) "x.md") (commandp (cdr e)) (not (eq (cdr e) 'markdown-ts-mode-maybe))))
                   auto-mode-alist)

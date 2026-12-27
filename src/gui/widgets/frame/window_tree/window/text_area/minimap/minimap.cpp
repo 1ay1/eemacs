@@ -5,6 +5,7 @@
 #include <memory>
 
 #include <eemacs/gui/core/target.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/text_area/minimap/minimap_bars/minimap_bars.hpp>
 
 namespace eemacs::gui {
 
@@ -32,23 +33,6 @@ using Rgb_ = mayag::Color<mayag::Srgb>;
     return t.fg_default;
 }
 
-struct Bars {
-    std::vector<mayag::DrawList::RectFill> bars;
-    float w = 0, h = 0;
-};
-
-/// One node that draws `data`'s rectangles, however many there are.
-[[nodiscard]] Node canvas_of(std::shared_ptr<Bars> data) {
-    mayag::Style st;
-    st.layout.width = mayag::px(data->w);
-    st.layout.height = mayag::px(data->h);
-    const mayag::CanvasFn paint = [](mayag::DrawList& dl, const mayag::Rect& f, const void* u) {
-        const auto& d = *static_cast<const Bars*>(u);
-        dl.fill_rects(d.bars, f.origin, {d.w > 0 ? f.width() / d.w : 1.0f, d.h > 0 ? f.height() / d.h : 1.0f});
-    };
-    return Node::make_canvas(paint, std::shared_ptr<const void>(std::move(data)), std::move(st));
-}
-
 } // namespace
 
 double Minimap::first_line(int lines, double top, double rows, float height) noexcept {
@@ -66,7 +50,7 @@ double Minimap::top_for(float y, int lines, double rows, float height) noexcept 
     return std::clamp((y / kRow - rows / 2) / (fit - rows), 0.0, 1.0) * last;
 }
 
-Node Minimap::view(const Ctx&) const {
+Node Minimap::view(const Ctx& c) const {
     using namespace mayag::dsl;
     const Text& t = *text;
     const Look& l = look;
@@ -80,8 +64,8 @@ Node Minimap::view(const Ctx&) const {
     // the bars are built again only when a line among them changed
     mayag::MemoKey key;
     key.add(t.doc.id()).add(from).add(to).add(t.faces ? t.faces->tick : 0).add(tab).add(std::uint64_t{0x3141'7a90});
-    for (const Rgb_ c : {l.theme->fg_default, l.theme->fl_keyword, l.theme->fl_string, l.theme->fl_comment, l.theme->fg_error})
-        key.add(mayag::pack_rgba8(c));
+    for (const Rgb_ ink : {l.theme->fg_default, l.theme->fl_keyword, l.theme->fl_string, l.theme->fl_comment, l.theme->fg_error})
+        key.add(mayag::pack_rgba8(ink));
     for (int li = from; li < to; ++li) {
         const auto st = t.stamp(li);
         key.add(st.id).add(st.version);
@@ -92,7 +76,7 @@ Node Minimap::view(const Ctx&) const {
         for (const auto& f : *changes) key.add(f.line).add(static_cast<int>(f.mark));
     const float canvas_h = static_cast<float>(fit) * kRow;
     Node bars = mayag::memo(key, [&] {
-        auto data = std::make_shared<Bars>();
+        auto data = std::make_shared<MinimapBars::Bars>();
         data->w = kWidth;
         data->h = canvas_h;
         const EmacsTheme& th = *l.theme;
@@ -101,15 +85,15 @@ Node Minimap::view(const Ctx&) const {
         if (changes)
             for (const auto& f : *changes) {
                 if (f.line < from || f.line >= to || f.mark == FringeMark::breakpoint) continue;
-                const Rgb_ c = f.mark == FringeMark::added ? th.fg_success : f.mark == FringeMark::removed ? th.fg_error : th.fg_warning;
-                data->bars.push_back({mayag::Rect{0, row_y(f.line), 2, kRow}, c.fade(0.8f)});
+                const Rgb_ ink = f.mark == FringeMark::added ? th.fg_success : f.mark == FringeMark::removed ? th.fg_error : th.fg_warning;
+                data->bars.push_back({mayag::Rect{0, row_y(f.line), 2, kRow}, ink.fade(0.8f)});
             }
         if (diagnostics)
             for (const auto& d : *diagnostics) {
                 const int li = d.range.beg.line;
                 if (li < from || li >= to || d.severity == Severity::note) continue;
-                const Rgb_ c = d.severity == Severity::error ? th.fg_error : th.fg_warning;
-                data->bars.push_back({mayag::Rect{4, row_y(li) - 0.5f, kWidth - 4, kRow}, c.fade(0.30f)});
+                const Rgb_ ink = d.severity == Severity::error ? th.fg_error : th.fg_warning;
+                data->bars.push_back({mayag::Rect{4, row_y(li) - 0.5f, kWidth - 4, kRow}, ink.fade(0.30f)});
             }
         for (int li = from; li < to; ++li) {
             const std::string_view s = t.line(li);
@@ -138,7 +122,7 @@ Node Minimap::view(const Ctx&) const {
                                           ink(th, syn).fade(syn == Syn::comment ? 0.45f : 0.62f)});
             }
         }
-        return canvas_of(std::move(data));
+        return MinimapBars{.data = std::move(data)}.view(c);
     });
 
     std::vector<Node> layers;
@@ -152,7 +136,7 @@ Node Minimap::view(const Ctx&) const {
     // every match of a search, over the bars (they change at each key of the
     // search; the bars under them do not, and stay as they were built)
     if (decorations && !decorations->empty()) {
-        auto data = std::make_shared<Bars>();
+        auto data = std::make_shared<MinimapBars::Bars>();
         data->w = kWidth;
         data->h = canvas_h;
         const Rgb_ other = l.theme->fg_warning.fade(0.9f), here = l.theme->fg_accent;
@@ -169,7 +153,7 @@ Node Minimap::view(const Ctx&) const {
                                       at ? here : other});
             }
         }
-        if (!data->bars.empty()) layers.push_back((h(node(canvas_of(std::move(data)))) | absolute(0, shift)).build());
+        if (!data->bars.empty()) layers.push_back((h(node(MinimapBars{.data = std::move(data)}.view(c))) | absolute(0, shift)).build());
     }
     if (point_line >= from && point_line < to)   // where the cursor is
         layers.push_back((box() | size(kWidth - 4, kRow - 1) | bg(face::fade(face::fg_accent, 0.55f)) |

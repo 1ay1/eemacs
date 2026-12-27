@@ -33,6 +33,7 @@ struct Split {
     std::vector<WindowNode>        children;
     std::vector<float>             weights;   // one per child; missing ⇒ 1
     std::vector<float>             lisp_weights;   // the sizes Lisp last gave its children (empty: none)
+    std::vector<float>             asked;          // the sizes Lisp was asked for after a drag, until it answers
     std::shared_ptr<mayag::Tracked> extent = std::make_shared<mayag::Tracked>();
 };
 

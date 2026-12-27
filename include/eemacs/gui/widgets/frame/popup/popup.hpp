@@ -21,6 +21,8 @@
 #include <eemacs/gui/core/target.hpp>
 #include <eemacs/gui/widgets/frame/popup/chooser/chooser.hpp>
 #include <eemacs/gui/widgets/frame/popup/completion_popup/completion_popup.hpp>
+#include <eemacs/gui/widgets/frame/popup/drag_ghost/drag_ghost.hpp>
+#include <eemacs/gui/widgets/frame/popup/drop_zone/drop_zone.hpp>
 #include <eemacs/gui/widgets/frame/popup/find_bar/find_bar.hpp>
 #include <eemacs/gui/widgets/frame/popup/menu/menu.hpp>
 #include <eemacs/gui/widgets/frame/popup/palette/palette.hpp>
@@ -31,7 +33,7 @@
 
 namespace eemacs::gui {
 
-using Popup = std::variant<Menu, CompletionPopup, WhichKey, Transient, Tooltip, Palette, Chooser, FindBar, ThemeMenu>;
+using Popup = std::variant<Menu, CompletionPopup, WhichKey, Transient, Tooltip, Palette, Chooser, FindBar, ThemeMenu, DropZone, DragGhost>;
 
 namespace anchor {
 struct Below   { Target target; };
@@ -41,9 +43,10 @@ struct AtPoint { WindowId window; float back = 0; bool above = false; };   // ba
 struct AbovePoint { WindowId window; float shift = 0; };   // signature help: over the cursor's line (completion goes below)
 struct Docked  {};
 struct OverWindow { WindowId window; };   // over the top-right corner of a window's text
+struct Exactly { mayag::Vec2 at; };   // its corner here, in the window: never flipped (a drop zone on its pane)
 } // namespace anchor
 
-using Anchor = std::variant<anchor::Below, anchor::At, anchor::Under, anchor::AtPoint, anchor::AbovePoint, anchor::Docked, anchor::OverWindow>;
+using Anchor = std::variant<anchor::Below, anchor::At, anchor::Under, anchor::AtPoint, anchor::AbovePoint, anchor::Docked, anchor::OverWindow, anchor::Exactly>;
 
 struct Float {
     Popup  popup;
