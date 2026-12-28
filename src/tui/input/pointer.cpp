@@ -145,6 +145,7 @@ struct ShapeOf {
     Shape operator()(const target::ModeLine&)   const { return Shape::row_resize; }
     Shape operator()(const target::ScrollBar&)  const { return Shape::grab; }
     Shape operator()(const target::EchoArea&)   const { return Shape::default_; }
+    Shape operator()(const target::HostChip&)   const { return Shape::pointer; }
     Shape operator()(const target::Gutter&)     const { return Shape::default_; }
     Shape operator()(const target::Split&)      const { return Shape::default_; }
     Shape operator()(const target::Tooltip&)    const { return Shape::default_; }

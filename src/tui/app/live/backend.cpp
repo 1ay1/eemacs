@@ -9,6 +9,7 @@
 #include <maya/core/hit.hpp>
 #include <maya/device/theme_canvas.hpp>
 
+#include <eemacs/core/remote.hpp>
 #include <eemacs/core/frame_plan.hpp>
 #include <eemacs/core/faces_setup.hpp>
 #include <eemacs/core/settings.hpp>
@@ -49,8 +50,8 @@ using P = eemacs::core::MinibufferPlace;
 [[nodiscard]] Page welcome_page(const eemacs::core::Snapshot& s, WindowId id) {
     const auto wc = eemacs::core::welcome(naming_of(s), true);
     Page p{.window = id, .tagline = wc.tagline};
-    // nerd-font icons, like the rest of the terminal chrome: search, folder, files, columns, gear, branch
-    const std::string_view icons[] = {glyph::search, "\uf07c", "\uf0c5", "\uf0db", "\uf013", glyph::branch};
+    // nerd-font icons, like the rest of the terminal chrome: search, file, files, folder, gear, server
+    const std::string_view icons[] = {glyph::search, "\uf15b", "\uf0c5", "\uf07c", "\uf013", "\uf233"};
     for (std::size_t i = 0; i < wc.rows.size(); ++i)
         p.actions.push_back({std::string(icons[i % std::size(icons)]), wc.rows[i].title, wc.rows[i].summary, wc.rows[i].keys});
     p.actions.push_back({});   // the footer link's slot
@@ -355,7 +356,10 @@ struct Build {
             int current = -1;
             for (std::size_t i = 0; i < tabs.size(); ++i) {
                 if (tabs[i].name == b->name) current = static_cast<int>(i);
-                out.push_back({tabs[i].name, tabs[i].modified});
+                // a beginner's terminal reads "Terminal", as in the window ("*Terminal*" is Emacs's name for its buffer)
+                const std::string_view nm = tabs[i].name;
+                const bool term = s.beginner && nm.starts_with("*Terminal") && nm.ends_with("*");
+                out.push_back({tabs[i].name, tabs[i].modified, term ? std::string(nm.substr(1, nm.size() - 2)) : std::string()});
             }
             if (current < 0) return;
             w.tabs = std::move(out);
@@ -365,7 +369,8 @@ struct Build {
             if (!v->tabs.empty()) strip(v->tabs);
             else strip(s.tabs);
         }
-        w.header_line = !plan.page && !plan.utility;
+        // (a terminal has no folder › file to show over it)
+        w.header_line = !plan.page && !plan.utility && !(s.beginner && b->name.starts_with("*Terminal"));
         w.mode_line = !plan.utility;
         w.app_buffer = plan.app;
         w.utility = plan.utility;
@@ -464,6 +469,18 @@ struct Build {
             p.minibuffer.prompt = s.find->replace ? "Find and replace: " : s.find->failing ? "Find (not found): " : "Find: ";
         return p;
     }
+    // a beginner finding in the file: what is looked for and how many there are, in the window's
+    // words (Emacs's line: "1/4 Failing I-search: def")
+    if (s.find && s.beginner && !s.find->asking) {
+        const auto& f = *s.find;
+        std::string line = "Find: " + f.query;
+        if (!f.query.empty())
+            line += f.total > 0 ? "   " + std::to_string(std::max(1, f.current)) + " of " + std::to_string(f.total)
+                                : "   " + (f.note.empty() ? std::string("no results") : f.note);
+        if (f.replace) line += "   \u2192 replace with: " + *f.replace + "   (Tab: the other field, Enter: replace, Esc: done)";
+        else if (f.query.empty()) line += "  (type what to find; Enter: next, Esc: done)";
+        return echo::Message{echo::Severity::info, std::move(line)};
+    }
     if (s.echo.empty()) return echo::Idle{};
     return echo::Message{echo::Severity::info, s.echo};
 }
@@ -535,6 +552,10 @@ std::optional<Palette> palette_of(const eemacs::core::Snapshot& s) {
 /// Lisp asked the frame for something of its own (`eemacs--run-in-frontend'):
 /// "display SYMBOL=INDEX ...", the Settings page's choices the frame draws.
 void frontend_asked(std::string_view what) {
+    if (what.starts_with("project ")) {   // Open Folder: the tree is read off this thread (rescan_project)
+        g_project = std::make_shared<const eemacs::core::Project>(eemacs::core::Project::unread(std::string(what.substr(8))));
+        return;
+    }
     if (!what.starts_with("display")) return;
     what.remove_prefix(7);
     std::optional<int> guide_on, guide_at;
@@ -611,7 +632,11 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
     }
     {
         std::lock_guard lk(m.scan->mu);
-        if (m.scan->done) g_project = std::exchange(m.scan->done, nullptr);
+        // (a scan that ends after another folder was opened is that of the last one)
+        if (auto done = std::exchange(m.scan->done, nullptr); done && done->read() && (!g_project || done->root() == g_project->root())) {
+            g_project = std::move(done);
+            refresh_vc(m, true);
+        }
     }
     sync_tree(m, s);
     const WindowNode old = m.tree;
@@ -675,6 +700,11 @@ Frame frame(const Model& m) {
     Frame f;
     f.windows.root = m.tree;
     f.echo.state = m.echo;
+    if (const auto at = g_project ? eemacs::core::remote::place(g_project->root().string()) : std::nullopt) {
+        f.echo.host = std::string(eemacs::core::remote::host_label(at->host));
+        const int lisp = m.snapshot ? m.snapshot->host_state : -1;
+        f.echo.host_up = lisp == 0 || eemacs::core::remote::state(at->host) == eemacs::core::remote::State::up;
+    }
     f.child_frames = m.child_frames;
     if (m.snapshot && m.snapshot->workspaces.size() > 1)
         f.tab_bar = TabBar{.tabs = m.snapshot->workspaces, .current = m.snapshot->workspace};
@@ -865,6 +895,12 @@ void send_key(const maya::KeyEvent& k) {
     if (!g_engine) return;
     eemacs::core::KeyMods mods{.ctrl = k.mods.ctrl, .meta = k.mods.alt, .shift = k.mods.shift, .super = k.mods.super_};
     if (const auto* sk = std::get_if<maya::SpecialKey>(&k.key)) {
+        // Enter is a carriage return; a line feed is what Ctrl+J sends (the terminal panel's key)
+        if (*sk == maya::SpecialKey::Enter && k.raw_sequence == "\n") {
+            mods.ctrl = true;
+            if (const auto key = eemacs::core::make_key(std::nullopt, U'j', mods)) g_engine->send(*key);
+            return;
+        }
         if (const auto key = eemacs::core::make_key(named_of(*sk), 0, mods)) g_engine->send(*key);
         return;
     }
@@ -1063,6 +1099,10 @@ void send_mouse(Model& m, const maya::MouseEvent& e) {
         const auto* b = v ? m.snapshot->buffer(v->buffer) : nullptr;
         if (w && b)
             g_engine->post(mouse::crumb(v->id, mouse::crumb_dir(b->file, w->buffer.dirs.size(), cr->index)));
+        return;
+    }
+    if (std::holds_alternative<target::HostChip>(*t) && !wheel) {
+        if (g_engine) g_engine->post("(call-interactively #'eemacs-remote-menu)");
         return;
     }
     if (const auto* seg = std::get_if<target::ModeLineSeg>(&*t); seg && !wheel) {

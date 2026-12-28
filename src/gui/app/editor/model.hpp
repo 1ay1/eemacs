@@ -85,7 +85,7 @@ struct Select { WindowId window; Pos anchor; bool lines = false; };   // lines: 
 struct Column { WindowId window; int line = 0, col = 0, to_line = 0, to_col = 0; };   // Alt+Shift+drag: a box (columns as drawn)
 struct Seam { SplitId split; int index; Axis axis; float last = 0; };
 struct PanelEdge { float from = 0; };   // the project panel's width when the drag began
-struct Thumb { WindowId window; bool sideways = false; bool minimap = false; };
+struct Thumb { WindowId window; bool sideways = false; bool minimap = false; float grip = 0; };   // grip: ScrollBar::grip
 } // namespace grab
 using Grab = std::variant<grab::None, grab::Select, grab::Column, grab::Seam, grab::Thumb, grab::PanelEdge>;
 
@@ -215,6 +215,9 @@ struct Model {
         int  code_font = 0;        // automatic / a family (Setting::code_font's options)
         int  panel_side = 0;       // left / right
     } prefs;
+    /// Keys, text and presses so far, and when the view first drew after the last (its clock): Look::typed.
+    struct Typing { std::uint64_t count = 0, seen = 0; double at = 0; };
+    mutable Typing typed;
     /// The theme with the Accent setting's colour, made when either changes.
     mutable struct Tint { const EmacsTheme* of = nullptr; int accent = 0; EmacsTheme theme{}; } tint;
     /// A theme being tried on (the picker's highlighted row): drawn, not chosen.
@@ -254,6 +257,7 @@ struct Model {
     std::optional<TreeFilterState> tree_filter;
     /// The project panel has the keys (a folder was clicked): the row they are on, among the rows shown.
     std::optional<int>       tree_cursor;
+    bool                     tree_released = false;   ///< the key being dealt with took the keys from the project panel
     /// The key that finished a prefix (C-x p /) also arrives as text right after;
     /// that text is the key's, not something typed. Set by a prefix key, cleared by the next key.
     bool                     swallow_text = false;
@@ -269,6 +273,9 @@ struct Model {
     std::optional<TabDrag>     tab_drag;
     std::string                title;                  // the OS window's, as last set
     bool                       side_wheel = false;     // the wheel turning now has Shift held: sideways
+    bool                       zoom_wheel = false;     // ... or Ctrl: a picture grows
+    struct PictureDrag { WindowId window{}; mayag::Vec2 from{}; };   // a picture moved about in its pane, and where it was
+    std::optional<PictureDrag> picture_drag;
     bool                       menu_hovered = false;   // the open menu-bar menu opened under a moving pointer
     std::optional<HoverTarget> hover_pending;   // waiting out the delay
     std::uint32_t              hover_seq = 0;   // the latest delay's id (older timers are stale)
@@ -279,6 +286,8 @@ struct Model {
     /// each tab's (window id << 8 | its index), for where it would land.
     mutable std::map<std::uint16_t, mayag::Tracked> pane_rects;
     mutable std::map<std::uint32_t, mayag::Tracked> tab_rects;
+    /// The project panel's list, for the folder that files are dropped on.
+    mutable mayag::Tracked sidebar_rect;
     /// The terminals the window runs itself (shell.hpp): the last of Lisp's
     /// requests done, where each one's cells were drawn (for the pointer),
     /// and the part of a row the wheel has turned so far.
@@ -288,6 +297,8 @@ struct Model {
     Display                  code_display{};
     mutable std::map<std::uint16_t, Terminal::Cells> term_cells;
     float                    term_wheel = 0.0f;
+    std::set<std::string>    term_waiting;         // terminals whose program wants the person, not looked at since
+    bool                     window_away = false;  // another application has the keyboard
     float                    list_wheel = 0.0f;   // the same, for a list that moves a selection
     std::uint64_t            term_layout = 0;   // the panes' arrangement the terminals were last fitted to
     /// Find in a terminal (Ctrl+Shift+F there): the bar over it, which has the keyboard.

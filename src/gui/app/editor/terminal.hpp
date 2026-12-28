@@ -4,8 +4,10 @@
 // mouse, what Lisp asks of it and what it asks of the window.
 
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "editor/reduce.hpp"
 
@@ -39,7 +41,12 @@ void terminal_paste(Model& m, const ShellPaste& p);
 bool terminal_find_click(Model& m, std::uint64_t node);
 [[nodiscard]] std::optional<std::pair<FindBar, WindowId>> terminal_find_bar(const Model& m);
 /// The window gained or lost focus: a program that asked hears of it.
-void terminal_focus(const Model& m, bool focused);
+void terminal_focus(Model& m, bool focused);
+/// Each terminal's tab as things stand: the program running in it, whether it
+/// is working, whether it wants the person (until its terminal is looked at).
+void terminal_tabs(Model& m);
+/// Files dropped on window `id`: their paths, typed into its terminal. False: it shows none.
+bool terminal_drop(Model& m, WindowId id, const std::vector<std::string>& paths);
 /// The panes may have moved (a split, the window resized, a panel shown):
 /// once they are laid out, each terminal is asked how many cells it holds now.
 [[nodiscard]] Cmd terminal_refit(Model& m, bool force = false);

@@ -24,7 +24,9 @@ struct Completions {
     int                    selected = 0;
     int                    offset = 0;
     int                    rows = 10;        // vertico-count
-    float                  fixed_w = 0;      // >0: lay out at exactly this width (inside a floating panel)
+    float                  fixed_w = 0;      // >0: lay out at exactly this width (inside a floating panel), as its rows
+    float                  max_h = 0;        // the panel's: no taller than this, scrolled to keep the selected row in sight
+    bool                   steady = false;   // ... and always as tall as a full one
     /// >0: there are `total` candidates and `candidates` holds only those
     /// from `offset` on (a window onto a long list the engine keeps).
     int                    total = 0;

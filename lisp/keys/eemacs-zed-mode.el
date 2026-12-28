@@ -33,7 +33,12 @@
     ;; uses of a name: a list to pick from, as every other choice
     (xref-show-xrefs-function . eemacs--show-uses)
     (scroll-conservatively . 101) (shift-select-mode . t)
+    ;; Page Up / Down take the cursor a screenful, and to the first / last line when there is less
+    ;; than that left (Emacs's: the cursor stays where it is on the page, and the ends are an error)
+    (scroll-error-top-bottom . t)
     (save-interprogram-paste-before-kill . t) (isearch-wrap-pause . no) (isearch-lazy-count . t)
+    ;; Escape on a find bar with nothing typed closes it (Emacs's: a second, plain "Search:" prompt)
+    (search-nonincremental-instead . nil)
     (lazy-highlight-initial-delay . 0)
     ;; the frontends mark a problem's line in the gutter: flymake's own
     ;; margin glyph (‼) beside it would be a second marker

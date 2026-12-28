@@ -30,11 +30,11 @@ Node Menu::view(const Ctx& c) const {
                                 .selected = selected == static_cast<int>(k), .marks = marks}.view(c);
             },
             [&](const menu::Separator&) -> Node {
-                return (h(node(Hairline{.grow = true, .ink = face::fade(face::fg_default, 0.08f)}.view(c))) | pad(5, 10)).build();
+                return (h(node(Hairline{.grow = true, .ink = face::fade(face::fg_default, 0.08f)}.view(c))) | pad(5, l.pad)).build();
             },
             [&](const menu::Header& hd) -> Node {
-                return (text_owned(hd.label) | font(l.ui_small - 1.0f) | semibold | tracking(0.8f) |
-                        fg(face::fg_faint) | pad(k == 0 ? 6 : 8, 12, 4, 12)).build();
+                return (text_owned(hd.label) | font(l.ui_small - 1.0f) | semibold | tracking(0.4f) |
+                        fg(face::hush) | pad(k == 0 ? 6 : 8, l.pad, 4, l.pad)).build();
             },
         }, entries[k]));
     }

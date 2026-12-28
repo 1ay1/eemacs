@@ -1,6 +1,7 @@
 // eemacs::core — a project tree from disk.
 
 #include <eemacs/core/project.hpp>
+#include <eemacs/core/remote.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -54,6 +55,14 @@ struct Ignore {
 } // namespace
 
 std::filesystem::path Project::root_of(const std::filesystem::path& p) {
+    if (const auto far = remote::place(p.string())) {
+        std::filesystem::path start = far->path;
+        if (!remote::stat(far->host, far->path).dir()) start = start.parent_path();
+        for (auto d = start;; d = d.parent_path()) {
+            if (remote::stat(far->host, (d / ".git").string()).exists()) return remote::name(far->host, d.string());
+            if (d == d.root_path()) return remote::name(far->host, start.string());
+        }
+    }
     std::error_code ec;
     auto abs = std::filesystem::weakly_canonical(std::filesystem::absolute(p, ec), ec);
     const auto start = std::filesystem::is_directory(abs, ec) ? abs : abs.parent_path();
@@ -64,9 +73,70 @@ std::filesystem::path Project::root_of(const std::filesystem::path& p) {
     return start;
 }
 
+/// A tree on a server that can't run the helper: what `find` says, a folder's path ending in a slash.
+bool Project::find_far(const std::string& host, const std::string& path, std::size_t limit, int levels) {
+    const auto r = remote::run(host, path, {"sh", "-c", "find . -mindepth 1 -maxdepth " + std::to_string(std::min(levels, 40)) +
+                                                        " -name .git -prune -o -type d -exec printf '%s/\\n' {} + ; find . -mindepth 1 -maxdepth " +
+                                                        std::to_string(std::min(levels, 40)) + " -name .git -prune -o ! -type d -print; printf '\\0'; cat .git/HEAD 2>/dev/null"});
+    if (!r.ok || r.fields.size() < 2) return false;
+    const std::string_view said = r.fields[1];
+    const auto nul = said.find('\0');
+    if (nul == std::string_view::npos) return false;
+    head_ = said.substr(nul + 1);
+    // folders first, then names, without regard to case: each part of a path says what it is and what it is called
+    struct Line { std::string key, path; bool dir; };
+    std::vector<Line> lines;
+    for (std::string_view rest = said.substr(0, nul); !rest.empty();) {
+        const auto end = rest.find('\n');
+        std::string_view one = rest.substr(0, end);
+        rest = end == std::string_view::npos ? std::string_view() : rest.substr(end + 1);
+        if (!one.starts_with("./") || one.size() < 3) continue;
+        one.remove_prefix(2);
+        const bool dir = one.ends_with('/');
+        if (dir) one.remove_suffix(1);
+        Line l{{}, std::string(one), dir};
+        for (std::size_t at = 0; at <= one.size();) {
+            const auto slash = std::min(one.find('/', at), one.size());
+            l.key += slash < one.size() || dir ? '\1' : '\2';
+            for (const char c : one.substr(at, slash - at)) l.key += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            l.key += '\0';
+            at = slash + 1;
+        }
+        lines.push_back(std::move(l));
+    }
+    std::ranges::sort(lines, {}, &Line::key);
+    for (const auto& l : lines) {
+        if (nodes_.size() >= limit) { truncated_ = true; break; }
+        names_.push_back(l.path.substr(l.path.rfind('/') + 1));
+        nodes_.push_back({static_cast<int>(std::ranges::count(l.path, '/')), names_.back(), l.dir, 0, false, false});
+    }
+    return true;
+}
+
 Project Project::scan(const std::filesystem::path& root, std::size_t limit, int levels) {
     Project p;
     std::error_code ec;
+    if (const auto far = remote::place(root.string())) {   // the server reads it, in the same order (remote_helper.py, do_scan)
+        p.root_ = root;
+        const auto r = remote::ask(far->host, {"scan", far->path, std::to_string(limit), std::to_string(levels)});
+        if (r.fields.size() < 2) {
+            if (!p.find_far(far->host, far->path, limit, levels)) return unread(root);
+            return p;
+        }
+        p.truncated_ = r.fields[0] == "1";
+        for (std::string_view rest = r.fields[1]; !rest.empty();) {   // "DEPTH KIND NAME\0"
+            const auto end = rest.find('\0');
+            const std::string_view one = rest.substr(0, end);
+            rest = end == std::string_view::npos ? std::string_view() : rest.substr(end + 1);
+            const auto sp = one.find(' ');
+            if (sp == std::string_view::npos || sp + 3 > one.size()) continue;
+            const char kind = one[sp + 1];
+            p.names_.emplace_back(one.substr(sp + 3));
+            p.nodes_.push_back({std::atoi(std::string(one.substr(0, sp)).c_str()), p.names_.back(), kind == 'd' || kind == 'D', 0, false, kind == 'D' || kind == 'F'});
+        }
+        if (auto head = remote::read(far->host, far->path + "/.git/HEAD")) p.head_ = std::move(*head);
+        return p;
+    }
     p.root_ = std::filesystem::weakly_canonical(std::filesystem::absolute(root, ec), ec);
     const Ignore ignore(p.root_);
     // What .gitignore names is on disk all the same, and the panel shows what
@@ -113,9 +183,13 @@ Project Project::scan(const std::filesystem::path& root, std::size_t limit, int 
 std::filesystem::path Project::absolute(std::size_t i) const { return root_ / path_of(nodes_, i); }
 
 std::optional<std::string> Project::branch() const {
-    std::ifstream in(root_ / ".git" / "HEAD");
     std::string head;
-    if (!std::getline(in, head)) return std::nullopt;
+    if (remote::place(root_.string())) head = head_.substr(0, head_.find('\n'));   // as it was scanned: nothing here waits for a network
+    else {
+        std::ifstream in(root_ / ".git" / "HEAD");
+        (void)std::getline(in, head);
+    }
+    if (head.empty()) return std::nullopt;
     constexpr std::string_view ref = "ref: refs/heads/";
     if (head.starts_with(ref)) return head.substr(ref.size());
     if (head.size() >= 7) return head.substr(0, 7);

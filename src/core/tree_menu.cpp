@@ -9,7 +9,7 @@ std::vector<TreeMenuRow> tree_menu(const TreeMenuFor& f) {
         out.push_back({K::item, std::string(label), f.emacs ? std::string(key) : std::string(), a});
     };
     const auto sep = [&] { out.push_back({K::separator, {}, {}, std::nullopt}); };
-    const std::string_view reveal = f.mac ? "Reveal in Finder" : "Reveal in File Manager";
+    const std::string_view reveal = f.mac ? "Reveal in Finder" : "Show in File Manager";
 
     out.push_back({K::header, std::string(f.name), {}, std::nullopt});
     if (f.dir) {
@@ -41,10 +41,15 @@ std::vector<TreeMenuRow> tree_menu(const TreeMenuFor& f) {
         if (f.can_paste) item("Paste", "", TreeAction::paste);
         if (!f.root) item("Duplicate", "", TreeAction::duplicate);
         if (!f.root || f.can_paste) sep();
+        if (f.away) {
+            if (f.dir) item("Upload a File Here\u2026", "", TreeAction::upload);
+            item("Download", "", TreeAction::download);
+            sep();
+        }
     }
     item("Copy Path", "w", TreeAction::copy_path);
     if (!f.dir || (f.live && !f.root)) item("Copy Relative Path", "", TreeAction::copy_relative);
-    item(reveal, "", TreeAction::reveal);
+    if (!f.away) item(reveal, "", TreeAction::reveal);   // (a file manager here can't show a server's)
     if (f.root) return out;
     sep();
     item("Rename\u2026", "R", TreeAction::rename);
@@ -78,6 +83,8 @@ std::optional<TreeEcho> tree_echo(TreeAction a, std::string_view path, bool begi
     case TreeAction::copy:
     case TreeAction::paste: return preview("Moving files", "rename-file");
     case TreeAction::duplicate: return preview("Duplicate", "copy-file");
+    case TreeAction::upload:
+    case TreeAction::download: return preview("Copying to and from a server", "copy-file");
     }
     return std::nullopt;
 }

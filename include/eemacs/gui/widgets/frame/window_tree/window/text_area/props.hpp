@@ -8,6 +8,7 @@
 // carried through value-typed props.
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,6 +51,31 @@ struct Diagnostic {
 using Overlays = eemacs::core::Overlays;
 using OverlayKind = eemacs::core::OverlayKind;
 
+/// A rendered document's own state (a Markdown preview): its pictures, and
+/// where in its text the view is on its way to. Shared by copies of the window.
+struct DocPicture {
+    std::string   file;                  // absolute
+    std::uint32_t handle = 0;            // its texture, 0 until it is decoded
+    float         w = 0, h = 0;
+    bool          failed = false;
+};
+struct DocState {
+    const Text*                       of = nullptr;   // the text `pictures` were read from
+    std::map<std::string, DocPicture> pictures;       // by what the text calls them
+    double          want = -1;        // a line of the text to bring to the top; its fraction, how far on to the next block
+    double          goal = -1;        // the offset that is, once it was measured
+    bool            to_end = false;
+    int             followed = -1;    // the top line of the text's own pane, as last followed
+    // a picture's file (picture.hpp)
+    std::string     file;
+    std::int64_t    written = 0;      // when, and how large it is
+    std::uint64_t   bytes = 0;
+    mayag::Vec2     natural{};        // the picture's own size
+    bool            drawing = false;  // an SVG: sharp at any size
+    float           zoom = 0;         // 0: whole, in the pane
+    mayag::Tracked  pane{}, from{}, next{};
+};
+
 /// What part of which text, and where point and mark are.
 struct Viewport {
     std::shared_ptr<const Text> text = std::make_shared<const Text>();
@@ -75,6 +101,7 @@ struct Viewport {
     /// For a code view, only a measurement cell (layout writes the viewport
     /// size into it; its offset stays 0). A page scrolls by it in pixels.
     ScrollCell                  scroll = std::make_shared<mayag::ScrollState>();
+    std::shared_ptr<DocState>   doc = std::make_shared<DocState>();
     Pos                         point{};
     std::optional<Pos>          mark{};       // set ⇒ region active
     Overlays                    decorations;
@@ -110,6 +137,10 @@ struct Viewport {
 };
 
 /// Per-window display options (the minor modes that change pixels).
+/// Colours written in the text ("#f0883c") get a bar of theirs under them:
+/// never, all but a bare "#abc", or that too (a style sheet's).
+enum class ColourBars : std::uint8_t { off, some, all };
+
 struct Display {
     LineNumbers        numbers = LineNumbers::absolute;
     bool               hl_line = true;
@@ -118,6 +149,7 @@ struct Display {
     bool               trailing_whitespace = true;
     bool               scroll_bar = true;
     bool               sideline = true;   // inline diagnostic messages
+    ColourBars         colours = ColourBars::off;
     bool               cursor = true;     // a hollow cursor when not selected (cursor-in-non-selected-windows)
     bool               sticky = false;    // a file of code: the lines that open its blocks pin at the top (StickyLines)
 };

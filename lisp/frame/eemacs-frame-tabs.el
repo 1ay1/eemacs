@@ -22,8 +22,10 @@
 (put 'eemacs--filler 'permanent-local t)
 (defvar-local eemacs--tabbed nil "Non-nil once a buffer that is no file was used: it keeps a tab.")
 (put 'eemacs--tabbed 'permanent-local t)
+(defvar-local eemacs--behind nil "Non-nil: a file opened for a page that is about many (Edit Results); it has a tab once it is shown itself.")
+(put 'eemacs--behind 'permanent-local t)
 (defun eemacs--tab-worthy-p (b)
-  (and (buffer-live-p b) (not (eq b (bound-and-true-p gnus-dribble-buffer)))   ; (Gnus's own notes)
+  (and (buffer-live-p b) (not (buffer-local-value 'eemacs--behind b)) (not (eq b (bound-and-true-p gnus-dribble-buffer)))   ; (Gnus's own notes)
        (or (buffer-file-name b) (buffer-local-value 'eemacs--tabbed b))))
 (defun eemacs--panes ()
   "The panes: the windows files open in (not the terminal's, nor a prompt's)."
@@ -84,12 +86,18 @@ to close.  Files opened behind the scenes join the selected pane."
           (unless (seq-some (lambda (w) (memq b (window-parameter w 'eemacs-tabs))) panes) (eemacs--pane-add sel b)))))
     (dolist (w panes)
       (let* ((b (window-buffer w)) (name (buffer-name b)))
+        (when (buffer-local-value 'eemacs--behind b) (with-current-buffer b (setq eemacs--behind nil)))
         (unless (or (buffer-file-name b) (buffer-local-value 'eemacs--tabbed b) (string-prefix-p " " name)
                     (member name '("*scratch*" "*Messages*")))
           (with-current-buffer b (setq eemacs--tabbed t)))
         (when (and (eemacs--tab-worthy-p b) (not (eq b (window-parameter w 'eemacs-tab-shown))))
           (eemacs--pane-add w b)
-          (set-window-parameter w 'eemacs-tab-shown b))
+          (set-window-parameter w 'eemacs-tab-shown b)
+          ;; the panel's terminal, picked by name in a pane: it is that pane's now
+          ;; (later: the windows are being looked at)
+          (when-let* (((and (fboundp 'eemacs-terminal-p) (eemacs-terminal-p b))) (panel (eemacs--terminal-window))
+                      ((eq (window-buffer panel) b)))
+            (run-with-timer 0 nil #'eemacs--terminal-panel-settle panel b nil)))
         ;; a start page nobody asked for (there was nothing else to show) goes
         ;; once there is; one that was opened stays till it is closed
         (when-let* ((start (get-buffer "Welcome"))

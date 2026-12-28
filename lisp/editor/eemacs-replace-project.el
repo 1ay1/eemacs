@@ -12,12 +12,12 @@
   (let ((default-directory root))
     (mapcar (lambda (l) (string-match ":\\([0-9]+\\)\\'" l)
               (cons (expand-file-name (substring l 0 (match-beginning 0))) (string-to-number (match-string 1 l))))
-            (if (executable-find "rg")
+            (if (executable-find "rg" t)
                 (eemacs--process-lines "rg" "--count-matches" "--with-filename" "--smart-case" "--fixed-strings" "--color" "never" "--" from ".")
               (seq-remove (lambda (l) (string-suffix-p ":0" l))
                           (eemacs--process-lines "grep" "-rcF" "-I" "--exclude-dir=.git" "--" from "."))))))
 (defun eemacs--process-lines (program &rest args)
-  (with-temp-buffer (apply #'call-process program nil '(t nil) nil args) (split-string (buffer-string) "\n" t)))
+  (with-temp-buffer (apply #'process-file program nil '(t nil) nil args) (split-string (buffer-string) "\n" t)))
 
 (defun eemacs-replace-in-project ()
   "Replace some text in every file of the project, after saying how much that is."

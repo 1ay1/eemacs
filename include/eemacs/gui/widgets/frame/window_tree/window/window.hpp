@@ -72,7 +72,9 @@ struct Window {
     std::optional<FindPage> find_page;   // Find in Project, instead of the text
     std::optional<WebBar>   web;         // the browser's bar, over a web page (its text is the buffer's)
     std::vector<AppBar::Item> app_bar;   // the buttons over one of Emacs's own apps
+    bool        panel = false;      // the terminal panel at the bottom, not a pane
     bool        markdown = false;   // its Markdown text shown as a document
+    bool        picture = false;    // a picture's file, shown as one
     /// A program's terminal drawn here instead of the buffer's text.
     std::optional<Terminal> terminal;
     /// A web page drawn here instead of the buffer's text.

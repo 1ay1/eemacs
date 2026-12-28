@@ -28,12 +28,34 @@ KIND `global' (one switch for the editor) or `code' (on in every code file)."
 (defconst eemacs-ext--filters '("All" "Installed" "Themes" "Languages"))
 (defconst eemacs-ext--limit 60 "Rows shown at most: typing narrows the rest.")
 (defconst eemacs-ext--featured
-  '(magit catppuccin-theme doom-themes dracula-theme gruvbox-theme nord-theme ef-themes solarized-theme
-    markdown-mode yaml-mode rust-mode go-mode typescript-mode web-mode lua-mode zig-mode nix-mode
-    dockerfile-mode kotlin-mode swift-mode haskell-mode elixir-mode php-mode julia-mode terraform-mode
-    json-mode cmake-mode csv-mode
-    rainbow-delimiters diff-hl yasnippet editorconfig gptel pdf-tools nov elfeed org-roam vterm restclient docker)
-  "Shown first while nothing is typed: what most people come for.")
+  '((catppuccin-theme . "Soft pastel themes, one light and three dark")
+    (doom-themes . "A large pack of polished dark and light themes")
+    (ef-themes . "Colourful, very readable themes, light and dark")
+    (magit . "A complete Git client: log, branches, rebase, stash")
+    (git-timemachine . "Step through the older versions of a file")
+    (evil . "Vim's keys and modes")
+    (multiple-cursors . "More commands for editing in many places at once")
+    (yasnippet-snippets . "Ready-made snippets for dozens of languages")
+    (rainbow-delimiters . "Brackets coloured by how deep they are")
+    (olivetti . "Text in a calm column in the middle, for writing")
+    (org-modern . "A cleaner look for Org notes")
+    (org-roam . "Linked notes: a personal wiki in plain files")
+    (elfeed . "Read news feeds (RSS and Atom)")
+    (nov . "Read EPUB books")
+    (restclient . "Send HTTP requests from a text file and see the answers")
+    (docker . "See and manage Docker containers and images")
+    (gptel . "Chat with language models in any file")
+    (agent-shell . "Run AI coding agents in a tab of the editor")
+    (haskell-mode . "Haskell") (julia-mode . "Julia") (clojure-mode . "Clojure") (zig-mode . "Zig") (nix-mode . "Nix")
+    (terraform-mode . "Terraform files") (gdscript-mode . "Godot's GDScript") (solidity-mode . "Solidity contracts")
+    (graphql-mode . "GraphQL schemas and queries") (just-mode . "Justfiles") (csv-mode . "Tables in CSV files, in columns"))
+  "(PACKAGE . WHAT IT IS), what most people come for: all the page shows, with
+what is installed, while nothing is typed (the rest is thousands).  Only what
+the editor doesn't do itself.")
+
+(defun eemacs-ext--rank (sym)
+  "Where SYM is among the featured, or nil."
+  (seq-position eemacs-ext--featured sym (lambda (f s) (eq (car f) s))))
 
 (defvar eemacs-ext--query "")
 (defvar eemacs-ext--filter 0 "Index into `eemacs-ext--filters'.")
@@ -42,6 +64,7 @@ KIND `global' (one switch for the editor) or `code' (on in every code file)."
 (defvar eemacs-ext--rows nil "The catalogue entries shown now.")
 (defvar eemacs-ext--view nil "`eemacs-ext--rows' as the frontends draw them (`eemacs-ext--row').")
 (defvar eemacs-ext--total 0)
+(defvar eemacs-ext--picks nil "Non-nil while only the featured (and the installed) are shown.")
 (defvar eemacs-ext--busy nil "((SYMBOL . install) ...): being installed.")
 (defvar eemacs-ext--fetching nil "The process reading the catalogue again, if any.")
 (defvar eemacs-ext--note "" "One line under the search box: what just happened.")
@@ -273,13 +296,14 @@ EXTRA `theme' (a theme to use) or `switch' (a mode to turn on), ON whether it is
         ;; (in use when it was chosen here: the editor's own Dracula is not the package's `dracula')
         (cond ((car facts) (setq extra 'theme on (and (memq eemacs-extensions-theme (car facts)) (memq (car custom-enabled-themes) (car facts)))))
               ((cdr facts) (setq extra 'switch on (assq (cadr facts) eemacs-extensions-on))))))
-    (list (car e) (nth 2 e) (nth 3 e) (nth 4 e) state extra (and on t))))
+    (list (car e) (nth 2 e) (or (and (bound-and-true-p eemacs-beginner) (cdr (assq sym eemacs-ext--featured))) (nth 3 e))
+          (nth 4 e) state extra (and on t))))
 
 (defun eemacs-ext--boost (entries)
   "ENTRIES with the featured first, then the installed, each in the order they came."
   (let (a b c)
     (dolist (e entries)
-      (cond ((memq (nth 1 e) eemacs-ext--featured) (push e a))
+      (cond ((assq (nth 1 e) eemacs-ext--featured) (push e a))
             ((assq (nth 1 e) package-alist) (push e b))
             (t (push e c))))
     (nconc (nreverse a) (nreverse b) (nreverse c))))
@@ -289,18 +313,20 @@ EXTRA `theme' (a theme to use) or `switch' (a mode to turn on), ON whether it is
   (let* ((q (downcase (string-trim eemacs-ext--query)))
          (words (split-string q " +" t))
          (filter eemacs-ext--filter)
+         (picks (and (null words) (= filter 0) (seq-some (lambda (e) (assq (nth 1 e) eemacs-ext--featured)) eemacs-ext--catalogue)))
          (tiers (make-vector 4 nil)) (n 0))
+    (setq eemacs-ext--picks (and picks t))
     (dolist (e eemacs-ext--catalogue)
       (when (and (pcase filter
                    (1 (assq (nth 1 e) package-alist))
                    (2 (eq (nth 6 e) 'theme))
                    (3 (eq (nth 6 e) 'language))
-                   (_ t))
+                   (_ (or (not picks) (assq (nth 1 e) eemacs-ext--featured) (assq (nth 1 e) package-alist))))
                  (let ((hay (nth 5 e)) (ok t))
                    (dolist (w words) (unless (string-search w hay) (setq ok nil)))
                    ok))
         (setq n (1+ n))
-        (let ((tier (cond ((null words) (if (and (= filter 0) (memq (nth 1 e) eemacs-ext--featured)) 0 3))
+        (let ((tier (cond ((null words) (if (assq (nth 1 e) eemacs-ext--featured) 0 3))
                           ((equal (car e) q) 0)
                           ((string-prefix-p q (car e)) 1)
                           ((string-search q (car e)) 2)
@@ -309,8 +335,7 @@ EXTRA `theme' (a theme to use) or `switch' (a mode to turn on), ON whether it is
     (let ((first (nreverse (aref tiers 0)))
           (rest (mapcar (lambda (i) (let ((l (nreverse (aref tiers i)))) (if words (eemacs-ext--boost l) l))) '(1 2 3))))
       (unless words   ; the featured, in the order they are listed
-        (setq first (sort first (lambda (a b) (< (seq-position eemacs-ext--featured (nth 1 a))
-                                                 (seq-position eemacs-ext--featured (nth 1 b)))))))
+        (setq first (sort first (lambda (a b) (< (eemacs-ext--rank (nth 1 a)) (eemacs-ext--rank (nth 1 b)))))))
       (setq eemacs-ext--total n
             eemacs-ext--rows (seq-take (apply #'append first rest) eemacs-ext--limit)
             eemacs-ext--view (mapcar #'eemacs-ext--row eemacs-ext--rows)
@@ -318,10 +343,14 @@ EXTRA `theme' (a theme to use) or `switch' (a mode to turn on), ON whether it is
             eemacs-ext--tick (1+ eemacs-ext--tick))))
   (eemacs-ext--render))
 
+(defun eemacs-ext--thousands (n) "N as \"6,812\"."
+  (if (< n 1000) (number-to-string n) (format "%s,%03d" (eemacs-ext--thousands (/ n 1000)) (% n 1000))))
+
 (defun eemacs-ext--count ()
   (let ((shown (length eemacs-ext--rows)))
     (cond ((and (= eemacs-ext--total 0) (or (null eemacs-ext--catalogue) (process-live-p eemacs-ext--fetching))) "")
           ((= eemacs-ext--total 0) (if (string-empty-p eemacs-ext--query) "Nothing here yet" "No extension matches"))
+          (eemacs-ext--picks (format "Recommended \u2014 type to search all %s" (eemacs-ext--thousands (length eemacs-ext--catalogue))))
           ((< shown eemacs-ext--total) (format "%d of %d \u2014 type to narrow" shown eemacs-ext--total))
           ((= shown 1) "1 extension")
           (t (format "%d extensions" shown)))))
@@ -370,6 +399,7 @@ when it changed since last sent and the page is on screen."
   (setq eemacs-ext--note (apply #'format fmt args))
   (message "%s" eemacs-ext--note))
 
+(defvar eemacs-ext-installed-functions nil "Called with an extension's name when installing it is over.")
 (defun eemacs-ext--install (sym)
   (if (or eemacs-extensions-offline (not (bound-and-true-p eemacs--installer)))
       (eemacs-ext--note "This build can't download extensions")
@@ -391,6 +421,7 @@ when it changed since last sent and the page is on screen."
        ;; (its switch was left on the last time it was here: it is on again, as the switch says)
        (when-let* ((sw (cdr (ignore-errors (eemacs-ext--facts-of sym)))) ((assq (car sw) eemacs-extensions-on)))
          (ignore-errors (eemacs-ext--set-mode (car sw) (cdr sw) t)))
+       (run-hook-with-args 'eemacs-ext-installed-functions sym)
        (if (eemacs-ext--installed-p sym) (eemacs-ext--note "Installed %s" sym)
          (eemacs-ext--note "Couldn't install %s: %s" sym last))
        (eemacs-ext--changed)))))

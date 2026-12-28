@@ -264,7 +264,8 @@ void inlines(std::string_view s, const Style& st, std::vector<Span>& out, int de
         }
         if ((rest.starts_with("https://") || rest.starts_with("http://")) && (i == 0 || !alnum(s[i - 1])) && st.link.empty()) {
             std::size_t n = 0;
-            while (n < rest.size() && !std::isspace(static_cast<unsigned char>(rest[n])) && rest[n] != ')' && rest[n] != '<') ++n;
+            while (n < rest.size() && !std::isspace(static_cast<unsigned char>(rest[n])) && rest[n] != ')' && rest[n] != '<' &&
+                   !rest.substr(n).starts_with("&gt;") && !rest.substr(n).starts_with("&lt;")) ++n;   // ("&lt;https://json.org&gt;": a server's escaped <...>)
             while (n > 0 && (rest[n - 1] == '.' || rest[n - 1] == ',')) --n;
             flush();
             out.push_back({std::string(rest.substr(0, n)), st.bold, st.italic, false, st.strike, std::string(rest.substr(0, n))});
@@ -453,8 +454,9 @@ void blocks(const Lines& lines, int quote, std::vector<Block>& out) {
             Block b = make(Block::Kind::table, i);
             b.indent = under;
             for (const auto cell : cells(lines[i + 1].first)) b.align += cell.starts_with(':') && cell.ends_with(':') ? 'c' : cell.ends_with(':') ? 'r' : 'l';
-            for (std::size_t k = i; k < lines.size() && lines[k].first.contains('|'); ++k) {
-                if (k == i + 1) continue;
+            const std::size_t top = i;
+            for (std::size_t k = top; k < lines.size() && lines[k].first.contains('|'); ++k) {
+                if (k == top + 1) continue;   // the rule under the heading
                 b.rows.emplace_back();
                 for (const auto cell : cells(lines[k].first)) b.rows.back().push_back(inline_spans_named(cell));
                 i = std::max(i, k);

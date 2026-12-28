@@ -28,6 +28,7 @@
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/faces_setup.hpp>
 #include <eemacs/core/project.hpp>
+#include <eemacs/core/remote.hpp>
 
 #include <eemacs/elisp/elisp.hpp>
 #include <eemacs/elisp/engine.hpp>
@@ -134,13 +135,14 @@ struct Started {
     // the project: a folder given, else the repository the first file is in,
     // else where we were started. Its tree is read while Lisp starts.
     std::filesystem::path where = std::filesystem::current_path();
-    std::vector<std::string> files;
-    for (const auto& a : o.args) {
+    std::vector<std::string> files, args, far;   // far: "ssh://me@box/src", "/ssh:me@box:/src/a.c"
+    for (const auto& a : o.args) (a.starts_with("ssh://") || core::remote::place(a) ? far : args).push_back(a);
+    for (const auto& a : args) {
         std::error_code ec;
         if (std::filesystem::is_directory(a, ec)) where = a;
         else files.push_back(a);
     }
-    if (!files.empty() && o.args.size() == files.size()) where = files.front();
+    if (!files.empty() && args.size() == files.size()) where = files.front();
     const auto root = core::Project::root_of(where);
     std::packaged_task<std::shared_ptr<const core::Project>()> scan(
         [root] { return std::make_shared<const core::Project>(core::Project::scan(root)); });
@@ -154,7 +156,7 @@ struct Started {
     if (!o.faces_lisp.empty()) (void)e.eval(o.faces_lisp);
     {
         std::string list = "(list";
-        for (const auto& a : o.args) list += " " + lisp_str(a);
+        for (const auto& a : args) list += " " + lisp_str(a);
         (void)e.eval("(eemacs--before-init " + list + "))");
         (void)e.eval("(setq eemacs--installer " + installer_lisp() + ")");
     }
@@ -213,6 +215,8 @@ struct Started {
                       ? tree.get()
                       : std::make_shared<const core::Project>(core::Project::scan(root, 200000, 1));
     e.post("(eemacs--warm-up " + common_files_lisp(*out.project) + ")");
+    // (connecting may ask for a password: the window has to be there to ask in)
+    if (!far.empty()) e.post("(run-with-timer 0.05 nil #'eemacs-remote-open " + lisp_str(far.front()) + ")");
     mark("project");
     e.wait_idle();
     mark("idle");

@@ -8,6 +8,7 @@
 #include <filesystem>
 
 #include <eemacs/core/clipboard.hpp>
+#include <eemacs/core/remote.hpp>
 #include <eemacs/core/mouse.hpp>
 #include <eemacs/core/tree_menu.hpp>
 
@@ -168,13 +169,16 @@ namespace {
 using eemacs::core::TreeAction;
 using eemacs::core::TreeMenuRow;
 
+/// The project is on a server (its files can be copied from and to here).
+[[nodiscard]] bool away_project() { return g_project && eemacs::core::remote::place(g_project->root().string()).has_value(); }
+
 /// core's rows for `row` (empty when it isn't a row).
 [[nodiscard]] std::vector<TreeMenuRow> tree_items(const Model& m, int row) {
     const bool live = on_engine(m) && g_engine && g_project;
     if (row == -1 && g_project) {   // the project's own folder
         const std::string name = g_project->name();
         return eemacs::core::tree_menu({.name = name, .dir = true, .emacs = !beginner(m), .mac = m.keymap == mayag::Keymap::mac,
-                                        .live = live, .root = true, .can_paste = m.tree_clip.has_value()});
+                                        .live = live, .root = true, .can_paste = m.tree_clip.has_value(), .away = away_project()});
     }
     const auto rows = visible_tree(m);
     if (row < 0 || row >= static_cast<int>(rows.size())) return {};
@@ -186,7 +190,8 @@ using eemacs::core::TreeMenuRow;
                                     .emacs = !beginner(m),
                                     .mac = m.keymap == mayag::Keymap::mac,
                                     .live = live,
-                                    .can_paste = m.tree_clip.has_value()});
+                                    .can_paste = m.tree_clip.has_value(),
+                                    .away = away_project()});
 }
 
 } // namespace
@@ -234,6 +239,8 @@ Cmd activate_tree_menu(Model& m, int row, int item) {
         case TreeAction::find_in: call("eemacs-find-in-folder", dir + "/"); return {};
         case TreeAction::terminal: call("eemacs-terminal-here", dir + "/"); return {};
         case TreeAction::duplicate: call("eemacs-panel-duplicate-file", abs); return {};
+        case TreeAction::upload: call("eemacs-panel-upload", dir + "/"); return {};
+        case TreeAction::download: call("eemacs-download", abs); return {};
         case TreeAction::cut:
         case TreeAction::copy:
             m.tree_clip = Model::TreeClip{abs, *action == TreeAction::cut};
@@ -294,12 +301,13 @@ namespace {
 void reveal_tree_row(Model& m, int row) {
     auto& s = *m.sidebar_scroll;
     if (s.viewport.y <= 0) return;
-    const float h = m.look.tree_row, top = static_cast<float>(row) * h;
+    const float h = m.look.tree_row + 1, top = static_cast<float>(row) * h;   // (a gap of one between rows)
     float y = s.offset.y;
     if (top < y) y = top;
     else if (top + 2 * h > y + s.viewport.y) y = top + 2 * h - s.viewport.y;
-    y = std::clamp(y, 0.0f, std::max(0.0f, s.max_offset.y));
-    if (y != s.offset.y) s.scroll_to({s.offset.x, y});
+    // (as long as the list is now: a folder just opened has not been measured yet)
+    y = std::clamp(y, 0.0f, std::max(0.0f, static_cast<float>(visible_tree(m).size()) * h + 12 - s.viewport.y));
+    if (y != s.offset.y) s.offset.y = y;
 }
 
 [[nodiscard]] Cmd tree_do(Model& m, int row, TreeAction a) {
@@ -309,7 +317,52 @@ void reveal_tree_row(Model& m, int row) {
     return {};
 }
 
+/// The row the tree shows `file` in, -1 when it doesn't.
+[[nodiscard]] int tree_row_of(const Model& m, const std::string& file) {
+    if (!g_project || file.empty()) return -1;
+    const auto rows = visible_tree(m);
+    for (std::size_t r = 0; r < rows.size(); ++r)
+        if (const auto i = static_cast<std::size_t>(rows[r]); !project_tree()[i].dir && g_project->absolute(i) == file) return static_cast<int>(r);
+    return -1;
+}
+
 } // namespace
+
+std::optional<std::string> folder_at(const Model& m, mayag::Vec2 at) {
+    if (!g_project || !m.sidebar_rect.ready() || !m.sidebar_scroll) return std::nullopt;
+    const mayag::Vec2 o = m.sidebar_rect.position.target(), s = m.sidebar_rect.extent.target();
+    if (at.x < o.x || at.x >= o.x + s.x || at.y < o.y || at.y >= o.y + s.y) return std::nullopt;
+    const auto rows = visible_tree(m);
+    const float row = (at.y - o.y - 2 + m.sidebar_scroll->offset.y) / (m.look.tree_row + 1);
+    if (row < 0 || row >= static_cast<float>(rows.size()) || m.tree_filter) return g_project->root().string();
+    const auto i = static_cast<std::size_t>(rows[static_cast<std::size_t>(row)]);
+    const std::filesystem::path p = g_project->root() / eemacs::core::path_of(project_tree(), i);
+    return (project_tree()[i].dir ? p : p.parent_path()).string();
+}
+
+void show_in_tree(Model& m, const std::string& file) {
+    if (const int at = tree_row_of(m, file); at >= 0) reveal_tree_row(m, at);
+}
+
+void focus_files_panel(Model& m) {
+    // again: the keys are the file's (the panel stays).  (The key that asks has taken them already, as any
+    // key that isn't the panel's does.)
+    if (std::exchange(m.tree_released, false) || tree_has_keys(m)) { m.tree_cursor.reset(); return; }
+    if (!m.sidebar || m.panel != "files") {
+        m.sidebar = true;
+        m.panel = "files";
+        if (g_engine) g_engine->post("(eemacs-panel-set 'files)");
+    }
+    if (m.tree_filter) stop_tree_filter(m);
+    // on the file being edited, if the tree shows it; else its first row
+    const Window* sel = find_window(m.tree, m.selected);
+    const auto* shown = m.snapshot && sel ? m.snapshot->window(static_cast<int>(std::to_underlying(sel->id))) : nullptr;
+    const auto* buffer = shown ? m.snapshot->buffer(shown->buffer) : nullptr;
+    if (visible_tree(m).empty()) return;
+    const int at = std::max(0, buffer ? tree_row_of(m, buffer->file) : 0);
+    m.tree_cursor = at;
+    reveal_tree_row(m, at);
+}
 
 bool tree_has_keys(const Model& m) noexcept {
     // (a question the panel asked, "Rename to", "Move to the trash?", has them while it is up)

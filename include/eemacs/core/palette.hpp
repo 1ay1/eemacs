@@ -48,6 +48,7 @@ struct PaletteRow {
     std::string                text, annotation, keys;
     std::optional<std::string> group;     // a heading (search hits: the file)
     std::vector<int>           matches;   // matched code points of text
+    std::optional<Command>     command;   // the one it runs, when the table has it
 };
 
 /// The engine's completion rows as a palette lists them: beginners see a

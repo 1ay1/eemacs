@@ -56,6 +56,7 @@ keys/        Beginner mode: the keys and behaviour of Zed
   eemacs-keys-typing      pairing and indenting at typing speed
   eemacs-zed-mode         the mode itself, and the profile
   eemacs-zed-keys         keys Emacs gave another meaning; Ctrl+K's
+  eemacs-vim              the Vim keys switch: evil, fitted to the editor
   eemacs-key-hints        a chord's hints in plain words; a click ends a chord
 
 editor/      what is around the text
@@ -67,6 +68,7 @@ editor/      what is around the text
   eemacs-comment-newline  eemacs-session  eemacs-panes  eemacs-files
   eemacs-splits (where things open; splitting; moving between panes)
 
+remote/      files and projects on other computers, over ssh (eemacs-remote-copy: upload, download)
 panels/      the panels and pages
   eemacs-git-panel  eemacs-outline-panel  eemacs-dock
   eemacs-debug      the debugger

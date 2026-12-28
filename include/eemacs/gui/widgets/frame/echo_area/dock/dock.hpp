@@ -12,7 +12,7 @@ namespace eemacs::gui {
 
 struct Dock {
     Look look{};
-    int  open = 0;   ///< 0 none, 1 files, 2 git, 3 outline, 4 the debugger
+    int  open = 0;   ///< 0 none, 1 files, 2 git, 3 outline, 4 the debugger; +16 while the terminal panel is shown, +32 when a program in one that isn't wants the person
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

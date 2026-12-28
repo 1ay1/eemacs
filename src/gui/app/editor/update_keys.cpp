@@ -59,6 +59,14 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
     return {};
 }
 
+/// The first item of menu `id` one can choose: where the keyboard starts in it.
+[[nodiscard]] std::optional<int> first_menu_item(const Model& m, MenuId id) {
+    const auto spec = menu_spec(m, id);
+    for (std::size_t i = 0; i < spec.entries.size(); ++i)
+        if (const auto* it = std::get_if<menu::Item>(&spec.entries[i]); it && it->enabled) return static_cast<int>(i);
+    return std::nullopt;
+}
+
 [[nodiscard]] Cmd menu_key(Model& m, const mayag::KeyEvent& k) {
     const auto id = *m.open_menu;
     const auto spec = menu_spec(m, id);
@@ -74,9 +82,9 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
     const auto titles = static_cast<int>(kMenuTitles.size());
     const auto shift = [&](int d) {
         m.open_menu = MenuId{static_cast<std::uint8_t>((std::to_underlying(id) + titles + d) % titles)};
-        m.menu_sel.reset();
+        m.menu_sel = first_menu_item(m, *m.open_menu);
     };
-    if (plain(k, Key::escape) || ctrl(k, Key::g)) { m.open_menu.reset(); m.menu_sel.reset(); }
+    if (plain(k, Key::escape) || ctrl(k, Key::g) || plain(k, Key::f10)) { m.open_menu.reset(); m.menu_sel.reset(); }
     else if (plain(k, Key::down)) step(+1);
     else if (plain(k, Key::up)) step(-1);
     else if (plain(k, Key::right)) shift(+1);
@@ -224,7 +232,7 @@ Cmd update(Model& m, const KeyMsg& key) {
         message(m, "Quit", echo::Severity::hint);
         return {};
     }
-    if (plain(k, Key::f10)) { m.open_menu = MenuId{0}; m.menu_sel.reset(); return {}; }
+    if (plain(k, Key::f10)) { m.open_menu = MenuId{0}; m.menu_sel = first_menu_item(m, MenuId{0}); return {}; }
     if (plain(k, Key::f8)) return run(m, k.mods.shift ? Command::prev_problem : Command::next_problem);
     if (meta(k, Key::g)) { m.keys = "M-g"; m.overlay = overlay::WhichKey{"M-g"}; return {}; }
     if (ctrl(k, Key::x)) { m.keys = "C-x"; m.overlay = overlay::WhichKey{"C-x"}; return {}; }

@@ -332,6 +332,7 @@ void on_click(Model& m, const gesture::Click& c, Cmds& cmds) {
             if (c.count >= 2) cmds.push_back(accept(m));
         },
         [&](const target::EchoArea&) { message(m, "*Messages* (UI demo)", echo::Severity::hint); },
+        [&](const target::HostChip&) {},
         [](const auto&) {},
     }, c.at.target);
 }

@@ -69,6 +69,7 @@ struct WebView {
     mayag::Vec2                     pane{};      // its size, as last laid out, in the page's own pixels
     float                           zoom = 1.0f; // how many of the window's a page's pixel is
     mayag::CursorShape              shape = mayag::CursorShape::arrow;
+    float                           glow = 1.0f; // how lit the caret of the field typed in is (view() says, as it blinks)
     std::string                     status;      // said in its bottom left corner: where the link under the pointer leads
     /// A picture's texture (0: not here yet), and the face for a CSS font-family.
     std::function<std::uint32_t(const WebOp&)>              texture;

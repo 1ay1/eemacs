@@ -12,7 +12,7 @@
 
 (defvar eemacs-debug--proc nil "The adapter.")
 (defvar eemacs-debug--status nil "nil, `starting', `running' or `stopped'.")
-(defvar eemacs-debug--config nil "What is being debugged, or was last: (NAME COMMAND LAUNCH-ARGUMENTS).")
+(defvar eemacs-debug--config nil "What is being debugged, or was last: (NAME COMMAND LAUNCH-ARGUMENTS ROOT).")
 (defvar eemacs-debug--input "" "Bytes from the adapter not read yet.")
 (defvar eemacs-debug--seq 0)
 (defvar eemacs-debug--waiting nil "(SEQ . FUNCTION) of the requests out.")
@@ -22,6 +22,7 @@
 (defvar eemacs-debug--frame nil "The one looked at.")
 (defvar eemacs-debug--variables nil "(NAME VALUE REFERENCE OPEN CHILDREN SCOPE-P) each, of that frame.")
 (defvar-local eemacs-debug--here nil "Non-nil once a breakpoint was put in this buffer.")
+(put 'eemacs-debug--here 'permanent-local t)   ; the breakpoints outlive a change of mode
 (defvar-local eemacs-debug--file nil "This file, as the debugger names it.")
 (defvar eemacs-debug--inline nil "Overlays with values beside the code.")
 
@@ -70,10 +71,14 @@
     (when eemacs-debug--status (eemacs-debug--send-breakpoints buffer-file-name))))
 
 (defun eemacs-debug-click (id line)
-  "A click beside LINE's number (0-based) in window ID."
+  "A click beside LINE's number (0-based) in window ID: runs the test that
+begins there, else a breakpoint."
   (when-let* ((w (eemacs--window id)))
     (with-current-buffer (window-buffer w)
-      (save-excursion (goto-char (point-min)) (forward-line line) (eemacs-debug-breakpoint)))))
+      (save-excursion
+        (goto-char (point-min)) (forward-line line)
+        (if-let* (((eql 4 (alist-get line (eemacs-debug--marks w)))) (task (eemacs--runnable-on line))) (eemacs--run-task task)
+          (eemacs-debug-breakpoint))))))
 
 (defun eemacs-debug-clear ()
   "Remove every breakpoint."
@@ -86,14 +91,16 @@
 
 (defun eemacs-debug--marks (w)
   "Window W's lines with a mark, (LINE . KIND): 1 a breakpoint, 2 where the
-program is, 3 both.  LINE is 0-based."
+program is, 3 both, 4 something that runs begins here.  LINE is 0-based."
   (with-current-buffer (window-buffer w)
-    (when (and buffer-file-name (or eemacs-debug--here eemacs-debug--status))   ; nothing to look for otherwise
+    (when (and buffer-file-name (or eemacs-debug--here eemacs-debug--status (bound-and-true-p eemacs--runnables-at)))   ; nothing to look for otherwise
       (let ((marks (mapcar (lambda (o) (cons (1- (line-number-at-pos (overlay-start o))) 1)) (eemacs-debug--overlays)))
             (f eemacs-debug--frame))
         (when (and f (eq eemacs-debug--status 'stopped) (nth 2 f) (equal (nth 2 f) eemacs-debug--file))
           (let ((at (assq (1- (nth 3 f)) marks)))
             (if at (setcdr at 3) (push (cons (1- (nth 3 f)) 2) marks))))
+        (when (fboundp 'eemacs--runnable-lines)
+          (dolist (l (eemacs--runnable-lines)) (unless (assq l marks) (push (cons l 4) marks))))
         marks))))
 
 ;;; ── The protocol ────────────────────────────────────────────────────────
@@ -149,7 +156,7 @@ program is, 3 both.  LINE is 0-based."
 
 (defun eemacs-debug--send-breakpoints (file)
   (eemacs-debug--send "setBreakpoints"
-                      (list :source (list :path file)
+                      (list :source (list :path (eemacs-debug--there file))
                             :breakpoints (vconcat (mapcar (lambda (l) (list :line l)) (eemacs-debug--lines file))))))
 
 ;;; ── Stopped somewhere ───────────────────────────────────────────────────
@@ -172,7 +179,7 @@ program is, 3 both.  LINE is 0-based."
      (when (and ok (eq eemacs-debug--status 'stopped))
        (setq eemacs-debug--frames
              (mapcar (lambda (f)
-                       (let ((path (plist-get (plist-get f :source) :path)))
+                       (let* ((path (plist-get (plist-get f :source) :path)) (path (and path (eemacs-debug--from-there path))))
                          (list (plist-get f :id) (or (plist-get f :name) "?")
                                (and path (file-exists-p path) (file-truename path)) (or (plist-get f :line) 0))))
                      (plist-get body :stackFrames)))
@@ -288,16 +295,20 @@ program is, 3 both.  LINE is 0-based."
 ;;; ── Starting and stopping ───────────────────────────────────────────────
 
 (defun eemacs-debug--root () (expand-file-name (eemacs-search--root)))
+;; a program on a server is debugged there: its debugger is asked with the names files have there
+(defun eemacs-debug--there (path) (or (file-remote-p path 'localname) path))
+(defun eemacs-debug--from-there (path)
+  (concat (and eemacs-debug--config (file-remote-p (nth 3 eemacs-debug--config))) path))
 (defun eemacs-debug--native ()
   "The debugger for compiled programs: a command, or nil."
   ;; (its version isn't asked: that takes a second; an old one says so itself)
-  (cond ((executable-find "gdb") '("gdb" "-q" "-i" "dap"))
-        ((executable-find "lldb-dap") '("lldb-dap"))
+  (cond ((executable-find "gdb" t) '("gdb" "-q" "-i" "dap"))
+        ((executable-find "lldb-dap" t) '("lldb-dap"))
         ((and (eq system-type 'darwin) (car (ignore-errors (process-lines "xcrun" "-f" "lldb-dap")))) '("xcrun" "lldb-dap"))))
 
 (defun eemacs-debug--python (root)
   (or (seq-find #'file-executable-p (mapcar (lambda (p) (expand-file-name p root)) '(".venv/bin/python" "venv/bin/python" "env/bin/python")))
-      (executable-find "python3") (executable-find "python")))
+      (executable-find "python3" t) (executable-find "python" t)))
 
 (defun eemacs-debug--programs (root)
   "Programs built in ROOT, the newest first."
@@ -337,15 +348,15 @@ program is, 3 both.  LINE is 0-based."
 (defun eemacs-debug--build (file root debugger)
   "Compile FILE with debug information, then debug it."
   (let* ((c (string-suffix-p ".c" file))
-         (cc (seq-find #'executable-find (if c '("cc" "gcc" "clang") '("c++" "g++" "clang++"))))
-         (exe (expand-file-name (concat "eemacs-debug-" (file-name-base file)) temporary-file-directory))
+         (cc (seq-find (lambda (p) (executable-find p t)) (if c '("cc" "gcc" "clang") '("c++" "g++" "clang++"))))
+         (exe (expand-file-name (concat "eemacs-debug-" (file-name-base file)) (temporary-file-directory)))
          (out (generate-new-buffer " *eemacs-debug-build*"))
          (flags (let ((f (expand-file-name "compile_flags.txt" root)))
                   (and (file-exists-p f) (with-temp-buffer (insert-file-contents f) (split-string (buffer-string) "\n" t)))))
          (default-directory root))
     (if (not cc) (message "Building it needs a C or C++ compiler")
       (message "Building %s…" (file-name-nondirectory file))
-      (make-process :name "eemacs-debug-build" :buffer out :noquery t :connection-type 'pipe
+      (make-process :name "eemacs-debug-build" :file-handler t :buffer out :noquery t :connection-type 'pipe
                     :command `(,cc "-g" "-O0" ,@flags ,file "-o" ,exe)
                     :sentinel (lambda (p _)
                                 (unless (process-live-p p)
@@ -361,13 +372,16 @@ program is, 3 both.  LINE is 0-based."
 (defun eemacs-debug--start-native (debugger program args root)
   (if (not (file-executable-p program)) (message "%s isn't a program" (abbreviate-file-name program))
     (eemacs-debug--run (list "native" debugger
-                             (list :program program :args (vconcat args) :cwd (directory-file-name root) :stopAtBeginningOfMainSubprogram :false)))))
+                             (list :program (eemacs-debug--there program) :args (vconcat args) :cwd (eemacs-debug--there (directory-file-name root))
+                                   :stopAtBeginningOfMainSubprogram :false)
+                             root))))
 (defun eemacs-debug--start-python (file root)
-  (let ((python (eemacs-debug--python root)))
+  (let* ((python (eemacs-debug--python root)) (python (and python (eemacs-debug--there python))))
     (cond ((not python) (message "Debugging Python needs Python installed"))
           (t (eemacs-debug--run (list "python" (list python "-m" "debugpy.adapter")
-                                      (list :type "python" :request "launch" :program file :cwd (directory-file-name root) :python (vector python)
-                                            :console "internalConsole" :justMyCode t :redirectOutput t)))))))
+                                      (list :type "python" :request "launch" :program (eemacs-debug--there file) :cwd (eemacs-debug--there (directory-file-name root))
+                                            :python (vector python) :console "internalConsole" :justMyCode t :redirectOutput t)
+                                      root))))))
 
 (defun eemacs-debug--run (config)
   (eemacs-debug-stop t)
@@ -378,9 +392,9 @@ program is, 3 both.  LINE is 0-based."
   (with-current-buffer (get-buffer-create " *eemacs-debug-stderr*") (erase-buffer))
   (eemacs-debug-console)
   (when (and eemacs-has-panels (not (eq eemacs--panel 'debug))) (eemacs--dock "debug"))
-  (let ((default-directory (file-name-as-directory (plist-get (nth 2 config) :cwd))))
+  (let ((default-directory (file-name-as-directory (nth 3 config))))
     (setq eemacs-debug--proc
-          (make-process :name "eemacs-debug" :buffer nil :noquery t :connection-type 'pipe :coding 'no-conversion
+          (make-process :name "eemacs-debug" :file-handler t :buffer nil :noquery t :connection-type 'pipe :coding 'no-conversion
                         :command (nth 1 config) :stderr (get-buffer-create " *eemacs-debug-stderr*")
                         :filter #'eemacs-debug--filter
                         :sentinel (lambda (p _) (when (and (eq p eemacs-debug--proc) (not (process-live-p p)))

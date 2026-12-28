@@ -55,9 +55,10 @@
   (cond ((bound-and-true-p eemacs--web-find) (if back (eemacs-web-find-previous) (eemacs-web-find-next)))
         ;; (a find bar's Previous after a Next goes to the match before, not to the other end of this one)
         (isearch-mode
+         (unless (string-empty-p isearch-string)   ; (nothing typed yet: nothing to go to, and no word about "previous search strings")
          ;; turning round, from the far end of the match it is at: or the first step would find that match again
          (when (and isearch-success isearch-other-end (not (eq isearch-forward (not back)))) (goto-char isearch-other-end))
-         (if back (isearch-repeat-backward) (isearch-repeat-forward)))
+         (if back (isearch-repeat-backward) (isearch-repeat-forward))))
         ((string-empty-p (or isearch-string "")) (eemacs-find))
         (t (let ((case-fold-search (isearch-no-upper-case-p isearch-string isearch-regexp)) (from (point)))
              (when back (goto-char (min from (or (match-beginning-of-last) from))))

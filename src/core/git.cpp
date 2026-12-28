@@ -1,6 +1,7 @@
 // eemacs::core — git status, committed text, and diff-hl's line marks.
 
 #include <eemacs/core/git.hpp>
+#include <eemacs/core/remote.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -32,15 +33,24 @@ namespace {
     return {out, rc != -1 && WIFEXITED(rc) && WEXITSTATUS(rc) == 0};
 }
 
-[[nodiscard]] std::string git(const std::filesystem::path& root) {
-    return "git -C " + sh_quote(root.string()) + " --no-optional-locks ";
+/// git with `args` in `root`, on the computer it is on.
+[[nodiscard]] std::pair<std::string, bool> git(const std::filesystem::path& root, std::vector<std::string> args) {
+    if (const auto far = remote::place(root.string())) {
+        args.insert(args.begin(), {"git", "--no-optional-locks"});
+        auto r = remote::run(far->host, far->path, args);
+        const bool ok = r.ok && r.fields.size() == 3 && r.fields[0] == "0";
+        return {ok ? std::move(r.fields[1]) : std::string(), ok};
+    }
+    std::string cmd = "git -C " + sh_quote(root.string()) + " --no-optional-locks";
+    for (const auto& a : args) cmd += " " + sh_quote(a);
+    return run(cmd + " 2>/dev/null");
 }
 
 } // namespace
 
 GitStatus git_status(const std::filesystem::path& root) {
     GitStatus out;
-    const auto [text, ok] = run(git(root) + "status --porcelain=v1 -z --untracked-files=all 2>/dev/null");
+    const auto [text, ok] = git(root, {"status", "--porcelain=v1", "-z", "--untracked-files=all"});
     if (!ok) return out;
     // entries: "XY path\0", renames add "orig\0"
     std::size_t i = 0;
@@ -68,7 +78,7 @@ GitStatus git_status(const std::filesystem::path& root) {
 }
 
 std::optional<std::vector<std::string>> git_head_lines(const std::filesystem::path& root, std::string_view rel) {
-    const auto [text, ok] = run(git(root) + "show " + sh_quote("HEAD:" + std::string(rel)) + " 2>/dev/null");
+    const auto [text, ok] = git(root, {"show", "HEAD:" + std::string(rel)});
     if (!ok) return std::nullopt;
     std::vector<std::string> lines;
     std::size_t s = 0;
@@ -144,11 +154,11 @@ std::vector<ChangedLine> detail::line_changes(std::span<const std::string> befor
     }
     // runs -> marks on now's lines
     for (const auto& r : runs) {
-        const int at = b0 + r.ins_at;
+        const int first = b0 + r.ins_at;
         const int changed = std::min(r.del, r.ins);
-        for (int k = 0; k < changed; ++k) out.push_back({at + k, ChangeKind::modified});
-        for (int k = changed; k < r.ins; ++k) out.push_back({at + k, ChangeKind::added});
-        if (r.del > r.ins) out.push_back({std::min(at + r.ins, std::max(0, m - 1)), ChangeKind::removed});
+        for (int k = 0; k < changed; ++k) out.push_back({first + k, ChangeKind::modified});
+        for (int k = changed; k < r.ins; ++k) out.push_back({first + k, ChangeKind::added});
+        if (r.del > r.ins) out.push_back({std::min(first + r.ins, std::max(0, m - 1)), ChangeKind::removed});
     }
     return out;
 }

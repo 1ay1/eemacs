@@ -14,10 +14,12 @@
 //   │   ├── icon_button/          a button that is only its icon
 //   │   ├── chip/ · toggle_chip/  a clickable thing in a bar; a two-letter switch
 //   │   ├── switch/ · choices/ · checkbox/     on or off; one of a few; a tick box
+//   │   ├── input_caret/          the cursor of any field, as Settings draws it
 //   │   ├── text_field/           InputLine (text, caret, selection) · TextField (framed)
 //   │   ├── list_row/             the row every list is made of
 //   │   ├── badge/                IconText · Dot · Badge (a letter, a tile, a pill)
 //   │   ├── kbd/ · key_hint/      a key cap; a key cap and what it does
+//   │   ├── key_chord/            a shortcut, a cap a key
 //   │   ├── prose/                Markdown as a document: a file's preview, a hover card's body
 //   │   ├── surface/              Surface (what floats) · Card · PanelHeader
 //   │   ├── backdrop/             Backdrop (behind a palette) · Thumb (a list's place)
@@ -42,6 +44,7 @@
 //       │       ├── find_page/ ── match_line/
 //       │       ├── mode_line/ ── format_line/
 //       │       ├── markdown/     a Markdown file as a document
+//       │       ├── picture/      a picture's file, zoomed and moved about
 //       │       ├── terminal/     a program's terminal
 //       │       └── page/         Welcome, Settings, Extensions
 //       │           ├── hero/ · action_card/ · recent_row/ · search_box/
@@ -61,6 +64,7 @@
 // stated once, in core/sheet.hpp; how big it is comes from the Look's tokens
 // (row_h, control_h, pad, gap, sp()), which Settings › Density scales.
 
+#include <eemacs/gui/core/command_icon.hpp>
 #include <eemacs/gui/core/geometry.hpp>
 #include <eemacs/gui/core/look.hpp>
 #include <eemacs/gui/core/sheet.hpp>
@@ -77,7 +81,9 @@
 #include <eemacs/gui/widgets/controls/choices/choices.hpp>
 #include <eemacs/gui/widgets/controls/hairline/hairline.hpp>
 #include <eemacs/gui/widgets/controls/icon_button/icon_button.hpp>
+#include <eemacs/gui/widgets/controls/input_caret/input_caret.hpp>
 #include <eemacs/gui/widgets/controls/kbd/kbd.hpp>
+#include <eemacs/gui/widgets/controls/key_chord/key_chord.hpp>
 #include <eemacs/gui/widgets/controls/key_hint/key_hint.hpp>
 #include <eemacs/gui/widgets/controls/list_row/list_row.hpp>
 #include <eemacs/gui/widgets/controls/matched_text/matched_text.hpp>
@@ -94,6 +100,7 @@
 #include <eemacs/gui/widgets/frame/echo_area/completions/completions.hpp>
 #include <eemacs/gui/widgets/frame/echo_area/dock/dock.hpp>
 #include <eemacs/gui/widgets/frame/echo_area/echo_area.hpp>
+#include <eemacs/gui/widgets/frame/echo_area/host_chip/host_chip.hpp>
 #include <eemacs/gui/widgets/frame/echo_area/key_caps/key_caps.hpp>
 #include <eemacs/gui/widgets/frame/echo_area/lisp_lines/lisp_lines.hpp>
 #include <eemacs/gui/widgets/frame/echo_area/minibuffer/minibuffer.hpp>
@@ -128,6 +135,7 @@
 #include <eemacs/gui/widgets/frame/window_tree/window/find_page/match_line/match_line.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/header_line/header_line.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/markdown/markdown.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/picture/picture.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/mode_line/format_line/format_line.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/mode_line/mode_line.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/page/action_card/action_card.hpp>

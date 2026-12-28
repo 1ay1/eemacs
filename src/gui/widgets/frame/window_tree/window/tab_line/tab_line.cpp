@@ -54,14 +54,13 @@ Node TabLine::view(const Ctx& c) const {
     for (int k = lo; k < hi; ++k) {
         kids.push_back(FileTab{.look = l, .window = window, .index = static_cast<std::uint8_t>(k),
                                .tab = tabs[static_cast<std::size_t>(k)], .current = any_current && k == cur, .active = active,
-                               .terminal = buttons && buttons->terminal, .lifted = k == lifted, .width = w[static_cast<std::size_t>(k)]}.view(c));
+                               .lifted = k == lifted, .width = w[static_cast<std::size_t>(k)]}.view(c));
         kids.push_back(Hairline{.down = true, .length = l.tab_h - 14}.view(c));
     }
     if (hidden > 0) {
-        // the first hidden tab after the shown range (or before it), so a click steps the strip
-        const int next = hi < n ? hi : lo - 1;
-        kids.push_back((h(node(Chip{.look = l, .target = target::BufferTab{window, static_cast<std::uint8_t>(next)},
-                                    .tip = std::to_string(hidden) + (l.plain ? " more open files" : " more buffers in this window"),
+        // the tabs there is no room for: a click lists the open files, to pick one
+        kids.push_back((h(node(Chip{.look = l, .target = target::PaneAct{window, Do::more_tabs},
+                                    .tip = std::to_string(hidden) + (l.plain ? " more open files \u2014 click to pick one" : " more buffers in this window"),
                                     .height = 22, .pad_x = 7}
                                    .view(c, (text_owned("+" + std::to_string(hidden)) | font(l.ui_small) | semibold | fg(face::fg_dim)).build()))) |
                         margin(0, 4))

@@ -28,6 +28,11 @@ double ScrollBar::progress_for(float y) const noexcept {
     return std::clamp(static_cast<double>((y - t.h / 2) / travel), 0.0, 1.0);
 }
 
+float ScrollBar::grip(float y) const noexcept {
+    const Thumb t = thumb(height_px, rows(), total_lines, progress);
+    return t.shown && y >= t.y && y <= t.y + t.h ? y - (t.y + t.h / 2) : 0.0f;
+}
+
 double ScrollBar::rows() const noexcept {
     return look.line_h > 0 ? static_cast<double>(height_px) / look.line_h : 0.0;
 }

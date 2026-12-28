@@ -4,11 +4,13 @@
 #include <string>
 #include <string_view>
 
+#include <eemacs/gui/core/text.hpp>
 #include <eemacs/gui/face/face.hpp>
+#include <eemacs/gui/widgets/controls/input_caret/input_caret.hpp>
 
 namespace eemacs::gui {
 
-Node LispLinesView::view(const Ctx&) const {
+Node LispLinesView::view(const Ctx& c) const {
     using namespace mayag::dsl;
     using mayag::pct;
     if (!lines) return (box() | size(0, 0)).build();
@@ -50,7 +52,11 @@ Node LispLinesView::view(const Ctx&) const {
         Node row = (h_list(std::move(runs)) | height(l.line_h) | align(mayag::Align::center) | pad(0, pad_x)).build();
         if (static_cast<int>(li) == cursor_line) {
             const float x = pad_x + static_cast<float>(cursor_col) * l.cell_w;
-            row = z(node(std::move(row)), box() | size(2, l.line_h - 4) | bg(face::cursor) | absolute(x, 2)).build();
+            const std::size_t on = byte_of_col(s, cursor_col);
+            row = z(node(std::move(row)),
+                    node(InputCaret{.look = l, .at = {x, 2}, .height = l.line_h - 4,
+                                    .under = on < s.size() ? std::string(s.substr(on, mayag::typo::seg::next_grapheme(s, on) - on)) : std::string(),
+                                    .size = l.code, .mono = true}.view(c))).build();
         }
         rows.push_back(std::move(row));
     }

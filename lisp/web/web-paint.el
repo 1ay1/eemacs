@@ -16,7 +16,7 @@
 ;;;   7 clip X Y W H R1                     8 scroll ID X Y W H CW CH SX SY SEQ
 ;;;   9 fixed    10 sticky TOP Y LIMIT     11 shift DX DY    12 opacity A
 ;;;  13 pop (what the last of 7 to 12 began)
-;;;  14 svg X Y W H TEXT R1                 15 caret X Y H COLOUR
+;;;  14 svg X Y W H TEXT R1                 15 caret X Y H COLOUR W (the character it is on)
 ;;;  16 line X Y W THICK COLOUR STYLE
 ;;;  17 mask X Y W H KEY IX IY IW IH REPEAT-X REPEAT-Y COLOUR: the picture's shape in a colour
 
@@ -450,9 +450,12 @@
                (when (eq n wc-focused) (wp--field-marks n s v x ty th))
                (if (string-empty-p v) (when hint (wp--line-text hint s x y w h (wp--faint s)))
                  (wp--line-text v s x y w h nil (if (eq n wc-focused) 'left nil)))
-               (when (eq n wc-focused) (wp--caret s (+ x (wl-text-width (substring v 0 (min (length v) (or (plist-get (wd-state n) :caret) (length v)))) s)) ty th)))))))))
+               (when (eq n wc-focused) (wp--caret s x ty th v (or (plist-get (wd-state n) :caret) (length v)))))))))))
 (defun wp--faint (s) (let ((c (wc-get s color))) (logior (ash (/ (* 140 (ash c -24)) 255) 24) (logand c #xffffff))))
-(defun wp--caret (s x y h) (wp--emit (vector 15 x y h (wc-get s color))))
+(defun wp--caret (s x y h text at)
+  "The caret at character AT of TEXT, a line drawn from X."
+  (let* ((at (max 0 (min (length text) at))) (on (if (< at (length text)) (substring text at (1+ at)) "n")))
+    (wp--emit (vector 15 (+ x (wl-text-width (substring text 0 at) s)) y h (wc-get s color) (wl-text-width on s)))))
 (defun wp--field-marks (n s v x y h)
   (let ((e (wpg--ends n))) (when (/= (car e) (cdr e)) (let ((a (wl-text-width (substring v 0 (min (length v) (car e))) s)) (b (wl-text-width (substring v 0 (min (length v) (cdr e))) s))) (wp--emit (vector 1 (+ x a) y (- b a) h wp-selection-colour 0 0 0 0))))))
 (defun wp--area-lines (v s w)
@@ -487,7 +490,7 @@
                 (wp--line-text text s x ty w lh)
                 (setq ty (+ ty lh))))))
         (when focused
-          (let* ((i (max 0 (1- (length (seq-take-while (lambda (l) (<= (car l) caret)) lines))))) (l (nth i lines))) (wp--caret s (+ x (wl-text-width (substring (cdr l) 0 (min (length (cdr l)) (- caret (car l)))) s)) (+ y (* i lh)) lh)))))))
+          (let* ((i (max 0 (1- (length (seq-take-while (lambda (l) (<= (car l) caret)) lines))))) (l (nth i lines))) (wp--caret s x (+ y (* i lh)) lh (cdr l) (- caret (car l)))))))))
 
 ;;; ── The pointer ─────────────────────────────────────────────────────────
 

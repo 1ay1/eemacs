@@ -1,9 +1,11 @@
 #pragma once
 // Frame › Popup › Palette
 //
-// The command palette, floating under the menu bar's search pill over a
-// dimmed frame: a big search field, the grouped candidates (the same
-// Completions the minibuffer shows), and a footer of key hints. The overlay
+// The command palette, floating near the top of a dimmed frame: a big search
+// field, the grouped candidates (the same Completions the minibuffer shows),
+// and a footer: a hint or how many match, and what the keys do. With a
+// `title` it is a question instead: what is asked, and a framed field for the
+// answer ("Go to line") or the answers to choose from. The overlay
 // is a window-wide transparent strip so the panel can centre itself
 // without percentages (overlays are measured against the window); clicking
 // the strip beside the panel closes it.
@@ -26,6 +28,7 @@ struct Palette {
     int         mark = -1;                     // the other end of a selection, -1: none
     std::string title;                         // a question, above the field ("Save as")
     bool        field = true;                  // false: only choose, nothing to type
+    bool        small = false;                 // a question of a few words: a narrow box
     std::string placeholder = "Type a command";
     std::string count;                         // "3 of 41"
     std::string hint = "Search matches names, descriptions and Lisp symbols";   // footer, right

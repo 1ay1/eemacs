@@ -109,10 +109,10 @@ Node ThemeMenu::view(const Ctx& c) const {
                          ellipsis | shrink() | min_size(0, 0)).build());
         cells.push_back(spacer().build());
         if (k < notes.size())
-            cells.push_back((text_owned(notes[k]) | font(l.ui_small - 0.5f) | fg(face::fg_faint)).build());
+            cells.push_back((text_owned(notes[k]) | font(l.ui_small - 0.5f) | fg(face::hush)).build());
         if (cur) cells.push_back(icon(c, Icon::check, 13, Rgb_(face::fg_accent)));
         rows.push_back(ListRow{.look = l, .target = Target{at(id)}, .height = kRow, .gap = 9, .pad_l = 6, .pad_r = 8,
-                               .width = inner - 7, .selected = on_it, .lit = cur && !on_it, .label = names[k]}
+                               .width = inner - 7, .selected = on_it, .lit = cur && !on_it, .floats = true, .label = names[k]}
                            .view(c, std::move(cells)));
     }
     if (rows.empty())
@@ -126,7 +126,7 @@ Node ThemeMenu::view(const Ctx& c) const {
                         | gap(4))
                            .build());
     }
-    body.push_back((h(text<"\u2191 \u2193 try one on   Enter keeps it   Esc closes"> | font(l.ui_small - 0.5f) | fg(face::fg_faint))
+    body.push_back((h(text<"\u2191 \u2193 try one on   Enter keeps it   Esc closes"> | font(l.ui_small - 0.5f) | fg(face::hush))
                     | pad(7, 6, 3, 6))
                        .build());
     Node panel = Surface{.look = l, .pad = 6, .width = kWidth, .label = "themes", .role = mayag::a11y::Role::list}.view(c, std::move(body));

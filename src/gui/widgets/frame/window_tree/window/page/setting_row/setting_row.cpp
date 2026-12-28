@@ -60,7 +60,7 @@ Node SettingRow::view(const Ctx& c) const {
     words.push_back((text_owned(s.title) | font(l.ui + 0.5f) | semibold |
                      fg(s.disabled ? face::fg_dim : face::fg_default)).build());
     if (!s.summary.empty())
-        words.push_back((text_owned(s.summary) | font(l.ui_small) | line_height(1.35f) | fg(face::fg_faint) |
+        words.push_back((text_owned(s.summary) | font(l.ui_small) | line_height(1.35f) | fg(face::hush) |
                          wrap_text | mayag::dsl::width(text_w)).build());
     if (!s.lisp.empty())
         words.push_back((text_owned(s.lisp) | font(l.ui_small - 0.5f) | monospace | fg(face::fl_function) |

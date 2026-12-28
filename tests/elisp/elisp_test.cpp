@@ -22,6 +22,8 @@
 #include <random>
 #include <sstream>
 
+#include <unistd.h>
+
 namespace {
 
 int failures = 0;
@@ -39,6 +41,12 @@ std::filesystem::path write_init(const char* name, const char* text) {
     std::filesystem::create_directories(dir);
     std::ofstream(dir / "init.el") << text;
     return dir;
+}
+
+/// Is it so? Both, when it isn't.
+[[nodiscard]] bool says(const std::string& got, const std::string& want) {
+    if (got != want) std::printf("  got:    %s\n  wanted: %s\n", got.c_str(), want.c_str());
+    return got == want;
 }
 
 #include "engine_tests.inc"

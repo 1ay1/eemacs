@@ -390,5 +390,11 @@ module and PerlNavigator is not here."
       (format "`%s' when its grammar is installed, else `%s'." ts generic))
     (add-to-list 'major-mode-remap-alist (cons (intern (format "%s-maybe" ts)) either))))
 
+;; the window shows a colour under its text, in every language (colour_literals.cpp);
+;; css-mode would lay it behind the text too
+(defvar css-fontify-colors)
+(with-eval-after-load 'css-mode
+  (when (and (bound-and-true-p eemacs-beginner) (bound-and-true-p eemacs-has-panels)) (setq css-fontify-colors nil)))
+
 (provide 'eemacs-languages)
 ;;; eemacs-languages.el ends here

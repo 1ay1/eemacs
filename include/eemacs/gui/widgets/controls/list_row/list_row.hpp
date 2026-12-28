@@ -28,6 +28,7 @@ struct ListRow {
     bool                  selected = false;   ///< the chosen one: filled
     bool                  lit = false;        ///< the keyboard is on it: tinted
     bool                  ring = false;       ///< its menu is open: an accent edge
+    bool                  floats = false;     ///< in a popup: the chosen one is lifted, not filled (sheet::pick)
     bool                  enabled = true;     ///< off: faint, and nothing happens
     std::string           label;           ///< for assistive tools
     mayag::a11y::Role     role = mayag::a11y::Role::list_item;

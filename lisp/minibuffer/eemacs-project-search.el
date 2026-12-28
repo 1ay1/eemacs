@@ -17,7 +17,7 @@
 (defvar eemacs-search--root nil)
 
 (defun eemacs-search--command (input)
-  (if (executable-find "rg")
+  (if (executable-find "rg" t)
       (list "rg" "--line-number" "--column" "--no-heading" "--with-filename" "--smart-case" "--fixed-strings" "--max-columns" "300"
             "--max-count" "50" "--color" "never" "--" input ".")
     (list "grep" "-rnF" "-I" "--exclude-dir=.git" "--" input ".")))
@@ -37,7 +37,7 @@ INPUT has an uppercase letter (smart case)."
                          (eemacs-complete--set-dynamic input (reverse out))))))))
       (setq eemacs-search--proc
             (make-process
-             :name "eemacs-search" :buffer nil :noquery t :connection-type 'pipe
+             :name "eemacs-search" :file-handler t :buffer nil :noquery t :connection-type 'pipe
              :command (eemacs-search--command input)
              :filter (lambda (p text)
                        (when (and (eq p eemacs-search--proc) (< n eemacs-search-max-results))

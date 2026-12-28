@@ -41,6 +41,7 @@
 #include "drivers.hpp"
 #include "js_parse.hpp"
 #include "mirror.hpp"
+#include "remote_lisp.hpp"
 #include <eemacs/core/display.hpp>
 #include <eemacs/core/file_index.hpp>
 #include <eemacs/core/keylat.hpp>
@@ -369,6 +370,9 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
     /// Quick Open's files, by project root (eemacs-files.el... in eemacs-complete.el).
     void install_primitives() override {
         static std::unordered_map<std::string, core::FileIndex> indexes;   // the Lisp thread's
+        install_remote_primitives([this](std::string form) {
+            push(Job([this, src = std::move(form)] { guarded([&] { (void)rt->eval(src); }); }), "remote");
+        });
         using el::Value;
         // (ROOT LIST): LIST, the root's files each ending in a NUL, is what it has now
         DEFUN("eemacs--index-files", (Value root, Value list) -> std::int64_t {
@@ -1280,7 +1284,8 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 bv.special = !el::nilp(nth(r, 10));
                 bv.no_trailing = !el::nilp(nth(r, 11));
                 bv.wrap = !el::nilp(nth(r, 13));
-                bv.preview = !el::nilp(nth(r, 14));
+                bv.picture = el::symbolp(nth(r, 14)) && !el::nilp(nth(r, 14)) && el::symbol_name(nth(r, 14)) == "picture";
+                bv.preview = !el::nilp(nth(r, 14)) && !bv.picture;
                 if (el::symbolp(nth(r, 12)) && !el::nilp(nth(r, 12))) {
                     const std::string_view c = el::symbol_name(nth(r, 12));
                     using C = BufferView::Cursor;
@@ -1404,6 +1409,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                         const el::Value row = el::XCAR(r);
                         core::CandidateView cand{.text = str(nth(row, 0)), .annotation = str(nth(row, 1)),
                                                .keys = str(nth(row, 2))};
+                        cand.recent = !el::nilp(nth(row, 4));
                         for (el::Value i = nth(row, 3); el::consp(i); i = el::XCDR(i))
                             cand.matches.push_back(static_cast<int>(num(el::XCAR(i))));
                         v.rows.push_back(std::move(cand));
@@ -1493,6 +1499,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 s->panel_toggles = static_cast<int>(num(nth(ch, 0)));
                 s->files_changed = static_cast<int>(num(nth(ch, 1)));
                 s->frontend_requests = static_cast<int>(num(nth(ch, 2)));
+                s->host_state = static_cast<int>(num(nth(ch, 5), -1));
                 s->frontend_command = str(nth(ch, 3));
                 for (el::Value r = nth(ch, 4); el::consp(r); r = el::XCDR(r))
                     if (const el::Value one = el::XCAR(r); el::consp(one))
@@ -1542,9 +1549,11 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 for (el::Value l = nth(z, 7); el::consp(l); l = el::XCDR(l))
                     for (auto& w : s->windows)
                         if (w.id == static_cast<int>(num(el::XCAR(el::XCAR(l)))))
-                            for (el::Value t = el::XCDR(el::XCAR(l)); el::consp(t); t = el::XCDR(t))
+                            for (el::Value t = el::XCDR(el::XCAR(l)); el::consp(t); t = el::XCDR(t)) {
+                                if (!el::consp(el::XCAR(t))) { w.panel = true; continue; }
                                 w.tabs.push_back({str(nth(el::XCAR(t), 0)), !el::nilp(nth(el::XCAR(t), 1)), !el::nilp(nth(el::XCAR(t), 2)),
                                                   !el::nilp(nth(el::XCAR(t), 3))});
+                            }
                 if (const el::Value f = nth(z, 3); s->find && el::consp(f)) {
                     s->find->match_case = !el::nilp(nth(f, 0));
                     s->find->whole_word = !el::nilp(nth(f, 1));

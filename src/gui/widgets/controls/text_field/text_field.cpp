@@ -5,6 +5,7 @@
 
 #include <eemacs/gui/core/sheet.hpp>
 #include <eemacs/gui/core/text.hpp>
+#include <eemacs/gui/widgets/controls/input_caret/input_caret.hpp>
 
 namespace eemacs::gui {
 
@@ -23,13 +24,14 @@ Node InputLine::view(const Ctx& c) const {
                           absolute(std::min(mark_x, caret_x), (hgt - caret_h - 2) * 0.5f))
                              .build());
     }
-    Node typed = text.empty() ? (text_owned(placeholder) | font(fs) | fg(face::fg_faint) | ellipsis).build()
+    Node typed = text.empty() ? (text_owned(placeholder) | font(fs) | fg(face::hush) | ellipsis).build()
                               : (text_owned(text) | font(fs) | fg(ink) | ellipsis).build();
     layers.push_back((h(node(std::move(typed))) | mayag::dsl::height(hgt) | align(mayag::Align::center)).build());
-    if (focused)
-        layers.push_back((box() | mayag::dsl::size(2, caret_h) | radius(corner(1)) | bg(face::cursor) |
-                          absolute(caret_x, (hgt - caret_h) * 0.5f))
-                             .build());
+    if (focused) {   // (in an empty field it is on the hint's first letter)
+        const std::string& on = text.empty() ? placeholder : text;
+        layers.push_back(InputCaret{.look = l, .at = {caret_x, (hgt - caret_h) * 0.5f}, .height = caret_h,
+                                    .under = at < on.size() ? on.substr(at, mayag::typo::seg::next_grapheme(on, at) - at) : std::string(), .size = fs}.view(c));
+    }
     return (z(std::move(layers)) | grow() | min_size(0, 0) | mayag::dsl::height(hgt)).build();
 }
 

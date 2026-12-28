@@ -34,13 +34,21 @@
   (select-window (split-window-right))
   (eemacs-go-to-definition))
 (defun eemacs-switch-branch ()
-  "Switch to another git branch."
+  "Switch to another git branch, or start a new one: type its name."
   (interactive)
   (let ((root (eemacs--git-top)))
     (if (not root) (message "This folder isn't in version control")
       (let* ((all (eemacs--git-lines-in root "branch" "--sort=-committerdate" "--format=%(refname:short)"))
-             (to (if all (apply #'eemacs--choose "Switch to branch: " all) (user-error "Nothing is committed yet"))))
-        (eemacs--git-run root (format "Switching to %s…" to) (format "On %s" to) "switch" to)))))
+             (completion-styles '(basic substring)) (completion-ignore-case t)
+             (to (string-trim
+                  (completing-read "Switch to branch (a new name starts one): "
+                                   (lambda (s p a)
+                                     (if (eq a 'metadata) '(metadata (category . choice) (display-sort-function . identity))
+                                       (complete-with-action a all s p)))))))
+        (cond ((string-empty-p to))
+              ((member to all) (eemacs--git-run root (format "Switching to %s…" to) (format "On %s" to) "switch" to))
+              ((string-match-p "[][ ~^:?*\\]\\|\\.\\.\\|\\`[-/]\\|/\\'" to) (message "A branch can't be named %s" to))
+              (t (eemacs--git-run root (format "Starting %s…" to) (format "On %s, a new branch" to) "switch" "-c" to)))))))
 
 (provide 'eemacs-panes)
 ;;; eemacs-panes.el ends here

@@ -3,6 +3,7 @@
 #include <eemacs/gui/widgets/frame/echo_area/lisp_lines/lisp_lines.hpp>
 #include <eemacs/gui/widgets/frame/echo_area/echo_area.hpp>
 #include <eemacs/gui/core/target.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/picture/picture.hpp>
 
 namespace eemacs::gui {
 
@@ -14,7 +15,7 @@ Node Window::view(const Ctx& c) const {
     // gutter + scroll bar (a page is its viewport alone). The chrome drops segments to fit it.
     const float gutter_w = Gutter{.look = l, .total_lines = vp.text->line_count(), .numbers = display.numbers}.px_width();
     const float avail = vp.scroll->viewport.x <= 0 ? c.size.x
-                      : page || find_page || terminal || web_view ? vp.scroll->viewport.x
+                      : page || find_page || terminal || web_view || picture ? vp.scroll->viewport.x
                              : vp.scroll->viewport.x + gutter_w + (display.scroll_bar ? ScrollBar::kWidth : 0.0f);
     std::vector<Node> rows;
     if (lisp_tab_line) {
@@ -37,7 +38,7 @@ Node Window::view(const Ctx& c) const {
                                          .active = selected, .area = FormatLineBar::Area::header_line}.view(c));
     } else if (header_line && !page)
         rows.push_back(HeaderLine{
-            .window = id, .look = l, .dirs = buffer.dirs, .file = buffer.name,
+            .window = id, .look = l, .dirs = buffer.dirs, .file = l.plain ? std::string(FileTab::Tab{.name = buffer.name}.parts().first) : buffer.name,
             .symbol = buffer.which_function, .active = selected, .avail = avail,
         }.view(c));
     if (!app_bar.empty() && !page && !find_page && !terminal && !web)
@@ -72,7 +73,9 @@ Node Window::view(const Ctx& c) const {
         p.active = selected;
         rows.push_back(p.view(c));
     } else if (markdown) {
-        rows.push_back(Markdown{.window = id, .look = l, .text = vp.text, .scroll = vp.scroll, .active = selected}.view(c));
+        rows.push_back(Markdown{.window = id, .look = l, .text = vp.text, .scroll = vp.scroll, .doc = vp.doc, .active = selected}.view(c));
+    } else if (picture) {
+        rows.push_back(Picture{.window = id, .look = l, .scroll = vp.scroll, .doc = vp.doc, .active = selected}.view(c));
     } else if (lisp_lines) {
         rows.push_back((v(node(LispLinesView{.look = l, .lines = &lisp_lines->lines, .faces = faces.get(), .cursor_line = lisp_lines->cursor_line, .cursor_col = lisp_lines->cursor_col, .pad_x = TextArea::kTextX}.view(c)))
                         | grow(1) | min_size(0, 0) | clip | on(target::TextArea{id})).build());

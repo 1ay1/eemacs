@@ -4,7 +4,7 @@
 
 #include <eemacs/gui/core/target.hpp>
 #include <eemacs/gui/face/face.hpp>
-#include <eemacs/gui/widgets/controls/kbd/kbd.hpp>
+#include <eemacs/gui/widgets/controls/key_chord/key_chord.hpp>
 
 namespace eemacs::gui {
 
@@ -15,11 +15,11 @@ Node CommandSearch::view(const Ctx& c) const {
     // what there is room for: the keys go first, then the words
     const bool with_keys = width >= 250, with_words = width >= 110;
     std::vector<Node> parts;
-    parts.push_back(icon(c, Icon::search, 13, Rgb_(face::fg_faint)));
-    if (with_words) parts.push_back((text_owned(hint) | font(l.ui) | fg(face::fg_faint) | ellipsis | shrink()).build());
+    parts.push_back(icon(c, Icon::search, 13, Rgb_(face::hush)));
+    if (with_words) parts.push_back((text_owned(hint) | font(l.ui) | fg(face::hush) | ellipsis | shrink()).build());
     if (with_keys) {
         parts.push_back(spacer().build());
-        parts.push_back(Kbd{.look = l, .keys = keys}.view(c));
+        parts.push_back(KeyChord{.look = l, .keys = keys}.view(c));
     }
     return (h_list(std::move(parts), 8)
             | pad(0, with_words ? 10.0f : 0.0f) | mayag::dsl::width(with_words ? width : 28.0f) | height(l.menu_h - 6) | align(mayag::Align::center) |

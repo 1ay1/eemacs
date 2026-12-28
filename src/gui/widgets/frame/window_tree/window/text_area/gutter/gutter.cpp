@@ -54,13 +54,19 @@ Node Gutter::view(const Ctx& c) const {
     for (const auto& f : fringe)
         if (f.line >= first && f.line < last) near.push_back(f);
     std::vector<Node> layers;
+    std::vector<Node> bars;   // the change bars as things to click: over whatever else is at the gutter's edge
     for (int li = first; li < last && li < total_lines; ++li) {
         if (display && display->hidden(li)) continue;
         const float y = row_y(li);
         const float high = static_cast<float>(1 + (display ? display->extra_rows(li) : 0)) * l.line_h;   // wrapped: all its rows
         // VCS bar / breakpoint
+        const auto bar_hit = [&] {
+            bars.push_back((box() | size(kBarX + 3, high) | pointer_cursor | absolute(0, y) |
+                            on(target::ChangeAt{window, static_cast<std::uint32_t>(li)})).build());
+        };
         if (all_new)
             layers.push_back((box() | size(3, high) | bg(face::git_added) | absolute(kBarX - 2, y)).build());
+        if (all_new) bar_hit();
         for (const auto& f : near) {
             if (f.line != li) continue;
             if (f.mark == FringeMark::breakpoint) {
@@ -73,6 +79,7 @@ Node Gutter::view(const Ctx& c) const {
             const float hgt = f.mark == FringeMark::removed ? 5.0f : high;
             const float top = f.mark == FringeMark::removed ? y + high - 3 : y;
             layers.push_back((box() | size(3, hgt) | radius(f.mark == FringeMark::removed ? corner(1.5f) : 0.0f) | bg(tok) | absolute(kBarX - 2, top)).build());
+            if (!all_new) bar_hit();
         }
         // breakpoints, and where the program is; a faint dot under the pointer where one would go
         bool dbg_mark = false;
@@ -81,11 +88,13 @@ Node Gutter::view(const Ctx& c) const {
             for (const auto& [line, k] : *debug)
                 if (line == li) kind = k;
             dbg_mark = kind != 0;
-            Node dot = kind & 2 ? icon(c, Icon::chevron_right, 13, mayag::Color<mayag::Srgb>(kind & 1 ? face::fg_error : face::fg_warning))
+            // (4: something that runs, a test or a program's start; a breakpoint on it is shown instead)
+            const bool runs = kind == 4;
+            Node dot = runs ? icon(c, Icon::play, 13, mayag::Color<mayag::Srgb>(face::fg_success)) : kind & 2 ? icon(c, Icon::chevron_right, 13, mayag::Color<mayag::Srgb>(kind & 1 ? face::fg_error : face::fg_warning))
                                 : (box() | size(9, 9) | radius(4.5f) | bg(face::fg_error)).build();
             auto spot = h(node(std::move(dot))) | size(16, l.line_h) | center | pointer_cursor | absolute(kDotX - 7, y) |
-                        on(target::BreakAt{window, static_cast<std::uint32_t>(li)}) | role(mayag::a11y::Role::button) | label("breakpoint");
-            layers.push_back(kind ? std::move(spot).build() : (std::move(spot) | opacity(0.0f) | hovered(opacity(0.45f))).build());
+                        on(target::BreakAt{window, static_cast<std::uint32_t>(li)}) | role(mayag::a11y::Role::button) | label(runs ? "run" : "breakpoint");
+            layers.push_back(runs ? (std::move(spot) | opacity(0.75f) | hovered(opacity(1.0f)) | transition()).build() : kind ? std::move(spot).build() : (std::move(spot) | opacity(0.0f) | hovered(opacity(0.45f))).build());
         }
         // Lisp's own marks (flymake's indicator, diff-hl, git-gutter) win the column
         bool lisp_mark = dbg_mark;
@@ -136,6 +145,7 @@ Node Gutter::view(const Ctx& c) const {
                           justify(mayag::Justify::end) | absolute(kNumX, y))
                              .build());
     }
+    for (auto& b : bars) layers.push_back(std::move(b));
     if (sticky && !sticky->empty()) {   // the pinned lines' numbers, over the ones scrolling under them
         const float high = static_cast<float>(sticky->size()) * l.line_h;
         layers.push_back((box() | size(gw - 4, high) | bg(ground) | absolute(4, 0)).build());   // (the change bar runs on beside them)

@@ -52,7 +52,9 @@ Node FindPage::view(const Ctx& c) const {
                                       .target = act(Do::find_toggle, 3), .tip = s.replacing ? "Hide Replace" : "Replace", .keys = "Ctrl+H"}.view(c)),
                       node(field(s.query, "Find in every file", 0, none && !s.query.empty())),
                       h(node(toggle("Aa", s.match_case, "Match case", "Alt+C", 0)), node(toggle("W", s.whole_word, "Whole words", "Alt+W", 1)),
-                        node(toggle(".*", s.regexp, "Regular expression", "Alt+R", 2))) | gap(2))
+                        node(toggle(".*", s.regexp, "Regular expression", "Alt+R", 2))) | gap(2),
+                      node(IconButton{.icon = Icon::pencil, .target = act(Do::find_toggle, 5), .tip = "Edit every match in one page", .keys = "Alt+Enter",
+                                      .rest = s.rows && !s.rows->empty() ? 1.0f : 0.35f}.view(c)))
                     | gap(8) | align(mayag::Align::center)).build());
     if (s.replacing)
         head.push_back((h(node(gap_box()), node(field(s.replace, "Replace with", 1, false)),

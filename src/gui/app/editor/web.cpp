@@ -155,7 +155,7 @@ std::optional<Cmd> web_key(Model& m, const mayag::KeyEvent& k) {
         case K::x: web::tell(tab, "(cut)"); return Cmd{};
         case K::a: web::tell(tab, "(select-all)"); return Cmd{};
         case K::z: web::tell(tab, "(key ?z (control))"); return Cmd{};
-        case K::v: return Cmd{mayag::ReadClipboard<Msg>{[tab](std::string s) -> Msg { return ShellPaste{tab, std::move(s)}; }}};
+        case K::v: return Cmd{mayag::ReadClipboard<Msg>{[tab](std::string s) -> Msg { return ShellPaste{tab, std::move(s), {}}; }}};
         default: break;
     }
     if (k.mods.alt || k.mods.super) return std::nullopt;   // Alt+Left and the like: the editor's

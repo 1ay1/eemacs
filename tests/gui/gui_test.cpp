@@ -69,6 +69,11 @@ void with_app(F&& f, mayag::Vec2 size = {1280, 800}) {
     });
 }
 
+/// The model was changed behind the app's back: a frame of it (a tick draws
+/// only when something happened, and nothing need have).
+template <class A>
+void redraw(A& app) { app.send(eemacs::app::Drag{mayag::Dragged{}}); }
+
 void test_target_codec() {
     std::printf("target: node id isomorphism\n");
     const eemacs::gui::Target a = t_::ModeLineSeg{eemacs::gui::WindowId{7}, eemacs::gui::ModeSeg::vc};
@@ -756,7 +761,7 @@ void test_profiles() {
 
         // Help › Emacs Mode: Lisp names and Emacs notation come back
         app.click(encode(t_::MenuTitle{eemacs::gui::MenuId{5}}));
-        app.click(encode(t_::MenuItem{eemacs::gui::MenuId{5}, 3}));
+        app.click(encode(t_::MenuItem{eemacs::gui::MenuId{5}, 4}));
         CHECK(app.model().profile == Profile::emacs);
         CHECK(eemacs::app::keys_for(app.model(), Command::save_buffer) == "C-x C-s");
         app.send(KeyMsg{key(mayag::Key::x, false, true)});
@@ -1613,17 +1618,17 @@ void test_every_setting() {
         eemacs::app::change_setting(mm, S::corners, 0);
         eemacs::app::change_setting(mm, S::cursor_style, 1);
         eemacs::app::change_setting(mm, S::panel_width, 2);
-        for (int i = 0; i < 4; ++i) app.tick();   // widths measured last frame settle
+        for (int i = 0; i < 4; ++i) redraw(app);   // widths measured last frame settle
         const auto& l = app.model().look;
         CHECK(l.ui > l0.ui && l.code > l0.code && l.line_h > l0.line_h && l.menu_h > l0.menu_h);
         CHECK(l.radius < l0.radius && l.caret == eemacs::gui::Look::Caret::bar && l.sidebar_w > panel0);
         // the cursor fades unless Settings says it blinks on and off
         CHECK(l.blink_smooth);
         eemacs::app::change_setting(mm, S::cursor_blink, 1);
-        app.tick();
+        redraw(app);
         CHECK(!app.model().look.blink_smooth);
         eemacs::app::change_setting(mm, S::cursor_blink, 2);
-        app.tick();
+        redraw(app);
         {
             const auto issues = mayag::layout::audit(app.tree());
             if (!issues.empty()) std::printf("%s", mayag::layout::format_issues(issues, 10).c_str());
@@ -1934,7 +1939,7 @@ void test_sticky_lines() {
         const auto pinned = [&](int line) {
             return app.node_rect(encode(t_::StickyLine{w->id, static_cast<std::uint32_t>(line)})).has_value();
         };
-        app.tick(); app.tick();
+        redraw(app); redraw(app);
         CHECK(audit_clean(app.tree()));
         CHECK(pinned(1) && pinned(3) && pinned(6));
         w->vp.point = {10, 0};   // the cursor's line is never under a pinned row
@@ -2096,6 +2101,40 @@ void test_widgets() {
         CHECK(has(some, ModeSeg::diagnostics) && has(some, ModeSeg::position) && !has(some, ModeSeg::state) && !has(some, ModeSeg::vc));
         const mayag::Node least = Status{.look = l, .status = fs, .room = 10}.view(c);
         CHECK(has(least, ModeSeg::position) && !has(least, ModeSeg::diagnostics) && !has(least, ModeSeg::major_mode));
+        // a field's cursor is the shape Settings says: only a block is on a letter, and shows it
+        const auto texts = [&](Look::Caret shape, std::string text, int cursor) {
+            Look fl = l;
+            fl.caret = shape;
+            std::string all;
+            const auto walk = [&](const auto& self, const mayag::Node& x) -> void {
+                if (x.kind() == mayag::NodeKind::text) all += std::string(x.text()) + "|";
+                for (const auto& ch : x.children()) self(self, ch);
+            };
+            walk(walk, InputLine{.look = fl, .text = std::move(text), .placeholder = "Search", .cursor = cursor}.view(c));
+            return all;
+        };
+        CHECK(texts(Look::Caret::block, "abc", 1) == "abc|b|" && texts(Look::Caret::block, "abc", -1) == "abc|");
+        CHECK(texts(Look::Caret::block, "", -1) == "Search|S|");
+        CHECK(texts(Look::Caret::bar, "abc", 1) == "abc|" && texts(Look::Caret::underline, "abc", 1) == "abc|");
+        // ...and blinks as the one in a file: lit, dark, and steady once left alone
+        Look bl = l;
+        bl.blink = true;
+        bl.blink_smooth = false;
+        CHECK(bl.caret_glow(c, c.time - 0.2) == 1.0f && bl.caret_glow(c, c.time - 0.7) == 0.0f && bl.caret_glow(c, c.time - 20) == 1.0f);
+        bl.blink = false;
+        CHECK(bl.caret_glow(c, c.time - 0.7) == 1.0f);
+        // a shortcut is a cap a key, two presses apart; a + can be the key itself
+        using Caps = std::vector<std::vector<std::string>>;
+        CHECK((KeyChord::presses("Ctrl+K, Ctrl+Shift+T") == Caps{{"Ctrl", "K"}, {"Ctrl", "Shift", "T"}}));
+        CHECK((KeyChord::presses("Ctrl++") == Caps{{"Ctrl", "+"}}) && (KeyChord::presses("F9") == Caps{{"F9"}}));
+        CHECK((KeyChord::presses("C-x 3") == Caps{{"C-x"}, {"3"}}) && KeyChord::presses("").empty());
+        // the palette's list: its headings take room, but never the chosen row's
+        Completions list{.look = l, .selected = 9, .rows = 10, .fixed_w = 600};
+        for (int i = 0; i < 10; ++i) list.candidates.push_back({.text = "c", .group = i < 2 ? "Recently used" : "Commands"});
+        CHECK(list.view(c).find(encode(target::Candidate{9})) != nullptr);
+        list.selected = 0;
+        const mayag::Node upper = list.view(c);
+        CHECK(upper.find(encode(target::Candidate{0})) && !upper.find(encode(target::Candidate{9})));
     });
 }
 

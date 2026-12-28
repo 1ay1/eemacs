@@ -143,12 +143,13 @@ until there is something newer to show: the list never blinks."
   (when (process-live-p eemacs-find-page--proc) (delete-process eemacs-find-page--proc))
   (setq eemacs-find-page--note "")
   (let ((query (eemacs-find-page--get 'query)) (found (make-hash-table :test 'equal)) (count 0) (tail "") (shown (float-time))
-        (errors "") (json (and (executable-find "rg") t))
+        (errors "") (json nil)
         (default-directory (file-name-as-directory (or eemacs-find-page--dir eemacs-find-page--root default-directory))))
+    (setq json (and (executable-find "rg" t) t))
     (if (string-empty-p query) (eemacs-find-page--show found 0 nil)
       (setq eemacs-find-page--proc
             (make-process
-             :name "eemacs-find-page" :buffer nil :noquery t :connection-type 'pipe
+             :name "eemacs-find-page" :file-handler t :buffer nil :noquery t :connection-type 'pipe
              :command (if json `("rg" "--json" ,@(eemacs-find-page--options) ,@(eemacs-find-page--globs) "--" ,query ".")
                         `("grep" "-rnF" "-I" ,@(unless eemacs-find-page--case '("-i")) ,@(and eemacs-find-page--word '("-w"))
                           "--exclude-dir=.git" "--" ,query "."))
@@ -398,8 +399,7 @@ letter is itself."
   (let* ((to (eemacs-find-page--replacement))
          (coding-system-for-write 'utf-8-unix) (coding-system-for-read 'utf-8-unix)
          (out (with-temp-buffer
-                (insert text)
-                (let ((status (apply #'call-process-region (point-min) (point-max) "rg" t t nil
+                (let ((status (apply #'eemacs-process-region text "rg" t
                                      `("--passthru" "--no-line-number" "--no-filename" "--color" "never" ,@(eemacs-find-page--options)
                                        "--replace" ,to "--" ,(eemacs-find-page--get 'query) "-"))))
                   (and (eql status 0) (buffer-string))))))
@@ -441,8 +441,8 @@ others on disk.  Files with unsaved changes, or not UTF-8, are left alone."
     (eemacs-find-page--search)
     (setq eemacs-find-page--note
           (concat (format "Replaced %d %s in %d %s" n (if (= n 1) "match" "matches") (length done) (if (= 1 (length done)) "file" "files"))
-                  (if (> left 0) (format "; %d %s left alone (unsaved changes, or not plain text)" left (if (= left 1) "file was" "files were")) "")
-                  (if done ".  Undo Project Replace takes it back." "")))
+                  (if (> left 0) (format "; %d %s left alone (unsaved changes, not plain text, or it couldn't be written)" left (if (= left 1) "file was" "files were")) "")
+                  (if done ".  Ctrl+Z here takes it back." "")))
     (message "%s" eemacs-find-page--note)
     (eemacs-find-page--changed)))
 
@@ -486,9 +486,21 @@ others on disk.  Files with unsaved changes, or not UTF-8, are left alone."
 
 ;;; ── Keys, and the way in ────────────────────────────────────────────────
 
+(defun eemacs-find-page-undo ()
+  "Ctrl+Z on the page: take back the Replace it just did."
+  (interactive)
+  (if (not eemacs--project-replaced) (message "Nothing to undo here")
+    (eemacs-undo-project-replace)
+    (let ((said (current-message)))
+      (eemacs-find-page--search)
+      (setq eemacs-find-page--note said)
+      (eemacs-find-page--changed)
+      (when said (message "%s" said)))))
+
 (defvar eemacs-find-page-map
   (let ((m (make-sparse-keymap)))
     (define-key m [remap self-insert-command] #'eemacs-find-page-type)
+    (define-key m [remap undo] #'eemacs-find-page-undo)
     (dolist (b '((yank . eemacs-find-page-paste) (eemacs-paste . eemacs-find-page-paste) (eemacs-copy . eemacs-find-page-copy)
                  (eemacs-cut . eemacs-find-page-cut) (eemacs-select-all . eemacs-find-page-select-all)
                  (eemacs-replace . eemacs-find-page-replacing) (eemacs-find . eemacs-find-page-select-all)))
@@ -502,7 +514,7 @@ others on disk.  Files with unsaved changes, or not UTF-8, are left alone."
                  ("<down>" . eemacs-find-page-down) ("<up>" . eemacs-find-page-up)
                  ("<next>" . eemacs-find-page-page-down) ("<prior>" . eemacs-find-page-page-up)
                  ("RET" . eemacs-find-page-open) ("<return>" . eemacs-find-page-open)
-                 ("C-M-<return>" . eemacs-find-page-replace)
+                 ("C-M-<return>" . eemacs-find-page-replace) ("M-RET" . eemacs-edit-results) ("M-<return>" . eemacs-edit-results)
                  ("TAB" . eemacs-find-page-next-field) ("<tab>" . eemacs-find-page-next-field)
                  ("<backtab>" . eemacs-find-page-previous-field) ("S-<tab>" . eemacs-find-page-previous-field)
                  ("M-c" . eemacs-find-page-case) ("M-w" . eemacs-find-page-word) ("M-r" . eemacs-find-page-regexp)

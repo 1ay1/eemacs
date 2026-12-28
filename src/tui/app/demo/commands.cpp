@@ -48,7 +48,7 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
         if (easy) {
             b.add(Command::new_file).add(Command::quick_open).add(Command::find_file).add(Command::switch_buffer)
              .add(Command::reopen_closed).sep()
-             .add(Command::open_folder).add(Command::open_project).add(Command::new_window).sep()
+             .add(Command::open_folder).add(Command::open_project).add(Command::connect_server).add(Command::new_window).sep()
              .add(Command::save_buffer).add(Command::save_as).add(Command::kill_buffer).sep()
              .add(Command::new_tab).add(Command::close_tab).sep()
              .add(Command::quit);
@@ -113,7 +113,7 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
         }
         break;
     default:  // Help
-        b.add(Command::describe_mouse).sep()
+        b.add(Command::keyboard_shortcuts).add(Command::describe_mouse).sep()
          .add(Command::toggle_profile, easy ? menu::Check::off : menu::Check::on).add(Command::choose_setup).sep()
          .add(Command::about);
         break;

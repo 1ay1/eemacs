@@ -16,6 +16,19 @@ namespace {
     const auto u = static_cast<unsigned char>(ch);
     return u < 0x20 || u == 0x7F ? std::string("\u00B7") : std::string(1, ch);
 }
+/// Text as drawn: a soft hyphen is a hyphen in its cell, as Emacs shows it, and
+/// U+0080..9F are control characters as those below the space are (no font
+/// draws any: they had no width, and what follows stood a cell to the left).
+[[nodiscard]] std::string shown(std::string_view s, std::size_t tab_cells) {
+    std::string out;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\t') out.append(tab_cells, ' ');
+        else if (s.substr(i).starts_with("\u00AD")) out += '-', ++i;
+        else if (s[i] == '\xC2' && i + 1 < s.size() && static_cast<unsigned char>(s[i + 1]) < 0xA0) out += "\u00B7", ++i;
+        else out += shown(s[i]);
+    }
+    return out;
+}
 } // namespace
 
 Node TextLine::view(const Ctx&) const {
@@ -75,8 +88,7 @@ Node TextLine::view(const Ctx&) const {
     const auto styled = [&](std::size_t a, std::size_t b, const eemacs::core::FaceStyle& fs, Token fallback, bool comment) {
         if (b <= a) return;
         const auto one = [&](std::size_t x, std::size_t y, const Token* ink) {
-            std::string seg;
-            for (char ch : s.substr(x, y - x)) seg += ch == '\t' ? std::string(tab_cells, ' ') : shown(ch);
+            std::string seg = shown(s.substr(x, y - x), tab_cells);
             auto run = text_owned(directed(std::move(seg))) | font(l.code) | monospace | ligatures(l.ligatures) | clip_text;
             auto rgb = [](std::uint32_t c) {
                 return mayag::rgb8(static_cast<std::uint8_t>(c >> 16), static_cast<std::uint8_t>(c >> 8), static_cast<std::uint8_t>(c));
@@ -96,8 +108,7 @@ Node TextLine::view(const Ctx&) const {
               [&](std::size_t at, Token ink) { one(at, at + 1, &ink); });
     };
     const auto run_of = [&](std::size_t a, std::size_t b, Token tok, bool italic_) {
-        std::string seg;
-        for (char ch : s.substr(a, b - a)) seg += ch == '\t' ? std::string(tab_cells, ' ') : shown(ch);
+        std::string seg = shown(s.substr(a, b - a), tab_cells);
         auto run = text_owned(directed(std::move(seg))) | font(l.code) | monospace | ligatures(l.ligatures) | clip_text | fg(tok);
         plain(italic_ ? (std::move(run) | italic).build() : std::move(run).build());
     };
@@ -127,7 +138,7 @@ Node TextLine::view(const Ctx&) const {
         std::string seg = e.text;
         if (seg.starts_with("...") && !e.face) {   // a fold: a chip its three cells wide, as Zed marks one
             flush();
-            runs.push_back((h(h(text_owned(std::string("\u22ef")) | font(l.code) | fg(face::fg_dim)) | size(3 * l.cell_w - 4, l.line_h - 6) | center |
+            runs.push_back((h(h(text_owned(std::string("\u22ef")) | font(l.code) | fg(face::fg_dim) | line_height(1.0f)) | size(3 * l.cell_w - 4, l.line_h - 6) | center |
                               radius(corner(4)) | bg(face::fade(face::fg_default, 0.10f))) |
                             size(3 * l.cell_w, l.line_h) | center).build());
             seg.erase(0, 3);   // (what closes the block, from the fold's last line)
@@ -172,7 +183,7 @@ Node TextLine::view(const Ctx&) const {
                     }
                 } else if (e.image) {   // the picture is its own layer (TextArea::view): keep its columns
                     flush();
-                    runs.push_back((box() | size(static_cast<float>(e.width) * l.cell_w, l.line_h)).build());
+                    if (e.width > 0) runs.push_back((box() | size(static_cast<float>(e.width) * l.cell_w, l.line_h)).build());
                 } else
                     shown_text(e);
                 at = std::max(at, ee);

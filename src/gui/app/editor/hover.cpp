@@ -27,7 +27,7 @@ namespace {
 [[nodiscard]] std::optional<HoverTarget> word_under(const Model& m, mayag::Vec2 at) {
     std::optional<HoverTarget> out;
     for_each_window(m.tree, [&](const Window& w) {
-        if (out || w.markdown || is_page(w.buffer.name)) return;
+        if (out || w.markdown || w.picture || is_page(w.buffer.name)) return;
         const auto it = m.text_rects.find(std::to_underlying(w.id));
         if (it == m.text_rects.end() || !it->second.ready()) return;
         const mayag::Rect r{it->second.position.target(), it->second.extent.target()};

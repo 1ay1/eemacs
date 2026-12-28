@@ -91,16 +91,18 @@ start of emphasis.  Font-lock's matcher: it paints, and matches nothing."
                                     (eemacs--document-refresh from b)))))
 
 (defun eemacs-markdown-preview (&optional beside)
-  "Show this Markdown file as a document; again there, go back to its text."
+  "Show this Markdown file as a document, or an SVG as a picture; again there, go back to its text."
   (interactive)
   (cond (eemacs--document-of
          (let ((from eemacs--document-of) (b (current-buffer)))
            (if (get-buffer-window from) (progn (select-window (get-buffer-window from)) (dolist (w (get-buffer-window-list b)) (unless (one-window-p t) (delete-window w))))
              (switch-to-buffer from))
            (kill-buffer b)))
+        ;; an SVG's text and its picture
+        ((or (derived-mode-p 'image-mode) (bound-and-true-p image-minor-mode)) (image-toggle-display))
         ((not eemacs-has-panels) (message "The preview needs the window, not a terminal"))
         ((not (and buffer-file-name (string-match-p "\\.\\(md\\|markdown\\|mdx\\)\\'" buffer-file-name)))
-         (message "This isn't a Markdown file"))
+         (message "Only Markdown and SVG files have a preview"))
         (t (let* ((from (current-buffer)) (b (get-buffer-create (format "Preview: %s" (buffer-name)))))
              (with-current-buffer b
                (special-mode)
@@ -111,8 +113,30 @@ start of emphasis.  Font-lock's matcher: it paints, and matches nothing."
                (select-window (split-window-right)) (switch-to-buffer b) (other-window -1))))))
 (defun eemacs-markdown-beside () "Show this Markdown file as a document beside its text." (interactive) (eemacs-markdown-preview t))
 
-(defun eemacs-follow-link (to)
-  "A click on a link to TO in a preview."
+(defun eemacs--preview-text (id)
+  "The buffer whose text window ID shows as a document."
+  (when-let* ((w (eemacs--window id)) (b (buffer-local-value 'eemacs--document-of (window-buffer w))) ((buffer-live-p b))) b))
+(defun eemacs-preview-to-text (id line)
+  "Twice on a block of the document in window ID: to LINE of its text."
+  (when-let* ((b (eemacs--preview-text id)) (w (eemacs--window id)) ((buffer-file-name b)))   ; (Keyboard Shortcuts is no file's)
+    (if (get-buffer-window b) (select-window (get-buffer-window b)) (select-window w) (switch-to-buffer b))
+    (goto-char (point-min)) (forward-line (1- line)) (back-to-indentation)))
+(defun eemacs-preview-tick (id line)
+  "A click on a task's box in window ID: [ ] on LINE of the text becomes [x], and back."
+  (when-let* ((b (eemacs--preview-text id)))
+    (with-current-buffer b
+      (barf-if-buffer-read-only)
+      (save-excursion
+        (goto-char (point-min)) (forward-line (1- line))
+        (when (re-search-forward "\\[\\([ xX]\\)\\]" (line-end-position) t)
+          (undo-boundary)
+          (replace-match (if (equal (match-string 1) " ") "x" " ") t t nil 1)
+          (undo-boundary))))
+    (eemacs--document-refresh b (window-buffer (eemacs--window id)))))
+
+(defun eemacs-follow-link (to &optional id)
+  "A click on a link to TO in the preview in window ID."
+  (when-let* ((w (and id (eemacs--window id)))) (select-window w))   ; (a link is from where the document is)
   (eemacs--leave-prompt
     (cond ((string-match-p "\\`\\(https?\\|mailto\\):" to)
            (if eemacs-program (progn (eemacs--start (if (eq system-type 'darwin) "open" "xdg-open") to) (message "Opened %s" to))

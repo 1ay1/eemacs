@@ -19,7 +19,7 @@ Node ActionCard::view(const Ctx& c) const {
     const float text_w = std::max(80.0f, width - 24 - 34 - 12 - keys_w);
     return (h(node(IconTile{.icon = a.icon}.view(c)),
               v(text_owned(a.title) | font(l.ui + 0.5f) | semibold | fg(face::fg_default),
-                text_owned(a.summary) | font(l.ui_small) | line_height(1.35f) | fg(face::fg_faint) |
+                text_owned(a.summary) | font(l.ui_small) | line_height(1.35f) | fg(face::hush) |
                     wrap_text | mayag::dsl::width(text_w))
                   | gap(3) | grow() | min_size(0, 0),
               h_list(std::move(right)))

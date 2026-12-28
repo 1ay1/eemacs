@@ -25,7 +25,8 @@ Node Sidebar::view(const Ctx& c) const {
                                .tip = l.plain ? "Filter files by name" : "Filter files (C-x p /)"}.view(c));
     if (branch)
         tools.push_back((h(node(IconText{.look = l, .icon = Icon::git_branch, .text = *branch, .ink = face::fg_faint, .glyph = 12}.view(c))) |
-                         shrink() | min_size(0, 0) | tooltip(l.plain ? "Current branch" : "vc-mode: current branch"))
+                         shrink() | min_size(0, 0) | pointer_cursor | opacity(0.85f) | hovered(opacity(1.0f)) | on(Target{target::Act{Do::branch, 0}}) |
+                         tooltip(l.plain ? "Branch \u2014 click to switch, or start a new one" : "vc-mode: current branch"))
                             .build());
 
     std::vector<Node> parts;

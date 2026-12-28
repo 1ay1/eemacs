@@ -36,20 +36,20 @@ Node WhichKey::view(const Ctx& c) const {
             const auto& b = bindings[static_cast<std::size_t>(i)];
             std::vector<Node> row;
             row.push_back(Kbd{.look = l, .keys = b.key, .strong = true, .ink = face::fg_accent, .min_w = key_w}.view(c));
-            row.push_back((text<"\u2192"> | font(l.ui_small) | fg(face::fg_faint)).build());
+            row.push_back((text<"\u2192"> | font(l.ui_small) | fg(face::hush)).build());
             row.push_back((text_owned(b.prefix ? "+" + b.description : b.description) | font(l.ui) |
                            fg(b.prefix ? face::fl_keyword : face::fg_default) | ellipsis | width(desc_w)).build());
             cells.push_back(ListRow{.look = l, .target = target::WhichKeyEntry{static_cast<std::uint16_t>(i)}, .height = l.sp(26),
-                                    .gap = 8, .pad_l = 6, .pad_r = 6, .label = b.description,
+                                    .gap = 8, .pad_l = 6, .pad_r = 6, .floats = true, .label = b.description,
                                     .role = mayag::a11y::Role::menu_item}.view(c, std::move(row)));
         }
         columns.push_back((v_list(std::move(cells), 2) | width(cell_w)).build());
     }
 
     return (v(h(node(Kbd{.look = l, .keys = prefix, .strong = true, .ink = face::fg_default}.view(c)),
-                text_owned(std::to_string(n) + " bindings") | font(l.ui_small) | fg(face::fg_faint),
+                text_owned(std::to_string(n) + " bindings") | font(l.ui_small) | fg(face::hush),
                 spacer(),
-                text<"C-h  help    C-g  quit"> | font(l.ui_small) | monospace | fg(face::fg_faint))
+                text<"C-h  help    C-g  quit"> | font(l.ui_small) | monospace | fg(face::hush))
                   | gap(10) | align(mayag::Align::center),
               h_list(std::move(columns), 8))
             | gap(10) | pad(12, 16) | width(total_w) | radius(l.radius_lg, l.radius_lg, 0, 0) |

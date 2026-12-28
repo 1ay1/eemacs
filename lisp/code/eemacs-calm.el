@@ -78,7 +78,9 @@ when it was reported; its overlay went with the text since."
 (defun eemacs--calm-after-command ()
   "Note that the command typed something, or that the cursor left what was typed."
   (condition-case nil
-      (let ((was eemacs--calm-before))
+      ;; (holding the problems back restyles text: without this the selection a command kept,
+      ;; lines moved or indented, was dropped by what ran after it, the first time in a while)
+      (let ((was eemacs--calm-before) (deactivate-mark nil))
         (when (and was (eq (car was) (current-buffer)))
           (cond
            ((and (/= (cdr was) (buffer-chars-modified-tick)) (not (minibufferp)))

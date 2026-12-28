@@ -88,6 +88,8 @@ side, and the stacked ones, are of one size."
   ;; half the one it was split off (and their dividers stay)
   (let ((even (eemacs--panes-even-p)))
     (select-window (split-window nil nil side))
+    ;; (one shell can't be two sizes at once)
+    (when (and eemacs-beginner (fboundp 'eemacs-terminal-p) (eemacs-terminal-p)) (eemacs--terminal-split (selected-window)))
     (when even (balance-windows))))
 (defun eemacs-split-down () "Show a second view below this one." (interactive) (eemacs--split 'below))
 (defun eemacs-split-left () "Show a second view to the left of this one." (interactive) (eemacs--split 'left))

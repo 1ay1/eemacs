@@ -22,6 +22,10 @@
 
 namespace eemacs::app {
 
+/// `file` on this computer: itself, or a copy of one on a server. nullopt
+/// while the copy is on its way (a snapshot follows it); "" when there is none.
+[[nodiscard]] std::optional<std::string> picture_here(const std::string& file);
+
 enum class ImageKind : std::uint8_t { unknown, png, svg, xpm, xbm, pnm, gradient };
 
 /// Which decoder a spec needs (its :type, else its bytes, else its file name).

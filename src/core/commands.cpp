@@ -142,8 +142,8 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Change Language\u2026", "Choose the language this file is read as", Category::code, ""},
     {Command::toggle_wrap, "eemacs-toggle-wrap", "", "Continue this file's long lines on the next row, or stop",
      "Wrap Long Lines", "Continue this file's long lines on the next row, or stop", Category::view, ""},
-    {Command::markdown_preview, "eemacs-markdown-preview", "", "Show this Markdown file as a document",
-     "Markdown Preview", "Show this Markdown file as a document", Category::view, ""},
+    {Command::markdown_preview, "eemacs-markdown-preview", "", "Show this Markdown file as a document, or an SVG as a picture",
+     "Preview", "Show this Markdown file as a document, or an SVG as a picture", Category::view, ""},
     {Command::zoom_pane, "eemacs-zoom-pane", "", "Let this pane fill the window; again, bring the others back",
      "Zoom Pane", "Let this pane fill the window; again, bring the others back", Category::window, ""},
     {Command::replace_project, "eemacs-replace-in-project", "", "Replace some text in every file of the project",
@@ -152,6 +152,10 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Undo Project Replace", "Take back the last Replace in Project", Category::edit, ""},
     {Command::run_task, "eemacs-run-task", "", "Run one of the project's tasks, or any command, in the terminal",
      "Run Task\u2026", "Run one of the project's tasks, or any command, in the terminal", Category::code, ""},
+    {Command::run_test, "eemacs-run-test", "", "Run the test the cursor is in, that one alone",
+     "Run Test at Cursor", "Run the one test the cursor is in, in the terminal", Category::code, ""},
+    {Command::edit_results, "eemacs-edit-results", "", "Every line Find in Project found, in one buffer to edit",
+     "Edit Results Together", "Change every place Find in Project found, in one page", Category::edit, ""},
     {Command::run_again, "eemacs-run-again", "", "Run the last task again",
      "Run Last Task Again", "Run the last task again", Category::code, ""},
     {Command::pin_tab, "eemacs-pin-tab", "", "Keep this file's tab before the others, or let it go",
@@ -176,6 +180,10 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Remove All Breakpoints", "Remove every breakpoint", Category::code, ""},
     {Command::find_callers, "eemacs-find-callers", "", "List what calls the function at the cursor",
      "Find Callers", "List what calls the function at the cursor", Category::code, ""},
+    {Command::connect_server, "eemacs-remote-open", "", "Work on another computer over ssh",
+     "Connect to a Server\u2026", "Open a folder of another computer, over SSH", Category::file, ""},
+    {Command::forward_port, "eemacs-remote-forward-port", "", "Reach a port of this project's server from here",
+     "Forward a Port\u2026", "Open what runs on this project's server in the browser here", Category::file, ""},
     {Command::open_folder, "eemacs-open-folder", "", "Open a folder as the project",
      "Open Folder\u2026", "Work in another folder: its files at the left", Category::file, ""},
     {Command::new_terminal, "eemacs-terminal-new", "", "Open one more terminal",
@@ -188,6 +196,8 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Web Browser\u2026", "Open a web page in a tab, or search the web", Category::view, ""},
     {Command::terminal_here, "eemacs-terminal-here", "", "Open a terminal in this file's folder",
      "Open Terminal Here", "Open a terminal in this file's folder", Category::view, ""},
+    {Command::send_to_terminal, "eemacs-send-to-terminal", "", "Name this file, or the lines selected, in the terminal",
+     "Send to Terminal", "Name this file, or the lines selected, in the terminal: for an agent there", Category::edit, ""},
     {Command::find_in_folder, "eemacs-find-in-folder", "", "Search the files in this file's folder",
      "Find in This Folder\u2026", "Search the text of the files in this file's folder", Category::edit, ""},
     {Command::search_project, "eemacs-search-project", "M-s p", "Search every file in the project as you type",
@@ -325,7 +335,7 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
     {Command::welcome, "eemacs-welcome", "", "Show the welcome page",
      "Welcome Page", "Shortcuts and tips to get started", Category::help, ""},
     {Command::settings, "customize", "", "Customize eemacs: themes, display, keys",
-     "Settings\u2026", "Change how eemacs looks and behaves", Category::appearance, ","},
+     "Settings\u2026", "The editor's options: how it looks and behaves", Category::appearance, ","},
     {Command::extensions, "eemacs-extensions", "", "Browse, install and switch on packages",
      "Extensions", "Add languages, themes and tools: install with a click", Category::appearance, "S-x"},
     {Command::open_config, "eemacs-open-init-file", "", "Visit your init file",
@@ -334,6 +344,8 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Choose Your Setup\u2026", "New to Emacs, or know it already? Pick how eemacs talks to you", Category::help, ""},
     {Command::describe_mouse, "describe-mouse", "", "What the mouse can do here",
      "Mouse Guide", "Everything you can click, drag and scroll", Category::help, ""},
+    {Command::keyboard_shortcuts, "eemacs-keyboard-shortcuts", "", "List the keys and what each runs",
+     "Keyboard Shortcuts", "Every shortcut, by what it is for", Category::help, ""},
     {Command::about, "about-eemacs", "", "Display information about eemacs",
      "About eemacs", "Version and credits", Category::help, ""},
 });
@@ -431,6 +443,7 @@ std::string keys_for(const Naming& n, Command c) {
         static constexpr std::pair<Command, std::string_view> kFn[] = {
             {Command::go_to_definition, "<f12>"}, {Command::find_references, "S-<f12>"}, {Command::rename_symbol, "<f2>"},
             {Command::open_folder, "C-k C-o"},    {Command::open_project, "C-r"},
+            {Command::keyboard_shortcuts, "C-k C-s"},
             {Command::debug_start, "<f4>"},       {Command::debug_breakpoint, "<f9>"},
             {Command::next_problem, "<f8>"},      {Command::prev_problem, "S-<f8>"},
             {Command::split_below, "C-k <down>"}, {Command::split_left, "C-k <left>"},   {Command::split_up, "C-k <up>"},
@@ -506,6 +519,19 @@ std::string command_titles_lisp(std::span<const Command> own) {
         out += "(" + std::string(sym) + " " + q(title) + " . " + q(ci.summary) + ")";
     }
     out += "))";
+    // the same by what they are for (the Keyboard Shortcuts page)
+    out += " (setq eemacs-command-groups '(";
+    for (int cat = 0; cat <= std::to_underlying(Category::help); ++cat) {
+        out += "(" + q(category_name(static_cast<Category>(cat)));
+        for (const auto& ci : commands()) {
+            if (std::to_underlying(ci.category) != cat || ci.name.empty() || ci.title.empty()) continue;
+            std::string_view sym = wrapper_of(ci.name);
+            if (sym.starts_with("eemacs-ui-") && !runs(ci.id)) sym = ci.name;
+            out += " " + std::string(sym);
+        }
+        out += ")";
+    }
+    out += "))";
     // the Emacs command each beginner command stands in for: a menu's Cut
     // (kill-region) shows the key of what a beginner presses (eemacs-cut)
     out += " (setq eemacs-command-wrappers '(";
@@ -519,7 +545,7 @@ std::string command_lisp(Command c) {
     const std::string table(info(c).name), s(wrapper_of(table));
     const std::string run = s == table ? "'" + s : "(if (commandp '" + s + ") '" + s + " '" + table + ")";
     const std::string title(info(c).title.empty() ? info(c).name : info(c).title);
-    return "(let ((c " + run + ")) (if (commandp c) (call-interactively c) (message \"%s isn't available\" \"" + title + "\")))";
+    return "(let ((c " + run + ")) (if (commandp c) (eemacs--run-command c) (message \"%s isn't available\" \"" + title + "\")))";
 }
 
 std::optional<Command> accelerator(const Naming& n, char key, bool shift) noexcept {
@@ -551,6 +577,8 @@ std::string friendly_mode(std::string_view major) {
     if (major.starts_with("Dired")) return "Folder";
     if (major == "Fundamental") return "Plain Text";
     if (major == "eww") return "Reader";
+    if (major == "nXML") return "XML";
+    if (major == "Term" || major == "Term-Mode" || major.starts_with("Term:")) return "Terminal";
     // "Help-Mode", "Term-Mode": what Emacs calls a mode it has no nicer name for
     for (const std::string_view tail : {"-Mode", "-mode", " Mode", " mode"})
         if (major.size() > tail.size() && major.ends_with(tail)) return std::string(major.substr(0, major.size() - tail.size()));

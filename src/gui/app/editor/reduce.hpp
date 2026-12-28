@@ -31,7 +31,7 @@ struct Drag      { mayag::Dragged g; };
 struct Release   { mayag::Released g; };
 struct Wheel     { mayag::Scrolled g; };
 struct Enter     { std::uint64_t node; };
-struct SideWheel {};                         // the wheel, with Shift held
+struct SideWheel { bool zoom = false; };     // the wheel, with Shift held (or Ctrl: `zoom`)
 struct Dismissed { std::uint64_t node; };   // a click outside an overlay
 struct Resized   { mayag::Vec2 size; };
 struct Moved     { mayag::Vec2 at; };            // the pointer moved (window coords)
@@ -57,13 +57,15 @@ struct ShellOut    {};
 /// A browser tab has something new: its page, a question.
 struct WebOut      {};
 /// The clipboard, read for a paste into terminal `name`.
-struct ShellPaste  { std::string name, text; };
+struct ShellPaste  { std::string name, text, picture; };
+/// Files dragged in from another application and dropped at `at`.
+struct FilesDropped { std::vector<std::string> paths; mayag::Vec2 at{}; };
 /// A moment after a terminal's command: read the project folder again.
 struct RescanNow   {};
 
 using Msg = std::variant<SideWheel, KeyMsg, Typed, Click, Press, Drag, Release, Wheel, Enter, Dismissed, Resized, Moved, HoverFire, Quit, Pasted,
-                         EngineFrame, Focused, ClipboardIs, Rescanned, HeadsRead, Diffed, Decoded, FontIn, ShellOut, WebOut, ShellPaste, RescanNow>;
-using Cmd = mayag::Cmd<Msg, mayag::write_clipboard, mayag::read_clipboard, mayag::upload_image, mayag::set_title, mayag::load_font, mayag::text_look, mayag::text_lcd>;
+                         EngineFrame, Focused, ClipboardIs, Rescanned, HeadsRead, Diffed, Decoded, FontIn, ShellOut, WebOut, ShellPaste, RescanNow, FilesDropped>;
+using Cmd = mayag::Cmd<Msg, mayag::write_clipboard, mayag::read_clipboard, mayag::read_clipboard_data, mayag::upload_image, mayag::set_title, mayag::load_font, mayag::text_look, mayag::text_lcd>;
 
 /// The git and folder reads the model asked for (rescan_wanted, change bars
 /// without a HEAD text), each on a worker: a frame never waits for a process.

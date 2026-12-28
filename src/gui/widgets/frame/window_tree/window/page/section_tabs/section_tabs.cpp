@@ -33,7 +33,7 @@ Node SectionTabs::view(const Ctx& c) const {
                    | mayag::dsl::width(width) | pad(22, 0, 0, 0))
                       .build());
     if (!summary.empty())
-        col.push_back((text_owned(summary) | font(l.ui_small) | fg(face::fg_faint) | mayag::dsl::width(width) | pad(8, 2, 0, 2))
+        col.push_back((text_owned(summary) | font(l.ui_small) | fg(face::hush) | mayag::dsl::width(width) | pad(8, 2, 0, 2))
                           .build());
     return v_list(std::move(col)).build();
 }

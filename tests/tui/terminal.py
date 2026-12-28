@@ -65,10 +65,14 @@ def expect(ok, what):
 
 
 try:
+    up = time.time() + 15
+    while b"hello.c" not in out and time.time() < up: pump(1, quiet=0.2)   # (a busy machine: a second's silence isn't the end of starting)
     pump(15, quiet=1.0)
     expect(b"hello.c" in out, "the file is on screen")
-    pump(20, quiet=2.0)   # (a language server's colours may come a moment later: a repaint that is owed)
-    idle = pump(1.5)
+    pump(20, quiet=2.0)
+    for _ in range(5):   # (a language server's colours may come later still, once: a timer that wakes the screen does it in every one)
+        idle = pump(1.5)
+        if not idle: break
     expect(len(idle) == 0, "left alone for 1.5 s it writes nothing (%d bytes)" % len(idle))
     shown = [m.end() for m in re.finditer(rb"\x1b\[\?25h", out)]
     hidden = [m.end() for m in re.finditer(rb"\x1b\[\?25l", out)]

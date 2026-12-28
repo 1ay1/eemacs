@@ -4,10 +4,13 @@
 
 #include "editor/commands.hpp"
 #include "editor/reduce.hpp"
+#include "editor/watch.hpp"
 
 #include <algorithm>
 #include <filesystem>
 #include <set>
+
+#include <eemacs/core/remote.hpp>
 
 namespace eemacs::app {
 
@@ -84,7 +87,8 @@ void adopt_scan(Model& m, std::shared_ptr<const eemacs::core::Project> project, 
     if (!g_project || !project || project->root() != g_project->root()) return;
     const auto old = g_project->tree(), now = project->tree();
     // usually nothing came or went: the panel stays as it is
-    if (!std::ranges::equal(old, now, [](const auto& a, const auto& b) {
+    // (a server's project carries its branch, read with it)
+    if (eemacs::core::remote::place(project->root().string()) || !std::ranges::equal(old, now, [](const auto& a, const auto& b) {
             return a.depth == b.depth && a.dir == b.dir && a.name == b.name;
         })) {
         std::set<std::string> open;   // by path: indices move when files come and go
@@ -95,6 +99,14 @@ void adopt_scan(Model& m, std::shared_ptr<const eemacs::core::Project> project, 
         each_folder(now, [&](std::size_t i, const std::string& path) { m.tree_open[i] = open.contains(path); });
         g_project = std::move(project);
     }
+    // every folder but the ignored ones (a build's, with its thousands of
+    // files a minute), and git's own: a commit or a checkout elsewhere
+    std::vector<std::string> dirs{g_project->root().string(), (g_project->root() / ".git").string()};
+    const auto tree = g_project->tree();
+    each_folder(tree, [&](std::size_t i, const std::string& path) {
+        if (!tree[i].ignored) dirs.push_back((g_project->root() / path).string());
+    });
+    watch::folders(std::move(dirs));
     m.git = std::make_shared<const eemacs::core::GitStatus>(std::move(git));
     m.bars.reset(g_project->root(), m.git);
 }

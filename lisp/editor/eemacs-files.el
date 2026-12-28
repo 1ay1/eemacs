@@ -15,18 +15,21 @@
     (when (and (fboundp 'eglot-managed-p) (eglot-managed-p)) (add-hook 'before-save-hook #'eemacs--format-before-save nil t)))))
 (defun eemacs-copy-path () "Copy this file's path." (interactive)
   (if (not buffer-file-name) (message "This isn't saved in a file yet")
-    (kill-new buffer-file-name) (message "Copied %s" (abbreviate-file-name buffer-file-name))))
+    (let ((name (if (eemacs-remote-host buffer-file-name) (file-remote-p buffer-file-name 'localname) buffer-file-name)))   ; (a server's file, as it is called there)
+      (kill-new name) (message "Copied %s" (abbreviate-file-name name)))))
 
 (defun eemacs--start (&rest command)
   "Run COMMAND on its own, outside eemacs."
-  (let ((process-connection-type nil))
-    (condition-case nil (set-process-query-on-exit-flag (apply #'start-process "eemacs-outside" nil
+  (let ((process-connection-type nil) (default-directory (if (eemacs-remote-host) temporary-file-directory default-directory)))
+    (condition-case nil (set-process-query-on-exit-flag (apply #'start-process "eemacs-outside" nil   ; (beside us, wherever the project is)
                                                                   (if (executable-find "setsid") (cons "setsid" command) command)) nil)
       (error (message "Couldn't start %s" (car command))))))
 (defun eemacs-reveal-file ()
   "Show this file in the system's file manager."
   (interactive)
-  (if (not eemacs-program) (message "Only a window can open the file manager")
+  (if (or (not eemacs-program) (eemacs-remote-host))
+      (message (if eemacs-program "This file is on %s: a file manager here can't show it" "Only a window can open the file manager")
+               (eemacs-remote--label (or (eemacs-remote-host) "")))
     (if (eq system-type 'darwin) (eemacs--start "open" "-R" (or buffer-file-name default-directory))
       (eemacs--start "xdg-open" (expand-file-name default-directory)))))
 (defun eemacs-new-window ()
@@ -39,7 +42,7 @@
   (when (eq eemacs--projects 'unread)
     (setq eemacs--projects
           (ignore-errors (with-temp-buffer (insert-file-contents (eemacs--projects-file)) (read (current-buffer))))))
-  (setq eemacs--projects (seq-filter (lambda (d) (and (stringp d) (file-directory-p d))) eemacs--projects)))
+  (setq eemacs--projects (seq-filter (lambda (d) (and (stringp d) (or (eemacs-remote-host d) (file-directory-p d)))) eemacs--projects)))   ; (a server's: nobody goes there to look)
 (defun eemacs--remember-project (dir)
   (setq eemacs--projects (seq-take (cons dir (delete dir (eemacs--projects))) 30))
   (ignore-errors (let ((inhibit-message t)) (write-region (prin1-to-string eemacs--projects) nil (eemacs--projects-file) nil 'silent))))
@@ -69,7 +72,7 @@ open now close (asking about unsaved ones first)."
           (when (and (window-live-p w) (or (window-parameter w 'window-side) (not (eq w (car panes))))) (ignore-errors (delete-window w)))))
       (dolist (b (buffer-list))
         (when (or (buffer-file-name b) (buffer-local-value 'eemacs--tabbed b) (eemacs-terminal-p b) (equal (buffer-name b) "*Debug Console*"))
-          (let ((kill-buffer-query-functions nil) (eemacs--closed nil)) (ignore-errors (kill-buffer b)))))
+          (let ((kill-buffer-query-functions nil) (eemacs--closed nil) (eemacs--terminals-stay t)) (ignore-errors (kill-buffer b)))))
       (setq-default default-directory dir)
       (dolist (b (buffer-list)) (with-current-buffer b (unless buffer-file-name (setq default-directory dir))))
       (setq eemacs--back nil eemacs--forward nil eemacs--place nil eemacs--git nil eemacs--git-seen nil eemacs-debug--closed nil)
@@ -81,7 +84,8 @@ open now close (asking about unsaved ones first)."
       (eemacs--remember-project dir)
       (cl-incf eemacs--files-changed)
       (eemacs--run-in-frontend (concat "project " (directory-file-name dir)))
-      (message "Opened %s" (abbreviate-file-name (directory-file-name dir)))))))
+      (eemacs-remote--terminals-back)
+      (message "Opened %s" (eemacs-remote-place-label (directory-file-name dir)))))))
 
 (defcustom eemacs-native-dialogs t
   "Ask for a file or a folder to open with the system's own dialog, as other
@@ -112,6 +116,7 @@ caller asks itself.  Nothing waits while it is open."
                :stderr (get-buffer-create " *eemacs-dialog-errors*")
                :sentinel (lambda (p _)
                            (unless (process-live-p p)
+                             (when (equal (current-message) "The dialog is already open") (message nil))
                              (let ((path (string-trim (or (car (last (split-string (with-current-buffer out (buffer-string)) "\n" t))) ""))))
                                (kill-buffer out)
                                (when (and (zerop (process-exit-status p)) (not (string-empty-p path)) (file-exists-p path))
@@ -125,6 +130,7 @@ Find in Project over it."
   (interactive)
   (let ((up (file-name-directory (directory-file-name (file-name-as-directory (expand-file-name (eemacs-search--root)))))))
     (cond (dir (eemacs--switch-project dir))
+          ((eemacs-remote-host) (eemacs-remote-open-folder))
           ((eemacs--ask-system t up #'eemacs--switch-project))
           (t (eemacs--switch-project
               (let ((eemacs-complete-folder t)) (read-directory-name "Open folder: " up nil t)))))))
@@ -132,7 +138,7 @@ Find in Project over it."
 (defun eemacs-open-file ()
   "Open a file from anywhere on this computer."
   (interactive)
-  (unless (eemacs--ask-system nil (expand-file-name default-directory) #'find-file)
+  (unless (and (not (eemacs-remote-host)) (eemacs--ask-system nil (expand-file-name default-directory) #'find-file))
     (call-interactively #'find-file)))
 
 (defun eemacs-open-project ()
@@ -141,19 +147,40 @@ Find in Project over it."
   (let* ((here (file-name-as-directory (expand-file-name (eemacs-search--root)))) (other "Open another folder…")
          (roots (delete-dups
                  (append (mapcar #'abbreviate-file-name (remove here (eemacs--projects)))
-                         (delq nil (mapcar (lambda (f) (let ((d (locate-dominating-file (file-name-directory f) ".git")))
+                         (delq nil (mapcar (lambda (f) (let ((d (and (not (eemacs-remote-host f)) (locate-dominating-file (file-name-directory f) ".git"))))
                                                          (and d (not (equal (file-name-as-directory (expand-file-name d)) here))
                                                               (abbreviate-file-name (file-name-as-directory d)))))
                                            (seq-take (bound-and-true-p recentf-list) 200))))))
-         (pick (apply #'eemacs--choose "Open recent project: " (append (seq-take roots 30) (list other)))))
-    (if (equal pick other) (eemacs-open-folder) (eemacs--switch-project pick))))
+         (rows (mapcar (lambda (d) (cons (eemacs-remote-place-label d) d)) (seq-take roots 30))) (server "Connect to a server…")
+         (pick (apply #'eemacs--choose "Open recent project: " (append (mapcar #'car rows) (list other server)))))
+    (cond ((equal pick other) (eemacs-open-folder))
+          ((equal pick server) (call-interactively #'eemacs-remote-open))
+          (t (eemacs--switch-project (or (cdr (assoc pick rows)) pick))))))
+
+(defun eemacs--rank-symbols (found input root)
+  "(LABEL . LOCATION) for what a language server FOUND by INPUT, the best first.
+The project's own come before a library's (ROOT is its folder), then a name
+that is INPUT, one that starts with it, one that has it."
+  (let ((want (downcase (car (last (split-string input "::\\|\\." t))))) rows)
+    (dolist (s found)
+      (let* ((loc (plist-get s :location)) (file (eglot-uri-to-path (plist-get loc :uri)))
+             (name (plist-get s :name)) (low (downcase name)) (ours (string-prefix-p root file)))
+        (push (list (+ (if ours 0 100000)
+                       (cond ((equal low want) 0) ((string-prefix-p want low) 1000) ((string-search want low) 2000) (t 3000))
+                       (min 900 (length name)))
+                    ;; "class Store  src/main.py": the kind is drawn as a tile, the file beside it
+                    (format "%s %s  %s" (downcase (or (alist-get (plist-get s :kind) eglot--symbol-kind-names) "symbol")) name (if ours (file-relative-name file root) (file-name-nondirectory file)))
+                    loc)
+              rows)))
+    (mapcar (lambda (r) (cons (nth 1 r) (nth 2 r)))
+            (seq-take (sort (nreverse rows) (lambda (a b) (< (car a) (car b)))) 200))))
 
 (defun eemacs-project-symbols ()
   "Jump to a function or class anywhere in the project, by part of its name."
   (interactive)
   (if (not (and (fboundp 'eglot-managed-p) (eglot-managed-p) (eglot-server-capable :workspaceSymbolProvider)))
       (message "Finding symbols across the project needs a language server for this file")
-    (let* ((server (eglot-current-server)) (hits nil)
+    (let* ((server (eglot-current-server)) (hits nil) (root (expand-file-name (eemacs-search--root)))
            (pick (minibuffer-with-setup-hook
                      (lambda ()
                        (let ((mini (current-buffer)))
@@ -169,10 +196,7 @@ Find in Project over it."
                                             (when (buffer-live-p mini)
                                               (with-current-buffer mini
                                                 (when (equal input (minibuffer-contents-no-properties))
-                                                  (setq hits (mapcar (lambda (s)
-                                                                       (let* ((loc (plist-get s :location)) (file (eglot-uri-to-path (plist-get loc :uri))))
-                                                                         (cons (format "%s  %s" (plist-get s :name) (file-name-nondirectory file)) loc)))
-                                                                     (seq-take (append found nil) 200)))
+                                                  (setq hits (eemacs--rank-symbols (append found nil) input root))
                                                   (eemacs-complete--set-dynamic input (delete-dups (mapcar #'car hits))))))))
                                          'pending)))))
                    (read-from-minibuffer "Go to symbol in project: ")))
@@ -187,17 +211,49 @@ Find in Project over it."
 (defun eemacs-zoom-out () "Smaller text." (interactive) (eemacs--zoom "-1"))
 (defun eemacs-zoom-reset () "Text at its usual size." (interactive) (eemacs--zoom "0"))
 
+;; A file in a folder that isn't there yet (GNU: "Use M-x make-directory RET
+;; RET to create the directory and its parents", and a question at the save):
+;; saving it makes the folder.
+(defun eemacs--folder-to-make ()
+  (and (bound-and-true-p eemacs-beginner) buffer-file-name (not (file-remote-p buffer-file-name))
+       (let ((dir (file-name-directory buffer-file-name))) (and (not (file-exists-p dir)) dir))))
+(advice-add 'after-find-file :around
+            (lambda (f &rest args)
+              (if (not (eemacs--folder-to-make)) (apply f args)
+                (let ((inhibit-message t)) (cl-letf (((symbol-function 'sit-for) #'ignore)) (apply f args)))
+                (message "New file: saving it makes its folder too")))
+            '((name . eemacs)))
+(advice-add 'basic-save-buffer :before
+            (lambda (&rest _) (when-let* ((dir (eemacs--folder-to-make))) (make-directory dir t)))
+            '((name . eemacs-folder)))
+
+;; "Type M-x image-toggle-display to view the image as text": the picture's own bar has it
+(defun eemacs--image-quietly (f &rest args)
+  (let ((inhibit-message (or inhibit-message (bound-and-true-p eemacs-beginner)))) (apply f args)))
+(with-eval-after-load 'image-mode
+  (dolist (f '(image-mode image-toggle-display)) (advice-add f :around #'eemacs--image-quietly)))
+
+;; a picture's own keys, as image viewers have them (the frame zooms it, drawn whole in its pane)
+(with-eval-after-load 'image-mode
+  (dolist (k '(("+" . eemacs-zoom-in) ("=" . eemacs-zoom-in) ("-" . eemacs-zoom-out) ("0" . eemacs-zoom-reset)))
+    (define-key image-mode-map (kbd (car k))
+                `(menu-item "" ,(cdr k) :filter ,(lambda (c) (and (bound-and-true-p eemacs-beginner) c))))))
+
 ;; Which version control a file is under is asked of git: a program started
 ;; and waited for, at every file opened.  A beginner's window shows the branch
 ;; itself and nothing reads the answer before the file is on screen, so it is
 ;; asked for right after.  (Emacs Mode asks as Emacs does: its mode line and
 ;; an init.el's hooks may read it at once.)
 (defun eemacs--vc-refresh ()
-  (if (not (bound-and-true-p eemacs-beginner)) (vc-refresh-state)
+  (cond
+   ((let ((host (and buffer-file-name (eemacs-remote-host buffer-file-name)))) (and host (eq (eemacs--remote-state host) 'up)))
+    (eemacs-remote--vc-refresh))   ; (never waited for: it is far away)
+   ((not (bound-and-true-p eemacs-beginner)) (vc-refresh-state))
+   (t
     (let ((b (current-buffer)))
       (run-with-timer 0 nil (lambda ()
                               (when (buffer-live-p b)
-                                (with-current-buffer b (ignore-errors (vc-refresh-state)))))))))
+                                (with-current-buffer b (ignore-errors (vc-refresh-state))))))))))
 (when (memq 'vc-refresh-state (default-value 'find-file-hook))
   (let ((at (memq 'vc-refresh-state (default-value 'find-file-hook))))
     (setcar at 'eemacs--vc-refresh)))   ; in its place: hooks after it stay after it

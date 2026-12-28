@@ -52,5 +52,50 @@ open, it goes when something is."
     (eemacs-show-page "Welcome")
     (when-let* ((b (get-buffer "Welcome"))) (with-current-buffer b (setq eemacs--filler (not (or asked kept)))))))
 
+;;; ── Keyboard Shortcuts ──────────────────────────────────────────────────
+
+(defvar eemacs-command-groups nil "((GROUP COMMAND...) ...), set by the frontend from its command table.")
+(defvar eemacs-command-titles) (defvar eemacs--tabbed) (defvar eemacs--document-of)
+(declare-function eemacs-complete--key-for "eemacs-complete") (declare-function eemacs--key-name "eemacs-zed-keys")
+(declare-function eemacs--document-refresh "eemacs-markdown")
+(defconst eemacs--more-shortcuts
+  '(("EDIT" ("Move Line Up" . eemacs-move-line-up) ("Move Line Down" . eemacs-move-line-down)
+     ("New Line Below" . eemacs-newline-below) ("New Line Above" . eemacs-newline-above)
+     ("Select Next Match" . eemacs-mc-next) ("Select Every Match" . eemacs-mc-all)
+     ("Add Cursor Above" . eemacs-mc-add-above) ("Add Cursor Below" . eemacs-mc-add-below)
+     ("Find Next" . eemacs-find-next) ("Find Previous" . eemacs-find-previous))
+    ("VIEW" ("Next Tab" . eemacs-next-tab) ("Previous Tab" . eemacs-previous-tab) ("Recent Tabs" . eemacs-switch-recent)))
+  "Commands with a key that no menu names, for the Keyboard Shortcuts page.")
+
+(defun eemacs--shortcuts-text ()
+  "The Keyboard Shortcuts page, in Markdown: every command that has a key, with the key it has now."
+  (with-current-buffer (or (seq-find (lambda (b) (buffer-local-value 'buffer-file-name b)) (buffer-list)) (current-buffer))
+    (concat
+     "# Keyboard Shortcuts\n"
+     (mapconcat
+      (lambda (g)
+        (let (rows)
+          (pcase-dolist (`(,title . ,sym)
+                         (append (delq nil (mapcar (lambda (s) (when-let* ((e (assq s eemacs-command-titles))) (cons (cadr e) s))) (cdr g)))
+                                 (cdr (assoc (car g) eemacs--more-shortcuts))))
+            (when-let* (((commandp sym)) (key (eemacs-complete--key-for sym)))
+              (push (format "| %s | `` %s `` |\n" title (string-replace "|" "\\|" (eemacs--key-name key))) rows)))
+          (if (null rows) ""
+            (concat "\n## " (capitalize (car g)) "\n\n| Command | Keys |\n|---|---|\n" (apply #'concat (nreverse rows))))))
+      eemacs-command-groups ""))))
+
+(defun eemacs-keyboard-shortcuts ()
+  "Every shortcut, by what it is for."
+  (interactive)
+  (if (not eemacs-beginner) (call-interactively #'describe-bindings)
+    (eemacs--leave-prompt
+      (let ((text (eemacs--shortcuts-text)) (from (get-buffer-create " *shortcuts*")) (b (get-buffer-create "Keyboard Shortcuts")))
+        (with-current-buffer from (erase-buffer) (insert text))
+        (with-current-buffer b
+          (eemacs-page-mode)
+          (setq eemacs--document-of from eemacs--tabbed t buffer-undo-list t))
+        (eemacs--document-refresh from b)
+        (switch-to-buffer b)))))
+
 (provide 'eemacs-frame-pages)
 ;;; eemacs-frame-pages.el ends here

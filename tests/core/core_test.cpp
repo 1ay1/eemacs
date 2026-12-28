@@ -35,8 +35,10 @@
 #include <eemacs/core/display.hpp>
 #include <eemacs/core/file_index.hpp>
 #include <eemacs/core/markdown.hpp>
+#include <eemacs/core/colour_literals.hpp>
 #include <eemacs/core/frame_plan.hpp>
 #include <eemacs/core/mouse.hpp>
+#include <eemacs/core/program_title.hpp>
 
 namespace {
 
@@ -882,6 +884,10 @@ void test_bidi() {
 }
 
 void test_markdown() {
+    {   // every row of a table, not every other one
+        const auto t = eemacs::core::markdown::parse("| a | b |\n|--|--|\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |\n\nafter\n");
+        CHECK(t.size() == 2 && t[0].rows.size() == 4);
+    }
     std::printf("markdown: blocks and spans\n");
     namespace md = markdown;
     using K = md::Block::Kind;
@@ -897,6 +903,10 @@ void test_markdown() {
         CHECK(d[0].line == 0 && d[1].line == 2 && d[5].line == 9 && d[5].quote == 1 && d[6].line == 12 && d[0].anchor == "a-b-title");
     }
     // what a README is written with beyond that: names for links, footnotes, pictures, character references, HTML
+    {   // a server's escaped <...>: the address ends where the bracket does
+        const auto e = md::parse("See &lt;https://json.org&gt; now.");
+        CHECK(e.size() == 1 && std::ranges::any_of(e[0].spans, [](const auto& p) { return p.link == "https://json.org" && p.text == p.link; }));
+    }
     const auto r = md::parse("---\ntitle: x\n---\nSee [the docs][Docs], [docs] and ![a *logo*](img/l(1).png \"t\")[^n].\n\n[docs]: <https://d.x/y z> \"Docs\"\n[^n]: A *note*.\n\n"
                              "AT&amp;T &copy; &#169; &#x2014; &nope; <kbd>Ctrl</kbd>+<kbd>C</kbd><br>next <b>bold</b> <a href=\"u\">l</a> <me@x.org> <img src=\"p.png\" alt=\"P\">\n");
     CHECK(r.size() == 4);
@@ -920,6 +930,33 @@ void test_markdown() {
         CHECK(n[7].kind == K::item && n[7].marker == "2." && n[8].kind == K::paragraph && n[8].indent == 0 && n[9].kind == K::table && n[9].align == "lcr");
         CHECK(n[10].kind == K::code && n[10].lang == "md" && n[10].text == "```\nin\n```");
     }
+}
+
+void test_colours() {
+    using eemacs::core::ColourLiteral;
+    using V = std::vector<ColourLiteral>;
+    const auto of = [](std::string_view s, bool styles = false) { return eemacs::core::colour_literals(s, styles); };
+    CHECK(of("  fill=\"#F0883c\"") == (V{{8, 15, 0xF0, 0x88, 0x3C, 255}}));
+    CHECK(of("a: \u00E9 #11223380;") == (V{{5, 14, 0x11, 0x22, 0x33, 0x80}}));   // columns, not bytes
+    CHECK(of("fixes #123, #add and &#160; #1234567 x#112233").empty());
+    CHECK(of("ink = \"#abc\"") == (V{{7, 11, 0xAA, 0xBB, 0xCC, 255}}));
+    CHECK(of("a { color: #abc; }", true) == (V{{11, 15, 0xAA, 0xBB, 0xCC, 255}}));
+    CHECK(of("rgb(240, 136, 60) rgba(0 0 0 / 50%)") == (V{{0, 17, 240, 136, 60, 255}, {18, 35, 0, 0, 0, 128}}));
+    CHECK(of("hsl(120, 100%, 50%)") == (V{{0, 19, 0, 255, 0, 255}}));
+    CHECK(of("rgb(r, g, b) color.rgb(1,2,3) rgb(1, 2").empty());
+}
+
+void test_program_titles() {
+    std::printf("terminal: a tab named for its program\n");
+    CHECK(program_title("\u2733 Fix the parser").text == "Fix the parser" && !program_title("\u2733 Fix the parser").busy);
+    CHECK(program_title("\u2802 Fix the parser").text == "Fix the parser" && program_title("\u2802 Fix the parser").busy);   // a spinner: at work
+    CHECK(program_title("~/src/eemacs").text == "~/src/eemacs" && program_title("\u00c9tude").text == "\u00c9tude");
+    CHECK(program_title(" \u2733 ").text.empty());
+    const auto name = [](std::vector<std::string> argv) { return program_name(argv); };
+    CHECK(name({"python3", "-c", "import time"}) == "python3");
+    CHECK(name({"/usr/bin/top", "-d", "1"}) == "top" && name({"-fish"}) == "fish" && name({}).empty());
+    // a script by its own name, not its interpreter's
+    CHECK(name({"node", "--no-warnings", "/usr/lib/agent/cli.js", "x"}) == "cli" && name({"python3", "/usr/bin/aider"}) == "aider" && name({"python3"}) == "python3");
 }
 
 void test_columns() {
@@ -1005,6 +1042,8 @@ int main() {
     test_bidi();
     test_pane_sizes();
     test_markdown();
+    test_colours();
+    test_program_titles();
     test_columns();
     test_file_index();
     test_display_map();
@@ -1250,7 +1289,7 @@ int main() {
         CHECK(!has(file, "New File\u2026") && file.back().action == TreeAction::remove);
         const auto dir = tree_menu({.name = "src", .dir = true, .open = true});
         CHECK(has(dir, "New File\u2026") && has(dir, "Collapse") && !has(dir, "Expand") && !has(dir, "Open"));
-        CHECK(has(dir, "Reveal in File Manager"));
+        CHECK(has(dir, "Show in File Manager"));
         for (const auto& r : dir) CHECK(r.keys.empty());   // the beginner setup hides keys
         CHECK(has(tree_menu({.name = "src", .dir = true}), "Expand"));
         for (const auto& r : dir) CHECK((r.kind == K::item) == r.action.has_value());
@@ -1262,7 +1301,10 @@ int main() {
         CHECK(has(tree_menu({.name = "a.c", .live = true, .can_paste = true}), "Paste"));
         const auto top = tree_menu({.name = "proj", .dir = true, .live = true, .root = true, .can_paste = true});
         CHECK(has(top, "Find in Project\u2026") && has(top, "Paste") && !has(top, "Delete") && !has(top, "Rename\u2026") && !has(top, "Cut"));
-        for (const auto& rows : {real, top})   // a line only ever between two groups
+        CHECK(!has(dir, "Download") && !has(real, "Download"));   // a server's folder: files come and go
+        const auto away = tree_menu({.name = "src", .dir = true, .live = true, .away = true});
+        CHECK(has(away, "Download")->action == TreeAction::download && has(away, "Upload a File Here\u2026") && !has(away, "Show in File Manager"));
+        for (const auto& rows : {real, top, away})   // a line only ever between two groups
             for (std::size_t i = 0; i < rows.size(); ++i)
                 CHECK(rows[i].kind != K::separator || (i > 0 && i + 1 < rows.size() && rows[i - 1].kind == K::item && rows[i + 1].kind == K::item));
 
@@ -1379,7 +1421,15 @@ int main() {
         const auto rows = palette_rows(mb, zed);
         CHECK(rows.size() == 2 && rows[0].text == "Split Right" && rows[0].keys == "Ctrl+X, 3");
         CHECK(rows[1].text == "Buffer menu open");
-        CHECK(!rows[0].group && rows[1].group == "MORE COMMANDS");   // Emacs's own, after the plain ones, under a heading
+        CHECK(rows[0].group == "Commands" && rows[1].group == "More commands");   // Emacs's own, after the plain ones, under a heading
+        CHECK(rows[0].command == Command::split_right && !rows[1].command);
+        mb.rows[0].recent = true;
+        CHECK(palette_rows(mb, zed)[0].group == "Recently used");
+        mb.rows[0].recent = false;
+        mb.input = "u";
+        const auto typed = palette_rows(mb, zed);   // typed: the best matches need no heading
+        CHECK(!typed[0].group && typed[1].group == "More commands");
+        mb.input.clear();
         CHECK(palette_rows(mb, naming(Profile::emacs, false, false))[0].text == "split-window-right");
         mb.category = "search";
         mb.total = 1;

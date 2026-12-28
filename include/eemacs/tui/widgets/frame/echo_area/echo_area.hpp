@@ -61,6 +61,8 @@ struct EchoArea : widget {
     EchoState   state = echo::Idle{};
     std::string keys;          // pending prefix keys, e.g. "C-x-"
     std::optional<FrameStatus> status;
+    std::string host;          // the server the project is on ("": this computer), at the left
+    bool        host_up = true;
     Interaction ix{};
 
     [[nodiscard]] Element view() const;

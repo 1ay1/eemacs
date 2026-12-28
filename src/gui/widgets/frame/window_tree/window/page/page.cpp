@@ -102,6 +102,14 @@ Node Page::view(const Ctx& c) const {
     // -> viewport 1636 ...) and the page flipped between centred and left-aligned
     // every frame. Here the viewport is the pane's full width whatever `side` is.
     Node content = (h(node(std::move(column))) | pad(0, side, 0, side)).build();
+    if (active) {   // the accent's light, falling from the top of the page behind its title
+        const float glow = badge ? 0.08f : 0.14f, high = badge ? 300.0f : 460.0f;
+        std::vector<Node> lit;
+        lit.push_back((box() | size(vp_w, high) | absolute(0, 0) |
+                       radial_gradient(mayag::var::tint(mayag::var::accent, glow), mayag::var::background, {0.5f, 0.0f}, 0.95f)).build());
+        lit.push_back(std::move(content));
+        content = h_list(std::move(lit)).build();
+    }
     return (h(node(std::move(content))) | mayag::dsl::scroll(st, mayag::ScrollAxis::vertical) | grow() |
             min_size(0, 0) | clip | bg(active ? face::bg_window : face::bg_window_dim) |
             on(target::TextArea{window}) | role(mayag::a11y::Role::group) | label(title))

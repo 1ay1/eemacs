@@ -107,6 +107,13 @@ EEMACS_GUI_FACES(X)
 [[nodiscard]] constexpr mayag::var::Token fade(mayag::var::Token t, float a) noexcept {
     return t.fade(a);
 }
+
+/// The second and third voice of anything that floats (a note beside a name, a
+/// heading, a key): the text's own colour, part of the way. A theme's `fg_faint`
+/// is chosen for its editor and is lost on a popup's lighter ground, or on the
+/// chosen row; these read on whatever they are over.
+inline constexpr mayag::var::Token soft = fade(fg_default, 0.78f);
+inline constexpr mayag::var::Token hush = fade(fg_default, 0.64f);
 } // namespace face
 
 inline constexpr std::size_t kFaceCount = [] {

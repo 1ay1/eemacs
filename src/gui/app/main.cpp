@@ -88,7 +88,7 @@ int main(int argc, char** argv) {
         if (const auto v = eemacs::core::load_custom(eemacs::app::g_config_path).get("eemacs-window-opacity"); v && *v != "1.0")
             cfg.transparent = true;
     if (!std::getenv("MAYAG_PHOTON"))   // its report is printed on the way out
-        eemacs::app::g_exit = [] { std::fflush(nullptr); eemacs::app::launch::leaving(0); std::_Exit(0); };
+        eemacs::app::g_exit = [] { std::fflush(nullptr); eemacs::app::launch::leaving(0); eemacs::app::shell::leave_all(); std::_Exit(0); };
     // the window is open: the program starts once Lisp is up too
     const auto ready = [&backend](const std::shared_ptr<mayag::typo::FontStack>&) -> std::monostate {
         if (backend.valid() && !backend.get()) {

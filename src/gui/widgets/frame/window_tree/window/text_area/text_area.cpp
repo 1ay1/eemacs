@@ -5,6 +5,7 @@
 
 #include <eemacs/core/display.hpp>
 #include <eemacs/core/brackets.hpp>
+#include <eemacs/core/colour_literals.hpp>
 #include <eemacs/gui/core/target.hpp>
 #include <eemacs/gui/widgets/controls/wash/wash.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/text_area/caret/caret.hpp>
@@ -406,30 +407,12 @@ Node TextArea::view(const Ctx& c) const {
     // search / paren highlights: each visible line asks the index for its own
     struct Tagged { int line, beg, end; OverlayKind kind; };
     std::vector<Tagged> tagged;   // unused / deprecated: drawn over the text, below
-    // Blinks as Emacs's does: steady while it moves, then on and off each half
-    // second, and steady again after ten: an editor left alone draws nothing.
-    // (Every cursor of several blinks as the one typed at does.)
+    // (every cursor of several blinks as the one typed at does)
     float glow = 1.0f;
     if (selected && l.blink) {
         auto& k = *vp.caret_clock;
         if (k.line != point.line || k.col != point.col || c.time < k.since) k = {point.line, point.col, c.time};
-        const double age = c.time - k.since;
-        if (age < 10.0) {
-            const long phase = static_cast<long>(age / 0.5);
-            const bool lit = phase % 2 == 0;
-            glow = lit ? 1.0f : 0.0f;
-            double next = k.since + static_cast<double>(phase + 1) * 0.5;
-            // Smooth: each half second opens with a short fade and then holds, so
-            // a blink is a dozen frames and not every frame of ten seconds. (It
-            // shows at once where it has just gone: only the blinking fades.)
-            constexpr double kFade = 0.11;
-            if (const double into = age - static_cast<double>(phase) * 0.5; l.blink_smooth && phase > 0 && into < kFade) {
-                const float u = static_cast<float>(into / kFade), e = u * u * (3.0f - 2.0f * u);
-                glow = lit ? e : 1.0f - e;
-                next = c.time + 0.008;
-            }
-            mayag::request_frame_at(next);
-        }
+        glow = l.caret_glow(c, k.since);
     }
     {
         std::vector<eemacs::core::OverlayOnLine> on;
@@ -553,6 +536,24 @@ Node TextArea::view(const Ctx& c) const {
         if (!sel.spans.empty()) layers.push_back(sel.view(c));
         for (auto& mk : marks) layers.push_back(std::move(mk));
     }
+
+    // a colour written here, shown: a bar of it under its text, edged when it
+    // is nearly the page's own
+    if (display.colours != ColourBars::off)
+        for (int li = first; li < last; ++li) {
+            const std::string_view s = t.line(li);
+            if (!shown(li) || s.size() > 4000) continue;
+            for (const auto& c0 : eemacs::core::colour_literals(s, display.colours == ColourBars::all)) {
+                const auto ink = mayag::rgb8(c0.r, c0.g, c0.b, c0.a);
+                const auto light = [](const mayag::Color<mayag::Srgb>& k) { return 0.3f * k.c0 + 0.59f * k.c1 + 0.11f * k.c2; };
+                const bool faint = std::abs(light(ink) - light(l.theme->bg_window)) < 0.12f || c0.a < 90;
+                boxes(li, c0.beg, c0.end, [&](float x, float y, float w) {
+                    if (faint) layers.push_back(Wash{.at = {x - 1, y + lh - 5}, .size = {w + 2, 5}, .ink = face::fade(face::fg_default, 0.4f), .radius = 2.5f}.view(c));
+                    if (faint) layers.push_back(Wash{.at = {x, y + lh - 4}, .size = {w, 3}, .ink = face::bg_window, .radius = 1.5f}.view(c));
+                    layers.push_back(Wash{.at = {x, y + lh - 4}, .size = {w, 3}, .ink = ink, .radius = 1.5f}.view(c));
+                });
+            }
+        }
 
     // trailing whitespace (not on the line being edited)
     if (display.trailing_whitespace)
@@ -688,6 +689,8 @@ Node TextArea::view(const Ctx& c) const {
         Node row = mayag::memo(key, [&] {
             return (h(node(TextLine{.look = l, .text = &t, .line = li, .display = ldm, .from = from, .to = to, .depth = depth_of(li)}.view(c))) | height(lh) | align(mayag::Align::center)).build();
         });
+        // (all of it hidden, or a picture that takes no columns: nothing to place)
+        if (!row.children().empty() && row.children().front().kind() != mayag::NodeKind::text && row.children().front().children().empty()) continue;
         // Lisp's right margin (magit-log's author/date columns) is its own
         // area: the text stops short of it, as in GNU
         if (vp.right_margin > 0) {

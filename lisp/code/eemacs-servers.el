@@ -9,6 +9,8 @@
 ;;; and the files of that language are taken up by it when it is there.
 ;;; Nothing is asked and nothing waits.  A server that is already installed is
 ;;; used as it is, and `eemacs-auto-install-servers' turns the fetching off.
+;;; A file on a server (/ssh:) has its language server there too: it is looked
+;;; for there, and fetched there, into ~/.local/share/eemacs/servers.
 
 (require 'cl-lib)
 
@@ -123,9 +125,18 @@ under the servers' folder, and leave a program of that name in its bin/.")
     (unless (member d (split-string (or (getenv "PATH") "") path-separator))
       (setenv "PATH" (concat (getenv "PATH") path-separator d)))))
 
+(defun eemacs--server-place ()
+  "The folder of fetched servers on the computer `default-directory' is on, as it is called there."
+  (if-let* ((host (eemacs-remote-host))) (concat (car (eemacs--remote-info host)) "/.local/share/eemacs/servers")
+    (eemacs--server-dir)))
+(defun eemacs--server-arm-p ()
+  (string-match-p "\\`\\(?:aarch64\\|arm64\\)" (or (nth 4 (and (eemacs-remote-host) (eemacs--remote-info (eemacs-remote-host)))) system-configuration)))
+(defun eemacs--server-linux-p ()
+  (if-let* ((host (eemacs-remote-host))) (equal (nth 3 (eemacs--remote-info host)) "Linux") (eq system-type 'gnu/linux)))
+
 (defun eemacs--server-command (recipe)
-  "The command that installs RECIPE into `eemacs--server-dir'."
-  (pcase-let ((`(,program ,_ ,_ ,tool . ,what) recipe) (dir (eemacs--server-dir)))
+  "The command that installs RECIPE into `eemacs--server-place'."
+  (pcase-let ((`(,program ,_ ,_ ,tool . ,what) recipe) (dir (eemacs--server-place)))
     (pcase tool
       ;; (no install scripts: a server is its files, and nothing of a package runs before it is asked to)
       ('npm `("npm" "install" "--prefix" ,dir "--ignore-scripts" "--no-audit" "--no-fund" "--loglevel=error" ,@what))
@@ -134,7 +145,7 @@ under the servers' folder, and leave a program of that name in its bin/.")
                                  " && mkdir -p \"$0/bin\" && ln -sf \"$0/py/bin/$2\" \"$0/bin/$2\"")
                ,dir ,(car what) ,program))
       ('github
-       (let* ((arm (string-match-p "\\`\\(?:aarch64\\|arm64\\)" system-configuration))
+       (let* ((arm (eemacs--server-arm-p))
               (want (nth 1 what)))
          (pcase-dolist (`(,sign ,on-arm ,else) '(("%A" "aarch64" "x86_64") ("%X" "arm64" "x64") ("%M" "aarch64" "amd64")
                                                  ("%B" "arm64" "x86_64") ("%N" "arm64" "amd64")))
@@ -145,16 +156,16 @@ under the servers' folder, and leave a program of that name in its bin/.")
 (defun eemacs--server-recipe ()
   "The recipe for this buffer's language that this computer can follow; or
 \(nil LANGUAGE TOOL-NAME) when it has one but not the tool it needs."
-  (let* ((here (lambda (r) (or (not (eq (nth 3 r) 'github)) (eq system-type 'gnu/linux))))   ; (the downloads listed are Linux's)
+  (let* ((here (lambda (r) (or (not (eq (nth 3 r) 'github)) (eemacs--server-linux-p))))   ; (the downloads listed are Linux's)
          (mine (cl-remove-if-not (lambda (r) (and (funcall here r)
                                                   (or (memq major-mode (nth 2 r)) (apply #'derived-mode-p (nth 2 r)))))
                                  eemacs--server-recipes)))
-    (or (cl-find-if (lambda (r) (executable-find (nth 1 (assq (nth 3 r) eemacs--server-tools)))) mine)
+    (or (cl-find-if (lambda (r) (executable-find (nth 1 (assq (nth 3 r) eemacs--server-tools)) t)) mine)
         (and mine (list nil (nth 1 (car mine)) (nth 2 (assq (nth 3 (car mine)) eemacs--server-tools)))))))
 
-(defvar eemacs--server-queue nil "Recipes waiting to be installed.")
+(defvar eemacs--server-queue nil "Recipes waiting to be installed: (\"\" or \"/ssh:HOST:\" . RECIPE) each.")
 (defvar eemacs--server-process nil "The installer that is running.")
-(defvar eemacs--server-tried nil "Programs asked for since eemacs started: once each.")
+(defvar eemacs--server-tried nil "(HOST . PROGRAM) asked for since eemacs started: once each.")
 (defvar eemacs--server-said 'unread
   "Languages whose missing tool was mentioned: once, not once every time
 eemacs starts (the list is kept beside the servers).")
@@ -174,39 +185,43 @@ eemacs starts (the list is kept beside the servers).")
 
 (defun eemacs--server-wanted ()
   "Called when a file opened whose language has no server installed: fetch it."
-  (when (and eemacs-auto-install-servers buffer-file-name (not (file-remote-p default-directory))
+  (when (and eemacs-auto-install-servers buffer-file-name (or (not (file-remote-p default-directory)) (eemacs-remote-host))
              (bound-and-true-p eemacs-program)   ; a window someone is at, not a test or a batch run
              (not (bound-and-true-p eemacs-extensions-offline)))
     (pcase (eemacs--server-recipe)
       (`(nil ,language ,tool)
        (unless (eemacs--server-said-p language)
-         (message "%s completions need %s on this computer: eemacs fetches the rest itself" language tool)))
+         (message "%s completions need %s on %s: eemacs fetches the rest itself" language tool
+                  (if (eemacs-remote-host) (eemacs-remote--label (eemacs-remote-host)) "this computer"))))
       ((and recipe `(,program . ,_))
-       (unless (member program eemacs--server-tried)
-         (push program eemacs--server-tried)
-         (setq eemacs--server-queue (append eemacs--server-queue (list recipe)))
+       (unless (member (cons (eemacs-remote-host) program) eemacs--server-tried)
+         (push (cons (eemacs-remote-host) program) eemacs--server-tried)
+         (setq eemacs--server-queue (append eemacs--server-queue (list (cons (or (file-remote-p default-directory) "") recipe))))
          (eemacs--server-next))))))
 
 (defun eemacs--server-next ()
   "Install the next server asked for, one at a time (they share a folder)."
   (when (and eemacs--server-queue (not (process-live-p eemacs--server-process)))
-    (let* ((recipe (pop eemacs--server-queue)) (program (car recipe)) (language (nth 1 recipe))
+    (let* ((next (pop eemacs--server-queue)) (recipe (cdr next)) (program (car recipe)) (language (nth 1 recipe))
+           (default-directory (if (string-empty-p (car next)) default-directory (concat (car next) "/")))
+           (place (concat (car next) (eemacs--server-place)))   ; (as it is called from here)
            (out (generate-new-buffer " *eemacs-server*")))
-      (if (executable-find program) (progn (kill-buffer out) (eemacs--server-ready recipe) (eemacs--server-next))
-        (make-directory (eemacs--server-dir) t)
+      (if (executable-find program t) (progn (kill-buffer out) (eemacs--server-ready recipe) (eemacs--server-next))
+        (make-directory place t)
         (message "Getting %s support (%s), this once\u2026" language program)
         (condition-case err
             ;; (in its own folder: the file's may be one that is not made yet)
-            (let ((default-directory (file-name-as-directory (eemacs--server-dir))))
+            (let ((default-directory (file-name-as-directory place)))
               (setq eemacs--server-process
                     (make-process
-                     :name (concat "eemacs-server-" program) :buffer out :noquery t :connection-type 'pipe
+                     :name (concat "eemacs-server-" program) :file-handler t :buffer out :noquery t :connection-type 'pipe
                      :command (eemacs--server-command recipe)
                      :sentinel (lambda (proc _)
                                  (unless (process-live-p proc)
                                    (let ((said (with-current-buffer out (string-trim (buffer-string)))))
                                      (kill-buffer out)
-                                     (if (and (zerop (process-exit-status proc)) (executable-find program))
+                                     (if (and (zerop (process-exit-status proc)) (progn (when (eemacs-remote-host place) (eemacs-remote--forget-programs (eemacs-remote-host place)))
+                                                                                        (let ((default-directory place)) (executable-find program t))))
                                          (progn (message "%s support is ready" language) (eemacs--server-ready recipe))
                                        (message "Couldn't get %s support: %s" language
                                                 (if (string-empty-p said) (format "%s is not there" program)

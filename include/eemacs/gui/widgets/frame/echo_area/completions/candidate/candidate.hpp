@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include <mayag/widget/icons.hpp>
+
 #include <eemacs/gui/core/look.hpp>
 #include <eemacs/gui/core/target.hpp>
 #include <eemacs/gui/core/widget.hpp>
@@ -24,6 +26,8 @@ struct Candidate {
     std::string                file;         // set: a file (or a folder, ending in /): its icon leads the row
     std::string                kind;         // set: a definition of this kind ("class", "def"): its tile leads the row
     int                        depth = 0;    // ... nested this deep in the file
+    std::optional<mayag::dsl::Icon> icon;    // set: a command, by its picture
+    const EmacsTheme*          theme = nullptr;   // set: a theme, by its colours
 };
 
 struct CandidateRow {
@@ -36,10 +40,25 @@ struct CandidateRow {
     [[nodiscard]] Node view(const Ctx& c) const;
 };
 
-/// The heading over a group of candidates ("Recent", "Commands"), a rule after it.
+/// One candidate as the palette lists it: what it is (a picture, a file's mark, a
+/// theme's colours), its name, what it does right after it, its keys at the end.
+/// The note gives way first.
+struct CandidateCard {
+    Look      look{};
+    int       index = 0;
+    Candidate candidate{};
+    bool      selected = false;
+    float     width = 600;
+
+    [[nodiscard]] Node view(const Ctx& c) const;
+};
+
+/// The heading over a group of candidates ("Recently used", "Commands"): under the
+/// frame a rule runs after it, in the palette the room above it parts them.
 struct CandidateGroup {
     Look        look{};
     std::string title;
+    float       height = 0;   ///< > 0: in the palette, this tall
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

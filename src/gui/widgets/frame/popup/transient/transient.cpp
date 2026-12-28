@@ -30,12 +30,12 @@ Node Transient::view(const Ctx& c) const {
                              fg(!s.argument || on_ ? face::fg_default : face::fg_dim)).build());
             if (s.argument)
                 cells.push_back((h(text_owned(s.flag) | font(l.ui_small) | monospace |
-                                   fg(on_ ? face::fg_accent : face::fg_faint))
+                                   fg(on_ ? face::fg_accent : face::hush))
                                  | pad(1, 6) | radius(corner(4)) | bg(on_ ? face::fade(face::fg_accent, 0.14f)
                                                                   : face::fade(face::fg_default, 0.0f)) | transition())
                                     .build());
             rows.push_back(ListRow{.look = l, .target = target::TransientSuffix{idx++}, .height = l.sp(26), .gap = 9, .pad_l = 6,
-                                   .pad_r = 6, .label = s.description,
+                                   .pad_r = 6, .floats = true, .label = s.description,
                                    .role = s.argument ? mayag::a11y::Role::checkbox : mayag::a11y::Role::menu_item}
                                .view(c, std::move(cells)));
         }
@@ -46,9 +46,9 @@ Node Transient::view(const Ctx& c) const {
                 text_owned(title) | font(l.ui + 1) | semibold | fg(face::fg_default),
                 spacer(),
                 node(Kbd{.look = l, .keys = "C-g"}.view(c)),
-                text<"quit"> | font(l.ui_small) | fg(face::fg_faint),
+                text<"quit"> | font(l.ui_small) | fg(face::hush),
                 node(Kbd{.look = l, .keys = "C-t"}.view(c)),
-                text<"common commands"> | font(l.ui_small) | fg(face::fg_faint))
+                text<"common commands"> | font(l.ui_small) | fg(face::hush))
                   | gap(8) | align(mayag::Align::center),
               h_list(std::move(cols), 28))
             | gap(12) | pad(12, 16) | width(total_w) | radius(l.radius_lg, l.radius_lg, 0, 0) |

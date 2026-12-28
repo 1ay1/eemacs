@@ -32,6 +32,26 @@
       (recenter))))
 (advice-add 'goto-line :after #'eemacs--show-point '((name . eemacs-show-point)))
 
+;; Go to Line takes "12", and "12:5" for its fifth column; anything else is told what a line is
+;; (Emacs's prompt: "Please enter a number.")
+(defvar eemacs--goto-col nil "The column the line just asked for came with, or nil.")
+(defun eemacs--goto-line-read (f &rest args)
+  (if (not (bound-and-true-p eemacs-beginner)) (apply f args)
+    (let ((s (string-trim (read-string "Goto line: "))))
+      (setq eemacs--goto-col nil)
+      (cond ((string-match "\\`\\([0-9]+\\)\\(?:[:,. ]+\\([0-9]+\\)\\)?\\'" s)
+             (when (match-string 2 s) (setq eemacs--goto-col (string-to-number (match-string 2 s))))
+             (list (max 1 (string-to-number (match-string 1 s)))))
+            ((string-empty-p s) (user-error "No line given"))
+            (t (user-error "A line is a number: 12, or 12:5 for its fifth column"))))))
+(advice-add 'goto-line-read-args :around #'eemacs--goto-line-read '((name . eemacs-line-col)))
+(advice-add 'goto-line :after
+            (lambda (&rest _)
+              (when eemacs--goto-col
+                (move-to-column (max 0 (1- eemacs--goto-col)))
+                (setq eemacs--goto-col nil)))
+            '((name . eemacs-line-col)))
+
 (defun eemacs--window-id (w)
   (or (gethash w eemacs--window-ids)
       (puthash w (setq eemacs--next-window-id (1+ eemacs--next-window-id))

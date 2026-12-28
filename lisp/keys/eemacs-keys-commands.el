@@ -42,13 +42,17 @@
           (save-excursion (goto-char z)
                           (if (and rg (bolp) (> z a)) (point) (min (point-max) (line-beginning-position 2)))))))
 
+(defvar eemacs--line-kill nil "The text last copied or cut as whole lines with nothing selected: it is pasted as lines.")
+
 (defun eemacs-copy ()
   "Copy the selection, or the whole line when nothing is selected."
   (interactive)
   (if (use-region-p)
       (progn (kill-ring-save (region-beginning) (region-end))
+             (setq eemacs--line-kill nil)
              (setq deactivate-mark nil))   ; the selection stays, as in every editor
     (let ((r (eemacs--line-range)))
+      (setq eemacs--line-kill (buffer-substring-no-properties (car r) (cdr r)))
       (kill-ring-save (car r) (cdr r))
       (message "Copied line"))))
 
@@ -56,16 +60,25 @@
   "Cut the selection, or the whole line when nothing is selected."
   (interactive)
   (if (use-region-p)
-      (kill-region (region-beginning) (region-end))
+      (progn (setq eemacs--line-kill nil) (kill-region (region-beginning) (region-end)))
     (let ((r (eemacs--line-range)) (col (current-column)))
+      (setq eemacs--line-kill (buffer-substring-no-properties (car r) (cdr r)))
       (kill-region (car r) (cdr r))
       (move-to-column col))))
 
 (defun eemacs-paste ()
-  "Paste (over the selection, if any)."
+  "Paste (over the selection, if any).  A line copied or cut with nothing
+selected goes in as a line, above the cursor's."
   (interactive)
-  (when (use-region-p) (delete-region (region-beginning) (region-end)))
-  (yank))
+  (let ((line (and eemacs--line-kill (not (use-region-p)) (not (minibufferp))
+                   (equal eemacs--line-kill (ignore-errors (substring-no-properties (current-kill 0 t)))))))
+    (when (use-region-p) (delete-region (region-beginning) (region-end)))
+    (if (not line) (yank)
+      (let ((col (current-column)))
+        (beginning-of-line)
+        (yank)
+        (unless (bolp) (insert "\n"))   ; (the file's last line, copied without an end)
+        (move-to-column col)))))
 
 (defun eemacs-select-all ()
   "Select the whole file (in a prompt, what's typed: its label can't be typed over)."
@@ -86,13 +99,44 @@
     (delete-region (car r) (cdr r))
     (move-to-column col)))
 
+(defun eemacs--toggle-line-comments (beg end)
+  "Comment the lines of BEG..END, or uncomment them when every one of them is
+a comment: one `comment-start' at the indentation they share, taken off again
+as one.  (Emacs's own counts slashes: `/// doc' commented and uncommented
+came back as `/ doc'.)  Nil when no line there has text."
+  (let* ((start (string-trim-right comment-start)) (re (concat "[ \t]*" (regexp-quote start)))
+         (all t) (any nil) (col most-positive-fixnum) (end (copy-marker end)))
+    (save-excursion
+      (goto-char beg)
+      (while (< (point) end)
+        (unless (looking-at-p "[ \t]*$")
+          (setq any t col (min col (current-indentation)))
+          (unless (looking-at-p re) (setq all nil)))
+        (forward-line 1))
+      (when any
+        (goto-char beg)
+        (while (< (point) end)
+          (unless (looking-at-p "[ \t]*$")
+            (if all
+                (progn (back-to-indentation)
+                       (delete-char (length start))
+                       (when (eq (char-after) ?\s) (delete-char 1)))
+              (move-to-column col)
+              (insert start " ")))
+          (forward-line 1))))
+    (set-marker end nil)
+    any))
+
 (defun eemacs-comment ()
   "Comment out the line (or the selected lines); again, uncomment."
   (interactive)
   (if (not comment-start)
       (message "This kind of file has no comments")
     (let ((r (eemacs--line-range)) (rg (use-region-p)))
-      (comment-or-uncomment-region (car r) (max (car r) (1- (cdr r))))
+      (cond ((not (string-empty-p (or comment-end "")))   ; comments with two ends (CSS, HTML, C's /* */): Emacs's way
+             (comment-or-uncomment-region (car r) (max (car r) (1- (cdr r)))))
+            ((eemacs--toggle-line-comments (car r) (cdr r)))
+            ((not rg) (insert (string-trim-right comment-start) " ")))   ; an empty line: a comment begins
       (when rg (setq deactivate-mark nil)))))
 
 (defun eemacs--move-lines (n)
@@ -118,20 +162,32 @@
 (defun eemacs-move-line-up () "Move the line up." (interactive) (eemacs--move-lines -1))
 (defun eemacs-move-line-down () "Move the line down." (interactive) (eemacs--move-lines 1))
 
+(defun eemacs--duplicate (down)
+  "Duplicate the line, or every line of the selection; the cursor and the
+selection end on the lower copy with DOWN, stay on the upper one without."
+  (if (not (use-region-p))
+      (let ((col (current-column)))
+        (duplicate-line)
+        (when down (forward-line 1))
+        (move-to-column col))
+    (let* ((r (eemacs--line-range)) (beg (car r))
+           (text (buffer-substring beg (cdr r)))
+           (text (if (string-suffix-p "\n" text) text (concat text "\n")))
+           (pt (point)) (mk (mark)) (n (length text)))
+      (save-excursion (goto-char beg) (insert text))
+      (set-mark (if down (+ mk n) mk))
+      (goto-char (if down (+ pt n) pt))
+      (setq deactivate-mark nil))))
+
 (defun eemacs-duplicate-line-down ()
-  "Duplicate the line below, and move to the copy."
+  "Duplicate the line (or the selected lines) below, and move to the copy."
   (interactive)
-  (let ((col (current-column)))
-    (duplicate-line)
-    (forward-line 1)
-    (move-to-column col)))
+  (eemacs--duplicate t))
 
 (defun eemacs-duplicate-line-up ()
-  "Duplicate the line above (the cursor stays on the upper copy)."
+  "Duplicate the line (or the selected lines) above (the cursor stays on the upper copy)."
   (interactive)
-  (let ((col (current-column)))
-    (duplicate-line)
-    (move-to-column col)))
+  (eemacs--duplicate nil))
 
 (defun eemacs-newline-below () "Start a new line below." (interactive)
   (end-of-line) (newline-and-indent))
@@ -179,7 +235,9 @@ known, Emacs needn't read the whole text to choose one."
 (defun eemacs-save ()
   "Save the file (an untitled one asks where)."
   (interactive)
-  (if buffer-file-name
+  (cond
+   ((and (not buffer-file-name) (run-hook-with-args-until-success 'write-contents-functions)))   ; Edit Results: its many files
+   (buffer-file-name
       (let ((save-silently eemacs-beginner) (was (buffer-modified-p)))
         (message nil)
         (let ((coding-system-for-write (or coding-system-for-write (eemacs--utf-8-p)))) (save-buffer))
@@ -187,15 +245,33 @@ known, Emacs needn't read the whole text to choose one."
         (when (and eemacs-beginner was (not (buffer-modified-p)) (not (current-message)))
           (message "Saved %s" (file-name-nondirectory buffer-file-name)))
         (when (and eemacs-beginner (not was) (not (current-message)))
-          (message "No changes to save")))
-    (eemacs-save-as)
-    (setq eemacs--untitled nil)))
+          (message "No changes to save"))))
+   (t (eemacs-save-as)
+      (setq eemacs--untitled nil))))
 
+(defvar eemacs-complete-writing)
 (defun eemacs-save-as ()
   "Save this file under another name."
   (interactive)
   (let ((save-silently eemacs-beginner))
-    (call-interactively #'write-file)
+    (if (not eemacs-beginner) (call-interactively #'write-file)
+      ;; a name to give, not a file to find: nothing in the list is chosen until an
+      ;; arrow goes there, and a file that is there already is kept unless one says so
+      (let* ((old buffer-file-name)
+             (name (let ((eemacs-complete-writing t))
+                     (read-file-name "Write file: " default-directory nil nil (and old (file-name-nondirectory old)))))
+             (file (expand-file-name name))
+             (short (file-name-nondirectory file))
+             (other (find-buffer-visiting file)))
+        (cond ((or (string-empty-p short) (file-directory-p file)) (user-error "Type a name for the file"))
+              ((equal file old) (eemacs-save))
+              ((and other (not (eq other (current-buffer))))
+               (user-error "%s is open in another tab: close it first, or choose another name" short))
+              ((and (file-exists-p file)
+                    (not (equal "Replace it" (eemacs--choose (format "%s is there already" short) "Keep it" "Replace it"))))
+               (user-error "Not saved: %s was kept" short))
+              (t (make-directory (file-name-directory file) t)
+                 (write-file file nil)))))
     (cl-incf eemacs--files-changed)   ; the panel shows the new file
     (when (and eemacs-beginner buffer-file-name)
       (message "Saved %s" (file-name-nondirectory buffer-file-name)))))
@@ -258,7 +334,9 @@ none left closes."
 (defun eemacs-format ()
   "Format the file (with the language server when there is one)."
   (interactive)
-  (cond ((and (fboundp 'eglot-managed-p) (eglot-managed-p)) (call-interactively #'eglot-format-buffer))
+  (cond ((and (fboundp 'eglot-managed-p) (eglot-managed-p))
+         (if (eglot-server-capable :documentFormattingProvider) (call-interactively #'eglot-format-buffer)
+           (message "The language server for %s doesn't format files" (eemacs--mode-name))))
         ;; no server: the mode's own indentation, where it has one (plain text's
         ;; lines up each line with the words above it)
         ((or (not (derived-mode-p 'prog-mode 'sgml-mode 'nxml-mode 'conf-mode)) (derived-mode-p 'eemacs-code-mode)
@@ -340,7 +418,7 @@ things to choose from, and Emacs Mode vc-dir."
         (out (generate-new-buffer " *eemacs-git*")))
     (message "%s" busy)
     (make-process
-     :name "eemacs-git" :buffer out :noquery t :connection-type 'pipe :command (cons "git" args)
+     :name "eemacs-git" :file-handler t :buffer out :noquery t :connection-type 'pipe :command (cons "git" args)
      :sentinel (lambda (p _)
                  (unless (process-live-p p)
                    (let ((said (with-current-buffer out (string-trim (buffer-string)))))
@@ -362,7 +440,7 @@ things to choose from, and Emacs Mode vc-dir."
        (save-some-buffers t (lambda () (and buffer-file-name (file-in-directory-p buffer-file-name root))))
        (let ((text (string-trim (read-string "Describe the change: "))))
          (if (string-empty-p text) (message "No description, nothing committed")
-           (if (zerop (call-process "git" nil nil nil "add" "-A"))
+           (if (zerop (process-file "git" nil nil nil "add" "-A"))
                (eemacs--git-run root "Committing…" (format "Committed: %s" text) "commit" "-m" text)
              (message "Git couldn't add the files")))))
       ("See all changes" (vc-root-diff nil))
@@ -384,6 +462,7 @@ things to choose from, and Emacs Mode vc-dir."
 snippet, or drop the selection."
   (interactive)
   (cond ((and (fboundp 'eemacs-popup--open-p) (eemacs-popup--open-p)) (eemacs-popup-close))
+        ((bound-and-true-p eemacs--signature) (eemacs--signature-close))
         (eemacs-mc--cursors (eemacs-mc-clear))
         ((bound-and-true-p eemacs-snippet-mode) (deactivate-mark) (eemacs-snippet-exit))
         ((minibufferp) (abort-minibuffers))

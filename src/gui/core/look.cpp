@@ -14,6 +14,28 @@ void set_corner_scale(float s) noexcept { g_corner_scale = s; }
 
 float Look::sp(float px) const noexcept { return std::round(px * room); }
 
+// Blinks as Emacs's does: steady while it moves, then on and off each half
+// second, and steady again after ten: an editor left alone draws nothing.
+float Look::caret_glow(const Ctx& c, double since) const {
+    const double age = c.time - since;
+    if (!blink || age < 0 || age >= 10.0) return 1.0f;
+    const long phase = static_cast<long>(age / 0.5);
+    const bool lit = phase % 2 == 0;
+    float glow = lit ? 1.0f : 0.0f;
+    double next = since + static_cast<double>(phase + 1) * 0.5;
+    // Smooth: each half second opens with a short fade and then holds, so
+    // a blink is a dozen frames and not every frame of ten seconds. (It
+    // shows at once where it has just gone: only the blinking fades.)
+    constexpr double kFade = 0.11;
+    if (const double into = age - static_cast<double>(phase) * 0.5; blink_smooth && phase > 0 && into < kFade) {
+        const float u = static_cast<float>(into / kFade), e = u * u * (3.0f - 2.0f * u);
+        glow = lit ? e : 1.0f - e;
+        next = c.time + 0.008;
+    }
+    mayag::request_frame_at(next);
+    return glow;
+}
+
 float Look::advance(const Ctx& c, std::string_view s, float size, bool mono) const {
     mayag::TextStyle st;
     st.size = size;
@@ -68,6 +90,7 @@ Look Look::of(const Ctx& c, const EmacsTheme& t, const Prefs& p) {
     l.caret = p.caret;
     l.blink = p.blink;
     l.blink_smooth = p.blink_smooth;
+    l.typed = p.typed;
     l.shadows = p.shadows;
     l.sidebar_w = p.sidebar_w;
     l.sidebar_right = p.sidebar_right;

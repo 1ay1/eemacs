@@ -6,6 +6,7 @@
 #include <eemacs/gui/face/face.hpp>
 #include <eemacs/gui/widgets/controls/badge/badge.hpp>
 #include <eemacs/gui/widgets/controls/checkbox/checkbox.hpp>
+#include <eemacs/gui/widgets/controls/hairline/hairline.hpp>
 #include <eemacs/gui/widgets/controls/list_row/list_row.hpp>
 
 namespace eemacs::gui {
@@ -18,7 +19,9 @@ Node PanelRow::view(const Ctx& c) const {
     const bool head = r.kind == Row::Kind::header;
     const auto status = r.letter == 'A' ? face::fg_success : r.letter == 'D' || r.letter == 'U' ? face::fg_error : face::fg_warning;
     std::vector<Node> cells;
-    if (r.depth > 0) cells.push_back((box() | size(l.tree_indent * static_cast<float>(r.depth), 1)).build());
+    if (r.depth > 0 && r.kind == Row::Kind::item)
+        cells.push_back(TreeGuides{.depth = r.depth, .indent = l.tree_indent, .row_h = l.tree_row, .gap = l.gap, .at = 8}.view(c));
+    else if (r.depth > 0) cells.push_back((box() | size(l.tree_indent * static_cast<float>(r.depth), 1)).build());
     if (r.check >= 0)
         cells.push_back(Checkbox{.state = r.check == 1 ? Checkbox::State::ticked : r.check == 2 ? Checkbox::State::partly
                                                                                                 : Checkbox::State::empty,

@@ -37,7 +37,7 @@ Node CompletionPopup::view(const Ctx& c) const {
         const auto& it = items[static_cast<std::size_t>(selected)];
         std::vector<Node> said;
         said.push_back((text_owned(it.label + " " + it.annotation) | font(l.code - 1) | monospace | fg(face::fl_function) | ellipsis).build());
-        said.push_back(Hairline{}.view(c));
+        said.push_back(Hairline{.ink = face::fade(face::fg_default, 0.09f)}.view(c));
         // as many whole lines as the card holds, the last ending in an ellipsis
         // (cut by the card's edge it ended mid-letter)
         const float line = l.ui * 1.45f;

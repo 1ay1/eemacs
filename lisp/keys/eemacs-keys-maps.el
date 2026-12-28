@@ -13,12 +13,20 @@
     find-file eemacs-open-file eemacs-git eemacs-new-file eemacs--settings eemacs-extensions eemacs-replace eemacs-save-as)
   "Commands that open something else: from a prompt they replace it, as one
 palette replaces another in Zed.  Not Go to Line: its key, Ctrl+G, cancels.")
+(defconst eemacs--files-own
+  '(eemacs-save eemacs-close eemacs-reopen-closed eemacs-select-line eemacs-comment eemacs-delete-line eemacs-mc-next
+    eemacs-mc-all eemacs-toggle-panel eemacs-next-tab eemacs-previous-tab eemacs-suggest eemacs-quick-fix eemacs-format
+    eemacs-split-right eemacs-close-window eemacs-project-symbols eemacs-open-project eemacs-undo-selection eemacs-quit)
+  "Commands for the file: their keys do nothing while a prompt is asking.")
 (defun eemacs--outside-minibuffer (cmd)
-  "Key filter: CMD outside the minibuffer; there the prompt's own keys stay."
+  "Key filter: CMD outside the minibuffer; there the prompt's own keys stay.
+A key that is the file's (Ctrl+S, Ctrl+W) does nothing in a beginner's prompt:
+underneath it is one of Emacs's, that would search or cut in what was typed."
   (cond ((bound-and-true-p eemacs-complete--asking-keys) cmd)   ; the palette, for the key to show
         ((and eemacs-beginner (memq cmd eemacs--openers) (active-minibuffer-window))
          (lambda () (interactive) (eemacs--leave-prompt (call-interactively cmd))))
-        ((not (minibufferp)) cmd)))
+        ((not (minibufferp)) cmd)
+        ((and eemacs-beginner (memq cmd eemacs--files-own)) #'ignore)))
 
 (defun eemacs--bind (map key cmd &optional everywhere)
   (define-key map (kbd key)
@@ -68,6 +76,17 @@ any part of them; y and n answer Yes and No)."
               (dolist (k '(("y" . "Yes") ("n" . "No")))
                 (define-key m (car k) (lambda () (interactive)
                                         (delete-minibuffer-contents) (insert (cdr k)) (exit-minibuffer))))
+              (use-local-map m)))
+          ;; a few answers ("Save and close", "Close without saving", "Keep editing"): a letter
+          ;; goes to the one that starts with it, and never hides the others
+          (when (and (not (member "Yes" choices)) (<= (length choices) 5) (fboundp 'eemacs-complete--goto))
+            (let ((m (make-sparse-keymap)))
+              (set-keymap-parent m (current-local-map))
+              (define-key m [remap self-insert-command]
+                          (lambda () (interactive)
+                            (let* ((c (downcase (string last-command-event)))
+                                   (i (seq-position choices c (lambda (choice c) (string-prefix-p c (downcase choice))))))
+                              (when i (eemacs-complete--goto i)))))
               (use-local-map m))))
       (completing-read prompt
                        (lambda (s p a)
@@ -75,11 +94,21 @@ any part of them; y and n answer Yes and No)."
                            (complete-with-action a choices s p)))
                        nil t))))
 
+(defconst eemacs--plain-questions
+  '(("\\`\\(.*\\) has changed since visited or saved\\. +Save anyway" . "%s was changed on disk since you opened it. Save over that")
+    ("\\`File [`'\u2018]?\\(.*?\\)['\u2019]? \\(?:already \\)?exists; overwrite" . "%s is there already. Replace it")
+    ("\\`\\(.*\\) changed on disk; really edit the buffer" . "%s was changed on disk since you opened it. Edit this copy anyway"))
+  "(REGEXP . WORDS): questions of Emacs's where yes can lose work, in plain words; No is the answer Enter gives.")
+
 (defun eemacs--yes-or-no (ask prompt)
   "A beginner answers a yes/no question with a click, the arrows or y / n."
   (if (or (not eemacs-beginner) noninteractive executing-kbd-macro) (funcall ask prompt)
-    (equal "Yes" (eemacs--choose (concat (replace-regexp-in-string "[ ?]*\\((y or n)\\|(yes or no)\\)?[ :]*\\'" "" prompt) "?")
-                                 "Yes" "No"))))
+    (let* ((q (replace-regexp-in-string "[ ?]*\\((y or n)\\|(yes or no)\\)?[ :]*\\'" "" prompt))
+           (plain (seq-some (lambda (e) (and (string-match (car e) q)
+                                             (format (cdr e) (file-name-nondirectory (match-string 1 q)))))
+                            eemacs--plain-questions)))
+      (equal "Yes" (if plain (eemacs--choose (concat plain "?") "No" "Yes")
+                     (eemacs--choose (concat q "?") "Yes" "No"))))))
 (dolist (f '(y-or-n-p yes-or-no-p))
   (advice-add f :around #'eemacs--yes-or-no '((name . eemacs-choose))))
 
@@ -231,6 +260,8 @@ is `save-buffers-kill-terminal', which asks file by file."
     (setq eemacs--find-in (list (copy-marker beg) (copy-marker end t) o))
     (setq-local isearch-filter-predicate #'eemacs--find-in-p)))
 (defun eemacs--find-replace-end ()
+  ;; (Emacs's own line for the search stays in the echo area when it ends with nothing typed)
+  (when (and (bound-and-true-p eemacs-beginner) (string-match-p "I-search" (or (current-message) ""))) (message nil))
   (setq eemacs--find-replace nil eemacs--find-replace-focus nil eemacs--find-note nil)
   (when eemacs--find-in
     (let ((b (marker-buffer (nth 0 eemacs--find-in))))
@@ -277,7 +308,9 @@ is `save-buffers-kill-terminal', which asks file by file."
 (defun eemacs-find-enter ()
   "Enter in the find bar: the next match; in the field that replaces, replace this one."
   (interactive)
-  (if (and eemacs--find-replace eemacs--find-replace-focus) (eemacs-find-replace-one) (eemacs-find-next)))
+  (cond ((and eemacs--find-replace eemacs--find-replace-focus) (eemacs-find-replace-one))
+        ((bound-and-true-p eemacs-vim--commands) (isearch-exit))   ; (after "/", Enter goes there, and n is the next)
+        (t (eemacs-find-next))))
 (declare-function eemacs-find-next "eemacs-find-options") (declare-function eemacs-find-previous "eemacs-find-options")
 
 (defun eemacs-find-replace-one ()

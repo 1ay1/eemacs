@@ -33,8 +33,12 @@
 (defcustom eemacs-terminal-close-on-exit t
   "Close a terminal's tab when its shell ends."
   :type 'boolean :group 'eemacs)
+(defcustom eemacs-terminal-notify t
+  "Say so on the desktop when a program in a terminal wants you (an agent has
+a question, a build is done) and another application has the keyboard."
+  :type 'boolean :group 'eemacs)
 
-(defvar eemacs--terminals nil "The panel's terminals, in the order they were opened.")
+(defvar eemacs--terminals nil "The terminals, in the order they were opened: the panel's, and those moved to a pane.")
 (defvar eemacs--terminal nil "The one the panel shows, or showed last.")
 (defvar-local eemacs--terminal-keys nil "Non-nil in a beginner's terminal: its keys go to the shell.")
 
@@ -60,15 +64,54 @@ in order.  The frontend does each once, by its number.")
 (defun eemacs--terminal-native-p (&optional buffer)
   (buffer-local-value 'eemacs--terminal-native (or buffer (current-buffer))))
 
-(defun eemacs--terminal-run-native (b dir)
+(defvar-local eemacs--terminal-token nil "What a terminal on a server is called there: it can be gone back to.")
+(defvar eemacs--terminals-stay nil "Non-nil while terminals are closed only here: what runs in one on a server goes on.")
+(defvar eemacs--terminals-made 0)
+
+(defun eemacs--terminal-run-native (b dir &optional token)
+  "Terminal B is a new shell in DIR, or the one called TOKEN that still runs there."
   (with-current-buffer b
     (let ((inhibit-read-only t)) (erase-buffer))
     (fundamental-mode)
     (setq-local eemacs--terminal-native t eemacs--terminal-keys t eemacs-zed-ctrl nil
-                buffer-read-only t cursor-type nil default-directory dir)
+                buffer-read-only t cursor-type nil default-directory dir
+                eemacs--terminal-token
+                (or token (format "%d.%d.%d" (emacs-pid) (setq eemacs--terminals-made (1+ eemacs--terminals-made)) (float-time))))
     (setq buffer-undo-list t)
-    (add-hook 'kill-buffer-hook (lambda () (eemacs--shell-ask "end" (buffer-name))) nil t)
-    (eemacs--shell-ask "start" (buffer-name) dir (or eemacs-terminal-shell "") (number-to-string eemacs-terminal-scrollback))))
+    (add-hook 'kill-buffer-hook (lambda () (eemacs--shell-ask (if eemacs--terminals-stay "leave" "end") (buffer-name))) nil t)
+    (eemacs--shell-ask "start" (buffer-name) dir (or eemacs-terminal-shell "") (number-to-string eemacs-terminal-scrollback)
+                       eemacs--terminal-token (if token "again" ""))))
+
+;;; `eemacs FILE', run in a terminal of a server (src/core/remote_hub.py)
+
+(defvar eemacs--terminal-edits nil "((ID TERMINAL . BUFFERS)...): what `eemacs --wait' waits for.")
+(defun eemacs--terminal-edit (name id wait &rest files)
+  "Open FILES (FILE \"LINE:COL\" ...), asked for in terminal NAME; it WAITs until they are closed."
+  (unless (assoc id eemacs--terminal-edits)   ; (asked again after the connection was lost)
+    (let (buffers)
+      (while files
+        (let* ((file (car files)) (at (mapcar #'string-to-number (split-string (cadr files) ":" t))))
+          (cond ((not (file-directory-p file))
+                 (eemacs-terminal-open file (car at) (cadr at))
+                 (cl-pushnew (current-buffer) buffers))
+                ((file-equal-p file (eemacs-search--root)) (message "This is that folder"))
+                (t (eemacs--switch-project file))))
+        (setq files (cddr files)))
+      (cond ((not wait))
+            ((null buffers) (eemacs--shell-ask "edited" name id))
+            (t (push (cons id (cons name buffers)) eemacs--terminal-edits)
+               (dolist (b buffers) (with-current-buffer b (add-hook 'kill-buffer-hook #'eemacs--terminal-edited nil t)))
+               (message "Close %s when you're done: the terminal waits for it" (if (cdr buffers) "these tabs" "this tab")))))))
+(defun eemacs--terminal-edited ()
+  "This buffer closes: a terminal that waited for it goes on."
+  (dolist (e (copy-sequence eemacs--terminal-edits))
+    (setf (cddr e) (delq (current-buffer) (cddr e)))
+    (unless (cddr e)
+      (setq eemacs--terminal-edits (delq e eemacs--terminal-edits))
+      (eemacs--shell-ask "edited" (cadr e) (car e))
+      ;; and so does the person: back to the terminal, if it is still in sight
+      (let ((name (cadr e)))
+        (run-with-timer 0 nil (lambda () (when-let* ((w (get-buffer-window name))) (select-window w))))))))
 
 (defun eemacs--terminal-ended (name)
   "The frontend's terminal NAME ended: its program exited."
@@ -114,13 +157,75 @@ in order.  The frontend does each once, by its number.")
       (funcall add "Close Terminal" #'eemacs-terminal-close "C-S-w")
       (setq eemacs--menu (list m nil (vconcat (eemacs--menu-items m)))))))
 
+(defun eemacs-terminal-tab-menu (name)
+  "A right click on terminal NAME's tab: what can be done to a terminal (a file's tab has other things)."
+  (when-let* ((b (get-buffer name)))
+    (let* ((m (make-sparse-keymap)) (n 0)
+           (add (lambda (label fn &optional keys)
+                  (define-key-after m (vector (intern (format "i%d" (setq n (1+ n)))))
+                    (if label (append (list 'menu-item label (lambda () (interactive) (funcall fn))) (and keys (list :keys keys)))
+                      '(menu-item "--")))))
+           (panel (not (eemacs--terminal-pane b)))
+           (others (lambda (keep) (dolist (o (eemacs--panel-terminals)) (unless (memq o keep) (eemacs--terminal-close o))))))
+      (funcall add "Close Terminal" (lambda () (eemacs--terminal-close b)) "C-S-w")
+      (when (and panel (cdr (eemacs--panel-terminals)))
+        (funcall add "Close Other Terminals" (lambda () (funcall others (list b))))
+        (funcall add "Close All Terminals" (lambda () (funcall others nil))))
+      (funcall add nil nil)
+      (funcall add "New Terminal" #'eemacs-terminal-new "C-S-`")
+      (funcall add "Clear" (lambda () (with-current-buffer b (eemacs-terminal-clear))) "C-S-l")
+      (funcall add nil nil)
+      (if (not panel) (funcall add "Move to Panel" (lambda () (eemacs--terminal-dock b)))
+        (funcall add "Move to a Pane" (lambda () (eemacs--terminal-undock b)))
+        (funcall add "Hide Panel" (lambda () (when-let* ((w (eemacs--terminal-window))) (eemacs--terminal-hide w))) "C-j"))
+      (setq eemacs--menu (list m nil (vconcat (eemacs--menu-items m)))))))
+
 (defun eemacs--terminals () (setq eemacs--terminals (seq-filter #'buffer-live-p eemacs--terminals)))
 (defun eemacs-terminal-p (&optional buffer) (and (memq (or buffer (current-buffer)) eemacs--terminals) t))
 (defun eemacs--terminal-buffer ()
   "The terminal the panel shows or would show, or nil."
-  (let ((all (eemacs--terminals)))
+  (let ((all (eemacs--panel-terminals)))
     (if (memq eemacs--terminal all) eemacs--terminal (setq eemacs--terminal (car (last all))))))
-(defun eemacs--terminal-window () (seq-some #'get-buffer-window (eemacs--terminals)))
+(defun eemacs--terminal-window ()
+  "The panel's window, or nil.  (A terminal moved to a pane is a tab there: that pane is no panel.)"
+  (seq-find (lambda (w) (and (window-parameter w 'window-side) (eemacs-terminal-p (window-buffer w))))
+            (window-list nil 'no-minibuf)))
+(defun eemacs--terminal-pane (b)
+  "The pane that has a tab for terminal B, or nil: it is the panel's."
+  (seq-find (lambda (w) (memq b (window-parameter w 'eemacs-tabs))) (eemacs--panes)))
+(defun eemacs--panel-terminals ()
+  "The panel's own terminals: those with no tab in a pane."
+  (seq-remove #'eemacs--terminal-pane (eemacs--terminals)))
+(defun eemacs--terminal-panel-settle (w b next)
+  "Terminal B left the panel's window W: it shows NEXT or another, or closes with the last."
+  (when (and (window-live-p w) (eq (window-buffer w) b))
+    (let ((all (eemacs--panel-terminals)))
+      (if all (eemacs--terminal-show w (if (memq next all) next (car (last all))))
+        (delete-window w)))))
+(defun eemacs--terminal-dock (b &optional before)
+  "Terminal B's tab goes to the panel, from a pane or along the panel's own
+tabs: in front of BEFORE's (a buffer), else last."
+  (let* ((from (eemacs--terminal-pane b)) (rest (remq b (eemacs--terminals)))
+         (i (and (bufferp before) (seq-position rest before))))
+    (setq eemacs--terminals (append (if i (seq-take rest i) rest) (list b) (and i (seq-drop rest i))))
+    (when from
+      (let ((next (eemacs--tab-beside (eemacs--pane-tabs from) b)))
+        (set-window-parameter from 'eemacs-tabs (delq b (eemacs--pane-list from)))
+        (when (eq (window-buffer from) b) (eemacs--pane-settle from next))))
+    (let ((w (or (eemacs--terminal-window) (eemacs--terminal-display b))))
+      (when w (eemacs--terminal-show w b) (select-window w)))))
+(defun eemacs--terminal-undock (b)
+  "Terminal B's tab goes from the panel to the pane of files used last."
+  (when-let* ((pane (or (eemacs--recent-pane) (car (eemacs--panes)))))
+    (eemacs--drop-tab (or (eemacs--terminal-window) pane) pane b nil 'end)))
+(defun eemacs--terminal-split (w)
+  "Pane W was split off one that shows a terminal: a terminal of its own goes there."
+  (let ((dir default-directory) (b (eemacs--terminal-create)))
+    (set-window-parameter w 'eemacs-pane w)
+    (set-window-parameter w 'eemacs-tabs (list b))
+    (set-window-buffer w b)
+    (set-window-parameter w 'eemacs-tab-shown b)
+    (eemacs--terminal-run b dir)))
 
 (defun eemacs--terminal-create ()
   "A buffer for one more terminal: \"*Terminal*\", then \"*Terminal 2*\"..."
@@ -148,7 +253,15 @@ window's size), in DIR or the project's folder."
     (if (and eemacs-native-terminal eemacs-beginner) (eemacs--terminal-run-native b default-directory)
     (require 'term)
     (with-current-buffer b (let ((inhibit-read-only t)) (erase-buffer)))
-    (term-ansi-make-term (buffer-name b) shell)
+    (let ((host (eemacs-remote-host)))
+      (if (not host) (term-ansi-make-term (buffer-name b) shell)
+        ;; a shell on the server: ssh is what runs here
+        (let ((ssh (eemacs-remote--ssh host "-q" "-tt")) (path (file-remote-p default-directory 'localname)) (there default-directory)
+              (default-directory temporary-file-directory))
+          (apply #'term-ansi-make-term (buffer-name b) (car ssh) nil
+                 (append (cdr ssh) (list (eemacs-remote--shell-command path '("COLORTERM=truecolor" "TERM_PROGRAM=eemacs")
+                                                                       '("/bin/sh" "-c" "exec \"${SHELL:-/bin/sh}\" -l")))))
+          (with-current-buffer b (setq default-directory there)))))
     (with-current-buffer b
       (term-mode)
       (term-char-mode)
@@ -170,10 +283,12 @@ window's size), in DIR or the project's folder."
 
 (defun eemacs--terminal-close (b)
   "End terminal B: the panel shows another, or closes with the last."
-  (let ((w (get-buffer-window b)) (rest (remq b (eemacs--terminals))))
-    (setq eemacs--terminals rest)
-    (when (eq eemacs--terminal b) (setq eemacs--terminal (car (last rest))))
-    (when (window-live-p w)
+  (let* ((w (eemacs--terminal-window)) (w (and w (eq (window-buffer w) b) w)) (panel (not (eemacs--terminal-pane b)))
+         (all (eemacs--panel-terminals)) (at (seq-position all b)) (rest (remq b all)))
+    (setq eemacs--terminals (remq b eemacs--terminals))
+    ;; the one that takes its place in the row of tabs (the one before, for the last)
+    (when (eq eemacs--terminal b) (setq eemacs--terminal (or (and at (nth at rest)) (car (last rest)))))
+    (when (and panel (window-live-p w))
       (if eemacs--terminal (eemacs--terminal-show w eemacs--terminal)
         (when (eq w (selected-window))
           (when-let* ((pane (seq-find (lambda (o) (not (window-parameter o 'window-side))) (window-list nil 'no-minibuf))))
@@ -181,22 +296,62 @@ window's size), in DIR or the project's folder."
         (ignore-errors (delete-window w))))
     (when (buffer-live-p b)
       (when-let* ((p (get-buffer-process b))) (set-process-sentinel p #'ignore) (ignore-errors (delete-process p)))
-      (let ((kill-buffer-query-functions nil)) (kill-buffer b)))))
+      ;; (a pane that showed it shows the tab beside, or closes)
+      (let ((kill-buffer-query-functions nil)) (eemacs--close-buffer b)))))
 
+(defvar eemacs--terminal-rows nil "The panel's height as it was last left (dragged to), in lines; nil: `eemacs-terminal-height'.")
 (defun eemacs--terminal-display (b)
   (display-buffer b `((display-buffer-in-side-window) (side . bottom) (slot . 0)
-                      (window-height . ,eemacs-terminal-height) (preserve-size . (nil . t)))))
+                      (window-height . ,(if (and eemacs--terminal-rows (< (+ eemacs--terminal-rows 4) (frame-height))) eemacs--terminal-rows
+                                          eemacs-terminal-height))
+                      (preserve-size . (nil . t)))))
+(defun eemacs--terminal-hide (w)
+  "Hide the panel (the shells live on): it comes back as tall as it was, and the keys are a file's again."
+  (setq eemacs--terminal-rows (window-total-height w))
+  (when (eq w (selected-window))
+    (when-let* ((pane (seq-find (lambda (o) (not (window-parameter o 'window-side))) (window-list nil 'no-minibuf))))
+      (select-window pane)))
+  (delete-window w))
 
 (defun eemacs-terminal ()
   "Show the terminal panel, or hide it when it's what you're in."
   (interactive)
   (let ((w (eemacs--terminal-window)))
-    (cond ((and w (eq w (selected-window))) (delete-window w))   ; in it: hide it (the shells live on)
+    (cond ((and w (eq w (selected-window))) (eemacs--terminal-hide w))   ; in it: hide it
           (w (select-window w))
           (t (let ((b (or (eemacs--terminal-buffer) (eemacs--terminal-create))))
                (when (setq w (eemacs--terminal-display b))
                  (select-window w)
                  (unless (or (get-buffer-process b) (eemacs--terminal-native-p b)) (eemacs--terminal-run b))))))))
+
+(defun eemacs-terminal-run (command dir)
+  "Run COMMAND in the terminal the panel shows (one opened in DIR when there is
+none), as if typed there.  The keys stay where they are."
+  (let* ((here (selected-window)) (w (eemacs--terminal-window))
+         ;; no panel, but a pane shows one: there
+         (pane (and (not w) (seq-find (lambda (o) (eemacs-terminal-p (window-buffer o))) (eemacs--panes)))))
+    (unless (or w pane)
+      (let ((default-directory dir) (b (eemacs--terminal-buffer)))
+        (if (not b) (eemacs-terminal-new dir)
+          (eemacs--terminal-display b))))
+    (when-let* ((b (if pane (window-buffer pane) (eemacs--terminal-buffer))))
+      (with-current-buffer b
+        (if (eemacs--terminal-native-p) (eemacs--shell-ask "run" (buffer-name) (expand-file-name dir) command)
+          (eemacs--terminal-raw (concat (if (file-equal-p dir default-directory) "" (format "cd %s && " (shell-quote-argument (or (file-remote-p dir 'localname) dir))))
+                                        command "\n")))))
+    (when (window-live-p here) (select-window here))))
+(defun eemacs--terminal-run-new (command dir)
+  "Run COMMAND in one more terminal: a program has the one that was there."
+  (let ((here (selected-window)))
+    (eemacs-terminal-new dir)
+    (when-let* ((b (eemacs--terminal-buffer))) (with-current-buffer b (eemacs--shell-ask "send" (buffer-name) (concat command "\r"))))
+    (when (window-live-p here) (select-window here))))
+
+(defun eemacs-terminal-toggle ()
+  "Show the terminal panel, or hide it: wherever the keys are (Ctrl+J, the status bar's button)."
+  (interactive)
+  (let ((w (eemacs--terminal-window)))
+    (if w (eemacs--terminal-hide w) (eemacs-terminal))))
 
 (defun eemacs-terminal-here (&optional dir)
   "Open a terminal in DIR: this file's folder, or the one clicked."
@@ -218,12 +373,90 @@ window's size), in DIR or the project's folder."
   (if (eemacs-terminal-p) (eemacs--terminal-close (current-buffer)) (message "This isn't a terminal")))
 
 (defun eemacs--terminal-cycle (step)
-  (let* ((all (eemacs--terminals)) (w (eemacs--terminal-window)) (i (seq-position all (eemacs--terminal-buffer))))
-    (when (and w i (cdr all)) (eemacs--terminal-show w (nth (mod (+ i step) (length all)) all)))))
+  (let* ((all (eemacs--panel-terminals)) (w (eemacs--terminal-window)) (i (seq-position all (eemacs--terminal-buffer))))
+    (if (not (window-parameter (selected-window) 'window-side))   ; in a pane: its tabs are what there is to go through
+        (if (> step 0) (eemacs-next-tab) (eemacs-previous-tab))
+    (when (and w i (cdr all)) (eemacs--terminal-show w (nth (mod (+ i step) (length all)) all))))))
 (defun eemacs-terminal-next () "Show the next terminal." (interactive) (eemacs--terminal-cycle 1))
 (defun eemacs-terminal-previous () "Show the terminal before." (interactive) (eemacs--terminal-cycle -1))
 
+;;; ── Working with what runs in it ───────────────────────────────────────
+;;
+;; eemacs has no AI of its own, by design: an agent is a program in a
+;; terminal, whichever one likes.  What it needs of the editor is here: to be
+;; heard when it wants the person, and to be told which lines are meant.
+
+(defun eemacs--desktop-notify (title body)
+  "Show TITLE and BODY as the desktop's own notification, where it has a way."
+  (let ((mark (lambda (s) (replace-regexp-in-string "[&<>]" (lambda (c) (pcase c ("&" "&amp;") ("<" "&lt;") (_ "&gt;"))) s t t))))
+    (ignore-errors
+      (cond ((executable-find "notify-send")
+             (call-process "notify-send" nil 0 nil "-a" "eemacs" "--" title (funcall mark body)))
+            ((eq system-type 'darwin)
+             (call-process "osascript" nil 0 nil "-e" (format "display notification %S with title %S" body title)))))))
+
+(defun eemacs--terminal-wants-you (name program title body away)
+  "PROGRAM in terminal NAME wants the person: it rang the bell (TITLE is empty)
+or sent a notification, TITLE and BODY.  AWAY: another application has the
+keyboard.  Its tab is marked till it is looked at; this says why."
+  (let* ((who (if (string-empty-p program) (string-trim name "\\*" "\\*") program))
+         (title (if (string-empty-p title) who title))
+         (body (cond ((not (string-empty-p body)) body) ((equal title who) "Wants your attention") (t who))))
+    (if away (when eemacs-terminal-notify (eemacs--desktop-notify title body))
+      (message "%s: %s" title body))))
+
+(defun eemacs-send-to-terminal ()
+  "Name this file, or the lines selected, in the terminal: for the agent there.
+It gets \"src/main.py:12-20 \", and the keyboard goes with it.  What is
+selected in a buffer that is no file is sent as it is."
+  (interactive)
+  (let* ((file buffer-file-name) (region (use-region-p))
+         (text (and region (buffer-substring-no-properties (region-beginning) (region-end))))
+         (from (and region (line-number-at-pos (region-beginning) t)))
+         ;; (whole lines: the start of the next one is not a line of them)
+         (to (and region (line-number-at-pos (max (region-beginning) (if (eq (char-before (region-end)) ?\n) (1- (region-end)) (region-end))) t)))
+         (lines (cond ((null region) "") ((= from to) (format ":%d" from)) (t (format ":%d-%d" from to)))))
+    (cond
+     ((eemacs-terminal-p) (message "Select something in a file first"))
+     ((not (or file text)) (message "Select some text first"))
+     (t
+      (when region (deactivate-mark))
+      (let ((b (or (seq-some (lambda (w) (and (eemacs-terminal-p (window-buffer w)) (window-buffer w))) (window-list nil 'no-minibuf))
+                   (eemacs--terminal-buffer))))
+        (cond ((null b) (eemacs-terminal-new) (setq b (eemacs--terminal-buffer)))
+              ((get-buffer-window b) (select-window (get-buffer-window b)))
+              (t (when-let* ((w (eemacs--terminal-display b))) (select-window w))))
+        (with-current-buffer b
+          (cond ((not (eemacs--terminal-native-p))
+                 (eemacs--terminal-raw (if file (concat (let ((r (file-relative-name file))) (if (string-prefix-p ".." r) file r)) lines " ") text)))
+                ;; (the frontend knows where the program is, to name the file from there)
+                (file (eemacs--shell-ask "mention" (buffer-name) file lines))
+                (t (eemacs--shell-ask "insert" (buffer-name) text)))))))))
+
+(defun eemacs-drop-files (files id)
+  "FILES were dropped from another application on window ID (nil: elsewhere):
+a folder opens as the project, files each in a tab there."
+  (eemacs--leave-prompt
+    (when-let* ((w (and id (eemacs--window id)))) (select-window w))
+    (when (fboundp 'eemacs--out-of-panel) (eemacs--out-of-panel))
+    (if (and (null (cdr files)) (file-directory-p (car files))) (eemacs-open-folder (car files))
+      (dolist (f files) (when (file-regular-p f) (find-file f))))))
+
 ;;; ── Its keys ────────────────────────────────────────────────────────────
+
+(defvar term-using-alternate-sub-buffer)
+(defun eemacs--terminal-fullscreen-p ()
+  "Non-nil when a full-screen program has this terminal: more keys are its own.
+\(A native one's keys never come here then: the frontend sees to it.)"
+  (and (not (eemacs--terminal-native-p)) (bound-and-true-p term-using-alternate-sub-buffer)))
+(defun eemacs-terminal-quick-open ()
+  "Go to a file in the project, from a terminal."
+  (interactive)
+  (if (eemacs--terminal-fullscreen-p) (eemacs--terminal-raw "\C-p") (eemacs-quick-open)))
+(defun eemacs-terminal-next-pane ()
+  "Go to the next pane, from a terminal."
+  (interactive)
+  (if (eemacs--terminal-fullscreen-p) (eemacs--terminal-function-key) (other-window 1)))
 
 (defun eemacs--terminal-to-prompt ()
   "Back to where the shell is: a click, or scrolling up, moved away."
@@ -295,15 +528,22 @@ window's size), in DIR or the project's folder."
            ("C-<delete>" . ,(eemacs--terminal-sends "\ed"))
            ("S-<home>" . eemacs-terminal-top) ("S-<end>" . eemacs-terminal-bottom)
            ("S-<up>" . scroll-down-line) ("S-<down>" . scroll-up-line)
-           ("C-S-l" . eemacs-terminal-clear) ("C-S-w" . eemacs-terminal-close) ("C-`" . eemacs-terminal)
+           ("C-S-l" . eemacs-terminal-clear) ("C-S-w" . eemacs-terminal-close) ("C-`" . eemacs-terminal) ("C-j" . eemacs-terminal-toggle)
            ("C-~" . eemacs-terminal-new) ("C-S-`" . eemacs-terminal-new)
            ("C-<next>" . eemacs-terminal-next) ("C-<prior>" . eemacs-terminal-previous)
+           ("C-<tab>" . eemacs-terminal-next) ("C-S-<tab>" . eemacs-terminal-previous) ("C-S-<iso-lefttab>" . eemacs-terminal-previous)
            ;; the editor's own, from in here
            ("C-S-p" . execute-extended-command) ("C-S-e" . eemacs-files-panel) ("C-S-g" . eemacs-git)
+           ("C-S-b" . eemacs-outline-panel)
            ("C-S-f" . eemacs-search-project) ("C-," . eemacs--settings)
            ("C-=" . eemacs-zoom-in) ("C-+" . eemacs-zoom-in) ("C--" . eemacs-zoom-out) ("C-0" . eemacs-zoom-reset)))
       (define-key m (kbd k) c))
+    ;; Ctrl+1..9: to a pane of files, the panel left open
+    (dotimes (i 9) (define-key m (kbd (format "C-%d" (1+ i))) (eemacs--focus-pane i)))
     (dotimes (i 12) (define-key m (kbd (format "<f%d>" (1+ i))) #'eemacs--terminal-function-key))
+    (define-key m (kbd "C-p") #'eemacs-terminal-quick-open)
+    (define-key m (kbd "<f6>") #'eemacs-terminal-next-pane)
+    (define-key m (kbd "S-<f6>") #'eemacs-previous-pane)
     m)
   "A beginner's keys in a terminal, ahead of the editor's own.")
 ;; (this file loads last, so the entry is first: ahead of `eemacs-zed-map')

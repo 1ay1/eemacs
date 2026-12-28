@@ -42,6 +42,10 @@ class Project {
     /// The project a path is in: the nearest folder above it holding .git
     /// (or the folder itself, or the file's folder, when none does).
     [[nodiscard]] static std::filesystem::path root_of(const std::filesystem::path& p);
+    /// A project nothing of which has been read yet (one on a server, while its tree is on the way).
+    [[nodiscard]] static Project unread(std::filesystem::path root) { Project p; p.root_ = std::move(root); p.read_ = false; return p; }
+    /// False when it couldn't be read: its server is away.
+    [[nodiscard]] bool read() const noexcept { return read_; }
 
     [[nodiscard]] std::span<const TreeNode> tree() const noexcept { return nodes_; }
     [[nodiscard]] const std::filesystem::path& root() const noexcept { return root_; }
@@ -57,9 +61,13 @@ class Project {
 
   private:
     std::filesystem::path   root_;
+    bool find_far(const std::string& host, const std::string& path, std::size_t limit, int levels);
+
     std::deque<std::string> names_;   // stable: nodes view them
     std::vector<TreeNode>   nodes_;
     bool                    truncated_ = false;
+    bool                    read_ = true;
+    std::string             head_;    // a remote project's .git/HEAD, read with its tree
 };
 
 /// Indices of the rows on screen: a closed directory hides its children.

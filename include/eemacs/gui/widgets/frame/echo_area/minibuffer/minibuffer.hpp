@@ -2,7 +2,7 @@
 // Frame › EchoArea › Minibuffer
 //
 // The prompt: `3/31  M-x [input▏]  (default foo)`. The count is vertico's;
-// the input sits in a field with an accent focus ring and a bar caret.
+// the input sits in a field with an accent focus ring and a caret.
 // `target::Minibuffer` — a click places the caret.
 
 #include <optional>

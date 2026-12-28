@@ -2,7 +2,7 @@
 // frame › echo_area › LispLinesView
 //
 // Lines a Lisp completion UI composed (vertico's minibuffer), faces kept,
-// with a bar cursor at (cursor_line, cursor_col): in the echo area, in a
+// with the cursor at (cursor_line, cursor_col): in the echo area, in a
 // window that shows the minibuffer, or in a child frame (vertico-posframe).
 
 #include <vector>

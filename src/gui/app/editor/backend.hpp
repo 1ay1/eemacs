@@ -108,6 +108,11 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
 bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, mayag::MouseButton button);
 bool engine_drag(Model& m, mayag::Vec2 local);
 bool engine_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta);
+/// The picture a pane shows (the selected one's), larger, smaller, its own
+/// size or whole; false when it shows none.
+enum class PictureZoom : std::uint8_t { out, in, own, whole };
+bool zoom_picture(Model& m, std::optional<WindowId> pane, PictureZoom how);
+bool drag_picture(Model& m, const mayag::Dragged& g);
 
 /// A menu item, palette row, page button or toolbar click names a command.
 /// Editing commands (files, buffers, windows, undo, the kill ring, M-x,

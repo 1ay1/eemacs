@@ -66,6 +66,9 @@ Node Status::view(const Ctx& c) const {
              font(l.ui_small) | fg(face::fg_dim)).build(),
             "Line and column \u2014 click to go to a line", w, 6);
     }
+    if (!s.note.empty())
+        segs.push_back({(h(text_owned(s.note) | font(l.ui_small) | fg(face::fg_dim)) | pad(0, chip.pad_x) | align(mayag::Align::center)).build(),
+                        wide(s.note) + 2.0f * chip.pad_x, 5});
     if (s.buffer.vc_branch && s.branch)
         seg(ModeSeg::vc,
             IconText{.look = l, .icon = Icon::git_branch, .text = *s.buffer.vc_branch, .icon_ink = face::fg_success}.view(c),

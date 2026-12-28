@@ -22,4 +22,14 @@ struct Hairline {
     [[nodiscard]] Node view(const Ctx& c) const;
 };
 
+/// A tree's row, `depth` folders (or definitions) in: a line down from each
+/// one it is inside, under that one's arrow or tile (`at`: how far in that is),
+/// running on through the gap to the next row.
+struct TreeGuides {
+    int   depth = 0;
+    float indent = 14, row_h = 24, gap = 7, at = 6;
+
+    [[nodiscard]] Node view(const Ctx& c) const;
+};
+
 } // namespace eemacs::gui

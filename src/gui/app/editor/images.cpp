@@ -13,9 +13,17 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <thread>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <unistd.h>
+
+#include <eemacs/core/remote.hpp>
+
+#include "editor/backend.hpp"
 
 #include <mayag/image/png_decode.hpp>
 #include <mayag/image/svg.hpp>
@@ -304,6 +312,38 @@ ImageKind image_kind(const eemacs::core::ImageSpec& s) {
     return ImageKind::unknown;
 }
 
+std::optional<std::string> picture_here(const std::string& file) {
+    namespace remote = eemacs::core::remote;
+    const auto at = remote::place(file);
+    if (!at) return file;
+    struct Copy { std::string path; std::int64_t written = 0; bool coming = true; };
+    static std::mutex mu;
+    static auto& copies = *new std::map<std::string, Copy>();   // (a worker may outlive main)
+    std::lock_guard lk(mu);
+    if (const auto it = copies.find(file); it != copies.end()) {
+        if (it->second.coming) return std::nullopt;
+        // (known already, or it would not be asked: a look, not a wait)
+        const auto now = remote::stat(at->host, at->path, [] { return true; }).modified;
+        if (now == 0 || now == it->second.written) return it->second.path;
+    }
+    copies[file] = {};
+    std::thread([file, at = *at] {
+        const std::int64_t written = remote::stat(at.host, at.path).modified;
+        std::error_code ec;
+        const char* run = std::getenv("XDG_RUNTIME_DIR");
+        const auto dir = (run && *run ? std::filesystem::path(run) : std::filesystem::temp_directory_path(ec)) / ("eemacs-pictures-" + std::to_string(::getpid()));
+        std::filesystem::create_directories(dir, ec);
+        const std::string to = (dir / (std::to_string(std::hash<std::string>{}(file) ^ static_cast<std::size_t>(written)) + std::filesystem::path(at.path).extension().string())).string();
+        const bool ok = remote::get(at.host, at.path, to).ok;
+        {
+            std::lock_guard hold(mu);
+            copies[file] = {ok ? to : std::string(), written, false};
+        }
+        if (g_engine) g_engine->post("(setq eemacs--picture-came t)");
+    }).detach();
+    return std::nullopt;
+}
+
 std::optional<std::pair<float, float>> measure_image(const eemacs::core::ImageSpec& s) {
     {
         std::lock_guard lk(g_m);
@@ -342,8 +382,13 @@ std::optional<std::pair<float, float>> measure_image(const eemacs::core::ImageSp
         case ImageKind::pnm:
             if (const auto p = pnm_head(bytes_of(s, 4096)); p.kind) r = std::pair{static_cast<float>(p.w), static_cast<float>(p.h)};
             break;
-        case ImageKind::gradient:
-        case ImageKind::unknown: break;
+        case ImageKind::unknown: {
+            const std::string b = bytes_of(s, 1 << 20);   // (a camera's notes come first)
+            if (const auto p = photo_size({reinterpret_cast<const std::uint8_t*>(b.data()), b.size()}))
+                r = std::pair{static_cast<float>(p->first), static_cast<float>(p->second)};
+            break;
+        }
+        case ImageKind::gradient: break;
     }
     std::lock_guard lk(g_m);
     if (g_sizes.size() > 4096) g_sizes.clear();

@@ -159,6 +159,21 @@ background; the file (and later ones) switch to tree-sitter when it's done."
 (with-eval-after-load 'treesit
   (advice-add 'treesit-validate-and-compile-font-lock-rules :before #'eemacs--ts-without-missing))
 
+;; Clearing out the parsers of the mode before, `treesit-major-mode-setup'
+;; deletes every overlay of the buffer: a file's breakpoints and folds were
+;; gone when its grammar arrived, or with Choose Language.
+(defun eemacs--ts-keep-ours (setup &rest args)
+  (let ((ours (save-restriction
+                (widen)
+                (delq nil (mapcar (lambda (o) (and (or (overlay-get o 'eemacs-breakpoint) (overlay-get o 'eemacs-fold))
+                                                   (list o (overlay-start o) (overlay-end o))))
+                                  (overlays-in (point-min) (point-max)))))))
+    (prog1 (apply setup args)
+      (pcase-dolist (`(,o ,beg ,end) ours)
+        (unless (overlay-buffer o) (move-overlay o beg end (current-buffer)))))))
+(with-eval-after-load 'treesit
+  (advice-add 'treesit-major-mode-setup :around #'eemacs--ts-keep-ours '((name . eemacs-keep-ours))))
+
 ;; The first file of a language compiles its highlighting queries and loads
 ;; eglot: half a second or more, once.  Done while nobody is typing, a step
 ;; per pause, the first click on a file doesn't pay for it.

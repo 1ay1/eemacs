@@ -58,6 +58,19 @@ early-init.el turned `package-enable-at-startup' off."
   (setq after-init-time (current-time))
   (eemacs--run-startup-hook 'after-init-hook))
 
+(defun eemacs--reread-pictures (tries)
+  "Visit again the pictures that opened as text, once images can be drawn.
+The window says so only some moments after it opens; a terminal never does."
+  (when-let* ((as-text (seq-filter (lambda (b)
+                                     (and (buffer-file-name b) (eq (buffer-local-value 'major-mode b) 'fundamental-mode)
+                                          (not (buffer-modified-p b))
+                                          (eq (assoc-default (buffer-file-name b) auto-mode-alist #'string-match-p) 'image-mode)))
+                                   (buffer-list))))
+    (cond ((eemacs--images-p)
+           (dolist (b as-text) (with-current-buffer b (ignore-errors (revert-buffer t t))))
+           (message nil))
+          ((> tries 0) (run-with-timer 0.05 nil #'eemacs--reread-pictures (1- tries))))))
+
 (defun eemacs--initial-buffer ()
   "`initial-buffer-choice' as GNU's `command-line-1' reads it: a file, a
 function returning a buffer, or t for *scratch*; nil if unset or broken."
@@ -101,6 +114,7 @@ friends show themselves from there)."
   (require 'recentf)
   (setq recentf-save-file (expand-file-name "recent" config-dir)
         recentf-max-saved-items 30
+        recentf-exclude '("/\\.git/")   ; (what git asks to have written isn't a file to come back to)
         recentf-auto-cleanup 'never)
   (let ((inhibit-message t)) (recentf-mode 1))   ; no "Loading .../recent...done"
   (setq eemacs--recentf-saved (copy-sequence recentf-list))
@@ -112,6 +126,9 @@ friends show themselves from there)."
   (global-auto-revert-mode (if (and (boundp 'eemacs-auto-reload) (not eemacs-auto-reload)) -1 1))
   (when (fboundp 'eemacs-search-project)
     (global-set-key (kbd "s-F") #'eemacs-search-project))
+  ;; a picture given on the command line was read before the frame could show one,
+  ;; and came out as its bytes, to be typed into: read again, now that it can
+  (eemacs--reread-pictures 40)
   (let ((chosen (eemacs--initial-buffer)))
     (cond (chosen (switch-to-buffer chosen))
           ;; the files that were open here last time, as other editors do

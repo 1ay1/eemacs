@@ -5,6 +5,8 @@
 #include "editor/backend.hpp"
 #include "editor/reduce.hpp"   // tab layouts are saved with the settings
 
+#include <eemacs/gui/core/command_icon.hpp>
+#include <eemacs/core/remote.hpp>
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/frame_plan.hpp>
 #include <eemacs/core/fuzzy.hpp>
@@ -105,7 +107,7 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
         if (easy) {
             b.add(Command::new_file).add(Command::quick_open).add(Command::find_file).add(Command::switch_buffer)
              .add(Command::reopen_closed).sep()
-             .add(Command::open_folder).add(Command::open_project).add(Command::new_window).sep()
+             .add(Command::open_folder).add(Command::open_project).add(Command::connect_server).add(Command::new_window).sep()
              .add(Command::save_buffer).add(Command::save_as).add(Command::save_all).sep()
              .add(Command::kill_buffer).add(Command::close_others).add(Command::close_all).sep()
              .add(Command::quit);
@@ -130,7 +132,12 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
                    .add(Command::expand_selection).add(Command::shrink_selection);
         break;
     case 2:
-        if (easy) b.add(Command::toggle_sidebar, on(m.sidebar)).add(Command::outline_panel).add(Command::toggle_terminal).add(Command::new_terminal).sep();
+        if (easy) {
+            bool term = false;
+            for_each_window(m.tree, [&](const Window& w) { term |= w.panel && is_terminal(w.buffer.name); });
+            b.add(Command::toggle_sidebar, on(m.sidebar && m.panel == "files")).add(Command::outline_panel, on(m.sidebar && m.panel == "outline"))
+             .add(Command::toggle_terminal, on(term)).add(Command::new_terminal).sep();
+        }
         b.header("DISPLAY")
          .add(Command::toggle_line_numbers, "Line Numbers", on(shown(m).numbers != LineNumbers::off))
          .add(Command::toggle_hl_line, "Highlight Current Line", on(shown(m).hl_line))
@@ -173,7 +180,7 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
             b.add(Command::execute_command).sep()
              .add(Command::go_to_definition).add(Command::find_references).add(Command::rename_symbol)
              .add(Command::code_actions).add(Command::format_buffer).add(Command::choose_language).sep()
-             .add(Command::run_task).add(Command::run_again).sep()
+             .add(Command::run_test).add(Command::run_task).add(Command::run_again).sep()
              .add(Command::magit_status).add(Command::complete_at_point).add(Command::eldoc).add(Command::show_problems)
              .add(Command::next_problem).add(Command::prev_problem).sep()
              .add(Command::vc_diff).add(Command::next_change).add(Command::prev_change).sep()
@@ -191,7 +198,7 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
         }
         break;
     default:
-        b.add(Command::welcome).add(Command::describe_mouse).sep()
+        b.add(Command::welcome).add(Command::keyboard_shortcuts).add(Command::describe_mouse).sep()
          .add(Command::toggle_profile, easy ? menu::Check::off : menu::Check::on).add(Command::choose_setup).sep()
          .add(Command::about);
         break;
@@ -212,7 +219,7 @@ MenuSpec context_spec(const Model& m) {
              .add(Command::cut, menu::Check::none, region)
              .add(Command::copy, menu::Check::none, region)
              .add(Command::paste).add(Command::mark_whole_buffer).sep()
-             .add(Command::search_project).add(Command::find_in_folder).sep()
+             .add(Command::search_project).add(Command::find_in_folder).add(Command::send_to_terminal).sep()
              .add(Command::copy_path).add(Command::reveal_file).add(Command::terminal_here).sep();
         }
         b.add(Command::split_right, "Split Right").add(Command::split_below, "Split Down");
@@ -279,17 +286,24 @@ Page welcome_page(const Model& m) {
     const auto wc = eemacs::core::welcome(naming(m), false);
     Page p{.title = "Welcome to eemacs", .tagline = wc.tagline};
     const auto cmds = welcome_commands(m);
-    const I icons[] = {I::command, I::file, I::search, I::folder_open, I::settings, I::git_branch};
+    const auto icon = [](Command c) {
+        return c == Command::execute_command ? I::command : c == Command::find_file ? I::file : c == Command::quick_open ? I::search : eemacs::gui::command_icon(c);
+    };
     for (std::size_t i = 0; i < wc.rows.size(); ++i)
-        p.actions.push_back({icons[i], wc.rows[i].title, wc.rows[i].summary, wc.rows[i].keys});
+        p.actions.push_back({icon(wc.rows[i].command), wc.rows[i].title, wc.rows[i].summary, wc.rows[i].keys});
     if (m.snapshot) {   // recentf: what was opened last time, and this time
         for (const auto& f : m.snapshot->recent) {
             const std::filesystem::path fp(f);
             std::string where = fp.parent_path().string();
+            if (const auto far = eemacs::core::remote::place(where)) {
+                where = far->path;
+                if (const auto i = eemacs::core::remote::info(far->host); i && !i->home.empty() && (where + "/").starts_with(i->home + "/")) where = "~" + where.substr(i->home.size());
+                where = std::string(eemacs::core::remote::host_label(far->host)) + ": " + where;
+            }
             if (g_project) {
                 std::error_code ec;
-                const auto rel = std::filesystem::relative(fp.parent_path(), g_project->root(), ec);
-                if (!ec && !rel.native().starts_with("..")) where = rel == "." ? g_project->name() : rel.string();
+                const auto rel = eemacs::core::remote::place(f) ? fp.parent_path().lexically_relative(g_project->root()) : std::filesystem::relative(fp.parent_path(), g_project->root(), ec);
+                if (!ec && !rel.empty() && !rel.native().starts_with("..")) where = rel == "." ? g_project->name() : rel.string();
             }
             if (const char* home = std::getenv("HOME"); home && where.starts_with(home)) where = "~" + where.substr(std::strlen(home));
             p.recent.push_back({fp.filename().string(), where});
@@ -933,6 +947,7 @@ Look::Prefs look_prefs(const Model& m) {
             .caret = static_cast<Look::Caret>(std::clamp(p.cursor_style, 0, 2)),
             .blink = g_caret_blinks && p.cursor_blink != 0,
             .blink_smooth = p.cursor_blink == 2,
+            .typed = m.typed.at,
             .shadows = p.shadows,
             .sidebar_w = sidebar_width_of(m),
             .sidebar_right = p.panel_side == 1,

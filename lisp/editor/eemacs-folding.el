@@ -36,6 +36,9 @@
               (overlays-in (line-end-position) (1+ (line-end-position))))))
 
 (defvar-local eemacs--fold-tick 0 "Counts the folds made and opened here: what the arrows drawn depend on.")
+(put 'eemacs--fold-tick 'permanent-local t)
+(add-hook 'after-change-major-mode-hook   ; the folds outlive a change of mode, what hides them doesn't
+          (lambda () (when (> eemacs--fold-tick 0) (add-to-invisibility-spec '(eemacs-fold . t)))))
 (defun eemacs--fold-open (o)
   (when (overlay-buffer o)
     (with-current-buffer (overlay-buffer o) (setq eemacs--fold-tick (1+ eemacs--fold-tick)))

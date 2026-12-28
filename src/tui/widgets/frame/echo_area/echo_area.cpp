@@ -69,6 +69,16 @@ Element EchoArea::view() const {
         if (s.buffer.modified)
             add(ModeSeg::modified, Runs().add(glyph::modified, Face::mode_line_modified).add(" Unsaved", Face::mode_line_dim));
     }
+    // the server the project is on, at the very left: a click says what can be done about it
+    const auto left = [&]() -> Element {
+        if (host.empty()) return Runs().element();
+        const auto t = target::HostChip{};
+        const maya::Style b = ix.hot(t) ? style(Face::mode_line_hot) : maya::Style{};
+        Runs r(b);
+        r.pad(1, b).add("\u21c4 ", host_up ? Face::menu_check : Face::echo_error).add(host, Face::mode_line_dim);
+        if (!host_up) r.add(", not connected", Face::echo_error);
+        return chip(std::move(r.pad(1, b)), t);
+    };
     const auto right = [&] {
         std::vector<Element> kids;
         kids.push_back(std::move(keys_r).element());
@@ -78,7 +88,7 @@ Element EchoArea::view() const {
 
     return std::visit(overloaded{
         [&](const echo::Idle&) -> Element {
-            return (h(spacer(), right()) | one_row | region(target::EchoArea{})).build();
+            return (h(left(), spacer(), right()) | one_row | region(target::EchoArea{})).build();
         },
         [&](const echo::Message& m) -> Element {
             const Look l = look(m.severity);
@@ -86,7 +96,7 @@ Element EchoArea::view() const {
             if (!l.icon.empty()) r.add(l.icon, l.face).add(" ");
             r.add(m.text, l.face);
             Element msg = maya::detail::box().shrink(1.f)(std::move(r).element());
-            return (h(std::move(msg), spacer(), right()) | one_row | overflow(maya::Overflow::Hidden) |
+            return (h(left(), std::move(msg), spacer(), right()) | one_row | overflow(maya::Overflow::Hidden) |
                     region(target::EchoArea{})).build();
         },
         [&](const echo::Lines& l) -> Element {

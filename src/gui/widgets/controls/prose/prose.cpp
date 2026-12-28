@@ -2,6 +2,7 @@
 #include <eemacs/gui/widgets/controls/prose/prose.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,8 @@
 #include <eemacs/gui/core/target.hpp>
 #include <eemacs/gui/core/text.hpp>
 #include <eemacs/gui/face/face.hpp>
+#include <eemacs/gui/widgets/controls/icon_button/icon_button.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/text_area/props.hpp>
 
 namespace eemacs::gui {
 
@@ -41,9 +44,30 @@ Node Prose::view(const Ctx& c) const {
     // a paragraph: a node a word, so it wraps between them
     const auto words = [&](const std::vector<md::Span>& spans, float px, float width_, auto ink, bool heavy, mayag::Justify side = mayag::Justify::start) {
         std::vector<Node> out;
+        bool open = false;   // the last word had no space after it: a comma that follows is its own
+        const auto add = [&](Node n, bool tight) {
+            if (tight && !out.empty()) out.back() = (h(node(std::move(out.back())), node(std::move(n)))).build();
+            else out.push_back(std::move(n));
+        };
         for (const auto& s : spans) {
             const int link = s.link.empty() ? -1 : link_no++;
-            const auto one = [&](std::string w) {
+            const std::function<void(std::string)> one = [&](std::string w) {
+                const bool tight = open && !w.empty() && std::string_view(",.;:!?)]}").contains(w.front());
+                open = !w.empty() && w.back() != ' ';
+                // a word wider than the line (an address, a narrow cell's heading) goes on under itself
+                if (const float full = l.advance(c, w, s.code ? px * 0.9f : px, s.code) + (s.code ? 8 : 0); full > width_ + 1 && w.size() > 1) {
+                    std::size_t cut = std::clamp<std::size_t>(static_cast<std::size_t>(static_cast<float>(w.size()) * width_ / full), 1, w.size() - 1);
+                    const auto back = [&] { while (cut > 1 && (static_cast<unsigned char>(w[cut]) & 0xC0) == 0x80) --cut; };
+                    back();
+                    while (cut > 1 && l.advance(c, w.substr(0, cut), s.code ? px * 0.9f : px, s.code) + (s.code ? 8 : 0) > width_) { --cut; back(); }
+                    if ((static_cast<unsigned char>(w[cut]) & 0xC0) != 0x80) {
+                        std::string rest = w.substr(cut);
+                        w.resize(cut);
+                        one(std::move(w));
+                        one(std::move(rest));
+                        return;
+                    }
+                }
                 if (s.code) {
                     // on the words' baseline: the box is behind the text, not around it
                     const float cw = l.advance(c, w, px * 0.9f, true) + 8;
@@ -63,15 +87,26 @@ Node Prose::view(const Ctx& c) const {
                 if (link >= 0 && links)
                     out.push_back((h(node(std::move(t).build())) | pointer_cursor | tooltip(s.link) |
                                    eemacs::gui::on(target::Act{Do::link, static_cast<std::uint16_t>(link)})).build());
-                else out.push_back(std::move(t).build());
+                else add(std::move(t).build(), tight);
             };
             if (s.code && l.advance(c, s.text, px * 0.9f, true) + 8 <= width_) { one(s.text); continue; }
-            // (a picture is not drawn here: what stands for it, marked, leads to it)
+            if (s.image && pictures)
+                if (const auto it = pictures->find(s.link); it != pictures->end() && it->second.w > 0) {
+                    const DocPicture& p = it->second;
+                    const float k = std::min(1.0f, width_ / p.w);
+                    const mayag::Vec2 box_{std::max(1.0f, std::round(p.w * k)), std::max(1.0f, std::round(p.h * k))};
+                    // (its room is kept while it is being read: nothing under it jumps)
+                    if (p.handle) out.push_back((mayag::dsl::image(p.handle) | size(box_.x, box_.y) | radius(corner(6)) | tooltip(s.text)).build());
+                    else out.push_back((box() | size(box_.x, box_.y) | radius(corner(6)) | bg(face::fade(face::fg_default, 0.05f))).build());
+                    continue;
+                }
+            // (a picture that can't be drawn: what stands for it, marked, leads to it)
             std::string w = s.image ? "\u25a3 " : "";
             for (const char ch : s.text) {
                 if (ch == '\n') {
                     if (!w.empty()) one(std::exchange(w, {}));
                     out.push_back((box() | size(width_, 0)).build());
+                    open = false;
                     continue;
                 }
                 w += ch;
@@ -87,10 +122,9 @@ Node Prose::view(const Ctx& c) const {
         // what follows ``` is a language's name as often as a file's ending: "python", "c++", "javascript"
         const auto t = Text::of(eemacs::core::Document::from(b.text, eemacs::core::lang_named(b.lang.substr(0, b.lang.find(' ')))));
         std::vector<Node> rows;
-        // in a card a long line goes on under itself, indented (the whole of a
-        // signature is what was asked for); on a page it runs to the edge
+        // a long line goes on under itself, indented
         const float cell = l.advance(c, "0", px, true);
-        const int most = compact && cell > 0 ? static_cast<int>((bw - 20) / cell) : 0;
+        const int most = cell > 0 ? static_cast<int>((bw - (compact ? 20 : 30)) / cell) : 0;
         for (int i = 0; i < t->line_count(); ++i) {
             const std::string_view s = t->line(i);
             if (i + 1 == t->line_count() && s.empty()) break;   // the text's last newline is not a row
@@ -137,8 +171,17 @@ Node Prose::view(const Ctx& c) const {
             }
         }
         auto block = h(v_list(std::move(rows))) | width(bw) | clip | bg(face::fade(face::fg_default, 0.05f));
-        return compact ? (std::move(block) | pad(6, 10) | radius(corner(6))).build()
-                       : (std::move(block) | pad(10, 14) | radius(corner(8)) | border(1, face::line_border)).build();
+        if (compact) return (std::move(block) | pad(6, 10) | radius(corner(6))).build();
+        Node page = (std::move(block) | pad(12, 14) | radius(corner(8)) | border(1, face::line_border)).build();
+        if (!document) return page;
+        // its language, and Copy under the pointer
+        std::vector<Node> over;
+        over.push_back(std::move(page));
+        over.push_back((h(node(IconButton{.icon = Icon::copy, .glyph = 13, .box = {26, 24},
+                                          .target = target::DocCopy{*document, static_cast<std::uint32_t>(b.line)}, .tip = "Copy"}.view(c))) |
+                        radius(corner(6)) | bg(face::bg_popup) | border(1, face::line_border) | absolute(bw - 34, 7) |
+                        opacity(0.0f) | group_hovered(opacity(1.0f)) | transition()).build());
+        return (h_list(std::move(over)) | group()).build();
     };
 
     std::vector<Node> col;
@@ -170,7 +213,17 @@ Node Prose::view(const Ctx& c) const {
             case K::item: {
                 const float in = item_in(b.level);
                 const float mark = item_mark;
-                n = (h(box() | size(in, 1), h(text_owned(b.marker) | font(body) | line_height(lead) | fg(face::fg_dim)) | size(mark, body * lead),
+                const bool done = b.marker == "\u2611", task = done || b.marker == "\u2610";
+                Node sign = (h(text_owned(b.marker) | font(body) | line_height(lead) | fg(face::fg_dim)) | size(mark, body * lead)).build();
+                if (task && document) {   // a box to tick: the text's "[ ]" follows
+                    const float side_ = std::round(body);
+                    auto tick = h(node(done ? icon(c, Icon::check, side_ - 4, mayag::Color<mayag::Srgb>(face::bg_window)) : box().build())) | size(side_, side_) | center |
+                                radius(corner(4)) | bg(done ? face::fg_accent : face::fade(face::fg_default, 0.04f)) |
+                                border(1.5f, done ? face::fg_accent : face::fade(face::fg_default, 0.4f)) | pointer_cursor |
+                                on(Target{target::DocCheck{*document, static_cast<std::uint32_t>(b.line)}}) | role(mayag::a11y::Role::checkbox) | label("task");
+                    sign = (h(node(std::move(tick).build())) | size(mark, body * lead) | align(mayag::Align::center)).build();
+                }
+                n = (h(box() | size(in, 1), node(std::move(sign)),
                        node(words(b.spans, body, bw - in - mark, compact ? face::fg_dim : face::fg_default, false)))
                      | align(mayag::Align::start)).build();
                 break;
@@ -193,17 +246,26 @@ Node Prose::view(const Ctx& c) const {
                     }
                 float total = 0;
                 for (const float x : w) total += x;
-                if (total > bw)
-                    for (float& x : w) x = std::max(48.0f, x * bw / total);
+                float cell_pad = 12;
+                if (total > bw) {   // tighter, and no column under what a few letters need: long words go on under themselves
+                    cell_pad = 7;
+                    const float least = std::min(54.0f, bw / static_cast<float>(cols));
+                    float over = 0, give = 0;
+                    for (const float x : w) over += std::max(least, x) , give += std::max(0.0f, x - least);
+                    const float cut = give > 0 ? std::clamp((over - bw) / give, 0.0f, 1.0f) : 0.0f;
+                    for (float& x : w) x = std::floor(std::max(least, x) - std::max(0.0f, x - least) * cut);
+                    total = 0;
+                    for (const float x : w) total += x;
+                }
                 std::vector<Node> rows;
                 for (std::size_t r = 0; r < b.rows.size(); ++r) {
                     std::vector<Node> line;
                     for (std::size_t k = 0; k < cols; ++k)
-                        line.push_back((h(node(words(k < b.rows[r].size() ? b.rows[r][k] : std::vector<md::Span>{}, body, w[k] - 24,
+                        line.push_back((h(node(words(k < b.rows[r].size() ? b.rows[r][k] : std::vector<md::Span>{}, body, w[k] - 2 * cell_pad,
                                                      face::fg_default, r == 0,
                                                      k < b.align.size() && b.align[k] == 'c' ? mayag::Justify::center
                                                      : k < b.align.size() && b.align[k] == 'r' ? mayag::Justify::end : mayag::Justify::start)))
-                                        | pad(compact ? 4 : 6, 12) | width(w[k])).build());
+                                        | pad(compact ? 4 : 6, cell_pad) | width(w[k])).build());
                     auto row = h_list(std::move(line));
                     rows.push_back(r == 0 ? (std::move(row) | bg(face::fade(face::fg_default, 0.05f))).build() : std::move(row).build());
                     if (r + 1 < b.rows.size()) rows.push_back((box() | height(1) | width(std::min(total, bw)) | bg(face::line_border)).build());
@@ -237,6 +299,7 @@ Node Prose::view(const Ctx& c) const {
             n = (h_list(std::move(row)) | align(mayag::Align::stretch)).build();
             if (goes_on) above = 0;
         }
+        if (document) n = (h(node(std::move(n))) | on(Target{target::DocLine{*document, static_cast<std::uint32_t>(b.line)}})).build();
         if (above > 0) col.push_back((box() | size(1, above)).build());
         col.push_back(std::move(n));
     }

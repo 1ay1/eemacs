@@ -46,6 +46,11 @@ a list in one of its arguments, and brackets that only group."
               (list (and (fboundp 'eglot-managed-p) (eglot-managed-p) #'eglot-signature-eldoc-function)
                     (and (derived-mode-p 'emacs-lisp-mode 'lisp-interaction-mode) #'elisp-eldoc-funcall))))
 
+(defvar eemacs--signature-off nil "Where the call opens whose card Escape closed: it stays closed there.")
+(defun eemacs--signature-close ()
+  "Close the card, for the rest of this call."
+  (setq eemacs--signature-off (nth 2 eemacs--signature-key) eemacs--signature nil)
+  (cl-incf eemacs--signature-seq))
 (defun eemacs--signature-update ()
   "On idle: ask for the signature of the call point is in."
   (let* ((w (selected-window)) (b (window-buffer w)))
@@ -55,8 +60,10 @@ a list in one of its arguments, and brackets that only group."
                         (eemacs--call-open)))
              (sources (and open (eemacs--signature-sources)))
              (key (and sources (list w b open (point) (buffer-chars-modified-tick)))))
+        (unless (eql open eemacs--signature-off) (setq eemacs--signature-off nil))
         (cond
-         ((not sources) (setq eemacs--signature nil eemacs--signature-key nil))
+         ((not sources) (setq eemacs--signature nil eemacs--signature-key nil eemacs--signature-off nil))
+         ((and eemacs--signature-off (eql open eemacs--signature-off)))
          ((equal key eemacs--signature-key))
          ;; inside a string a server guesses (clangd names another call): what
          ;; the call's `(' or `,' already showed stays, nothing new is asked

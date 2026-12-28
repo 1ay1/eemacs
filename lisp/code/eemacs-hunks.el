@@ -16,7 +16,7 @@ its @@ header.  nil when nothing changed or the file isn't in git."
               (rel (file-relative-name file root)))
     (let* ((default-directory root)
            (head (with-temp-buffer
-                   (and (zerop (call-process "git" nil t nil "show" (concat "HEAD:" rel))) (buffer-string))))
+                   (and (zerop (process-file "git" nil t nil "show" (concat "HEAD:" rel))) (buffer-string))))
            (a (make-temp-file "eemacs-head")) (b (make-temp-file "eemacs-buf")))
       (unwind-protect
           (progn
@@ -89,9 +89,7 @@ hunk only, as it is in the buffer (save the file to stage the rest of it)."
                (patch (concat "--- a/" rel "\n+++ b/" rel "\n" text
                               (if (string-suffix-p "\n" text) "" "\n")))
                (out (with-temp-buffer
-                      (insert patch)
-                      (list (call-process-region (point-min) (point-max) "git" t t nil
-                                                 "apply" "--cached" "--unidiff-zero" "-")
+                      (list (eemacs-process-region patch "git" t "apply" "--cached" "--unidiff-zero" "-")
                             (buffer-string)))))
           (if (zerop (car out))
               (message (if eemacs-beginner "Staged this change for the next commit" "Staged hunk"))

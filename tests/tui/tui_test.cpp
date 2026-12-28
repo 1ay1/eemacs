@@ -366,6 +366,12 @@ void test_palette() {
         CHECK(std::abs((panel->x + panel->w / 2) - 60) <= 1);            // centred
     }
     if (field && second) CHECK(second->y > field->y + 1);              // rule and group title between
+    // a title takes a line of the list, never the selected candidate's
+    Completions full{.selected = 3, .rows = 4};
+    for (const char* name : {"one", "two", "three", "four"}) full.candidates.push_back({.text = name, .group = "COMMANDS"});
+    CHECK(full.height() == 4);
+    const auto lines = maya::render_to_string((box()(full.view()) | width(60) | height(4)).build(), 60);
+    CHECK(lines.find("four") != std::string::npos && lines.find("COMMANDS") == std::string::npos);
 }
 
 void test_sidebar_filter() {

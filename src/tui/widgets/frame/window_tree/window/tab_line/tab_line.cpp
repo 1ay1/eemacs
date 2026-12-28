@@ -27,7 +27,7 @@ Element TabLine::view() const {
         body.add(cur && active ? glyph::left_half : " ", b + Face::tab_line_accent);
         const Icon ic = icon_for(tab.name);
         body.pad(1).add(ic.glyph, cur ? b + ic.face : b).pad(1);
-        body.add(tab.name, cur ? b.with_bold() : b);
+        body.add(tab.label.empty() ? tab.name : tab.label, cur ? b.with_bold() : b);
         body.pad(1);
 
         Runs close(b);

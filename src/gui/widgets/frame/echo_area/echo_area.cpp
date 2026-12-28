@@ -41,17 +41,20 @@ Node EchoArea::view(const Ctx& c) const {
 
     // the bottom bar's parts: the panel switches, the pending keys, the pane's status
     const auto none = [] { return (h_list(std::vector<Node>{}, 1) | align(mayag::Align::center)).build(); };
+    std::optional<HostChip> server = host;
+    if (server) server->look = l;
     Node docks = dock ? Dock{.look = l, .open = *dock}.view(c) : none();
     Node keycaps = KeyCaps{.look = l, .keys = keys}.view(c);
     // what the status may take: the bar less the switches, the edges and the gaps, and
     // less a third for a message while one shows (it shortens, but not to nothing)
     float room = 0;
     if (frame_w > 0) {
-        room = frame_w - (dock ? 6.0f * 27.0f : 0.0f) - 22.0f - 40.0f;
+        room = frame_w - (dock ? 6.0f * 27.0f : 0.0f) - (server ? server->width(c) + 10.0f : 0.0f) - 22.0f - 40.0f;
         if (std::holds_alternative<echo::Message>(state)) room -= std::min(220.0f, frame_w * 0.3f);
         room = std::max(room, 1.0f);
     }
     Node status_segs = status ? Status{.look = l, .status = *status, .room = room}.view(c) : none();
+    if (server) docks = (h(node(server->view(c)), node(std::move(docks))) | gap(8) | align(mayag::Align::center)).build();
     const auto line = [&](Node left) {
         return (h(node(std::move(docks)), node(std::move(left)), spacer(), node(std::move(keycaps)), node(std::move(status_segs)))
                 | gap(10) | height(l.echo_h) | pad(0, 8, 0, 14) | width(pct(100)) | align(mayag::Align::center))

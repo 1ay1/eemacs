@@ -20,7 +20,7 @@ inline constexpr std::string_view kProjectRoot = "~/projects/eemacs";
 
 enum class TreeAction : std::uint8_t {
     open, open_side, toggle, collapse_all, new_file, new_folder, copy_path, copy_relative, reveal, rename, remove,
-    find_in, terminal, cut, copy, paste, duplicate,
+    find_in, terminal, cut, copy, paste, duplicate, upload, download,
 };
 
 struct TreeMenuRow {
@@ -40,6 +40,7 @@ struct TreeMenuFor {
     bool             live = false;    // the file system is there: find in it, a terminal, cut and paste
     bool             root = false;    // the project's own folder (a click beside the rows)
     bool             can_paste = false;   // a file was cut or copied
+    bool             away = false;    // it is on a server
 };
 
 [[nodiscard]] std::vector<TreeMenuRow> tree_menu(const TreeMenuFor& f);

@@ -49,15 +49,16 @@
         (let* ((line (line-number-at-pos (window-point w)))
                (key (list w b line (buffer-chars-modified-tick))))
           (unless (equal key eemacs--blame-key)
+            ;; (the note is for a line of a file: another file's same line has its own, or none)
+            (when (and eemacs--blame (not (and (eq b (nth 1 eemacs--blame-key)) (equal (cadr eemacs--blame) line)))) (setq eemacs--blame nil))
             (setq eemacs--blame-key key)
-            (when (and eemacs--blame (not (equal (cadr eemacs--blame) line))) (setq eemacs--blame nil))
             (when (process-live-p eemacs--blame-proc) (delete-process eemacs--blame-proc))
-            (unless (equal file eemacs--blame-none)
+            (if (equal file eemacs--blame-none) (setq eemacs--blame nil)
             (let* ((id (eemacs--window-id w)) (out (generate-new-buffer " *eemacs-blame*"))
                    (edited (buffer-modified-p))
                    (default-directory (file-name-directory file))
                    (p (make-process
-                       :name "eemacs-blame" :buffer out :noquery t :connection-type 'pipe
+                       :name "eemacs-blame" :file-handler t :buffer out :noquery t :connection-type 'pipe
                        :command `("git" "blame" "--porcelain" "-L" ,(format "%d,%d" line line)
                                   ,@(and edited '("--contents" "-")) "--" ,(file-name-nondirectory file))
                        :sentinel (lambda (proc _)
@@ -65,6 +66,8 @@
                                      ;; git doesn't know the file: ask again once it's saved
                                      (when (and (eq proc eemacs--blame-proc) (= 128 (process-exit-status proc)))
                                        (setq eemacs--blame-none file))
+                                     (when (and (eq proc eemacs--blame-proc) (not (zerop (process-exit-status proc))))
+                                       (setq eemacs--blame nil))
                                      (when (and (eq proc eemacs--blame-proc) (zerop (process-exit-status proc)))
                                        (let ((note (eemacs--blame-parse (with-current-buffer out (buffer-string)))))
                                          (setq eemacs--blame (and note (list id line note)))))

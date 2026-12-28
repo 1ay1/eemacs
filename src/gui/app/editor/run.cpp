@@ -5,6 +5,7 @@
 
 #include "editor/web.hpp"
 
+#include <eemacs/core/remote.hpp>
 #include <eemacs/core/mouse.hpp>
 #include <eemacs/core/clipboard.hpp>
 #include <eemacs/core/changes.hpp>
@@ -292,10 +293,13 @@ void show_panel(Model& m, std::string_view which) {
 }
 
 Cmd run_asked(Model& m, std::string_view what) {
+    if (what == "panel files") { focus_files_panel(m); return {}; }
     if (what.starts_with("panel ")) { show_panel(m, what.substr(6)); return {}; }
     if (what.starts_with("project ")) {   // Open Folder: its top level now, the rest from a worker
         const std::string dir(what.substr(8));
-        g_project = std::make_shared<const eemacs::core::Project>(eemacs::core::Project::scan(dir, 200000, 1));
+        // (one on a server: all of it from the worker, nothing here waits for a network)
+        g_project = std::make_shared<const eemacs::core::Project>(eemacs::core::remote::place(dir) ? eemacs::core::Project::unread(dir)
+                                                                                                   : eemacs::core::Project::scan(dir, 200000, 1));
         m.tree_open.assign(g_project->tree().size(), false);
         m.tree_filter.reset();
         m.sidebar_scroll->scroll_to({0, 0});
@@ -312,7 +316,8 @@ Cmd run_asked(Model& m, std::string_view what) {
     }
     if (what.starts_with("zoom ")) {
         const int by = what == "zoom 1" ? 1 : what == "zoom -1" ? -1 : 0;
-        if (web_zoom(m, by)) return {};   // a web page is what is looked at: it is what grows
+        if (web_zoom(m, by)) return {};   // a web page (or a picture) is what is looked at: it is what grows
+        if (zoom_picture(m, {}, by > 0 ? PictureZoom::in : by < 0 ? PictureZoom::out : PictureZoom::whole)) return {};
         using eemacs::core::Setting;
         change_setting(m, Setting::code_font_size, by == 0 ? 2 : std::clamp(m.prefs.code_font_size + by, 0, 4));
         return {};

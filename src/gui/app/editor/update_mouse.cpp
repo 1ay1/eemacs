@@ -199,10 +199,11 @@ Cmd update(Model& m, const Click& c) {
         },
         [&](const target::SidebarRow& x) -> Cmd {
             if (c.g.button != mayag::MouseButton::left) return {};   // right-click opened the menu on press
-            // a folder: the keys stay with the panel, on its row; a file opens, and they are its
+            // the keys stay with the panel, on the row clicked (the arrows go on from it, F2 renames it);
+            // a file clicked twice opens to stay, and they are its
             const auto rows = visible_tree(m);
             const bool dir = !m.tree_filter && x.index < rows.size() && project_tree()[static_cast<std::size_t>(rows[x.index])].dir;
-            if (dir) m.tree_cursor = static_cast<int>(x.index);
+            if (!m.tree_filter && x.index < rows.size() && (dir || c.g.count < 2)) m.tree_cursor = static_cast<int>(x.index);
             else m.tree_cursor.reset();
             activate_tree(m, x.index);
             return {};

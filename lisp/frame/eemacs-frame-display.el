@@ -125,8 +125,10 @@ an equal-hash naming the picture.  Lists and vectors of specs are searched."
          (ground (eemacs--image-hex (plist-get p :background)))
          (num (lambda (k) (let ((v (plist-get p k))) (if (numberp v) v (if (consp v) (car v) 0))))))
     (when (or (stringp data) (stringp file))
-      (list (sxhash-equal (list file data (plist-get p :width) (plist-get p :height) (plist-get p :max-width)
-                                (plist-get p :max-height) (plist-get p :scale) ink ground))
+      ;; (the sizes in a list of their own: a hash looks at a list's first few only, and the colours were
+      ;; past them, so an icon kept the colour of the theme it was first drawn in)
+      (list (sxhash-equal (list file data (list (plist-get p :width) (plist-get p :height) (plist-get p :max-width) (plist-get p :max-height))
+                                (plist-get p :scale) ink ground))
             (symbol-name (or (plist-get p :type) 'nil))
             file (and (stringp data) data)
             (funcall num :width) (funcall num :height) (funcall num :max-width) (funcall num :max-height)

@@ -28,10 +28,14 @@ known about the selected one and TYPED the letters it was narrowed by."
            (end (min (length eemacs-popup--items) (+ eemacs-popup--offset eemacs-auto-complete-count)))
            (rows nil) (i eemacs-popup--offset))
       (while (< i end)
-        (let ((c (aref eemacs-popup--items i)))
+        (let* ((c (aref eemacs-popup--items i))
+               (k (and kindf (ignore-errors (funcall kindf c)))) (kind (and k (symbol-name k)))
+               (a (and ann (ignore-errors (funcall ann c)))) (note (and a (string-trim (substring-no-properties a)))))
           (push (list (string-trim-left (substring-no-properties c) "[ •]+")   ; clangd's mark for "adds an #include"
-                      (let ((k (and kindf (ignore-errors (funcall kindf c))))) (and k (symbol-name k)))
-                      (let ((a (and ann (ignore-errors (funcall ann c))))) (and a (string-trim a))))
+                      kind
+                      ;; (eglot says the kind when the server says nothing more: the tile does already,
+                      ;; and clangd's "Interface" is any type's other name)
+                      (and note (not (and kind (equal (downcase note) (string-replace "-" "" kind)))) note))
                 rows))
         (setq i (1+ i)))
       (list (marker-position eemacs-popup--beg) eemacs-popup--index eemacs-popup--offset

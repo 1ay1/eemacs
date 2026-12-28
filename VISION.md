@@ -18,6 +18,10 @@ What a newcomer gets with zero configuration:
   completion, format on save), and a problems list.
 - **Knows their history**: git status in the tree, change bars in the gutter,
   inline blame, and staging hunks without leaving the editor.
+- **Works on other computers as on this one**: a folder on a server, over SSH, is
+  a project like any other, with its own terminals and language servers. Nothing
+  waits for the network but what is on the other end of it, and a connection
+  that drops loses nothing.
 - **Speaks their keyboard**: `Ctrl/⌘+S`, `+P`, `+Shift+P`, `+F`, `+Z`,
   `+C/X/V` work as on every other app. Menus and a command palette find every
   command by its plain name. Every action is also clickable.
@@ -30,11 +34,31 @@ What a newcomer gets with zero configuration:
   |---------|--------|
   | Keystroke to pixels | under one frame (8 ms at 120 Hz), on a 100k-line file |
   | Launch to first frame | under 150 ms, with `init.el` run |
+  | A file on a server | one round trip to open, one to save (after the first), none to look at again |
   | Scrolling and resizing | never drop a frame |
 
   The benchmarks (`*-bench`) and work budgets in the tests hold these.
 - **Looks finished**: real typography, themes checked for contrast, smooth
   motion, and layouts audited for overflow at every size, in GUI and terminal.
+
+## No AI of its own
+
+"Like Zed" means the UI and the UX. eemacs has no agent panel, no edit
+predictions, no model picker and no account, and won't grow them. An agent is a
+program in a terminal: people install the one they like and run it there. Emacs
+packages (gptel, agent-shell and others) are there for who wants AI in a buffer.
+
+So the terminal is held to a higher bar than "has a terminal":
+
+- **It runs an agent as well as a terminal app does**: true colour, the kitty
+  keyboard, Shift+Enter for a new line, pasted pictures, dropped files, links.
+- **It says which one needs you**: a tab is named for its program, marked while
+  that works and when it wants an answer; the desktop hears of it when you are
+  in another window.
+- **It is told what you mean**: Ctrl+> names the file, or the lines selected, in
+  the terminal.
+- **What it changes shows**: files changed on disk are read again, and the git
+  panel and change bars are where its work is reviewed.
 
 ## Goal 2: the state-of-the-art Emacs, for Emacs users
 

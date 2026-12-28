@@ -44,9 +44,10 @@ picture.  The error is logged once per PART and message."
 
 (defun eemacs--plain-prompt (p)
   "Prompt P as shown: a beginner doesn't read the tag a package puts before its questions (\"[eglot] \")."
-  (if (and (bound-and-true-p eemacs-beginner) (string-prefix-p "[" p))
-      (replace-regexp-in-string "\\`\\[[[:alnum:]-]+\\] " "" p)
-    p))
+  (cond ((not (bound-and-true-p eemacs-beginner)) p)
+        ((equal p ":") "Vim command: ")
+        ((string-prefix-p "[" p) (replace-regexp-in-string "\\`\\[[[:alnum:]-]+\\] " "" p))
+        (t p)))
 
 (defvar eemacs--errors nil
   "Errors commands and clicks signalled, newest first, as \"WHERE: TEXT\".
@@ -57,6 +58,7 @@ read-only buffer, C-g) isn't one.")
   '(("\\`Attempt to delete minibuffer or sole ordinary window" . "This is the only pane")
     ("too small for splitting" . "This pane is too small to split")
     ("\\`Kill ring is empty" . "Nothing to paste yet")
+    ("connection to the server was lost\\|Not connected to the server" . "The server can't be reached right now")
     ("\\`Unknown terminal type" . "eemacs has one window: split it, or open a new workspace")
     ("not under version control" . "This file isn't in version control")
     ("No current JSON-RPC connection" . "The language server isn't running for this file")
@@ -94,6 +96,10 @@ in one line, and log it."
          (cond ((memq 'buffer-read-only is)
                 (if buffer-file-name (format "%s can't be changed: it is read-only" (file-name-nondirectory buffer-file-name)) "This can't be changed here"))
                ((memq 'text-read-only is) "This part can't be changed")
+               ;; an arrow or a page key at the first or last line: nothing to say (GNU: "End of buffer", which stayed)
+               ((or (memq 'beginning-of-buffer is) (memq 'end-of-buffer is)) "")
+               ((and (memq 'user-error is) (string-match-p "\\`No further undo information" (error-message-string err))) "Nothing more to undo")
+               ((and (memq 'user-error is) (string-match-p "\\`No further redo information\\|\\`No undo to redo" (error-message-string err))) "Nothing more to redo")
                ((eemacs--refusal err))
                ;; a package's tag before what it says ("[eglot] ..."): said without it
                ((let ((text (error-message-string err)))
@@ -101,7 +107,7 @@ in one line, and log it."
 (add-function :around command-error-function
               (lambda (f data &rest rest)
                 (let ((said (ignore-errors (eemacs--plain-refusal data))))
-                  (if said (message "%s" said) (apply f data rest)))))
+                  (if said (message (if (string-empty-p said) nil "%s") said) (apply f data rest)))))
 
 (defun eemacs--hook-safely (hook fn &optional depth)
   "Add the editor's own FN to HOOK so that an error in it is noted, not passed

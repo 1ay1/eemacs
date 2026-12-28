@@ -70,6 +70,80 @@ Shift+PageUp scrolls back, and a Ctrl+click on `src/main.py:12` opens the file
 at that line; a right click lists the rest. Emacs Mode and the terminal
 frontend keep term.el, where a terminal is a buffer with a buffer's keys.
 
+eemacs has no AI of its own, by design (VISION.md): run the agent you like in a
+terminal. Its tab takes the program's name, with a dot while it works and a
+bright one when it wants you (a bell, or a notification: OSC 9, 777, 99), which
+also goes to the desktop when another application has the keyboard
+(`eemacs-terminal-notify`). Ctrl+> in a file types `src/main.py:12-20 `, the
+lines selected, into the terminal; files dropped on it, from the project panel
+or a file manager, become their paths. Shift+Enter is a new line there.
+
+## Servers, over SSH
+
+File › Connect to a Server (or `eemacs ssh://me@box/src/app`) opens a folder of
+another computer as the project. Its files, git, search, Quick Open, terminals,
+tasks, debugger and language servers are the server's; the window, the typing
+and the theme are here. Names are TRAMP's (`/ssh:me@box:/src/a.c`), so every
+Emacs package that works on remote files works on these.
+
+- **ssh makes the connection**, with all that `~/.ssh/config` says: keys, an
+  agent, jump hosts. A password, a passphrase or a new computer's key is asked
+  about in the window. One login carries everything.
+- **Nothing to install there.** A helper (`src/core/remote_helper.py`, Python
+  3.6 or later) is sent over the connection and run from memory. It answers
+  questions and says what changed in the folders it was asked about, so what is
+  known here stays true and is looked up as fast as a local file. Opening a
+  file, or saving one, costs one round trip (its first save a few more: a
+  backup, and whether git has it).
+- **A connection that drops is made again**, and what was open still is. A save
+  made meanwhile is kept, and done when the server is back, unless the file
+  changed there in between.
+- **A terminal there outlives the connection, and the window.** What runs in it
+  (a build, an agent) goes on while a laptop sleeps; back, the terminal goes on
+  where it was, and what was typed meanwhile arrives. Quit with something still
+  running, and it is in the panel the next time the folder is opened, from this
+  computer or another; a shell with nothing in it ends. (`src/core/remote_hub.py`
+  holds the shells, in `/tmp/eemacs-UID`, and ends a minute after the last. A
+  server that won't forward sockets gets plain ssh terminals.)
+- **`eemacs FILE`** in such a terminal (`FILE:12:5`, a folder) opens it in this
+  window. `eemacs --wait` is the `$EDITOR` there unless something else is, so
+  `git commit` asks for its message in a tab.
+- **Files go both ways.** Drop files or folders on the project panel to upload
+  them; Download is in its menu. Dropped on a terminal, or a picture pasted into
+  one, they are copied to the server (`~/.cache/eemacs/dropped`, for a week) and
+  the program there gets their names.
+- **Ports**: Forward a Port lists what of yours listens there and opens it here;
+  a Ctrl+click on `http://localhost:3000` in a server's terminal does it too.
+- A language server the computer doesn't have is fetched there, into
+  `~/.local/share/eemacs/servers`; `eemacs-auto-install-servers` turns that off.
+
+The server's name is at the left of the bottom bar: green while it is there. A
+click has its distance, its folders, ports and Disconnect. Where there is no
+Python, TRAMP carries the files over the same connection: slower, and what
+changes there isn't noticed by itself. `/ssh:a|ssh:b:` is TRAMP's as well
+(a `ProxyJump` in `~/.ssh/config` isn't: that is ssh's own, and fast).
+
+## Tests and tasks
+
+A test has a ▷ beside its line: a click runs that one, in the terminal, as Run
+Test at Cursor does (pytest, unittest, cargo, go, vitest, jest, mocha,
+playwright, node, rspec, minitest, mix, phpunit, Gradle, Maven, GoogleTest,
+Catch2, zig, swift, dart). Run Task lists what the project offers: its
+`.zed/tasks.json` or `.vscode/tasks.json`, `package.json`, Cargo, Go, Make,
+just, and the file that is open. A task never goes to a terminal where a program
+(an agent, say) is running: it gets one of its own.
+
+In Find in Project, Alt+Enter puts every match in one page, with the lines
+around it, to edit together: what is typed there is typed in the files, and
+Ctrl+S saves them all.
+
+## Vim keys
+
+Settings › Editor › Vim keys turns on Vim's modes and motions: evil, fetched the
+first time. While it commands, Ctrl+D, U, F, B, R, O, V and W are Vim's; Ctrl+P,
+Ctrl+S and the palette stay the editor's, and pages, panels and terminals keep
+keys of their own.
+
 ## Settings and init.el
 
 The Settings page is a friendly face on Emacs's Customize, so the two kinds of

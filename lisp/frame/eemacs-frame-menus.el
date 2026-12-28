@@ -46,7 +46,7 @@ KIND `item', `submenu' or `separator'; CHECK nil, `on', `off', `radio-on',
                                        (let ((k (if (fboundp 'eemacs-complete--key-for)
                                                     (eemacs-complete--key-for def)
                                                   (where-is-internal def nil t))))
-                                         (and k (key-description k))))
+                                         (and k (if (fboundp 'eemacs-complete--key-text) (eemacs-complete--key-text k) (key-description k)))))
                                   "")))
                    (push (list (if sub 'submenu 'item) (substring-no-properties label) keys (and enabled t) check
                                (if (and sub (symbolp def) (not (keymapp def))) (symbol-value def) def) k)
@@ -198,7 +198,8 @@ Cached on the active keymaps: `menu-bar-keymap' is too dear per keystroke."
 (defconst eemacs--plain-menus
   '((plain-file ("New File" . eemacs-new-file) ("Quick Open…" . eemacs-quick-open) ("Open File…" . eemacs-open-file)
                 ("Reopen Closed File" . eemacs-reopen-closed) nil
-                ("Open Folder…" . eemacs-open-folder) ("Open Recent Project…" . eemacs-open-project) nil
+                ("Open Folder…" . eemacs-open-folder) ("Open Recent Project…" . eemacs-open-project)
+                ("Connect to a Server…" . eemacs-remote-open) nil
                 ("Save" . eemacs-save) ("Save As…" . eemacs-save-as) ("Save All" . eemacs-save-all) nil
                 ("Close File" . eemacs-close) ("Close Other Files" . eemacs-close-others) nil
                 ("Quit eemacs" . save-buffers-kill-terminal))
@@ -221,7 +222,7 @@ Cached on the active keymaps: `menu-bar-keymap' is too dear per keystroke."
               ("Next Change" . eemacs-next-change) ("Previous Change" . eemacs-previous-change))
     (plain-tools ("All Commands…" . execute-extended-command) nil
                  ("Git…" . eemacs-git) ("Show All Changes" . eemacs-all-changes) nil
-                 ("Run Task…" . eemacs-run-task) ("Run Last Task Again" . eemacs-run-again) nil
+                 ("Run Test at Cursor" . eemacs-run-test) ("Run Task…" . eemacs-run-task) ("Run Last Task Again" . eemacs-run-again) nil
                  ("Rename Symbol…" . eemacs-rename) ("Format Document" . eemacs-format))
     (help-menu ("Welcome Page" . eemacs-welcome) ("All Commands…" . execute-extended-command) nil
                ("Emacs Mode" . eemacs-toggle-emacs-mode) nil
@@ -255,6 +256,17 @@ The window draws its own; GNU Emacs's have its newsreader and its psychotherapis
 
 (defun eemacs-menu-close () (setq eemacs--menu nil))
 
+;; A command from a menu, the palette's box or a button runs between commands,
+;; where the command loop ends no change and remembers no last command: three
+;; Duplicate Lines were one Ctrl+Z, and Undo took two changes back.
+(defun eemacs--run-command (c &optional keys)
+  "Run command C as its key would."
+  (undo-boundary)
+  (setq this-command c)
+  (unwind-protect (call-interactively c nil keys)
+    (setq last-command this-command real-last-command this-command)
+    (undo-boundary)))
+
 (defun eemacs-menu-choose (n)
   "Choose item N of the open menu: a submenu opens in its place; a command
 runs with the event that opened the menu (`xref-find-definitions-at-mouse'
@@ -269,8 +281,8 @@ reads it)."
            (setq eemacs--menu nil)
            (let ((def (nth 5 it)) (in (or ev (nth 6 it))))
              (when (commandp def)
-               (let ((last-input-event in) (last-command-event in) (this-command def))
-                 (call-interactively def nil (and ev (vector ev))))))))))
+               (let ((last-input-event in) (last-command-event in))
+                 (eemacs--run-command def (and ev (vector ev))))))))))
 
 (provide 'eemacs-frame-menus)
 ;;; eemacs-frame-menus.el ends here

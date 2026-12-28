@@ -15,7 +15,8 @@
 this very place is about to be left."
   (let ((b (current-buffer)))
     (when (and eemacs-beginner (not eemacs--nav-moving) (not (minibufferp)) (eq b (window-buffer (selected-window)))
-               (or buffer-file-name (bound-and-true-p eemacs--tabbed)))
+               (or buffer-file-name (bound-and-true-p eemacs--tabbed))
+               (not (bound-and-true-p eemacs--filler)))   ; a start page nobody asked for is no place they were
       (let* ((line (line-number-at-pos)) (m (car eemacs--place)) (from (and m (marker-buffer m))))
         (when (and from (not leaving)
                    (or (not (eq from b)) (> (abs (- line (cdr eemacs--place))) 10))

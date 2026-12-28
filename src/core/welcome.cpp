@@ -14,7 +14,7 @@ Welcome welcome(const Naming& n, bool terminal) {
         w.tagline = terminal ? "Emacs in your terminal, with a modern face. Every key, every command, every buffer."
                              : "Emacs, drawn on the GPU. Every key, every command, every buffer \u2014 with a modern face.";
     for (const Command c : {Command::execute_command, Command::find_file, Command::quick_open,
-                            Command::open_folder, Command::settings, Command::magit_status}) {
+                            Command::open_folder, Command::settings, Command::connect_server}) {
         const CommandInfo& ci = info(c);
         std::string title(easy ? ci.title : ci.name);
         if (easy && title.ends_with("\u2026")) title.resize(title.size() - 3);

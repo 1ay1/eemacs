@@ -47,13 +47,22 @@ Node Tooltip::view(const Ctx& c) const {
                         wrap_text).build());
     }
     if (markdown.empty() && title && !body.empty())
-        rows.push_back(Hairline{}.view(c));
+        rows.push_back(Hairline{.ink = face::fade(face::fg_default, 0.09f)}.view(c));
     for (const auto& b : body)
         rows.push_back((text_owned(b) | font(l.ui) | fg(face::fg_dim) | wrap_text | line_height(1.4f)).build());
     if (!footer.empty())
-        rows.push_back((text_owned(footer) | font(l.ui_small) | fg(face::fg_faint) | wrap_text).build());
+        rows.push_back((text_owned(footer) | font(l.ui_small) | fg(face::hush) | wrap_text).build());
 
-    auto card = v_list(std::move(rows), 6) | pad(9, 12) | max_size(max_width, 400) | clip | radius(l.radius) | sheet::popup |
+    // more than a card holds: it fades out at the bottom, rather than cut a line in two
+    constexpr float kTallest = 400;
+    Node said = (v_list(std::move(rows), 6) | pad(9, 12)).build();
+    const bool more = mayag::layout::measure(said, mayag::layout::Constraints{max_width, 4000.0f}, c.measurer()).y > kTallest;
+    std::vector<Node> layers;
+    layers.push_back(std::move(said));
+    if (more)   // (not quite clear at the top: a colour at no opacity at all is black, and would show halfway)
+        layers.push_back((box() | mayag::dsl::width(mayag::pct(100)) | height(44) | absolute(0, kTallest - 44) |
+                          linear_gradient(Rgb_(face::fade(face::bg_popup, 0.01f)), Rgb_(face::bg_popup))).build());
+    auto card = h_list(std::move(layers)) | max_size(max_width, kTallest) | clip | radius(l.radius) | sheet::popup |
                 role(mayag::a11y::Role::dialog) | label(title.value_or("tooltip"));
     if (kind == Kind::error) return (std::move(card) | border(1, face::fade(face::fg_error, 0.45f))).build();
     if (kind == Kind::warning) return (std::move(card) | border(1, face::fade(face::fg_warning, 0.45f))).build();

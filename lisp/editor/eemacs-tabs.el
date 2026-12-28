@@ -109,7 +109,21 @@ or after the one W shows (nil)."
 (defun eemacs--drop-tab (src dst b edge before)
   "B's tab leaves pane SRC for pane DST: in front of BEFORE's tab there (see
 `eemacs--pane-put'), or, with EDGE, in a new pane on that side of DST."
-  (when (and (window-live-p src) (window-live-p dst) (buffer-live-p b) (or edge before (not (eq src dst))))
+  (cond
+   ((not (and (window-live-p src) (window-live-p dst) (buffer-live-p b) (or edge before (not (eq src dst))))) nil)
+   ((window-parameter dst 'window-side)   ; onto the panel: only a terminal has a place there
+    (when (eemacs-terminal-p b) (eemacs--terminal-dock b before)))
+   ((window-parameter src 'window-side)   ; out of it: the panel keeps its others
+    (let ((next (and (eemacs-terminal-p b) (eemacs--tab-beside (eemacs--panel-terminals) b)))
+          (even (and (fboundp 'eemacs--panes-even-p) (eemacs--panes-even-p))))
+      (if edge (setq dst (eemacs--new-pane dst edge b))
+        (eemacs--pane-put dst b before)
+        (set-window-buffer dst b)
+        (set-window-parameter dst 'eemacs-tab-shown b))
+      (eemacs--terminal-panel-settle src b next)
+      (when (window-live-p dst) (select-window dst))
+      (when (and edge even) (balance-windows))))
+   (t
     (let ((next (eemacs--tab-beside (eemacs--pane-tabs src) b))
           (alone (and (eq src dst) (null (cdr (eemacs--pane-list src)))))
           (even (and (fboundp 'eemacs--panes-even-p) (eemacs--panes-even-p))))
@@ -123,7 +137,7 @@ or after the one W shows (nil)."
                (set-window-parameter src 'eemacs-tabs (delq b (eemacs--pane-list src)))
                (when (eq (window-buffer src) b) (eemacs--pane-settle src next))
                (when (window-live-p dst) (select-window dst))
-               (when (and edge even) (balance-windows)))))))
+               (when (and edge even) (balance-windows))))))))
 
 (defun eemacs-drop-tab (from to name &optional edge before)
   "NAME's tab was dragged from pane FROM and dropped on pane TO: it moves
@@ -164,8 +178,12 @@ there, to stay; near an EDGE of TO, in a new pane on that side."
 (defun eemacs-focus-pane (id)
   (eemacs--leave-prompt (when-let* ((w (eemacs--window id))) (select-window w))))
 
+(declare-function eemacs-terminal-p "eemacs-terminal") (declare-function eemacs--terminal-dock "eemacs-terminal")
+(declare-function eemacs--panel-terminals "eemacs-terminal") (declare-function eemacs--terminal-panel-settle "eemacs-terminal")
+(declare-function eemacs-terminal-tab-menu "eemacs-terminal")
 (defun eemacs-tab-menu (id name)
   "A right click on NAME's tab in window ID."
+  (if (and (get-buffer name) (fboundp 'eemacs-terminal-p) (eemacs-terminal-p (get-buffer name))) (eemacs-terminal-tab-menu name)
   (when-let* ((b (get-buffer name)) (w (eemacs--window id)))
     (let* ((m (make-sparse-keymap)) (n 0) (file (buffer-file-name b))
            (in (lambda (cmd) (lambda () (interactive) (select-window w) (switch-to-buffer b) (call-interactively cmd))))
@@ -200,7 +218,7 @@ there, to stay; near an EDGE of TO, in a new pane on that side."
         (funcall add "Find in This Folder…" (funcall in #'eemacs-find-in-folder))
         (funcall add "Open Terminal Here" (funcall in #'eemacs-terminal-here))
         (funcall add "Rename…" (lambda () (interactive) (eemacs-panel-rename-file file))))
-      (setq eemacs--menu (list m nil (vconcat (eemacs--menu-items m)))))))
+      (setq eemacs--menu (list m nil (vconcat (eemacs--menu-items m))))))))
 
 (provide 'eemacs-tabs)
 ;;; eemacs-tabs.el ends here

@@ -80,6 +80,7 @@ struct BufferView {
     bool          no_trailing = false;
     bool          wrap = false;      // long lines continue on the next row
     bool          preview = false;   // Markdown shown as a document (its text is this buffer's)
+    bool          picture = false;   // a picture's file, shown as one
     /// Its own `cursor-type' when set locally (evil's states): the shape.
     enum class Cursor : std::uint8_t { frontend, block, bar, underline, none };
     Cursor        cursor = Cursor::frontend;
@@ -148,7 +149,8 @@ struct WindowView {
     std::optional<TextPos> mark;             // the region's other end, while active
     std::vector<std::pair<int, bool>> folds;   // visible lines (0-based) with a fold arrow, and whether folded
     std::vector<PaneTab>              tabs;    // this pane's own, when there are several panes (else Snapshot::tabs)
-    std::vector<std::pair<int, int>>  debug;   // lines (0-based) marked by the debugger: 1 a breakpoint, 2 stopped here, 3 both
+    bool                              panel = false;   // the terminal panel, not a pane (its tabs are its shells)
+    std::vector<std::pair<int, int>>  debug;   // lines (0-based) marked by the debugger: 1 a breakpoint, 2 stopped here, 3 both; 4 a test or a program that starts here
     /// What Lisp draws over the text here: isearch matches, the matching
     /// paren, flymake's problems (the visible part only).
     std::vector<Overlay>   overlays;
@@ -203,6 +205,7 @@ struct CandidateView {
     std::string      annotation;   // a command's docstring, a buffer's mode and file
     std::string      keys;         // a command's binding ("C-x C-f"), or ""
     std::vector<int> matches;      // matched code-point indices
+    bool             recent = false;   // a command run lately, listed first for it
 };
 
 struct MinibufferView {
@@ -422,6 +425,9 @@ struct Snapshot {
     /// Lisp changed the project's files (the panel's New File, Rename, Delete)
     /// this many times: the frontend reads the folder again when it moves.
     int                           files_changed = 0;
+    /// The project's server, as Lisp sees it: 0 reached some other way (TRAMP),
+    /// 1 being connected to again, 2 left or lost; -1: core::remote knows.
+    int                           host_state = -1;
     /// Lisp asked the frontend to run one of its own commands (Choose Theme
     /// from the palette) this many times; the last one's Lisp name.
     int                           frontend_requests = 0;

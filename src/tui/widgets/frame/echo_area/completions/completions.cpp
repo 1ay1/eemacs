@@ -20,20 +20,22 @@ struct Row {
 };
 
 /// The visible rows: candidates from `offset`, with a group title
-/// inserted wherever the group changes (and at the top), capped at `rows`.
+/// inserted wherever the group changes (and at the top), capped at `rows`:
+/// the titles scroll away before the selected candidate would.
 [[nodiscard]] std::vector<Row> layout(const Completions& c) {
     std::vector<Row> out;
     const int n = static_cast<int>(c.candidates.size());
     const std::string* prev = nullptr;
-    for (int i = std::max(0, c.offset); i < n && static_cast<int>(out.size()) < c.rows; ++i) {
+    for (int i = std::max(0, c.offset); i < n && (static_cast<int>(out.size()) < c.rows || i <= c.selected); ++i) {
         const auto& g = c.candidates[static_cast<std::size_t>(i)].group;
         if (g && (!prev || *prev != *g)) {
-            if (static_cast<int>(out.size()) + 1 >= c.rows) break;
+            if (static_cast<int>(out.size()) + 1 >= c.rows && i > c.selected) break;
             out.push_back({-1, *g});
         }
         prev = g ? &*g : nullptr;
         out.push_back({i, {}});
     }
+    if (const int over = static_cast<int>(out.size()) - c.rows; over > 0) out.erase(out.begin(), out.begin() + over);
     return out;
 }
 

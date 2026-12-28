@@ -11,11 +11,16 @@
 #include <eemacs/core/palette.hpp>
 #include <eemacs/core/mouse.hpp>
 #include <eemacs/core/scopes.hpp>
+#include <eemacs/core/colour_literals.hpp>
+#include <eemacs/gui/core/command_icon.hpp>
 #include <eemacs/gui/widgets/controls/badge/badge.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/picture/picture.hpp>
 #include <eemacs/core/faces_setup.hpp>
 
 #include "editor/commands.hpp"
 #include "editor/images.hpp"
+#include "editor/reduce.hpp"
+#include "editor/terminal.hpp"
 #include "editor/vcs.hpp"
 
 namespace eemacs::app {
@@ -83,6 +88,94 @@ using mayag::Key;
 /// A window's display map with its images sized (measured from their
 /// headers) and their textures found; pictures not decoded yet are queued
 /// for update() to decode on a worker (drawn as an empty frame meanwhile).
+/// The file whose text a preview shows ("Preview: notes.md" is notes.md's).
+[[nodiscard]] std::string document_file(const Model& m, const Window& w) {
+    constexpr std::string_view kPreview = "Preview: ";
+    if (!m.snapshot || !w.buffer.name.starts_with(kPreview)) return {};
+    for (const auto& b : m.snapshot->all_buffers)
+        if (b.name == std::string_view(w.buffer.name).substr(kPreview.size())) return b.file;
+    return {};
+}
+/// A document's pictures: found beside its file, measured, and asked for (a
+/// worker decodes them, as an image Lisp shows).
+void document_pictures(Model& m, Window& w) {
+    auto& doc = *w.vp.doc;
+    if (doc.of != w.vp.text.get()) {
+        doc.of = w.vp.text.get();
+        const std::string file = document_file(m, w);
+        std::map<std::string, DocPicture> now;
+        for (const auto& name : Markdown::pictures(*w.vp.text)) {
+            if (name.contains("://") || file.empty()) continue;   // (one on the web stays a link: a document read here asks nobody)
+            const auto p = (std::filesystem::path(file).parent_path() / name).lexically_normal().string();
+            const auto had = doc.pictures.find(name);
+            now[name] = had != doc.pictures.end() && had->second.file == p && !had->second.failed ? had->second : DocPicture{.file = p};
+        }
+        doc.pictures = std::move(now);
+    }
+    for (auto& [name, p] : doc.pictures) {
+        if (p.handle || p.failed) continue;
+        const auto here = picture_here(p.file);
+        if (!here) continue;
+        std::error_code ec;
+        const auto when = std::filesystem::last_write_time(*here, ec).time_since_epoch().count();
+        eemacs::core::ImageSpec spec{.key = std::hash<std::string>{}(*here + "\n" + std::to_string(when)) | 1u, .file = *here};
+        const auto nat = ec ? std::nullopt : measure_image(spec);
+        if (!nat || nat->first < 1 || nat->second < 1) { p.failed = true; continue; }
+        const float k = std::min(1.0f, 1600.0f / std::max(nat->first, nat->second));   // (no more than a pane can show)
+        p.w = std::max(1.0f, std::floor(nat->first * k));
+        p.h = std::max(1.0f, std::floor(nat->second * k));
+        const auto key = std::tuple{spec.key, static_cast<int>(p.w), static_cast<int>(p.h)};
+        auto [it, fresh] = m.pictures.try_emplace(key);
+        if (fresh) m.pictures_wanted.emplace_back(spec, static_cast<int>(p.w), static_cast<int>(p.h));
+        p.handle = it->second.handle;
+        p.failed = it->second.failed;
+    }
+}
+
+/// A picture's file: its size, and its texture asked for (a drawing's again,
+/// sharper, once it is zoomed).
+void load_picture(Model& m, Window& w, const std::string& asked) {
+    const auto here = picture_here(asked);
+    if (!here) return;
+    const std::string& file = *here;
+    std::error_code ec;
+    const auto written = static_cast<std::int64_t>(std::filesystem::last_write_time(file, ec).time_since_epoch().count());
+    const eemacs::core::ImageSpec spec{.key = std::hash<std::string>{}(file + "\n" + std::to_string(written)) | 1u, .file = file};
+    if (w.vp.doc->file != file) {
+        w.vp.doc = std::make_shared<DocState>();   // (another pane may be showing the last one)
+        w.vp.scroll = std::make_shared<mayag::ScrollState>();
+        w.vp.doc->file = file;
+    }
+    auto& d = *w.vp.doc;
+    if (d.written != written || !d.pictures.contains("1")) {
+        d.written = written;
+        d.pictures.clear();
+        d.bytes = std::filesystem::file_size(file, ec);
+        if (ec) d.bytes = 0;
+        const auto size = measure_image(spec);
+        d.natural = size ? mayag::Vec2{std::max(1.0f, size->first), std::max(1.0f, size->second)} : mayag::Vec2{};
+        d.drawing = image_kind(spec) == ImageKind::svg;
+    }
+    if (d.natural.x <= 0) {
+        d.pictures["1"].failed = true;
+        return;
+    }
+    const float shown = Picture::scale(d, w.vp.scroll->viewport), longest = std::max(d.natural.x, d.natural.y);
+    for (const int times : {1, 2, 4, 8, 16}) {   // (pixels are what they are; a drawing is drawn as large as it is looked at, for twice the density)
+        if (times > 1 && (!d.drawing || static_cast<float>(times) >= shown * 4 || longest * static_cast<float>(times) > 4096)) break;
+        auto& p = d.pictures[std::to_string(times)];
+        if (p.handle || p.failed) continue;
+        const float k = std::min(static_cast<float>(times), 8192.0f / longest);
+        p.w = std::max(1.0f, std::floor(d.natural.x * k));
+        p.h = std::max(1.0f, std::floor(d.natural.y * k));
+        const auto key = std::tuple{spec.key, static_cast<int>(p.w), static_cast<int>(p.h)};
+        auto [it, fresh] = m.pictures.try_emplace(key);
+        if (fresh) m.pictures_wanted.emplace_back(spec, static_cast<int>(p.w), static_cast<int>(p.h));
+        p.handle = it->second.handle;
+        p.failed = it->second.failed;
+    }
+}
+
 [[nodiscard]] std::shared_ptr<const eemacs::core::DisplayMap> with_pictures(Model& m, const eemacs::core::DisplayMap& dm,
                                                                            const std::vector<eemacs::core::ImageSpec>& images) {
     return dm.with_images(
@@ -225,6 +318,12 @@ struct Build {
         if (w.vp.display) w.vp.display = w.vp.display->with_cells();   // and tabs, at the buffer's width
         w.vp.wrap = b->wrap && !plan.page;
         w.markdown = b->preview;
+        if (w.markdown) document_pictures(m, w);
+        w.picture = b->picture && !b->file.empty();
+        if (w.picture) {
+            load_picture(m, w, b->file);
+            w.app_bar.clear();
+        }
         if (w.vp.wrap)   // the arrow keys go by the rows on screen: Lisp asks how wide they are
             if (const int cols = TextArea::wrap_columns(w.vp, m.look); std::exchange(w.vp.wrapped->told, cols) != cols && g_engine)
                 g_engine->post("(eemacs-wrap-columns " + std::to_string(v->id) + " " + std::to_string(cols) + ")");
@@ -259,7 +358,7 @@ struct Build {
             (sev == Severity::error ? n.errors : sev == Severity::warning ? n.warnings : n.notes)++;
         }
         if (b->lsp) w.buffer.minor_modes = {"Eglot"};
-        if (!same_buffer) {   // a new buffer here: start at Lisp's window-start
+        if (!same_buffer && !w.picture) {   // a new buffer here: start at Lisp's window-start
             w.vp.scroll = std::make_shared<mayag::ScrollState>();
             w.vp.pos = {};
             w.vp.left = 0;
@@ -297,23 +396,30 @@ std::string faces_setup_lisp() {
 }
 
 bool page_scroll_key(Model& m, const mayag::KeyEvent& k, bool act) noexcept {
-    if (k.mods.ctrl || k.mods.alt || k.mods.super || k.mods.shift) return false;
+    const Window* doc = find_window(m.tree, m.selected);
+    const bool ends = doc && doc->markdown && (k.key == mayag::Key::home || k.key == mayag::Key::end);   // (Ctrl+Home, Ctrl+End too)
+    if ((k.mods.ctrl && !ends) || k.mods.alt || k.mods.super || k.mods.shift) return false;
     if (m.snapshot && (m.snapshot->minibuffer || m.snapshot->lisp_menu)) return false;   // a prompt or a menu has the keys
     if (m.open_menu || !std::holds_alternative<overlay::None>(m.overlay) || (m.tree_filter && m.tree_filter->typing) ||
         m.theme_browse.typing)
         return false;
     Window* w = find_window(m.tree, m.selected);
-    if (!w || !w->vp.scroll || (w->buffer.name != "Settings" && w->buffer.name != "Welcome")) return false;
+    if (!w || !w->vp.scroll || (!w->markdown && !w->picture && w->buffer.name != "Settings" && w->buffer.name != "Welcome")) return false;
     auto& s = *w->vp.scroll;
     const float page = std::max(80.0f, s.viewport.y - 60.0f);
     float to = s.offset.y;
     switch (k.key) {
+    case mayag::Key::left: case mayag::Key::right:   // a picture larger than its pane
+        if (!w->picture) return false;
+        if (act) s.scroll_to({std::clamp(s.offset.x + (k.key == mayag::Key::right ? 56.0f : -56.0f), 0.0f, std::max(0.0f, s.max_offset.x)), to});
+        return true;
     case mayag::Key::down:      to += 56; break;
     case mayag::Key::up:        to -= 56; break;
     case mayag::Key::page_down: to += page; break;
     case mayag::Key::page_up:   to -= page; break;
     case mayag::Key::home:      to = 0; break;
     case mayag::Key::end:       to = s.max_offset.y; break;
+    case mayag::Key::space:     if (!w->markdown) return false; to += page; break;
     default: return false;
     }
     if (act) s.scroll_to({s.offset.x, std::clamp(to, 0.0f, std::max(0.0f, s.max_offset.y))});
@@ -370,6 +476,16 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
                 else w.vp.scroll->reveal(mayag::Rect{0, static_cast<float>(now.selected) * FindPage::kRow, 1, FindPage::kRow}, FindPage::kRow * 2);
             });
     }
+    // the outline: the definition the cursor is in stays in view
+    if (snap->panel && snap->panel->kind == "outline") {
+        const auto at = [](const eemacs::core::Snapshot& s) -> std::ptrdiff_t {
+            if (!s.panel) return -1;
+            const auto it = std::ranges::find_if(s.panel->rows, [](const auto& r) { return r.current; });
+            return it == s.panel->rows.end() ? -1 : it - s.panel->rows.begin();
+        };
+        if (const auto now = at(*snap); now >= 0 && (!m.snapshot || at(*m.snapshot) != now || m.snapshot->panel->rows.size() != snap->panel->rows.size()))
+            m.panel_scroll->reveal(mayag::Rect{0, static_cast<float>(now) * (m.look.tree_row + 1), 1, m.look.tree_row}, m.look.tree_row * 2);
+    }
     // Ctrl+B ran in Lisp: the project panel is the frame's, a Setting
     if (m.snapshot && (snap->panel_toggles - m.snapshot->panel_toggles) % 2 != 0)
         m.sidebar = !m.sidebar;   // persist_settings saves it with the next input
@@ -386,6 +502,7 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
         if (const auto* sb = snap->buffer(sv->buffer); sb && !sb->file.empty() && sb->file != m.shown_file) {
             m.shown_file = sb->file;
             reveal_in_tree(m, sb->file);
+            show_in_tree(m, sb->file);
         }
     // A card explains a word of the file its pane showed. Another file there (Lisp
     // opened it, a jump, a timer: a key or a click has dropped the card already)
@@ -488,6 +605,8 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
         const auto* v = s.window(static_cast<int>(std::to_underlying(w.id)));
         const auto* b = v ? s.buffer(v->buffer) : nullptr;
         if (b && !is_page(b->name)) apply_change_bars(m, w, b->file);
+        w.display.colours = !b || b->file.empty() || !beginner(m) ? ColourBars::off
+                          : eemacs::core::colours_file(b->file)   ? ColourBars::all : ColourBars::some;
         w.display.sticky = b && !b->file.empty() && !b->special && !is_page(b->name) && !w.utility;   // sticky scroll and the minimap: files of text only (not a picture, a PDF, an archive's list)
         w.header_line = m.breadcrumbs && !is_page(w.buffer.name);   // a setting, not window state
         if (beginner(m) && b && (b->file.empty() || !w.app_bar.empty())) w.header_line = false;   // no path to show: the tab names it
@@ -506,9 +625,10 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
             return;
         }
         const auto* pv = panes ? s.window(std::to_underlying(w.id)) : nullptr;
-        if (beginner(m) && (is_terminal(w.buffer.name) || w.buffer.name == "*Debug Console*")) {   // a panel: a tab a shell
+        w.panel = pv && pv->panel;
+        if (beginner(m) && (w.panel || w.buffer.name == "*Debug Console*")) {   // a panel: a tab a shell
             w.tabs.emplace();
-            if (pv && is_terminal(w.buffer.name))
+            if (w.panel && is_terminal(w.buffer.name))
                 for (const auto& t : pv->tabs) w.tabs->push_back({t.name, false, false, false, eemacs::core::plain_buffer_name(t.name), {}});
             if (w.tabs->empty()) w.tabs->push_back({w.buffer.name, false, false, false, eemacs::core::plain_buffer_name(w.buffer.name), {}});
             w.current_tab = 0;
@@ -530,10 +650,26 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
         for (std::size_t i = 0; i < w.tabs->size(); ++i)
             if ((*w.tabs)[i].name == w.buffer.name) w.current_tab = static_cast<int>(i);
     });
+    terminal_tabs(m);
     replay_ahead(m);
 }
 
 namespace {
+/// A theme by the name a list has it under ("tokyo-night", "Tokyo Night"), or null.
+[[nodiscard]] const eemacs::gui::EmacsTheme* theme_called(const std::string& name) {
+    namespace themes = eemacs::gui::themes;
+    static const auto by_name = [] {
+        std::map<std::string, std::size_t> m;
+        for (std::size_t i = 0; i < themes::count(); ++i) {
+            m.emplace(themes::name(i), i);
+            m.emplace(eemacs::core::friendly_theme(themes::name(i)), i);
+        }
+        return m;
+    }();
+    const auto it = by_name.find(name);
+    return it == by_name.end() ? nullptr : &themes::at(it->second);
+}
+
 [[nodiscard]] Completions completions_of(const Model& m, const eemacs::core::MinibufferView& mb) {
     Completions c;
     c.total = std::max(mb.total, 1);   // windowed: rows are the visible slice
@@ -548,6 +684,9 @@ namespace {
                     .keys = r.keys.empty() ? std::nullopt : std::optional(std::move(r.keys)),
                     .group = std::move(r.group), .matches = std::move(r.matches)};
         if (files) k.file = k.text;   // what it is, before its name
+        if (beginner(m) && mb.category == "command") k.icon = r.command ? eemacs::gui::command_icon(*r.command) : mayag::dsl::Icon::command;
+        if (mb.category == "theme") k.theme = theme_called(k.text);
+        if (mb.category == "task") k.icon = mayag::dsl::Icon::terminal;
         if (symbols) {
             // "    def add": two spaces a level, the kind, the name (eemacs-go-to-symbol): the level
             // is an indent, the kind a tile, and the name is what is read
@@ -561,6 +700,10 @@ namespace {
                 (void)eemacs::gui::symbol_badge(m.look, word, &known);
                 if (known) k.kind = word, skip = sp + 1;
                 else if (k.annotation.empty()) k.annotation = word, skip = sp + 1;   // (what it is in: said beside it)
+            }
+            if (const std::size_t gap = k.text.find("  ", skip); gap != std::string::npos) {   // "class Store  src/main.py": where it is
+                k.annotation = k.text.substr(gap + 2);
+                k.text.erase(gap);
             }
             k.text.erase(0, skip);   // (ASCII up to here: a character a byte)
             std::vector<int> hits;
@@ -616,7 +759,7 @@ std::optional<Palette> engine_palette(const Model& m) {
         const auto place = eemacs::core::minibuffer_place(*m.snapshot);
         if (mb.lines.size() > 1 || place == P::child_frame || place == P::hidden) return std::nullopt;
         Palette q{.input = mb.input, .cursor = mb.cursor, .mark = mb.mark, .title = eemacs::core::prompt_placeholder(mb.prompt),
-                  .placeholder = "", .hint = "", .action = "accept"};
+                  .small = true, .placeholder = "", .hint = "", .action = "accept"};
         if (q.title.starts_with("Go to line")) {   // how far there is to go, and where one is
             const Window* w = find_window(m.tree, m.selected);
             const int lines = w && w->vp.text ? w->vp.text->line_count() : 0;
@@ -636,11 +779,16 @@ std::optional<Palette> engine_palette(const Model& m) {
                        .hint = "Type a folder, or pick one to go into it", .action = "open this folder", .list = completions_of(m, mb)};
     if (mb.category == "choice")   // a question with its answers ("Save and close")
         return Palette{.input = mb.input, .cursor = mb.cursor, .mark = mb.mark, .title = eemacs::core::prompt_placeholder(mb.prompt),
-                       .field = !mb.input.empty(), .placeholder = "", .hint = "", .action = "choose",
+                       .field = !mb.input.empty(), .small = true, .placeholder = "", .hint = "", .action = "choose",
                        .list = completions_of(m, mb)};
     // the field says what's being chosen, in a beginner's words (core's,
     // shared with the TUI); anything else keeps its prompt
     const auto words = eemacs::core::palette_text_for(mb.category);
+    Completions list = completions_of(m, mb);
+    if (mb.category == "task")   // anything may be typed, not only what is listed
+        list.empty = mb.input.empty() ? "Type any command" : "Enter runs \u201C" + mb.input + "\u201D";
+    else if (mb.category == "symbol" && mb.input.empty())
+        list.empty = "Type part of a name";
     return Palette{.input = mb.input,
                    .cursor = mb.cursor, .mark = mb.mark,
                    .placeholder = words.placeholder.empty() ? eemacs::core::prompt_placeholder(mb.prompt)
@@ -648,7 +796,7 @@ std::optional<Palette> engine_palette(const Model& m) {
                    .count = eemacs::core::result_count(mb.total),
                    .hint = std::string(words.hint),
                    .action = std::string(words.action),
-                   .list = completions_of(m, mb)};
+                   .list = std::move(list)};
 }
 
 std::optional<CompletionPopup> engine_popup(const Model& m) {
@@ -755,10 +903,13 @@ std::optional<TabDrop> tab_drop(const Model& m) {
     const bool file = !m.tab_drag->path.empty();   // from the project panel: it has no pane it leaves
     for_each_window(m.tree, [&](const Window& w) {
         const auto it = m.pane_rects.find(std::to_underlying(w.id));
-        if (out || !w.tabs || (w.tab_buttons && w.tab_buttons->terminal) || it == m.pane_rects.end() || !it->second.ready()) return;
+        if (out || !w.tabs || it == m.pane_rects.end() || !it->second.ready()) return;
         const mayag::Rect pane{it->second.position.target(), it->second.extent.target()};
         if (at.x < pane.origin.x || at.x >= pane.origin.x + pane.size.x || at.y < pane.origin.y || at.y >= pane.origin.y + pane.size.y) return;
+        const bool shell = file && !terminal_of(m, w.id).empty();   // its path is typed there
+        if (w.panel && !shell && (file || !is_terminal(m.tab_drag->name))) return;   // only a terminal goes in the panel
         TabDrop d{w.id, DropZone::where_at(pane, at, m.look.tab_h), pane};
+        if ((w.panel || shell) && d.where != Where::strip) d.where = Where::centre;   // (which is never split)
         const bool own = !file && w.id == m.tab_drag->window;
         const int n = static_cast<int>(w.tabs->size());
         if (d.where == Where::strip) {
@@ -784,10 +935,15 @@ std::optional<TabDrop> tab_drop(const Model& m) {
                 if (own && (d.before == mine || d.before == mine + 1 || (d.before < 0 && mine == n - 1))) return;
             }
         }
-        if (own && (d.where == Where::centre || n < 2)) return;   // nothing would change
+        if (own && (d.where == Where::centre || (n < 2 && !w.panel))) return;   // nothing would change
         out = d;
     });
     return out;
+}
+
+[[nodiscard]] static ScrollBar bar_of(const Window& w, const Look& l) {
+    const int lines = w.vp.text->line_count();
+    return {.look = l, .total_lines = lines, .progress = w.vp.pos.progress(lines, l.line_h), .height_px = TextArea::view_height(w.vp)};
 }
 
 bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseButton button, mayag::Mods mods) {
@@ -810,10 +966,16 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
             g_engine->post("(eemacs-tab-menu " + std::to_string(std::to_underlying(bt->window)) + " " + eemacs::core::mouse::lisp_str(*name) + ")");
         return true;
     }
+    if (const auto* dl = std::get_if<target::DocLine>(&*t)) {   // a block of a document: a press only selects its pane
+        g_engine->post("(eemacs-focus-pane " + std::to_string(std::to_underlying(dl->window)) + ")");
+        return true;
+    }
+    if (std::holds_alternative<target::DocCheck>(*t) || std::holds_alternative<target::DocCopy>(*t)) return true;   // (a click)
     if (const auto* ta = std::get_if<target::TextArea>(&*t)) {
         Window* w = window(m, ta->window);
         if (!w) return true;
-        if (w->markdown) {   // a document to read: a press only selects its pane
+        if (w->picture && button == mayag::MouseButton::left) m.picture_drag = {ta->window, w->vp.scroll->offset};   // (moves it about)
+        if (w->markdown || (w->picture && button != mayag::MouseButton::right)) {   // a document to read: a press only selects its pane
             g_engine->post("(eemacs-focus-pane " + std::to_string(std::to_underlying(ta->window)) + ")");
             return true;
         }
@@ -869,12 +1031,20 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
         g_engine->post(eemacs::core::mouse::select_line(std::to_underlying(gu->window), pos.line));
         return true;
     }
+    if (const auto* ch = std::get_if<target::ChangeAt>(&*t)) {   // a change bar: what a right click on its line offers
+        if (button == mayag::MouseButton::middle) return true;
+        m.selected = ch->window;
+        clear_hover(m);
+        m.overlay = overlay::ChangeMenu{ch->window, static_cast<int>(ch->line)};
+        return true;
+    }
     if (const auto* sb = std::get_if<target::SideBar>(&*t)) {
         m.grab = grab::Thumb{sb->window, true};
         return engine_drag(m, local);
     }
     if (const auto* sb = std::get_if<target::ScrollBar>(&*t)) {   // jump the view there; Lisp follows
-        m.grab = grab::Thumb{sb->window};
+        const Window* w = window(m, sb->window);
+        m.grab = grab::Thumb{.window = sb->window, .grip = w ? bar_of(*w, m.look).grip(local.y) : 0.0f};
         return engine_drag(m, local);
     }
     if (const auto* mm = std::get_if<target::Minimap>(&*t)) {   // likewise: the view's middle goes where the press is
@@ -888,9 +1058,27 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
     if (!on_engine(m) || !g_engine) return false;
     const auto t = decode(node);
     if (!t) return false;
+    if (const auto* dl = std::get_if<target::DocLine>(&*t)) {   // twice on a block: to its text
+        if (count == 2 && button == mayag::MouseButton::left)
+            g_engine->post("(eemacs-preview-to-text " + std::to_string(std::to_underlying(dl->window)) + " " + std::to_string(dl->line + 1) + ")");
+        return true;
+    }
+    if (const auto* dc = std::get_if<target::DocCheck>(&*t)) {
+        g_engine->post("(eemacs-preview-tick " + std::to_string(std::to_underlying(dc->window)) + " " + std::to_string(dc->line + 1) + ")");
+        return true;
+    }
+    if (const auto* cp = std::get_if<target::DocCopy>(&*t)) {
+        if (const Window* w = window(m, cp->window); w && w->markdown)
+            g_engine->post("(progn (kill-new " + eemacs::core::mouse::lisp_str(Markdown::code(*w->vp.text, static_cast<int>(cp->line))) + ") (message \"Copied the code\"))");
+        return true;
+    }
     if (const auto* ta = std::get_if<target::TextArea>(&*t)) {
         Window* w = window(m, ta->window);
         if (!w || button != mayag::MouseButton::left) return true;
+        if (w->picture) {   // twice: its own size, or whole again
+            if (count == 2) zoom_picture(m, ta->window, w->vp.doc->zoom == 1.0f ? PictureZoom::whole : PictureZoom::own);
+            return true;
+        }
         // 2: a word, 3: a line; 1, not a drag: on a link (a button, a help
         // reference, a dired file, an org link) Lisp's keymaps decide
         const Pos pos = TextArea::pos_at(*w->vp.text, w->vp.pos, m.look, local, TextArea::shown(w->vp, m.look), TextArea::text_x(w->vp, m.look));
@@ -924,6 +1112,15 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
     }
     if (const auto* pa = std::get_if<target::PaneAct>(&*t)) {   // a pane's own button: that pane first
         if (button == mayag::MouseButton::right) return true;
+        if (pa->what == Do::pic_text) {
+            g_engine->post("(with-selected-window (or (eemacs--window " + std::to_string(std::to_underlying(pa->window)) + ") (selected-window)) (image-toggle-display))");
+            return true;
+        }
+        if (pa->what >= Do::pic_out && pa->what <= Do::pic_fit) {   // the bar over a picture
+            zoom_picture(m, pa->window, pa->what == Do::pic_out ? PictureZoom::out : pa->what == Do::pic_in ? PictureZoom::in
+                                        : pa->what == Do::pic_full ? PictureZoom::own : PictureZoom::whole);
+            return true;
+        }
         if (pa->what == Do::split) {   // where the second view goes: Zed's menu, at the button
             m.lisp_menu_title.reset();
             g_engine->post("(eemacs--leave-prompt (eemacs-pane-menu " + std::to_string(std::to_underlying(pa->window)) + "))");
@@ -938,7 +1135,7 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
         }
         const std::string_view cmd = pa->what == Do::back ? "eemacs-go-back" : pa->what == Do::forward ? "eemacs-go-forward"
                                    : pa->what == Do::new_file ? "eemacs-new-file" : pa->what == Do::split ? "eemacs-split-right"
-                                   : pa->what == Do::new_terminal ? "eemacs-terminal-new" : "";
+                                   : pa->what == Do::new_terminal ? "eemacs-terminal-new" : pa->what == Do::more_tabs ? "switch-to-buffer" : "";
         if (!cmd.empty())
             g_engine->post("(eemacs--leave-prompt (let ((w (eemacs--window " + std::to_string(std::to_underlying(pa->window)) +
                            "))) (when (and w (not (window-parameter w 'window-side))) (select-window w))) (call-interactively '" +
@@ -954,7 +1151,7 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
             case Do::git_panel:     show_panel(m, "git"); break;
             case Do::outline_panel: show_panel(m, "outline"); break;
             case Do::debug_panel:   show_panel(m, "debug"); break;
-            case Do::terminal:      call("eemacs-terminal"); break;
+            case Do::terminal:      call("eemacs-terminal-toggle"); break;   // (one click hides it, wherever the keys are)
             case Do::search:        call("eemacs-search-project"); break;
             case Do::back:          call("eemacs-go-back"); break;
             case Do::forward:       call("eemacs-go-forward"); break;
@@ -962,6 +1159,8 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
             case Do::split:         call("eemacs-split-right"); break;
             case Do::open_folder:   call("eemacs-open-folder"); break;
             case Do::new_terminal:  call("eemacs-terminal-new"); break;
+            case Do::branch:        call("eemacs-switch-branch"); break;
+            case Do::host:          call("eemacs-remote-menu"); break;
             case Do::panel_row:     g_engine->post("(eemacs-panel-row " + arg + ")"); break;
             case Do::panel_check:   g_engine->post("(eemacs-panel-check " + arg + ")"); break;
             case Do::panel_button:  g_engine->post("(eemacs-panel-button " + arg + ")"); break;
@@ -971,6 +1170,7 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
             case Do::find_row:      g_engine->post("(eemacs-find-page-open " + arg + ")"); break;
             case Do::find_field:    g_engine->post("(eemacs-find-page-focus " + arg + ")"); break;
             case Do::find_toggle: {
+                if (act->arg == 5) { call("eemacs-edit-results"); break; }
                 static constexpr const char* kWhat[] = {"case", "word", "regexp", "replace", "scope"};
                 g_engine->post("(eemacs-find-page-toggle '" + std::string(kWhat[std::min<int>(act->arg, 4)]) + ")");
                 break;
@@ -978,12 +1178,20 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
             case Do::find_replace:
                 g_engine->post(act->arg == 0xFFFF ? "(eemacs-find-page-replace)" : "(eemacs-find-page-replace " + arg + ")");
                 break;
+            case Do::more_tabs: case Do::pic_out: case Do::pic_in: case Do::pic_full: case Do::pic_fit: case Do::pic_text:
             case Do::web_back: case Do::web_forward: case Do::web_reload: case Do::web_address:
             case Do::web_reader: case Do::web_outside: case Do::web_more: break;   // (PaneActs)
             case Do::link: {
                 std::string to;
-                for_each_window(m.tree, [&](const Window& w) { if (w.markdown && to.empty()) to = Markdown::link(*w.vp.text, act->arg); });
-                if (!to.empty()) g_engine->post("(eemacs-follow-link " + eemacs::core::mouse::lisp_str(to) + ")");
+                const Window* in = nullptr;
+                for_each_window(m.tree, [&](const Window& w) {
+                    if (w.markdown && to.empty() && !(to = Markdown::link(*w.vp.text, act->arg)).empty()) in = &w;
+                });
+                if (in && to.starts_with('#')) {   // a heading of its own: the view goes there
+                    if (const auto line = Markdown::anchor(*in->vp.text, std::string_view(to).substr(1))) in->vp.doc->want = *line, in->vp.doc->goal = -1;
+                    else g_engine->post("(message \"No heading here is called %s\" " + eemacs::core::mouse::lisp_str(to.substr(1)) + ")");
+                } else if (in)
+                    g_engine->post("(eemacs-follow-link " + eemacs::core::mouse::lisp_str(to) + " " + std::to_string(std::to_underlying(in->id)) + ")");
                 break;
             }
         }
@@ -1094,9 +1302,8 @@ bool engine_drag(Model& m, mayag::Vec2 local) {
             g_engine->post(eemacs::core::mouse::scroll_to(std::to_underlying(th->window), w->vp.pos.top));
             return true;
         }
-        const auto bar = ScrollBar{.look = m.look, .total_lines = w->vp.text->line_count(),
-                                   .height_px = TextArea::view_height(w->vp)};
-        w->vp.pos = eemacs::core::LineScroll::at_progress(bar.progress_for(local.y), bar.total_lines, m.look.line_h);
+        const auto bar = bar_of(*w, m.look);
+        w->vp.pos = eemacs::core::LineScroll::at_progress(bar.progress_for(local.y - th->grip), bar.total_lines, m.look.line_h);
         g_engine->post(eemacs::core::mouse::scroll_to(std::to_underlying(th->window), w->vp.pos.top));
         return true;
     }
@@ -1169,6 +1376,30 @@ bool engine_command(Model& m, eemacs::core::Command c) {
     return true;
 }
 
+bool zoom_picture(Model& m, std::optional<WindowId> pane, PictureZoom how) {
+    Window* w = window(m, pane.value_or(m.selected));
+    if (!w || !w->picture || !on_engine(m)) return false;
+    auto& d = *w->vp.doc;
+    auto& s = *w->vp.scroll;
+    const float was = Picture::scale(d, s.viewport);
+    d.zoom = how == PictureZoom::whole ? 0.0f : how == PictureZoom::own ? 1.0f : Picture::step(was, how == PictureZoom::in ? 1 : -1);
+    // what is in the pane's middle stays there
+    const float k = Picture::scale(d, s.viewport) / was;
+    const mayag::Vec2 half{s.viewport.x / 2, s.viewport.y / 2};
+    s.offset = {std::max(0.0f, (s.offset.x + half.x) * k - half.x), std::max(0.0f, (s.offset.y + half.y) * k - half.y)};
+    load_picture(m, *w, std::string(d.file));
+    return true;
+}
+bool drag_picture(Model& m, const mayag::Dragged& g) {
+    if (!m.picture_drag) return false;
+    if (Window* w = window(m, m.picture_drag->window); w && w->picture) {
+        auto& s = *w->vp.scroll;
+        s.scroll_to({std::clamp(m.picture_drag->from.x - g.travel.x(), 0.0f, std::max(0.0f, s.max_offset.x)),
+                     std::clamp(m.picture_drag->from.y - g.travel.y(), 0.0f, std::max(0.0f, s.max_offset.y))});
+    }
+    return true;
+}
+
 bool engine_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta) {
     if (!on_engine(m) || !g_engine) return false;
     const auto t = decode(node);
@@ -1211,7 +1442,12 @@ bool engine_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta) {
     const WindowId wid = ta ? ta->window : over ? over->window : map->window;
     Window* w = window(m, wid);
     if (!w) return true;
-    if (w->page || w->find_page || w->markdown || is_page(w->buffer.name)) {   // a rendered page scrolls in pixels; not buffer state
+    const bool ctrl = std::exchange(m.zoom_wheel, false);
+    if (w->picture && ctrl) {
+        if (delta.y != 0) zoom_picture(m, wid, delta.y > 0 ? PictureZoom::in : PictureZoom::out);
+        return true;
+    }
+    if (w->page || w->find_page || w->markdown || w->picture || is_page(w->buffer.name)) {   // a rendered page scrolls in pixels; not buffer state
         w->vp.scroll->scroll_by(delta);
         return true;
     }

@@ -49,6 +49,7 @@ struct Look {
     Caret caret      = Caret::block;
     bool  blink      = false;   // the caret blinks for a while after it moves
     bool  blink_smooth = false; // fading out and in, not off and on
+    double typed     = 0;       // when a key or a press last came (the view's clock): a field's caret blinks from there
     bool  shadows    = true;
     float sidebar_w  = 224.0f;
     bool  sidebar_right = false;   // the project panel is on the right of the windows
@@ -85,6 +86,7 @@ struct Look {
         int   corners = 1;
         Caret caret = Caret::block;
         bool  blink = false, blink_smooth = false;
+        double typed = 0;
         bool  shadows = true;
         float sidebar_w = 224.0f;
         bool  sidebar_right = false;
@@ -103,6 +105,10 @@ struct Look {
     /// Measure the font metrics against the frame's text engine.
     [[nodiscard]] static Look of(const Ctx& c, const EmacsTheme& t, const Prefs& p);
     [[nodiscard]] static Look of(const Ctx& c, const EmacsTheme& t) { return of(c, t, Prefs{}); }
+
+    /// How lit a caret is that last moved at `since` (1: steady, or lit; 0: the
+    /// dark half of a blink), asking for the frame where that changes.
+    [[nodiscard]] float caret_glow(const Ctx& c, double since) const;
 
     /// Advance of `s` in the UI or code face.
     [[nodiscard]] float advance(const Ctx& c, std::string_view s, float size, bool mono = false) const;

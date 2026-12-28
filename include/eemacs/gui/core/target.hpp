@@ -43,6 +43,10 @@ enum class Do : std::uint8_t {
     panel_row, panel_check, panel_button, link, debug_panel, open_folder, new_terminal,
     ext_select, ext_act, ext_extra,   // the Extensions page: a row, its Install / Remove, its theme or switch
     find_row, find_field, find_toggle, find_replace,   // Find in Project: a row, a field, an option, Replace (a file's row, 0xFFFF: all)
+    host,        // the server's name at the left of the bottom bar: what can be done about it
+    branch,      // the branch's name over the project panel: switch, or start one
+    more_tabs,   // the "+N" beside a pane's tabs (a PaneAct): the open files, to pick from
+    pic_out, pic_in, pic_full, pic_fit, pic_text,   // the bar over a picture (a PaneAct): smaller, larger, its own size, whole; a drawing's text
     web_back, web_forward, web_reload, web_address, web_reader, web_outside, web_more,   // the browser's bar (a PaneAct)
 };
 
@@ -53,6 +57,10 @@ struct AppAct          { WindowId window; std::uint8_t index; };   // a button o
 struct PaneAct         { WindowId window; Do what; };              // a pane's own button beside its tabs: back, forward, new, split
 struct FoldMark        { WindowId window; std::uint32_t line; };   // the arrow beside a line's number
 struct BreakAt         { WindowId window; std::uint32_t line; };   // where a line's breakpoint goes
+struct ChangeAt        { WindowId window; std::uint32_t line; };   // a line's change bar: a click opens what a right click on the line does
+struct DocLine         { WindowId window; std::uint32_t line; };   // a block of a rendered document, and the line of the text it is from
+struct DocCheck        { WindowId window; std::uint32_t line; };   // its task's box
+struct DocCopy         { WindowId window; std::uint32_t line; };   // a block of code's Copy
 struct QuickFix        { WindowId window; };                 // the gutter's bulb: fixes offered at the cursor
 struct StickyLine      { WindowId window; std::uint32_t line; };   // a scope line pinned at the top of the text
 struct Minimap         { WindowId window; };                 // the file from far away: press or drag to go there
@@ -109,7 +117,8 @@ using Target = std::variant<
     target::TransientSuffix, target::PageAction, target::PageRecent, target::Backdrop,
     target::PageSetting, target::ChooserOption, target::SidebarRow, target::SidebarFilter, target::SidebarGround, target::PageTab,
     target::FormatLinePart, target::FrameRoot, target::FindStep, target::SideBar, target::Act, target::FoldMark, target::BreakAt,
-    target::PaneAct, target::AppAct, target::PanelEdge, target::QuickFix, target::StickyLine, target::Minimap, target::Pane>;
+    target::PaneAct, target::AppAct, target::PanelEdge, target::QuickFix, target::StickyLine, target::Minimap, target::Pane, target::ChangeAt,
+    target::DocLine, target::DocCheck, target::DocCopy>;
 
 namespace target_detail {
 

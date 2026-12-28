@@ -35,10 +35,12 @@
 (defun eemacs--problems-p ()
   (and (bound-and-true-p flymake-mode) (flymake-diagnostics)))
 (defun eemacs-problems ()
-  "List what's wrong in this file."
+  "List what's wrong in this file; again, close the list."
   (interactive)
-  (if (eemacs--problems-p) (flymake-show-buffer-diagnostics)
-    (message "No problems in this file")))
+  (let ((open (seq-find (lambda (w) (string-prefix-p "*Flymake diagnostics" (buffer-name (window-buffer w)))) (window-list nil 'no-minibuf))))
+    (cond (open (ignore-errors (delete-window open)))
+          ((eemacs--problems-p) (flymake-show-buffer-diagnostics))
+          (t (message "No problems in this file")))))
 (defun eemacs-next-problem ()
   "Go to the next problem."
   (interactive)
@@ -79,7 +81,11 @@ header no open file has read)."
 but this very line, the project is searched for the name as a word."
   (let* ((uses (funcall fetcher)) (at (and uses (null (cdr uses)) (xref-location-marker (xref-item-location (car uses))))))
     (if (not (and at (eq (marker-buffer at) (current-buffer)) (= (line-number-at-pos at) (line-number-at-pos))))
-        (xref-show-definitions-completing-read (lambda () uses) alist)
+        ;; (xref's own prompt is "Choose definition", whatever is listed)
+        (cl-letf* ((read (symbol-function 'completing-read))
+                   ((symbol-function 'completing-read)
+                    (lambda (_prompt &rest args) (apply read (if eemacs-beginner "Where it is used: " "Choose reference: ") args))))
+          (xref-show-definitions-completing-read (lambda () uses) alist))
       (let* ((name (thing-at-point 'symbol t)) (found (and eemacs-beginner (eemacs--text-uses name))))
         (if (not found) (message "No other uses found")
           (let ((r (assoc (apply #'eemacs--choose (format "%s, by searching the project: " name) (mapcar #'car found)) found)))
@@ -124,9 +130,7 @@ but this very line, the project is searched for the name as a word."
                     (pos (cdr (assoc pick rows))))
                (when pos
                  (push-mark nil t)
-                 (goto-char pos)
-                 (back-to-indentation)
-                 (recenter))))))))
+                 (eemacs--outline-go pos))))))))
 
 (defun eemacs--doc-first-line (s)
   "The first line of documentation S that says something, without Markdown's marks."
@@ -167,9 +171,16 @@ but this very line, the project is searched for the name as a word."
   "Record keystrokes; run it again to stop."
   (interactive)
   (if defining-kbd-macro
-      (progn (end-kbd-macro) (message "Recorded. Run it again with F4"))
+      (progn (end-kbd-macro) (message "Recorded. Ctrl+Alt+P types it again"))
     (let ((inhibit-message t)) (start-kbd-macro nil))
     (message "Recording keystrokes\u2026 run Record Keystrokes again to stop")))
+
+(defun eemacs-replay-keystrokes ()
+  "Type again what Record Keystrokes recorded."
+  (interactive)
+  (cond (defining-kbd-macro (message "Still recording: run Record Keystrokes again to stop"))
+        (last-kbd-macro (call-last-kbd-macro))
+        (t (message "Nothing is recorded yet: Record Keystrokes, in the Tools menu, records"))))
 
 (defconst eemacs--languages
   '(("Plain Text" text-mode) ("Bash" bash-ts-mode sh-mode) ("C" c-ts-mode c-mode) ("C++" c++-ts-mode c++-mode)

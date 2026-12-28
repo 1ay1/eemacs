@@ -2,6 +2,7 @@
 // eemacs::app — the mayag Program: model, messages, update, view, input routing.
 // One definition, used by the window app, the snapshot tool and the tests.
 
+#include <eemacs/core/remote.hpp>
 #include <eemacs/core/mouse.hpp>
 
 #include "editor/warm.hpp"
@@ -14,6 +15,7 @@
 #include "editor/web.hpp"
 #include "editor/web_tab.hpp"
 #include "editor/vcs.hpp"
+#include "editor/watch.hpp"
 
 #include <eemacs/core/bell.hpp>
 #include <eemacs/core/keylat.hpp>
@@ -79,7 +81,10 @@ struct App {
                 if (bell->wait(st)) out.send(WebOut{});
             web::on_wake({});
         });
-        return Sub::batch(std::move(engine), std::move(pages), Sub::stream("shells", [](mayag::Sink<Msg> out, std::stop_token st) {
+        Sub folders = Sub::stream("folders", [](mayag::Sink<Msg> out, std::stop_token st) {
+            watch::run(st, [&] { out.send(RescanNow{}); });
+        });
+        return Sub::batch(std::move(engine), std::move(pages), std::move(folders), Sub::stream("shells", [](mayag::Sink<Msg> out, std::stop_token st) {
             auto bell = std::make_shared<Bell>();
             shell::on_wake([bell] { bell->ring(); });
             while (!st.stop_requested())
@@ -164,9 +169,14 @@ struct App {
         std::vector<Cmd> tasks;
         for (auto& [spec, w, h] : m.pictures_wanted)
             tasks.push_back(Cmd::task(
-                [](mayag::Sink<Msg> out, std::uint64_t key, std::string type, std::string file, std::string data, bool mask, float under, int w_, int h_) {
+                [](mayag::Sink<Msg> out, std::uint64_t key, std::string type, std::string file, std::string data, std::string ink, std::string ground,
+                   int sw, int sh, bool mask, float under, int w_, int h_) {
                     eemacs::core::ImageSpec s{.key = key, .type = std::move(type), .file = std::move(file)};
                     if (!data.empty()) s.data = std::make_shared<const std::string>(std::move(data));
+                    s.ink = std::move(ink);
+                    s.ground = std::move(ground);
+                    s.width = sw;
+                    s.height = sh;
                     s.mask = mask;
                     s.under = under;
                     auto img = decode_image(s, w_, h_);
@@ -174,7 +184,7 @@ struct App {
                     if (img.valid()) d.pixels = mayag::Shared<mayag::ImageData>::make(std::move(img));
                     out.send(std::move(d));
                 },
-                spec.key, spec.type, spec.file, spec.data ? *spec.data : std::string(), spec.mask, spec.under, w, h));
+                spec.key, spec.type, spec.file, spec.data ? *spec.data : std::string(), spec.ink, spec.ground, spec.width, spec.height, spec.mask, spec.under, w, h));
         m.pictures_wanted.clear();
         return Cmd::batch(std::move(tasks));
     }
@@ -197,6 +207,7 @@ struct App {
         terminal_focus(m, f.focused);
         if (on_engine(m) && !f.focused && g_engine) g_engine->post("(eemacs-autosave-focus-lost)");   // Save automatically: on focus change
         if (!on_engine(m) || !f.focused) return {};
+        if (g_engine && g_project && eemacs::core::remote::place(g_project->root().string())) g_engine->post("(eemacs-remote--check)");
         if (g_project) m.branch = g_project->branch();   // one small file read
         if (m.snapshot) apply_snapshot(m, m.snapshot);
         Cmd clip = mayag::ReadClipboard<Msg>{[](std::string s) -> Msg { return ClipboardIs{std::move(s)}; }};
@@ -207,12 +218,17 @@ struct App {
         return Cmd::batch(std::move(clip), read_wanted(m));
     }
     static Cmd update(Model& m, Rescanned r) {
+        if (!r.project.get().read()) {   // its server is away: what was known is still shown
+            m.rescanning = false;
+            return {};
+        }
         m.rescanning = false;
         if (g_project) m.branch = g_project->branch();
         // keep the shared scan alive for as long as g_project points into it
         const auto& p = r.project.get();
         adopt_scan(m, std::shared_ptr<const eemacs::core::Project>(std::make_shared<mayag::Shared<eemacs::core::Project>>(r.project), &p),
                    std::move(r.git));
+        if (g_project) m.branch = g_project->branch();   // (a server's comes with the scan)
         if (m.reveal.empty() && !std::exchange(m.whole_tree, true)) m.reveal = m.shown_file;   // its folders weren't read yet
         if (!m.reveal.empty()) reveal_in_tree(m, std::exchange(m.reveal, {}));   // the file New File / Rename made
         if (m.snapshot) apply_snapshot(m, m.snapshot);   // change bars against the new HEAD
@@ -299,6 +315,25 @@ struct App {
         m.rescan_wanted = true;
         return read_wanted(m);
     }
+    static Cmd update(Model& m, const FilesDropped& d) {
+        std::optional<WindowId> on;
+        for_each_window(m.tree, [&](const Window& w) {
+            const auto it = m.pane_rects.find(std::to_underlying(w.id));
+            if (it == m.pane_rects.end() || !it->second.ready()) return;
+            const mayag::Vec2 o = it->second.position.target(), s = it->second.extent.target();
+            if (d.at.x >= o.x && d.at.x < o.x + s.x && d.at.y >= o.y && d.at.y < o.y + s.y) on = w.id;
+        });
+        if ((on && terminal_drop(m, *on, d.paths)) || !g_engine) return {};
+        std::string files = "(list";
+        for (const auto& p : d.paths) files += " " + eemacs::core::mouse::lisp_str(p);
+        files += ")";
+        if (const auto dir = on ? std::nullopt : folder_at(m, d.at)) {   // on the project panel: into that folder
+            g_engine->post("(eemacs-panel-drop-files " + files + " " + eemacs::core::mouse::lisp_str(*dir + "/") + ")");
+            return {};
+        }
+        g_engine->post("(eemacs-drop-files " + files + " " + (on ? std::to_string(std::to_underlying(*on)) : std::string("nil")) + ")");
+        return {};
+    }
     static Cmd update(Model& m, const ShellPaste& p) {
         terminal_paste(m, p);
         return {};
@@ -309,6 +344,7 @@ struct App {
         return g_engine && m.snapshot && m.snapshot->seq < g_engine->keys_sent();
     }
     static Cmd update(Model& m, const KeyMsg& k) {
+        ++m.typed.count;
         warm_touch();   // the processor stays at speed while keys arrive (warm.hpp)
         m.said.reset();
         if (m.tab_drag && m.tab_drag->moved) {   // a drag in flight: Escape calls it off (and no key types under it)
@@ -317,7 +353,8 @@ struct App {
         }
         if (!m.theme_browse.typing) m.hover_theme.reset();   // a theme tried on with the pointer: a key ends it
         // the project panel had the keys and this isn't one of its: they are the file's again
-        if (tree_has_keys(m) && !tree_owns_key(m, k.ev) && emacs_key(k.ev)) m.tree_cursor.reset();
+        m.tree_released = false;
+        if (tree_has_keys(m) && !tree_owns_key(m, k.ev) && emacs_key(k.ev)) m.tree_cursor.reset(), m.tree_released = true;
         // Lisp has the keyboard unless a surface the window runs is up
         if (on_engine(m) && !frame_owns_keys(m, &k.ev)) {
             // (a key Lisp hasn't dealt with yet may be opening a prompt, the palette: what is typed
@@ -327,12 +364,24 @@ struct App {
                 if (auto done = terminal_key(m, k.ev)) return std::move(*done);   // a terminal's keys go to its program
                 if (auto done = web_key(m, k.ev)) return std::move(*done);        // a web page's to the page
             }
-            if (auto key = emacs_key(k.ev)) key_to_lisp(m, k.ev, *key);
+            // Ctrl+[ outdents (Zed's, beside Ctrl+]); to Emacs that key is Escape, the start of other
+            // keys, so a beginner's goes as the Shift+Tab that does the same
+            mayag::KeyEvent ev = k.ev;
+            if (beginner(m) && ev.key == mayag::Key::bracket_left && ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && !ev.mods.super) {
+                ev.key = mayag::Key::tab;
+                ev.mods.ctrl = false;
+                ev.mods.shift = true;
+            }
+            if (auto key = emacs_key(ev)) {
+                clear_hover(m);   // a card about what was pointed at: typing has moved on
+                key_to_lisp(m, ev, *key);
+            }
             return {};
         }
         return persisted(m, k);
     }
     static Cmd update(Model& m, const Typed& t) {
+        ++m.typed.count;
         if (on_engine(m)) {
             if (!frame_owns_keys(m)) {
                 if (lisp_behind(m) || (!terminal_text(m, t.text) && !web_text(m, t.text))) type_to_lisp(m, t.text);
@@ -352,6 +401,7 @@ struct App {
         return persisted(m, c);
     }
     static Cmd update(Model& m, const Press& p) {
+        ++m.typed.count;
         m.said.reset();
         // a press anywhere but on the project panel's rows takes the keys from it
         if (const auto t = decode(p.g.node); !t || !std::holds_alternative<target::SidebarRow>(*t)) m.tree_cursor.reset();
@@ -385,6 +435,7 @@ struct App {
         const auto* seam = std::get_if<grab::Seam>(&m.grab);
         const std::optional<SplitId> parted = seam ? std::optional<SplitId>(seam->split) : std::nullopt;
         m.grab = grab::None{};
+        m.picture_drag.reset();
         if (sized) persist_settings(m);   // the panel's new width is kept
         if (parted) send_pane_sizes(m, *parted);
         if (auto done = terminal_release(m, r.g)) return std::move(*done);
@@ -396,7 +447,8 @@ struct App {
             const std::string_view side = DropZone::side(drop->where);
             const std::string edge = side.empty() ? "nil" : "'" + std::string(side);
             const std::string to = std::to_string(std::to_underlying(drop->to));
-            if (!m.tab_drag->path.empty())
+            if (!m.tab_drag->path.empty() && terminal_drop(m, drop->to, {m.tab_drag->path})) {}
+            else if (!m.tab_drag->path.empty())
                 g_engine->post("(eemacs-drop-file " + lisp_str(m.tab_drag->path) + " " + to + " " + edge + ")");
             else {
                 std::string before = "nil";   // on the tab strip: in front of this tab, or after the last
@@ -418,6 +470,7 @@ struct App {
             return {};
         }
         if (terminal_drag(m, d.g) || web_drag(m, d.g)) return {};
+        if (drag_picture(m, d.g)) return {};
         if (engine_drag(m, d.g.local)) return {};
         return eemacs::app::update(m, d);
     }
@@ -428,7 +481,7 @@ struct App {
         return eemacs::app::update(m, w);
     }
     static Cmd update(Model& m, const Enter& e)     { return eemacs::app::update(m, e); }
-    static Cmd update(Model& m, const SideWheel&) { m.side_wheel = true; return {}; }
+    static Cmd update(Model& m, const SideWheel& w) { m.side_wheel = !w.zoom; m.zoom_wheel = w.zoom; return {}; }
     static Cmd update(Model& m, const Dismissed& d) { return eemacs::app::update(m, d); }
     static Cmd update(Model& m, const Resized& r)   {
         m.size = r.size;
@@ -449,15 +502,17 @@ struct App {
         }
         return eemacs::app::run(m, eemacs::core::Command::quit);
     }
-    static Cmd update(Model& m, const Pasted& p)    { return persisted(m, p); }
+    static Cmd update(Model& m, const Pasted& p)    { ++m.typed.count; return persisted(m, p); }
 
     /// The whole frame is one widget tree. The measured metrics are kept on
     /// the model (mutable, derived) so update() can map clicks to positions.
     static mayag::Node view(const Model& m) {
         const mayag::Ctx& c = mayag::ctx();
+        if (m.typed.seen != m.typed.count) m.typed.seen = m.typed.count, m.typed.at = c.time;
         m.look = Look::of(c, current_theme(m), look_prefs(m));
         // measure every text area this frame, so update() can map the pointer
         const bool dragging = m.tab_drag && m.tab_drag->moved;
+        c.track(m.sidebar_rect, encode(target::SidebarGround{}));
         for_each_window(m.tree, [&](const Window& w) {
             c.track(m.text_rects[std::to_underlying(w.id)], encode(target::TextArea{w.id}));
             c.track(m.pane_rects[std::to_underlying(w.id)], encode(target::Pane{w.id}));
@@ -476,6 +531,7 @@ struct App {
     /// and Animations are the theme's depth and motion scales.
     static mayag::Theme theme(const Model& m) {
         mayag::Theme t = current_theme(m).chrome;
+        t.perceptual_fades = true;   // a 4% wash looks like 4%
         if (!m.prefs.shadows) t.depth_scale = 0.0f;
         if (!m.prefs.animations) t.motion_scale = 0.0f;
         const float round = m.prefs.corners <= 0 ? 0.0f : m.prefs.corners == 1 ? 1.0f : 1.8f;
@@ -498,7 +554,7 @@ struct App {
     static std::optional<Msg> on(const Model&, const mayag::Released& r)   { return Release{r}; }
     static std::optional<Msg> on(const Model&, const mayag::Scrolled& s)   { return Wheel{s}; }
     // comes before the Scrolled it turns
-    static std::optional<Msg> on(const Model&, const mayag::ScrollEvent& e) { return e.mods.shift ? std::optional<Msg>(SideWheel{}) : std::nullopt; }
+    static std::optional<Msg> on(const Model&, const mayag::ScrollEvent& e) { return e.mods.shift || e.mods.ctrl ? std::optional<Msg>(SideWheel{.zoom = !e.mods.shift}) : std::nullopt; }
     static std::optional<Msg> on(const Model&, const mayag::Entered& e)    { return Enter{e.node}; }
     static std::optional<Msg> on(const Model&, const mayag::Left& l)       { return Dismissed{l.node}; }
     static std::optional<Msg> on(const Model&, const mayag::ResizeEvent& r) { return Resized{r.size}; }
@@ -511,6 +567,9 @@ struct App {
         return std::nullopt;
     }
     static std::optional<Msg> on(const Model&, const mayag::FocusEvent& f) { return Focused{f.focused}; }
+    static std::optional<Msg> on(const Model&, const mayag::DropEvent& d) {
+        return d.paths.empty() ? std::nullopt : std::optional<Msg>(FilesDropped{d.paths, d.position});
+    }
 };
 
 /// The font stack every mode uses: the platform UI face for chrome, and a

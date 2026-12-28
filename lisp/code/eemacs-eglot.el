@@ -30,13 +30,13 @@
   "The server program eglot would run for this buffer, if it is installed."
   (when (and buffer-file-name (require 'eglot nil t))
     (let ((contact (ignore-errors (nth 3 (eglot--guess-contact)))))
-      (when (and (consp contact) (stringp (car contact)) (executable-find (car contact))
+      (when (and (consp contact) (stringp (car contact)) (executable-find (car contact) t)
                  ;; (perl is on every computer; the server is a module of it that is on few,
                  ;; and without it every Perl file said the server couldn't start)
                  (or (not (member "-MPerl::LanguageServer" contact))
                      (progn (when (eq eemacs--perl-server 'unknown)
                               (setq eemacs--perl-server
-                                    (eql 0 (ignore-errors (call-process (car contact) nil nil nil "-MPerl::LanguageServer" "-e" "1")))))
+                                    (eql 0 (ignore-errors (process-file (car contact) nil nil nil "-MPerl::LanguageServer" "-e" "1")))))
                             eemacs--perl-server)))
         (car contact)))))
 
@@ -112,11 +112,12 @@ language opens on a server already up."
 (defun eemacs--maybe-eglot ()
   ;; not `eglot-ensure': it waits for the next command in the buffer, so a
   ;; file opened from the shell or a click showed no problems until a key
-  (when (and eemacs-auto-eglot (not (file-remote-p default-directory))
+  (when (and eemacs-auto-eglot (or (not (file-remote-p default-directory)) (eemacs-remote-host))
              ;; (code, and what is written like it: a page, a config file)
              (derived-mode-p 'prog-mode 'conf-mode 'sgml-mode 'yaml-ts-mode 'toml-ts-mode 'tex-mode))
-    (let ((b (current-buffer)))
-      (run-at-time 0 nil
+    (let ((b (current-buffer)) (host (eemacs-remote-host)))
+      ;; (a server that has just been reached says in a moment what programs it has)
+      (run-at-time (if (and host (eq (eemacs--remote-program host "sh") 'unknown)) 0.5 0) nil
                    (lambda ()
                      (when (and (buffer-live-p b) (not (and (boundp 'eglot--managed-mode) (buffer-local-value 'eglot--managed-mode b))))
                        (with-current-buffer b

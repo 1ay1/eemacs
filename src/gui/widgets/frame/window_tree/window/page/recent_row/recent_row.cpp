@@ -12,7 +12,7 @@ Node RecentRow::view(const Ctx& c) const {
     const Look& l = look;
     return (h(node(file_icon(c.theme, file.name, 13).build()),
               text_owned(file.name) | font(l.ui) | fg(face::fg_default),
-              text_owned(file.where) | font(l.ui_small) | fg(face::fg_faint) | ellipsis | shrink(),
+              text_owned(file.where) | font(l.ui_small) | fg(face::hush) | ellipsis | shrink(),
               spacer())
             | gap(10) | height(30) | pad(0, 10) | mayag::dsl::width(width) | align(mayag::Align::center) |
             sheet::row | on(target::PageRecent{window, index}) |

@@ -39,6 +39,15 @@ inline constexpr auto row = styles(
     when(state::disabled, opacity(0.5f)),
     transition());
 
+/// A row of what floats (the palette, a menu, a completion list): the one chosen
+/// is a quiet lift of the ground, so its words and its keys read as the others' do.
+inline constexpr auto pick = styles(
+    radius(mayag::var::radius_sm), pointer_cursor,
+    hovered(bg(face::fade(face::fg_default, 0.055f))),
+    when(state::flag<0>, bg(face::fade(face::fg_accent, 0.12f))),
+    when(state::selected, bg(face::fade(face::fg_default, 0.11f))),
+    pressed(bg(face::fade(face::fg_default, 0.15f))));
+
 /// A small square icon button (close ×, +).
 inline constexpr auto icon_button = styles(
     radius(mayag::var::radius_sm), pointer_cursor,
@@ -84,12 +93,11 @@ inline constexpr auto field = styles(
 
 /// A key cap: `C-x`, `M-x`, `RET`.
 inline constexpr auto kbd = styles(
-    pad(1, 6), radius(mayag::var::radius_sm), bg(face::fade(face::fg_default, 0.07f)),
-    border(1, face::fade(face::fg_default, 0.10f)));
+    pad(1, 6), radius(mayag::var::radius_sm), bg(face::fade(face::fg_default, 0.08f)));
 
 /// A floating surface (menu, corfu, which-key, tooltip): it rises into place.
 inline constexpr auto popup = styles(
-    bg(face::bg_popup), border(1, face::line_strong), elevation(mayag::var::depth(18)),
+    bg(face::bg_popup), border(1, face::fade(face::fg_default, 0.14f)), elevation(mayag::var::depth(24)),
     starting(opacity(0.0f), translate(0, -4)),
     transition());
 

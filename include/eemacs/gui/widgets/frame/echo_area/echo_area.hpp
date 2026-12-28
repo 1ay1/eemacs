@@ -10,6 +10,7 @@
 // Idle or with a message it is also the frame's bottom bar:
 //
 //     EchoArea
+//     ├── HostChip?    the server the project is on, if it is on one
 //     ├── Dock?        the panel switches, at the left
 //     ├── (message)
 //     ├── KeyCaps      the pending key sequence ("C-x") as key caps
@@ -27,6 +28,7 @@
 #include <eemacs/gui/core/widget.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/mode_line/mode_line.hpp>
 #include <eemacs/gui/widgets/frame/echo_area/completions/completions.hpp>
+#include <eemacs/gui/widgets/frame/echo_area/host_chip/host_chip.hpp>
 #include <eemacs/gui/widgets/frame/echo_area/minibuffer/minibuffer.hpp>
 #include <eemacs/gui/widgets/frame/echo_area/status/status.hpp>
 
@@ -60,6 +62,7 @@ struct EchoArea {
     /// The dock's buttons at the left (Zed's), and which panel is open: 0 none,
     /// 1 files, 2 git, 3 outline, 4 the debugger. nullopt: no buttons.
     std::optional<int> dock;
+    std::optional<HostChip> host;   ///< (its look is ours)
     float frame_w = 0;   ///< the frame's width (0: not known): the status leaves out what doesn't fit beside the rest
 
     [[nodiscard]] Node view(const Ctx& c) const;

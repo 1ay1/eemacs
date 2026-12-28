@@ -30,6 +30,7 @@
 (defvar eemacs-complete--input nil "The input the list was computed for.")
 (defvar eemacs-complete--base 0 "Length of the input part completion doesn't replace.")
 (defvar eemacs-complete--category nil)
+(defvar eemacs-complete--recent 0 "How many of the first commands listed are there for having been run lately.")
 (defvar eemacs-complete--active nil "Non-nil in a minibuffer this mode drives.")
 (defvar-local eemacs-complete-dynamic nil
   "A function of the input returning the candidates, already ordered.
@@ -237,12 +238,24 @@ first Ctrl+Shift+P."
 its command table.")
 
 (defun eemacs-complete--plain-match (words entry)
-  "Whether every word of WORDS is in ENTRY's title or summary: -1 when they
-are the title, 0 in it, 1 with the summary, nil when one is in neither."
-  (let ((title (downcase (cadr entry))) (all (downcase (concat (cadr entry) " " (cddr entry)))))
-    (cond ((equal words (split-string title "[ -]+" t)) -1)
-          ((cl-every (lambda (w) (string-search w title)) words) 0)
-          ((cl-every (lambda (w) (string-search w all)) words) 1))))
+  "How well WORDS find ENTRY, less is better, or nil: its whole title, its
+beginning, words of it begun, letters inside them, the title's letters in
+order from a word's start (\"savas\", \"thm\"), words begun in its summary."
+  (let* ((title (downcase (cadr entry))) (typed (string-join words " "))
+         (starts (lambda (s) (lambda (w) (string-match-p (concat "\\(?:\\`\\|[^[:alnum:]]\\)" (regexp-quote w)) s)))))
+    (cond ((equal words (split-string title "[ …-]+" t)) -100)
+          ((string-prefix-p typed title) -50)
+          ((cl-every (funcall starts title) words) 0)
+          ((cl-every (lambda (w) (string-search w title)) words) 100)
+          ((let ((letters (string-join words "")))
+             (and (> (length letters) 1)
+                  (string-match (concat "\\(?:\\`\\|[^[:alnum:]]\\)"
+                                        (mapconcat (lambda (c) (regexp-quote (string c))) letters ".*?"))
+                                title)
+                  ;; (the closer together the letters, the better)
+                  (+ 200 (min 99 (- (match-end 0) (match-beginning 0)))))))
+          ((cl-every (funcall starts (downcase (or (cddr entry) ""))) words) 400)
+          ((cl-every (lambda (w) (string-search w (downcase (concat (cadr entry) " " (cddr entry))))) words) 500))))
 
 (defun eemacs-complete--plain-first (cands input)
   "CANDS with the commands whose plain name matches INPUT first, for a
@@ -255,11 +268,12 @@ a plain name in the frontend's order, then everything else."
     (dolist (w eemacs-command-wrappers)
       (when (commandp (cdr w)) (puthash (symbol-name (car w)) t twice)))
     (setq cands (cl-remove-if (lambda (c) (gethash c twice)) cands)))
+  (setq eemacs-complete--recent 0)
   (let ((words (split-string (downcase input) "[ -]+" t)))
     (if (not words)
         (let* ((hist (and (boundp minibuffer-history-variable)
                           (symbol-value minibuffer-history-variable)))
-               (recent (seq-take (delete-dups (copy-sequence hist)) 8))
+               (recent (seq-take (delete-dups (copy-sequence hist)) 5))
                (seen (make-hash-table :test 'equal :size 512))
                head)
           (dolist (c recent) (puthash c t seen) (push c head))
@@ -272,6 +286,7 @@ a plain name in the frontend's order, then everything else."
           (let ((offered (make-hash-table :test 'equal :size (length cands))))
             (dolist (c cands) (puthash c t offered))
             (setq head (cl-remove-if-not (lambda (c) (gethash c offered)) head)))
+          (setq eemacs-complete--recent (cl-count-if (lambda (c) (member c recent)) head))
           (nconc head (cl-remove-if (lambda (c) (gethash c seen)) cands)))
       (let (hits)
         (dolist (e eemacs-command-titles)
@@ -282,7 +297,7 @@ a plain name in the frontend's order, then everything else."
         (append hits (cl-remove-if (lambda (c) (member c hits)) cands))))))
 
 (defconst eemacs-complete--jargon
-  (concat "\\b\\(?:mini\\)?buffers?\\b\\|\\b\\(?:e?lisp\\|yank[[:alnum:]]*\\|kill[[:alnum:]]*\\|defun\\|sexps?\\|xref\\|eglot\\|flymake\\|eldoc\\|dired\\|jsonrpc\\)\\b"
+  (concat "\\b\\(?:mini\\)?buffers?\\b\\|\\b\\(?:e?lisp\\|yank[[:alnum:]]*\\|kill[[:alnum:]]*\\|defun\\|sexps?\\|xref\\|eglot\\|flymake\\|eldoc\\|dired\\|jsonrpc\\|keymaps?\\|customi[sz]e\\|boolean\\|options?\\|variables?\\|hooks?\\|obarray\\)\\b"
           "\\|\\b\\(?:major\\|minor\\) modes?\\b\\|\\b[[:alnum:]]+-mode\\b\\|\\beemacs-[a-z]+\\|\\bprefix arg"
           "\\|\\(?:\\`\\|[ (`']\\)[CM]-[^ ]\\|\\*[A-Z][^*]*\\*")
   "Words only an Emacs user knows.  A beginner's palette shows none of them:
@@ -297,6 +312,15 @@ named for them, and the rest of Emacs under names that read as words."
     (seq-remove (lambda (c) (and (not (gethash c titled))
                                  (or (string-suffix-p "-mode" c) (eemacs-complete--jargon-p (string-replace "-" " " c)))))
                 cands)))
+(defconst eemacs-complete--acronyms
+  '("HTML" "CSS" "JSON" "XML" "HTTP" "HTTPS" "URL" "URLS" "ASCII" "SQL" "PDF" "RSS" "RFC" "ISO" "API" "CSV" "TAB" "RET" "IRC" "FTP" "SSH" "GNU" "UTF" "CVS" "PNG" "SVG" "TLS")
+  "Words in capitals that are no argument's name.")
+(defun eemacs-complete--argument-p (s)
+  "Non-nil when sentence S speaks of an argument, as a docstring does (\"Kill REGION\")."
+  (let ((case-fold-search nil) (at 0) hit)
+    (while (and (not hit) (string-match "\\b[A-Z][A-Z0-9-]\\{2,\\}\\b" s at))
+      (setq at (match-end 0) hit (not (member (match-string 0 s) eemacs-complete--acronyms))))
+    hit))
 (defun eemacs-complete--plain-doc (d)
   "A command's first line of documentation D as a beginner's palette shows it:
 without the sentence that points at a key by its Lisp name or Lisp's quotes,
@@ -305,7 +329,7 @@ and not at all when it speaks Emacs's own words."
     (let* ((d (replace-regexp-in-string "[ \t]*[^.]*\\\\\\[[^]]*\\][^.]*\\(?:\\.\\|\\'\\)" "" d))
            ;; (a sentence in Emacs's own words goes; what the others say stays:
            ;; "The Emacs Calculator.  Full documentation is listed under `calc-mode'.")
-           (kept (seq-remove (lambda (s) (or (string-empty-p s) (eemacs-complete--jargon-p s)))
+           (kept (seq-remove (lambda (s) (or (string-empty-p s) (eemacs-complete--jargon-p s) (eemacs-complete--argument-p s)))
                              (mapcar #'string-trim (split-string d "\\.\\(?:[ \t]+\\|\\'\\)" t))))
            (d (mapconcat (lambda (s) (replace-regexp-in-string "[`\u2018]\\([^'\u2019\n]*\\)['\u2019]" "\\1" s)) kept ". ")))
       (if (string-empty-p d) "" (concat d (if (string-match-p "[.!?:]\\'" d) "" "."))))))
@@ -364,6 +388,18 @@ and not at all when it speaks Emacs's own words."
     (when c (eemacs-complete--replace c))))
 
 (defvar eemacs-complete-folder nil "Non-nil while a prompt asks for a folder.")
+(defvar eemacs-complete-writing nil
+  "Non-nil while a prompt asks what to call a file being written: the list
+shows what is there, and nothing in it is chosen until an arrow goes there.")
+(defvar eemacs-complete--written nil "The input the list was last cleared of its choice for.")
+(advice-add 'eemacs-complete--compute :after
+            (lambda (&rest _)
+              (when (and eemacs-complete-writing (minibufferp))
+                (let ((input (minibuffer-contents-no-properties)))
+                  (unless (equal input eemacs-complete--written)
+                    (setq eemacs-complete--written input eemacs-complete--index -1)))))
+            '((name . eemacs-writing)))
+(add-hook 'minibuffer-setup-hook (lambda () (setq eemacs-complete--written nil)))
 ;; any prompt for a folder is one (C-x d, a package's): Enter takes the folder it names
 (dolist (f '(read-directory-name dired-read-dir-and-switches))
   (advice-add f :around
@@ -426,6 +462,7 @@ minibuffer itself."
 (defun eemacs-complete--setup ()
   (when (and eemacs-complete-mode
              (not (eemacs-complete--yield-p))
+             (not (bound-and-true-p evil-ex-current-buffer))   ; (Vim's ":" is a line to type, not a list)
              (or eemacs-complete-dynamic
                  (and minibuffer-completion-table (not (eq minibuffer-completion-table t)))))
     (setq-local eemacs-complete--active t)
@@ -472,6 +509,11 @@ command a beginner reaches through a wrapper shows the wrapper's key."
       (or (cl-find-if (lambda (k) (and (= (length k) 1) (not (memq (aref k 0) '(open find copy cut paste undo again XF86Open))))) keys)
           (cl-find-if (lambda (k) (not (memq (aref k 0) '(?\C-x ?\C-c ?\C-h ?\e)))) keys)))))
 
+(defun eemacs-complete--key-text (key)
+  "KEY as `key-description' writes it, but for Ctrl+Shift+I and Ctrl+Shift+M:
+to Emacs they are Tab and Return with Shift, which come as function keys here."
+  (string-replace "S-RET" "C-S-m" (string-replace "S-TAB" "C-S-i" (key-description key))))
+
 (defvar-local eemacs-complete--notes nil
   "A command's name to its annotation, while one palette is open: the list is
 drawn again at every key and arrow, and a command's key and first line of
@@ -494,7 +536,7 @@ documentation (two walks of every keymap, a handful of regexps) are the same.")
             (doc (and sym (fboundp sym)
                       (let ((d (ignore-errors (documentation sym t))))
                         (and d (eemacs-complete--plain-doc (car (split-string d "\n")))))))
-            (note (list (or doc "") (and key (key-description key)))))
+            (note (list (or doc "") (and key (eemacs-complete--key-text key)))))
         (when notes (puthash cand note notes))
         note)))
     ('buffer
@@ -544,7 +586,7 @@ for a dynamic source, where the input occurs in it)."
 
 (defun eemacs-complete--state ()
   "For the frontends: nil, or (TOTAL INDEX OFFSET CATEGORY ROWS) with ROWS
-the shown candidates as (TEXT ANNOTATION KEY MATCHES)."
+the shown candidates as (TEXT ANNOTATION KEY MATCHES RECENT)."
   (let ((mini (active-minibuffer-window)))
     (when mini
       (with-current-buffer (window-buffer mini)
@@ -555,7 +597,9 @@ the shown candidates as (TEXT ANNOTATION KEY MATCHES)."
               (while (< i end)
                 (let* ((c (aref eemacs-complete--all i))
                        (ann (eemacs-complete--annotate (substring-no-properties c))))
-                  (push (list (substring-no-properties c) (car ann) (cadr ann) (eemacs-complete--matches c)) rows))
+                  (push (list (substring-no-properties c) (car ann) (cadr ann) (eemacs-complete--matches c)
+                              (and (eq eemacs-complete--category 'command) (< i eemacs-complete--recent)))
+                        rows))
                 (setq i (1+ i))))
             (list eemacs-complete--total eemacs-complete--index eemacs-complete--offset
                   (and eemacs-complete--category (symbol-name eemacs-complete--category))

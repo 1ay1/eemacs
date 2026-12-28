@@ -19,6 +19,7 @@ struct TabLine : widget {
     struct Tab {
         std::string name;
         bool        modified = false;
+        std::string label{};   ///< what the tab reads when not its name ("*Terminal 2*" reads "Terminal 2")
     };
 
     WindowId         window{};

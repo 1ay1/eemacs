@@ -7,7 +7,7 @@ namespace eemacs::gui {
 Node KeyHint::view(const Ctx& c) const {
     using namespace mayag::dsl;
     return (h(node(Kbd{.look = look, .keys = keys, .size = mono ? look.ui_small : look.ui_small - 0.5f, .mono = mono}.view(c)),
-              text_owned(does) | font(look.ui_small) | fg(face::fg_faint))
+              text_owned(does) | font(look.ui_small) | fg(face::soft))
             | gap(6) | align(mayag::Align::center))
         .build();
 }

@@ -233,7 +233,12 @@ class Painter {
                 break;
             }
             case K::caret:
-                if (v_.selected && seen(x, y, 2, num(o, 3))) dl_.fill_rect(at(x, y, 1.5f, num(o, 3)), tone(o, 4, p_.alpha));
+                if (const float w = std::max(4.0f, num(o, 5)), hh = num(o, 3); v_.selected && v_.glow > 0 && seen(x, y, w, hh)) {
+                    // (a block lets the letter under it through: what it is drawn in is the letter's own colour)
+                    if (v_.look.caret == Look::Caret::bar) dl_.fill_rect(at(x, y, 1.5f, hh), tone(o, 4, p_.alpha * v_.glow));
+                    else if (v_.look.caret == Look::Caret::underline) dl_.fill_rect(at(x, y + hh - 2, w, 2), tone(o, 4, p_.alpha * v_.glow));
+                    else dl_.fill_rect(at(x, y, w, hh), tone(o, 4, 0.45f * p_.alpha * v_.glow));
+                }
                 break;
             case K::line: line(o); break;
             default: break;
@@ -469,7 +474,7 @@ WebScroller web_scroller_at(const WebScene& s, const WebScrolls& scrolls, Vec2 p
     return best;
 }
 
-Node WebView::view(const Ctx&) const {
+Node WebView::view(const Ctx& c) const {
     using namespace mayag::dsl;
     const float zm = zoom > 0 ? zoom : 1.0f;
     const float w = pane.x > 0 ? pane.x * zm : 800.0f, h = pane.y > 0 ? pane.y * zm : 300.0f, hgt = h;
@@ -479,7 +484,10 @@ Node WebView::view(const Ctx&) const {
         st.layout.width = mayag::px(w);
         st.layout.height = mayag::px(h);
         const mayag::CanvasFn paint = [](mayag::DrawList& dl, const Rect& f, const void* u) { Painter(dl, f, *static_cast<const WebView*>(u)).run(); };
-        layers.push_back(Node::make_canvas(paint, std::shared_ptr<const void>(std::make_shared<const WebView>(*this)), std::move(st)));
+        auto drawn = std::make_shared<WebView>(*this);
+        if (selected && look.blink && std::ranges::any_of(scene->ops, [](const WebOp& o) { return o.kind == WebOp::Kind::caret; }))
+            drawn->glow = look.caret_glow(c, look.typed);
+        layers.push_back(Node::make_canvas(paint, std::shared_ptr<const void>(std::move(drawn)), std::move(st)));
     }
     Node page = (h_list(std::move(layers)) | mayag::dsl::size(w, h)).build();
     std::vector<Node> stack;

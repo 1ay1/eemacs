@@ -2,6 +2,9 @@
 
 #include "editor/reduce.hpp"
 
+#include <format>
+
+#include <eemacs/core/remote.hpp>
 #include <eemacs/core/palette.hpp>
 
 #include "editor/backend.hpp"
@@ -137,13 +140,26 @@ Frame frame(const Model& m) {
         if (w.no_trailing) w.display.trailing_whitespace = false;
         if (w.app_buffer && w.caret == Look::Caret::none) w.display.hl_line = false;   // no cursor (a game's board): no line it is on
         w.number = n++;
-        if (beginner(m) && on_engine(m) && w.tabs && is_terminal(w.buffer.name)) w.tab_buttons = TabLine::Buttons{.terminal = true};
+        if (beginner(m) && on_engine(m) && w.tabs && w.panel) w.tab_buttons = TabLine::Buttons{.terminal = true};
         else if (beginner(m) && on_engine(m) && w.tabs && w.buffer.name != "*Debug Console*")   // every pane, as in Zed: tabs stay put when focus moves
             w.tab_buttons = TabLine::Buttons{m.snapshot && m.snapshot->can_go_back, m.snapshot && m.snapshot->can_go_forward};
         w.recording = m.macro && w.selected ? std::optional<std::string>("Def") : std::nullopt;
         if (w.buffer.name == "Welcome") w.page = welcome_page(m);
         else if (w.buffer.name == "Settings") w.page = settings_page(m);
         else if (w.buffer.name == "Extensions" && on_engine(m)) w.page = extensions_page(m);
+        if (w.markdown && m.snapshot && w.buffer.name.starts_with("Preview: ")) {   // beside its text it goes where that is scrolled
+            const Window* from = nullptr;
+            for_each_window(m.tree, [&](const Window& o) { if (!o.markdown && o.buffer.name == std::string_view(w.buffer.name).substr(9)) from = &o; });
+            if (auto& d = *w.vp.doc; from && d.followed != from->vp.pos.top) {
+                const int rows = static_cast<int>(TextArea::view_height(from->vp) / std::max(1.0f, m.look.line_h));
+                const int lines = from->vp.text->line_count();
+                if (std::exchange(d.followed, from->vp.pos.top) >= 0 || from->vp.pos.top > 0) {
+                    d.goal = -1;
+                    d.to_end = from->vp.pos.top > 0 && from->vp.pos.top + rows >= lines;
+                    d.want = from->vp.pos.top;
+                }
+            }
+        }
         w.find_page.reset();
         if (w.buffer.name == "Find in Project" && m.snapshot && m.snapshot->find_page) w.find_page = FindPage{.state = m.snapshot->find_page};
         if (!terminal_of(m, w.id).empty()) terminal_decorate(m, w);   // a shell the window runs: drawn as a terminal
@@ -162,11 +178,17 @@ Frame frame(const Model& m) {
             w.mode_line = false;
             if (w.selected) {
                 status = FrameStatus{.window = w.id, .buffer = w.buffer, .point = w.vp.point,
-                                     .page = w.page.has_value() || w.find_page.has_value() || w.markdown || is_terminal(w.buffer.name),   // a shell or a search has no problems or language to report
+                                     .page = w.page.has_value() || w.find_page.has_value() || w.markdown || w.picture || is_terminal(w.buffer.name),   // a shell or a search has no problems or language to report
                                      .problems = look_opt(m, eemacs::core::Setting::status_problems) != 0,
                                      .position = look_opt(m, eemacs::core::Setting::status_position) != 0,
                                      .branch = look_opt(m, eemacs::core::Setting::status_branch) != 0,
                                      .language = look_opt(m, eemacs::core::Setting::status_language) != 0};
+                if (w.picture && w.vp.doc->natural.x > 0) {
+                    const auto& d = *w.vp.doc;
+                    const double kb = static_cast<double>(d.bytes) / 1024;
+                    status->note = std::format("{} \u00D7 {}  \u00B7  {}", std::lround(d.natural.x), std::lround(d.natural.y),
+                                               kb < 1 ? std::format("{} bytes", d.bytes) : kb < 1024 ? std::format("{:.0f} KB", kb) : std::format("{:.1f} MB", kb / 1024));
+                }
                 // a terminal, Settings, a search: no file of the project, but still in it (the bar
                 // doesn't go blank when the keys move to the terminal)
                 if (status->page && !status->buffer.vc_branch && g_project) status->buffer.vc_branch = m.branch;
@@ -187,9 +209,19 @@ Frame frame(const Model& m) {
             }
         }
     });
+    bool terminal_shown = false;
+    for_each_window(m.tree, [&](const Window& w) { terminal_shown |= w.panel && is_terminal(w.buffer.name); });
     f.echo = EchoArea{.state = on_engine(m) ? engine_echo(m) : echo_state(m), .keys = pretty_keys(m.keys, key_style(m)), .status = std::move(status),
-                      .dock = beginner(m) && on_engine(m) && look_opt(m, eemacs::core::Setting::dock_buttons) != 0 ? std::optional(!m.sidebar ? 0 : m.panel == "git" ? 2 : m.panel == "outline" ? 3 : m.panel == "debug" ? 4 : 1) : std::nullopt,
+                      .dock = beginner(m) && on_engine(m) && look_opt(m, eemacs::core::Setting::dock_buttons) != 0 ? std::optional((!m.sidebar ? 0 : m.panel == "git" ? 2 : m.panel == "outline" ? 3 : m.panel == "debug" ? 4 : 1) + (terminal_shown ? 16 : 0) + (!terminal_shown && !m.term_waiting.empty() ? 32 : 0)) : std::nullopt,
                       .frame_w = m.size.x};
+    if (const auto at = g_project ? eemacs::core::remote::place(g_project->root().string()) : std::nullopt) {
+        using S = eemacs::core::remote::State;
+        const S s = eemacs::core::remote::state(at->host);
+        const bool trying = m.snapshot && m.snapshot->host_state == 1;
+        f.echo.host = HostChip{.name = std::string(eemacs::core::remote::host_label(at->host)),
+                               .state = s == S::up || (m.snapshot && m.snapshot->host_state == 0) ? HostState::up
+                                      : s == S::connecting || trying ? HostState::connecting : HostState::lost};
+    }
     if (m.minibuffer && beginner(m))
         f.floats.push_back({palette_of(m), anchor::Docked{}});
     if (auto p = engine_palette(m)) f.floats.push_back({std::move(*p), anchor::Docked{}});
@@ -280,6 +312,8 @@ Frame frame(const Model& m) {
         using Where = DropZone::Where;
         const auto drop = tab_drop(m);
         const bool file = !m.tab_drag->path.empty();
+        const Window* onto = drop ? find_window(m.tree, drop->to) : nullptr;
+        const bool panel = onto && onto->panel;
         if (drop) {
             const mayag::Rect a = DropZone::area(drop->pane, drop->where, m.look.tab_h, drop->mark_x);
             f.floats.push_back({DropZone{.where = drop->where, .size = a.size}, anchor::Exactly{a.origin}});
@@ -290,7 +324,8 @@ Frame frame(const Model& m) {
                                       : drop->where == Where::above ? "A new pane above"
                                       : drop->where == Where::below ? "A new pane below"
                                       : drop->where == Where::strip ? "Move here"
-                                      : file ? "Open in this pane" : "Move to this pane";
+                                      : file && !terminal_of(m, drop->to).empty() ? "Type its path here"
+                                      : file ? "Open in this pane" : panel ? "Move to the panel" : "Move to this pane";
         f.floats.push_back({DragGhost{.name = m.tab_drag->name, .hint = std::string(says), .can = drop.has_value()},
                             anchor::At{mayag::Vec2{m.pointer->x + 14, m.pointer->y + 18}}});
     }

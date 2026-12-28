@@ -17,6 +17,7 @@ set(EEMACS_LISP_MODULES
     frame/eemacs-frame-mouse.el
     frame/eemacs-frame-chrome.el
     frame/eemacs-frame-pages.el
+    remote/eemacs-remote-files.el
     startup/eemacs-startup.el
     frame/eemacs-frame-tabs.el
     frame/eemacs-frame-clipboard.el
@@ -69,14 +70,18 @@ set(EEMACS_LISP_MODULES
     editor/eemacs-session.el
     editor/eemacs-panes.el
     editor/eemacs-files.el
+    remote/eemacs-remote.el
+    remote/eemacs-remote-copy.el
     editor/eemacs-splits.el
     keys/eemacs-zed-keys.el
     keys/eemacs-key-hints.el
+    keys/eemacs-vim.el
     panels/eemacs-debug.el
     panels/eemacs-terminal.el
     panels/eemacs-setting.el
     panels/eemacs-extensions.el
     panels/eemacs-find-page.el
+    panels/eemacs-results.el
     panels/eemacs-settings.el
 )
 

@@ -59,7 +59,7 @@ tab's close button."
                   (w (eemacs--pane-close w b))
                   (t (eemacs--close-buffer b)))
           (when w (select-window w))
-          (if (and w (eemacs-terminal-p b)) (eemacs--terminal-show w b) (switch-to-buffer b)))))))
+          (if (and w (window-parameter w 'window-side) (eemacs-terminal-p b)) (eemacs--terminal-show w b) (switch-to-buffer b)))))))
 
 (defun eemacs-mode-line-click (id segment)
   "A click on SEGMENT (a symbol) of window ID's mode line, as Emacs's own
@@ -89,7 +89,11 @@ nil (the file's own crumb), jump to a definition in it (imenu)."
   (eemacs--leave-prompt
     (let ((w (eemacs--window id)))
       (when w (select-window w))
-      (if dir (dired dir)
+      (if dir
+          ;; a beginner picks one of the folder's files from a list (Dired is `ls -l', and a mode of its own)
+          (if (bound-and-true-p eemacs-beginner)
+              (let ((default-directory (file-name-as-directory dir))) (call-interactively #'find-file))
+            (dired dir))
         (condition-case nil (call-interactively #'imenu)
           (imenu-unavailable (message "Nothing to jump to in %s" (buffer-name))))))))
 

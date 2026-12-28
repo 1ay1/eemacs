@@ -12,6 +12,8 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <utility>
 
 #include <eemacs/gui/core/look.hpp>
 #include <eemacs/gui/core/target.hpp>
@@ -27,8 +29,17 @@ struct FileTab {
         bool        preview = false;   // italic: the next file opened takes its place
         std::string label{};   // shown instead of the buffer's name when set
         std::string tip{};     // where the file is, for the tooltip
+        bool        waiting = false;   // a terminal's: its program wants the person
+        bool        busy = false;      // ... or is at work
 
         [[nodiscard]] const std::string& text() const noexcept { return label.empty() ? name : label; }
+        /// "main.py<src>" (two open files of one name): "main.py" and "src".
+        [[nodiscard]] std::pair<std::string_view, std::string_view> parts() const noexcept {
+            const std::string_view t = text();
+            const auto at = t.ends_with('>') ? t.rfind('<') : std::string_view::npos;
+            if (at == std::string_view::npos || at == 0) return {t, {}};
+            return {t.substr(0, at), t.substr(at + 1, t.size() - at - 2)};
+        }
     };
 
     Look         look{};
@@ -37,7 +48,6 @@ struct FileTab {
     Tab          tab{};
     bool         current = false;    ///< the one its window shows
     bool         active = true;      ///< its window is the selected one
-    bool         terminal = false;   ///< a shell's tab
     bool         lifted = false;     ///< being dragged elsewhere: faint where it was
     float        width = 160;
 

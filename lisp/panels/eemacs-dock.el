@@ -32,8 +32,7 @@ ROWS: (KIND DEPTH LABEL DETAIL LETTER CHECK CURRENT)."
              (mapcar (lambda (b) (list (car b) (nth 1 b))) buttons))))
     ('outline
      (with-current-buffer (window-buffer sel)
-       (let* ((rows (cdr eemacs--outline)) (p (window-point sel)) (cur nil) (i 0))
-         (dolist (r rows) (when (<= (nth 3 r) p) (setq cur i)) (setq i (1+ i)))
+       (let* ((rows (cdr eemacs--outline)) (cur (eemacs--outline-at rows (window-point sel))))
          (setq eemacs--panel-rows (list rows))
          (list "outline" "OUTLINE" (if eemacs--outline "Nothing to outline in this file" "")
                (seq-map-indexed (lambda (r n) (list 'item (nth 2 r) (car r) (or (nth 1 r) "") "" nil (eql n cur))) rows)
@@ -48,9 +47,7 @@ ROWS: (KIND DEPTH LABEL DETAIL LETTER CHECK CURRENT)."
         ('outline (when r
                     (eemacs--nav-note t)
                     (push-mark nil t)
-                    (goto-char (min (nth 3 r) (point-max)))
-                    (back-to-indentation)
-                    (recenter)
+                    (eemacs--outline-go (nth 3 r))
                     (eemacs--nav-note)))
         ('git (pcase (car r)
                 ('item (eemacs-all-changes))
@@ -90,7 +87,7 @@ ROWS: (KIND DEPTH LABEL DETAIL LETTER CHECK CURRENT)."
         (funcall add 'discard "Discard Changes…" (lambda () (eemacs--git-discard f)))
         (setq eemacs--menu (list m nil (vconcat (eemacs--menu-items m))))))))
 
-(defun eemacs-files-panel () "Show the project's files at the left, or hide them." (interactive) (eemacs--dock "files"))
+(defun eemacs-files-panel () "Go to the project's files at the left: the arrows move among them, Enter opens one.  Again: back to the file." (interactive) (eemacs--dock "files"))
 (defun eemacs-outline-panel () "Show this file's functions and classes at the left." (interactive) (eemacs--dock "outline"))
 (defun eemacs--dock (name)
   (if eemacs-has-panels (eemacs--run-in-frontend (concat "panel " name))

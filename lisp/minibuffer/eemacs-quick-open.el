@@ -14,10 +14,10 @@
            (coding-system-for-read 'utf-8-unix))
       (setq eemacs-files--proc
             (make-process
-             :name "eemacs-files" :buffer out :noquery t :connection-type 'pipe
+             :name "eemacs-files" :file-handler t :buffer out :noquery t :connection-type 'pipe
              :command (cond ((locate-dominating-file root ".git")
                              '("git" "ls-files" "-z" "--cached" "--others" "--exclude-standard" "--deduplicate"))
-                            ((executable-find "rg") '("rg" "--files" "--null"))
+                            ((executable-find "rg" t) '("rg" "--files" "--null"))
                             (t '("find" "." "-type" "f" "-not" "-path" "*/.*" "-printf" "%P\\0")))
              :sentinel
              (lambda (p _)

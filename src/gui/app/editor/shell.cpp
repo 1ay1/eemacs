@@ -5,15 +5,20 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
 #include <utility>
 
+#include <eemacs/core/remote.hpp>
+#include <eemacs/core/program_title.hpp>
 #include <mayag/widget/terminal_view.hpp>
 #include <toe/input/keymap.hpp>
 #include <toe/input/mouse.hpp>
@@ -31,6 +36,9 @@
 #  include <unistd.h>
 #  if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
 #    include <util.h>
+#    if defined(__APPLE__)
+#      include <libproc.h>
+#    endif
 #  else
 #    include <pty.h>
 #  endif
@@ -96,6 +104,11 @@ void apply_scheme(Screen& s, const Scheme& sc) {
     return c;
 }
 
+void put_field(std::string& out, std::string_view f) {
+    for (const int s : {24, 16, 8, 0}) out += static_cast<char>(f.size() >> s & 0xFF);
+    out += f;
+}
+
 /// One terminal. The model is the reader thread's and the UI's by turns
 /// (`mu`); `out` is what waits to be written to the program.
 struct Session {
@@ -108,10 +121,34 @@ struct Session {
     std::atomic<bool> ui_waits{false}, stop{false}, dead{false};
     std::atomic<std::uint64_t> seq{1};   // goes up with every chunk folded in
     std::optional<std::string> clipboard;   // (mu)
-    bool                       bell = false;   // (mu)
+    std::vector<Asked::Notice> notices;     // (mu)
+    std::string                title;       // (mu) the last title set, and by which program (its process group)
+    pid_t                      title_by = 0;
+    toe::Progress              progress;    // (mu)
+    pid_t                      progress_by = 0;
+    Running                    running;     // the UI thread's own: settle()
+
+    // a shell on a server: what /proc says here, its helper says there (mu)
+    std::string   far_host, far_token, far_cwd, far_front;   // the program in front ("": the shell)
+    std::vector<std::string> far_line;
+    std::string   far_title;                // the title as it was when `far_title_by` was in front
+    std::string   far_title_by;
+    bool          far_asking = false;
+    std::uint64_t far_seq = 0;
+
+    // ... held there by the hub (remote_hub.py): `master` is a socket to it, and comes and goes with the connection
+    std::atomic<bool> hub{false}, away{false};
+    bool          attached = false;         // (out_mu) the hub knows us: what is typed can go
+    std::string   typed;                    // (out_mu) typed, and not known to have arrived
+    std::uint64_t typed_at = 0;             // (out_mu) ... where in all that was typed it starts
+    int           there_cols = 0, there_rows = 0;   // (out_mu) the size it was told
+    std::uint64_t had = 0, replay_ends = 0; // (mu) how much of its output is in the model; up to where it is old
+    bool          replaying = false;        // (mu)
+    std::vector<Asked::Edit> edits;         // (mu)
 
     std::mutex  out_mu;
     std::string out;
+    std::string early;   // (out_mu) sent before the shell said anything: it waits for its prompt
 
     // the UI thread's own
     TermGrid                   grid;
@@ -120,6 +157,8 @@ struct Session {
     int                        seen_offset = -1;
     bool                       seen_selection = false, seen_finding = false;
     int                        want_cols = 0, want_rows = 0;
+    std::atomic<int>           want_cols_now{0}, want_rows_now{0};   // (the same, for the reader's thread)
+    std::atomic<bool>          leaving{false};
     bool                       ended_told = false;
     int                        held = -1;   // the mouse button the program was told is down
     bool                       clicked = false;   // a press that has not moved: selects nothing
@@ -151,12 +190,39 @@ struct Session {
     void send(std::string_view bytes) {
         if (bytes.empty() || dead.load(std::memory_order_relaxed)) return;
         std::lock_guard lk(out_mu);
+        if (hub.load(std::memory_order_relaxed)) {   // (kept until the hub says it has it: typed once, whatever the connection does)
+            if (typed.size() > (16u << 20)) return;
+            typed.append(bytes);
+            if (attached) frame('i', bytes);
+            return;
+        }
         if (out.empty()) {
             const ssize_t n = ::write(master, bytes.data(), bytes.size());
             if (n > 0) bytes.remove_prefix(static_cast<std::size_t>(n));
             if (bytes.empty()) return;
         }
         out.append(bytes);
+        poke();
+    }
+    /// (out_mu held) The size its program is told, there: once each.
+    void tell_size(int cols, int rows) {
+        if (!attached || (cols == there_cols && rows == there_rows)) return;
+        there_cols = cols, there_rows = rows;
+        std::string m;
+        put_field(m, std::to_string(cols));
+        put_field(m, std::to_string(rows));
+        frame('w', m);
+    }
+    /// (out_mu held) A message for the hub.
+    void frame(char kind, std::string_view body) {
+        std::string m(1, kind);
+        for (const int s : {24, 16, 8, 0}) m += static_cast<char>(body.size() >> s & 0xFF);
+        m += body;
+        std::string_view rest = m;
+        if (out.empty() && master >= 0)
+            if (const ssize_t n = ::write(master, rest.data(), rest.size()); n > 0) rest.remove_prefix(static_cast<std::size_t>(n));
+        if (rest.empty()) return;
+        out.append(rest);
         poke();
     }
 };
@@ -174,8 +240,43 @@ void wake() {
     if (g_wake) g_wake();
 }
 
-/// The reader: everything the program writes goes into the model, in as
-/// large pieces as the pty has ready; what the terminal answers goes back.
+/// What the program wrote goes into the model; what the terminal answers goes back.
+void fold(Session& s, std::string_view bytes) {
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    std::string reply;
+    {
+        while (s.ui_waits.load(std::memory_order_relaxed)) std::this_thread::yield();
+        std::lock_guard lk(s.mu);
+        const bool old = s.replaying;   // (said before, to an editor that answered it then)
+        const pid_t by = s.far_host.empty() ? ::tcgetpgrp(s.master) : 0;
+        for (auto& cmd : toe::term::feed_output(s.model, bytes, now)) {
+            if (auto* t = std::get_if<toe::SetTitle>(&cmd)) {
+                s.title = std::move(t->title);
+                s.title_by = by;
+            } else if (old) continue;
+            else if (auto* w = std::get_if<toe::WriteChild>(&cmd)) reply += w->bytes;
+            else if (auto* c = std::get_if<toe::SetClipboard>(&cmd)) s.clipboard = std::move(c->text);
+            else if (std::holds_alternative<toe::RingBell>(cmd)) {
+                if (s.notices.size() < 16) s.notices.push_back({s.name, {}, {}, false});
+            } else if (auto* n = std::get_if<toe::Notify>(&cmd)) {
+                if (!n->close && s.notices.size() < 16)
+                    s.notices.push_back({s.name, std::move(n->title), std::move(n->body), n->when != toe::Notify::When::always});
+            } else if (auto* p = std::get_if<toe::Progress>(&cmd)) {
+                s.progress = *p;
+                s.progress_by = by;
+            }
+        }
+    }
+    s.seq.fetch_add(1, std::memory_order_relaxed);
+    {
+        std::lock_guard lk(s.out_mu);
+        reply += std::exchange(s.early, {});
+    }
+    s.send(reply);
+    wake();
+}
+
+/// The reader: everything the program writes, in as large pieces as the pty has ready.
 void read_loop(const std::shared_ptr<Session>& sp) {
     Session& s = *sp;
     std::string buf(1u << 20, '\0');
@@ -213,22 +314,7 @@ void read_loop(const std::shared_ptr<Session>& sp) {
                 gone = true;   // EIO: the program and all it started are gone
                 break;
             }
-            if (got > 0) {
-                const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-                std::string reply;
-                {
-                    while (s.ui_waits.load(std::memory_order_relaxed)) std::this_thread::yield();
-                    std::lock_guard lk(s.mu);
-                    for (auto& cmd : toe::term::feed_output(s.model, std::string_view(buf.data(), got), now)) {
-                        if (auto* w = std::get_if<toe::WriteChild>(&cmd)) reply += w->bytes;
-                        else if (auto* c = std::get_if<toe::SetClipboard>(&cmd)) s.clipboard = std::move(c->text);
-                        else if (std::holds_alternative<toe::RingBell>(cmd)) s.bell = true;
-                    }
-                }
-                s.seq.fetch_add(1, std::memory_order_relaxed);
-                s.send(reply);
-                wake();
-            }
+            if (got > 0) fold(s, std::string_view(buf.data(), got));
             if (gone) break;
         }
     }
@@ -421,31 +507,105 @@ void to_bottom(Session& s) {
     if (s.model.screen.scroll_offset() != 0) s.model.screen.scroll_to_bottom();
 }
 
+/// (mu held) A program other than the shell has the terminal, and not all of its screen.
+[[nodiscard]] bool inline_now(const Session& s) {
+    if (!s.far_host.empty()) return !s.far_front.empty() && !s.model.screen.on_alt_screen();
+    const pid_t fg = s.dead.load() ? 0 : ::tcgetpgrp(s.master);
+    return fg > 0 && fg != s.pid && !s.model.screen.on_alt_screen();
+}
+
+/// The command line of process `pid`, or its name alone where that is all there is.
+[[nodiscard]] std::vector<std::string> command_line(pid_t pid) {
+    std::vector<std::string> argv;
+#if defined(__APPLE__)
+    char name[256];
+    if (const int n = ::proc_name(pid, name, sizeof name); n > 0) argv.emplace_back(name, static_cast<std::size_t>(n));
+#else
+    std::ifstream in("/proc/" + std::to_string(pid) + "/cmdline", std::ios::binary);
+    for (std::string a; argv.size() < 8 && std::getline(in, a, '\0');) argv.push_back(std::move(a));
+#endif
+    return argv;
+}
+
+/// (mu held) What has the terminal now: the shell at its prompt, or a program
+/// it runs. A title counts while the one that set it is still there: a shell's
+/// own ("me@host: ~/src") says less than the tab's name does.
+[[nodiscard]] Running running_now(const Session& s) {
+    Running r;
+    if (!s.far_host.empty()) {
+        if (s.away.load() && !s.dead.load()) {
+            const std::string program = s.far_front.empty() ? std::string() : eemacs::core::program_name(s.far_line);
+            r.label = program.empty() ? "reconnecting…" : program + " (reconnecting…)";
+            return r;
+        }
+        if (s.dead.load() || s.far_front.empty()) return r;
+        const std::string program = eemacs::core::program_name(s.far_line);
+        if (s.far_title_by == s.far_front) {
+            auto t = eemacs::core::program_title(s.title);
+            // (a shell says where it is and what it is about to run, "[box] make test", "me@box: ~", and nobody
+            // there can tell us it was the shell)
+            const std::string_view text = t.text;
+            const bool shells = (text.starts_with('[') && text.contains("] ")) || (text.contains('@') && text.find('@') < text.find(' ') && text.contains(':'));
+            const auto own = [&](std::string_view p) { return !p.empty() && text.starts_with(p) && (text.size() == p.size() || text[p.size()] == ' '); };
+            const std::string argv0 = s.far_line.empty() ? std::string() : std::filesystem::path(s.far_line.front()).filename().string();
+            if (!shells && !own(program) && !own(argv0)) r.label = std::move(t.text), r.busy = t.busy;
+        }
+        if (r.label.empty()) r.label = program;
+        using P = toe::Progress::State;
+        r.busy = r.busy || s.progress.state == P::normal || s.progress.state == P::indeterminate;
+        return r;
+    }
+    const pid_t fg = s.dead.load() ? 0 : ::tcgetpgrp(s.master);
+    if (fg <= 0 || fg == s.pid) return r;
+    if (s.title_by == fg) {
+        auto t = eemacs::core::program_title(s.title);
+        r.label = std::move(t.text);
+        r.busy = t.busy;
+    }
+    if (r.label.empty()) r.label = eemacs::core::program_name(command_line(fg));
+    using P = toe::Progress::State;
+    if (s.progress_by == fg) r.busy = r.busy || s.progress.state == P::normal || s.progress.state == P::indeterminate;
+    return r;
+}
+
 } // namespace
 
-bool available() noexcept { return true; }
+namespace {
 
-bool start(const Start& st) {
-    if (find(st.name)) return true;
-    const int cols = 80, rows = 24;
-    auto s = std::make_shared<Session>(st, cols, rows);
-    apply_scheme(s->model.screen, g_scheme);
-    int pipefd[2];
-    if (::pipe(pipefd) != 0) return false;
-    s->wake_r = pipefd[0];
-    s->wake_w = pipefd[1];
-    for (const int fd : pipefd) {
-        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
-        ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+/// Ask the server what this terminal is doing; again once it has said, if more was printed meanwhile.
+void ask_far(const std::shared_ptr<Session>& sp) {
+    {
+        std::lock_guard lk(sp->mu);
+        const auto seq = sp->seq.load();
+        if (sp->far_host.empty() || sp->far_asking || sp->far_seq == seq || sp->dead.load()) return;
+        sp->far_asking = true;
+        sp->far_seq = seq;
     }
+    eemacs::core::remote::post(sp->far_host, {"term", sp->far_token}, [w = std::weak_ptr(sp)](eemacs::core::remote::Reply r) {
+        const auto me = w.lock();
+        if (!me) return;
+        {
+            std::lock_guard lk(me->mu);
+            me->far_asking = false;
+            if (!r.ok || r.fields.size() < 3) return;
+            me->far_cwd = std::move(r.fields[0]);
+            me->far_line.clear();
+            for (std::string_view rest = r.fields[1]; !rest.empty() && me->far_line.size() < 8;) {
+                const auto end = rest.find('\0');
+                me->far_line.emplace_back(rest.substr(0, end));
+                rest = end == std::string_view::npos ? std::string_view() : rest.substr(end + 1);
+            }
+            me->far_front = std::move(r.fields[2]);
+            if (me->title != me->far_title) me->far_title = me->title, me->far_title_by = me->far_front;
+            if (me->far_front.empty()) me->progress = {};
+        }
+        wake();
+    });
+}
 
-    // everything the child needs is made before the fork: after it, only
-    // calls that are safe between fork and exec
-    std::string program = st.program;
-    if (program.empty())
-        if (const char* e = std::getenv("SHELL"); e && *e) program = e;
-    if (program.empty()) program = "/bin/sh";
-    const std::string base = program.substr(program.rfind('/') == std::string::npos ? 0 : program.rfind('/') + 1);
+/// A program on a pty of its own, in `dir`. Everything the child needs is made before the fork: after
+/// it, only calls that are safe between fork and exec.
+[[nodiscard]] bool spawn(Session& s, const std::string& program, std::vector<std::string> args, const std::string& dir) {
     std::vector<std::string> env;
     static constexpr std::string_view kDrop[] = {
         "TERM=", "COLORTERM=", "TERM_PROGRAM=", "TERM_PROGRAM_VERSION=", "COLUMNS=", "LINES=", "TERMCAP=", "WINDOWID=",
@@ -462,17 +622,18 @@ bool start(const Start& st) {
     std::vector<char*> envp;
     for (auto& e : env) envp.push_back(e.data());
     envp.push_back(nullptr);
-#if defined(__APPLE__)
-    std::string arg0 = "-" + base;   // a Mac's terminal runs a login shell
-#else
-    std::string arg0 = base;
-#endif
-    char* argv[] = {arg0.data(), nullptr};
+    std::vector<char*> argv;
+    for (auto& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
 
     winsize ws{};
-    ws.ws_col = static_cast<unsigned short>(cols);
-    ws.ws_row = static_cast<unsigned short>(rows);
-    const pid_t pid = ::forkpty(&s->master, nullptr, nullptr, &ws);
+    {
+        std::lock_guard lk(s.mu);
+        ws.ws_col = static_cast<unsigned short>(s.model.screen.size().cols);
+        ws.ws_row = static_cast<unsigned short>(s.model.screen.size().rows);
+    }
+    int master = -1;
+    const pid_t pid = ::forkpty(&master, nullptr, nullptr, &ws);
     if (pid < 0) return false;
     if (pid == 0) {
         for (int sig = 1; sig < 32; ++sig) ::signal(sig, SIG_DFL);
@@ -480,25 +641,315 @@ bool start(const Start& st) {
         sigemptyset(&none);
         ::sigprocmask(SIG_SETMASK, &none, nullptr);
         for (int fd = 3; fd < 1024; ++fd) ::close(fd);
-        if (!st.cwd.empty()) (void)!::chdir(st.cwd.c_str());
+        if (!dir.empty()) (void)!::chdir(dir.c_str());
         environ = envp.data();
-        ::execvp(program.c_str(), argv);
+        ::execvp(program.c_str(), argv.data());
         ::_exit(127);
     }
-    s->pid = pid;
-    ::fcntl(s->master, F_SETFD, FD_CLOEXEC);
-    ::fcntl(s->master, F_SETFL, ::fcntl(s->master, F_GETFL) | O_NONBLOCK);
+    ::fcntl(master, F_SETFD, FD_CLOEXEC);
+    ::fcntl(master, F_SETFL, ::fcntl(master, F_GETFL) | O_NONBLOCK);
+    s.pid = pid;
+    s.master = master;
+    return true;
+}
+
+/// A shell on the server in an ssh of its own: it ends with the connection.
+[[nodiscard]] bool spawn_ssh(Session& s, const std::string& dir) {
+    namespace remote = eemacs::core::remote;
+    auto args = remote::ssh_command(s.far_host);
+    if (args.empty()) return false;
+    std::erase(args, "-T");
+    args.insert(args.begin() + 1, {"-q", "-tt"});
+    args.push_back(remote::shell_argument("cd " + remote::sh_quote(dir) + " 2>/dev/null; export EEMACS_TERM=" + s.far_token +
+                                          " TERM_PROGRAM=eemacs COLORTERM=truecolor; exec \"${SHELL:-/bin/sh}\" -l"));
+    const std::string program = args[0];
+    return spawn(s, program, std::move(args), "/");
+}
+
+[[nodiscard]] std::size_t u32_at(std::string_view b, std::size_t at) {
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < 4; ++i) n = n << 8 | static_cast<unsigned char>(b[at + i]);
+    return n;
+}
+[[nodiscard]] std::vector<std::string> fields_of(std::string_view b) {
+    std::vector<std::string> f;
+    for (std::size_t at = 0; at + 4 <= b.size();) {
+        const std::size_t n = u32_at(b, at);
+        f.emplace_back(b.substr(at + 4, n));
+        at += 4 + n;
+    }
+    return f;
+}
+template <class T> [[nodiscard]] T number(std::string_view s) {
+    T v{};
+    (void)std::from_chars(s.data(), s.data() + s.size(), v);
+    return v;
+}
+
+/// The reader of a shell the server's hub holds. The connection may go and come back (a train, a night
+/// asleep): the hub is told how much of the output is here, and says the rest; the program never knew.
+void far_loop(const std::shared_ptr<Session>& sp, const Start st) {
+    namespace remote = eemacs::core::remote;
+    using namespace std::chrono;
+    Session& s = *sp;
+    std::string buf(1u << 18, '\0'), in;
+    bool met = false, fresh = !st.again, over = false, blank = !fresh;   // blank: the model has nothing the hub could go on from
+    const auto pause = [&](int ms) {
+        pollfd p{s.wake_r, POLLIN, 0};
+        if (::poll(&p, 1, ms) == 1) {
+            char junk[64];
+            (void)!::read(s.wake_r, junk, sizeof junk);
+        }
+    };
+    steady_clock::time_point closing{};   // the tab was closed: until when it is still worth telling the server
+    const auto given_up = [&] {
+        if (!s.stop.load()) return false;
+        if (!met) return true;
+        if (closing == steady_clock::time_point{}) closing = steady_clock::now() + minutes(10);
+        return steady_clock::now() > closing;
+    };
+    while (!over && !given_up()) {
+        bool never = false;
+        const int fd = remote::terminals(s.far_host, never);
+        if (fd < 0) {
+            if (never && !met) {   // a server that won't carry it: a plain ssh, as everyone has
+                std::string typed;
+                {
+                    std::lock_guard lk(s.out_mu);
+                    s.hub.store(false);
+                    typed = std::exchange(s.typed, {});
+                }
+                if (!spawn_ssh(s, s.far_cwd)) break;
+                {
+                    std::lock_guard lk(s.out_mu);
+                    s.out = typed + s.out;
+                }
+                return read_loop(sp);
+            }
+            if (!s.away.exchange(met)) wake();
+            pause(250);
+            continue;
+        }
+        ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+        std::string hello;
+        {
+            std::lock_guard lk(s.mu);
+            const toe::Extent size = s.model.screen.size();
+            // (one that isn't shown yet has no size of its own: what runs there keeps the one it has)
+            const bool own = s.want_cols_now.load() > 0 || fresh;
+            const int cols = s.want_cols_now.load() > 0 ? s.want_cols_now.load() : own ? size.cols : 0, rows = s.want_rows_now.load() > 0 ? s.want_rows_now.load() : own ? size.rows : 0;
+            for (const std::string& f : {s.far_token, blank ? std::string() : std::to_string(s.had), std::to_string(cols), std::to_string(rows), s.far_cwd,
+                                         st.cwd, st.program, std::string(fresh ? "1" : "0")})
+                put_field(hello, f);
+        }
+        {
+            std::lock_guard lk(s.out_mu);
+            s.master = fd;
+            s.out.clear();
+            s.there_cols = s.there_rows = 0;
+            s.frame('A', hello);
+        }
+        in.clear();
+        bool told_end = false;
+        for (bool live = true; live && !over;) {
+            bool pending;
+            {
+                std::lock_guard lk(s.out_mu);
+                if (s.stop.load() && s.attached && !told_end) {
+                    told_end = true;
+                    s.frame(s.leaving.load() ? 'q' : 'k', {});
+                }
+                pending = !s.out.empty();
+            }
+            pollfd p[2] = {{fd, static_cast<short>(POLLIN | (pending ? POLLOUT : 0)), 0}, {s.wake_r, POLLIN, 0}};
+            const int r = ::poll(p, 2, told_end ? 2000 : -1);
+            if (r == 0) break;
+            if (r < 0 && errno != EINTR) break;
+            if (p[1].revents & POLLIN) {
+                char junk[64];
+                (void)!::read(s.wake_r, junk, sizeof junk);
+            }
+            if (p[0].revents & POLLOUT) {
+                std::lock_guard lk(s.out_mu);
+                const ssize_t n = ::write(fd, s.out.data(), s.out.size());
+                if (n > 0) s.out.erase(0, static_cast<std::size_t>(n));
+            }
+            if (p[0].revents & (POLLIN | POLLHUP | POLLERR)) {
+                const ssize_t n = ::read(fd, buf.data(), buf.size());
+                if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) live = false;
+                if (n > 0) in.append(buf.data(), static_cast<std::size_t>(n));
+            }
+            // what came, in pieces as large as they are ready
+            std::size_t at = 0;
+            std::string output;
+            const auto flush = [&] {
+                for (std::string_view rest = output; !rest.empty();) {
+                    std::size_t n = rest.size();
+                    {
+                        std::lock_guard lk(s.mu);
+                        s.replaying = s.had < s.replay_ends;
+                        if (s.replaying) n = std::min<std::size_t>(n, s.replay_ends - s.had);
+                        s.had += n;
+                    }
+                    fold(s, rest.substr(0, n));
+                    rest.remove_prefix(n);
+                }
+                output.clear();
+                bool was;
+                {
+                    std::lock_guard lk(s.mu);
+                    was = std::exchange(s.replaying, s.had < s.replay_ends) && !s.replaying;
+                }
+                if (was) wake();   // (its size here can be told now)
+            };
+            while (in.size() - at >= 5 && in.size() - at - 5 >= u32_at(in, at + 1)) {
+                const char kind = in[at];
+                const std::string_view body = std::string_view(in).substr(at + 5, u32_at(in, at + 1));
+                at += 5 + body.size();
+                if (kind == 'o') { output += body; continue; }
+                flush();
+                const auto f = fields_of(body);
+                if (kind == 'S' && f.size() >= 6) {
+                    const auto from = number<std::uint64_t>(f[0]);
+                    bool again;
+                    {
+                        std::lock_guard lk(s.mu);
+                        again = (blank && !fresh) || (met && s.had != from);
+                        s.had = from;
+                        s.replay_ends = number<std::uint64_t>(f[1]);
+                        s.replaying = again;
+                        if (again) toe::term::resize(s.model, toe::Extent{std::max(2, number<int>(f[3])), std::max(1, number<int>(f[4]))});
+                    }
+                    if (again) fold(s, "\x1b" "c\x1b[3J" + f[5]);
+                    {
+                        std::lock_guard lk(s.mu);
+                        s.replaying = s.had < s.replay_ends;
+                    }
+                    blank = fresh = false;
+                    std::lock_guard lk(s.out_mu);
+                    const auto got = number<std::uint64_t>(f[2]);
+                    if (met && got > s.typed_at) s.typed.erase(0, std::min<std::size_t>(s.typed.size(), got - s.typed_at));
+                    met = true;
+                    s.typed_at = got;
+                    s.attached = true;
+                    // (its size may have changed since it was asked for)
+                    if (const int cols = s.want_cols_now.load(), rows = s.want_rows_now.load(); cols > 0 && rows > 0) s.tell_size(cols, rows);
+                    if (!s.typed.empty()) s.frame('i', s.typed);
+                    if (s.away.exchange(false)) wake();
+                } else if (kind == 'p' && !f.empty()) {
+                    std::lock_guard lk(s.out_mu);
+                    const auto got = number<std::uint64_t>(f[0]);
+                    if (got > s.typed_at) s.typed.erase(0, std::min<std::size_t>(s.typed.size(), got - s.typed_at)), s.typed_at = got;
+                    s.frame('P', {});
+                } else if (kind == 'e' && f.size() >= 3) {
+                    std::lock_guard lk(s.mu);
+                    s.edits.push_back({s.name, f[0], f[1] == "1", {f.begin() + 3, f.end()}});
+                    wake();
+                } else if (kind == 'x') over = true;
+                else if (kind == 'n') {   // the server was started again, say: what ran there is gone, and a new shell takes its place
+                    if (st.again && !met) { over = true; break; }
+                    fold(s, "\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?2004l\x1b[?25h\x1b[<9u\x1b[0m\r\n\x1b[2m"
+                            "What ran here ended: " + std::string(remote::host_label(s.far_host)) + " was restarted. This is a new shell.\x1b[0m\r\n\r\n");
+                    std::lock_guard lk(s.mu);
+                    s.had = s.replay_ends = 0;
+                    s.far_front.clear();
+                    std::lock_guard out(s.out_mu);
+                    s.typed.clear();
+                    s.typed_at = 0;
+                    fresh = true;
+                    live = false;
+                }
+            }
+            flush();
+            in.erase(0, at);
+        }
+        {
+            std::lock_guard lk(s.out_mu);
+            s.master = -1;
+            s.attached = false;
+            s.out.clear();
+        }
+        ::close(fd);
+        if (told_end) break;
+    }
+    s.dead.store(true);
+    wake();
+}
+
+} // namespace
+
+bool available() noexcept { return true; }
+
+bool start(const Start& st) {
+    if (find(st.name)) return true;
+    auto s = std::make_shared<Session>(st, 80, 24);
+    apply_scheme(s->model.screen, g_scheme);
+    int pipefd[2];
+    if (::pipe(pipefd) != 0) return false;
+    s->wake_r = pipefd[0];
+    s->wake_w = pipefd[1];
+    for (const int fd : pipefd) {
+        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+        ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+    }
+    if (const auto far = eemacs::core::remote::place(st.cwd)) {
+        static std::atomic<unsigned> count{0};
+        if (eemacs::core::remote::ssh_command(far->host).empty()) return false;
+        s->far_host = far->host;
+        s->far_token = !st.token.empty() ? st.token
+                                         : std::to_string(::getpid()) + "." + std::to_string(++count) + "." +
+                                               std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
+        s->far_cwd = far->path;
+        s->hub.store(true);
+        g_sessions.emplace(st.name, s);
+        Start there = st;
+        there.cwd = far->path;
+        there.program.clear();   // (the shell chosen here is one of this computer's)
+        std::thread([s, there] { far_loop(s, there); }).detach();
+        return true;
+    }
+    std::string program = st.program;
+    if (program.empty())
+        if (const char* e = std::getenv("SHELL"); e && *e) program = e;
+    if (program.empty()) program = "/bin/sh";
+    std::string arg0 = program.substr(program.rfind('/') == std::string::npos ? 0 : program.rfind('/') + 1);
+#if defined(__APPLE__)
+    arg0 = "-" + arg0;   // a Mac's terminal runs a login shell
+#endif
+    if (!spawn(*s, program, {arg0}, st.cwd)) return false;
     g_sessions.emplace(st.name, s);
     std::thread([s] { read_loop(s); }).detach();
     return true;
 }
 
-void end(std::string_view name) {
+void end(std::string_view name, bool leave) {
     const auto it = g_sessions.find(name);
     if (it == g_sessions.end()) return;
+    it->second->leaving.store(leave);
     it->second->stop.store(true);
     it->second->poke();
     g_sessions.erase(it);
+}
+
+void leave_all() {
+    std::vector<std::shared_ptr<Session>> far;
+    for (auto& [name, s] : g_sessions) {
+        s->leaving.store(true);
+        s->stop.store(true);
+        s->poke();
+        if (s->hub.load() && !s->away.load()) far.push_back(s);
+    }
+    g_sessions.clear();
+    // (what runs on a server stays: a shell with nothing in it is told to go, and has a moment to hear it)
+    for (int i = 0; i < 30 && std::ranges::any_of(far, [](const auto& s) { return !s->dead.load(); }); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+}
+
+void edited(std::string_view name, std::string_view id) {
+    if (Session* s = find(name); s && s->hub.load()) {
+        std::lock_guard lk(s->out_mu);
+        if (s->attached) s->frame('d', id);
+    }
 }
 
 void end_all() {
@@ -531,6 +982,8 @@ void want_size(std::string_view name, int cols, int rows) {
     if (s->want_cols == cols && s->want_rows == rows) return;
     s->want_cols = cols;
     s->want_rows = rows;
+    s->want_cols_now.store(cols);
+    s->want_rows_now.store(rows);
     wake();
 }
 
@@ -540,18 +993,27 @@ Asked settle() {
     for (auto& [name, sp] : g_sessions) {
         Session& s = *sp;
         if (s.dead.load() && !std::exchange(s.ended_told, true)) a.ended.push_back(name);
+        if (!s.far_host.empty()) ask_far(sp);
         Session::Lock lk(s);
         const toe::Extent size = s.model.screen.size();
-        if (s.want_cols > 0 && (size.cols != s.want_cols || size.rows != s.want_rows) && !s.dead.load()) {
+        if (s.want_cols > 0 && s.hub.load() && !s.dead.load()) {
+            std::lock_guard out(s.out_mu);
+            s.tell_size(s.want_cols, s.want_rows);
+        }
+        if (s.want_cols > 0 && (size.cols != s.want_cols || size.rows != s.want_rows) && !s.dead.load() && !s.replaying) {
             toe::term::resize(s.model, toe::Extent{s.want_cols, s.want_rows});
-            winsize ws{};
-            ws.ws_col = static_cast<unsigned short>(s.want_cols);
-            ws.ws_row = static_cast<unsigned short>(s.want_rows);
-            ::ioctl(s.master, TIOCSWINSZ, &ws);
+            if (!s.hub.load()) {
+                winsize ws{};
+                ws.ws_col = static_cast<unsigned short>(s.want_cols);
+                ws.ws_row = static_cast<unsigned short>(s.want_rows);
+                ::ioctl(s.master, TIOCSWINSZ, &ws);
+            }
             s.seq.fetch_add(1, std::memory_order_relaxed);
         }
+        for (auto& e : std::exchange(s.edits, {})) a.edits.push_back(std::move(e));
         if (s.clipboard) a.clipboard = std::exchange(s.clipboard, std::nullopt);
-        a.bell = a.bell || std::exchange(s.bell, false);
+        for (auto& n : std::exchange(s.notices, {})) a.notices.push_back(std::move(n));
+        s.running = running_now(s);
     }
     return a;
 }
@@ -602,6 +1064,14 @@ bool key(std::string_view name, const eemacs::core::Key& k) {
     Session::Lock lk(*s);
     to_bottom(*s);
     s->model.screen.selection_clear();
+    // Shift+Enter is a new line to an agent or a REPL. One that asked for the
+    // kitty keyboard is told the key; to the others it is Alt+Enter, what
+    // terminals are set up to send for it. (Not to a full-screen program, where
+    // it would be Escape, nor a shell: there it runs the line, as Enter does.)
+    if (k.name == "return" && k.shift && !k.ctrl && !ev.mods.alt && s->model.screen.kitty_keyboard_flags() == 0 && inline_now(*s)) {
+        s->send("\x1b\r");
+        return true;
+    }
     send_key(*s, ev);
     return true;
 }
@@ -625,6 +1095,13 @@ void raw(std::string_view name, std::string_view bytes) {
     if (!s) return;
     Session::Lock lk(*s);
     to_bottom(*s);
+    {   // a command for a shell only just started: typed at its prompt, not echoed before it too
+        std::lock_guard out(s->out_mu);
+        if (s->seq.load(std::memory_order_relaxed) == 1) {
+            s->early.append(bytes);
+            return;
+        }
+    }
     s->send(bytes);
 }
 
@@ -786,6 +1263,15 @@ std::string cwd(std::string_view name) {
     Session* s = find(name);
     if (!s) return {};
     Session::Lock lk(*s);
+    if (!s->far_host.empty()) return eemacs::core::remote::name(s->far_host, s->far_cwd);
+#if defined(__linux__)
+    // the program's own word for it: not every shell says where it is
+    if (const pid_t fg = s->dead.load() ? 0 : ::tcgetpgrp(s->master); fg > 0) {
+        char at[4096];
+        const std::string link = "/proc/" + std::to_string(fg) + "/cwd";
+        if (const ssize_t n = ::readlink(link.c_str(), at, sizeof at); n > 0 && at[0] == '/') return std::string(at, static_cast<std::size_t>(n));
+    }
+#endif
     std::string_view d = s->model.working_dir;
     if (d.starts_with("file://")) {   // file://host/path
         d.remove_prefix(7);
@@ -795,11 +1281,28 @@ std::string cwd(std::string_view name) {
     return d.empty() ? s->started_in : std::string(d);
 }
 
+std::string host(std::string_view name) {
+    Session* s = find(name);
+    return s ? s->far_host : std::string();
+}
+
 bool takes_mouse(std::string_view name) {
     Session* s = find(name);
     if (!s) return false;
     Session::Lock lk(*s);
     return s->model.screen.mouse_mode() != Screen::MouseMode::off;
+}
+
+Running running(std::string_view name) {
+    const Session* s = find(name);
+    return s ? s->running : Running{};
+}
+
+bool inline_program(std::string_view name) {
+    Session* s = find(name);
+    if (!s) return false;
+    Session::Lock lk(*s);
+    return inline_now(*s);
 }
 
 Colours colours(std::string_view name) {
@@ -863,10 +1366,13 @@ std::string token_at(std::string_view name, int row, int col) {
 
 bool available() noexcept { return false; }
 bool start(const Start&) { return false; }
-void end(std::string_view) {}
+void end(std::string_view, bool) {}
 void end_all() {}
+void leave_all() {}
+void edited(std::string_view, std::string_view) {}
 bool has(std::string_view) noexcept { return false; }
 void on_wake(std::function<void()>) {}
+std::string host(std::string_view) { return {}; }
 const mayag::dsl::TermGrid* grid(std::string_view) { return nullptr; }
 void want_size(std::string_view, int, int) {}
 Asked settle() { return {}; }
@@ -892,6 +1398,8 @@ void clear(std::string_view) {}
 Depth depth(std::string_view) { return {}; }
 std::string cwd(std::string_view) { return {}; }
 bool takes_mouse(std::string_view) { return false; }
+Running running(std::string_view) { return {}; }
+bool inline_program(std::string_view) { return false; }
 Colours colours(std::string_view) { return {}; }
 Found find(std::string_view, std::string_view, bool) { return {}; }
 Found find_step(std::string_view, bool) { return {}; }

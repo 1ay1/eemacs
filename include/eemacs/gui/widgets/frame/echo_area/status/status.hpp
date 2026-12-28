@@ -21,6 +21,7 @@ struct FrameStatus {
     /// cursors there are besides this one.
     int        sel_lines = 0, sel_chars = 0, more_cursors = 0;
     bool       page = false;   // a rendered page: no position / language
+    std::string note;          // what else to say of it (a picture's size)
     /// Which segments the bar shows (Settings › Window › Status bar).
     bool       problems = true, position = true, branch = true, language = true;
 };

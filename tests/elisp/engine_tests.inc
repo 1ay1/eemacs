@@ -1668,6 +1668,54 @@ void test_engine() {
         CHECK(e.wait_idle(10));
     }
     {
+        std::printf("engine: many places in many files are edited in one page; a test runs alone; a project's own tasks\n");
+        const auto p = dir / "many";
+        std::filesystem::create_directories(p / ".vscode");
+        std::ofstream(p / "a.txt") << "one\ntwo old\nthree\nfour\nfive\nsix\nseven\neight old\nnine\n";
+        std::ofstream(p / "b.txt") << "old";
+        std::ofstream(p / "test_a.py") << "import os\n\n\nclass TestIt:\n    def test_one(self):\n        pass\n\n    def helper(self):\n        pass\n\n\ndef test_two():\n    x = 1\n\n\nif __name__ == '__main__':\n    test_two()\n";
+        std::ofstream(p / ".vscode/tasks.json") << "// ours\n{ \"tasks\": [ { \"label\": \"Lint // it\", \"command\": \"lint\", \"args\": [\"--file\", \"${relativeFile}\", \"a b\"], \"options\": {\"cwd\": \"${workspaceFolder}/sub\"}, }, ] }\n";
+        const std::string at = p.string() + "/";
+        (void)e.eval("(eemacs-results-show '((\"a.txt\" 2 8) (\"b.txt\" 1) (\"gone.txt\" 1)) \"" + at + "\")");
+        CHECK(says(e.eval("(buffer-substring-no-properties (point-min) (point-max))"),
+              "\"a.txt\none\ntwo old\nthree\nfour\n⋯ 6\nsix\nseven\neight old\nnine\n\nb.txt\nold\n\""));
+        // typed in one, it is in the file's own buffer; its name can't be typed over
+        CHECK(says(e.eval("(progn (goto-char (point-min)) (while (search-forward \"old\" nil t) (replace-match \"new\")) (goto-char (point-max)) (forward-char -1) (insert \" more\\nlines\")"
+                     " (list (with-current-buffer \"a.txt\" (buffer-string)) (with-current-buffer \"b.txt\" (buffer-string))"
+                     "  (condition-case nil (progn (goto-char (point-min)) (insert \"x\") nil) (text-read-only t)) (condition-case nil (progn (goto-char (point-min)) (delete-char 1) nil) (text-read-only t))))"),
+              "(\"one\ntwo new\nthree\nfour\nfive\nsix\nseven\neight new\nnine\n\" \"new more\nlines\" t t)"));
+        // changed in the file's own tab, it is changed here
+        CHECK(says(e.eval("(progn (with-current-buffer \"a.txt\" (goto-char (point-min)) (insert \"zero \")) (eemacs-results--follow) (goto-char (point-min)) (and (search-forward \"zero one\" nil t) (buffer-modified-p)))"), "t"));
+        (void)e.eval("(eemacs-save)");
+        CHECK(slurp(p / "b.txt").starts_with("new more\nlines") && slurp(p / "a.txt").starts_with("zero one\ntwo new\n"));
+        CHECK(says(e.eval("(list (buffer-modified-p) (buffer-modified-p (get-buffer \"a.txt\")))"), "(nil nil)"));
+        // tests: the marks beside them, and what a click runs
+        CHECK(says(e.eval("(with-current-buffer (find-file-noselect \"" + at + "test_a.py\") (eemacs--runnables-put) (sort (copy-sequence (eemacs--runnable-lines)) #'<))"), "(3 4 11 15)"));
+        CHECK(says(e.eval("(with-current-buffer \"test_a.py\" (cl-letf (((symbol-function 'eemacs-search--root) (lambda () \"" + at + "\"))) (goto-char (point-min)) (search-forward \"pass\")"
+                     " (list (nth 1 (eemacs--runnable-near)) (progn (search-forward \"x = \") (nth 1 (eemacs--runnable-near))) (nth 1 (eemacs--runnable-on 15)))))"),
+              "(\"python3 -m pytest test_a.py::TestIt::test_one\" \"python3 -m pytest test_a.py::test_two\" \"python3 test_a.py\")"));
+        CHECK(says(e.eval("(with-current-buffer \"test_a.py\" (eemacs--own-tasks \"" + at + "\"))"), "((\"Lint // it\" \"lint --file test_a.py a\\\\ b\" \"" + at + "sub\"))"));
+        (void)e.eval("(mapc (lambda (b) (when (get-buffer b) (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b))) '(\"Edit Results\" \"a.txt\" \"b.txt\" \"test_a.py\"))");
+    }
+    if (std::system("python3 -c 'import sys; sys.exit(sys.version_info < (3, 6))' 2>/dev/null") == 0) {
+        std::printf("engine: a project on a server (tests/elisp/remote.el)\n");
+        const auto root = std::filesystem::canonical(std::filesystem::temp_directory_path()) / ("eemacs-remote-el-" + std::to_string(::getpid()));
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root / "p/src");
+        std::filesystem::create_directories(root / "p/new");
+        std::ofstream(root / "p/src/main.py") << "print(1)\n";
+        std::filesystem::create_symlink("main.py", root / "p/src/link.py");
+        std::filesystem::copy_file(EEMACS_FAKE_SSH, root / "ssh");
+        (void)!std::system(("cd " + (root / "p").string() + " && git init -q -b main . && git add -A && git -c user.name=T -c user.email=t@t commit -qm x && echo x > extra").c_str());
+        const std::string bad = e.eval("(progn (setq rig-root \"" + (root / "p").string() + "\" rig-ssh \"" + (root / "ssh").string() +
+                                       "\" rig-host \"box\" eemacs-remote-ssh (list rig-ssh)) (let ((eemacs-auto-eglot nil)) "
+                                       "(with-temp-buffer (insert-file-contents \"" EEMACS_REMOTE_TEST "\") (let (r form (lexical-binding t)) "
+                                       "(while (setq form (ignore-error end-of-file (read (current-buffer)))) (setq r (eval form t))) (princ r)))))");
+        if (bad != "\"\"") std::printf("%s\n", bad.c_str());
+        CHECK(bad == "\"\"");
+        std::filesystem::remove_all(root);
+    }
+    {
         std::printf("engine: kill-emacs ends the engine, not the process\n");
         (void)e.eval("(kill-emacs)");
         CHECK(!e.snapshot()->alive);

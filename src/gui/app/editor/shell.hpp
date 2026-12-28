@@ -42,15 +42,22 @@ struct Start {
     std::string cwd;       ///< where it starts (the project)
     std::string program;   ///< "": $SHELL, else /bin/sh
     int         scrollback = 10000;
+    std::string token;     ///< what a server's is called there, to be gone back to ("": a name is made up)
+    bool        again = false;   ///< ... which this is: it still runs there
 };
 
 /// Can this build run one (a pty to open)?
 [[nodiscard]] bool available() noexcept;
 /// Start `s.name`'s program unless it runs already. False if it couldn't.
 bool start(const Start& s);
-/// End it: its program hears the hang-up a closed window sends.
-void end(std::string_view name);
+/// End it: its program hears the hang-up a closed window sends. `leave`: one that runs on a server goes on there.
+void end(std::string_view name, bool leave = false);
 void end_all();
+/// The window closes for good: every terminal here ends, and so do a server's shells with nothing in
+/// them. A program that runs on a server goes on, for the next window to come back to.
+void leave_all();
+/// The file(s) `eemacs --wait` asked for (Asked::Edit) are done with.
+void edited(std::string_view name, std::string_view id);
 /// Is there one by this name (its program may have just ended)?
 [[nodiscard]] bool has(std::string_view name) noexcept;
 
@@ -64,6 +71,8 @@ void on_wake(std::function<void()> wake);
 /// (only rows that changed are read again). Null: no such terminal. The
 /// grid lives as long as the terminal does.
 [[nodiscard]] const mayag::dsl::TermGrid* grid(std::string_view name);
+/// The server its shell runs on ("": this computer).
+[[nodiscard]] std::string host(std::string_view name);
 /// The window has room for this many cells: applied by settle().
 void want_size(std::string_view name, int cols, int rows);
 /// Apply the sizes asked for, and collect what the programs asked of the
@@ -71,7 +80,13 @@ void want_size(std::string_view name, int cols, int rows);
 struct Asked {
     std::vector<std::string>   ended;      ///< terminals whose program ended
     std::optional<std::string> clipboard;  ///< a program set the clipboard (OSC 52)
-    bool                       bell = false;
+    /// A program wants the person: it rang the bell (no title), or sent a
+    /// notification (OSC 9, 777, 99).
+    struct Notice { std::string name, title, body; bool only_away = false; };
+    std::vector<Notice>        notices;
+    /// `eemacs FILE` was run in a server's terminal: FILE, LINE or "", ... to open here. It waits for `edited`.
+    struct Edit { std::string name, id; bool wait = false; std::vector<std::string> files; };
+    std::vector<Edit>          edits;
 };
 [[nodiscard]] Asked settle();
 void set_scheme(const Scheme& s);
@@ -110,10 +125,17 @@ void clear(std::string_view name);
 /// and whether a full-screen program has the screen (it has no history).
 struct Depth { int history = 0, offset = 0, rows = 0; bool fullscreen = false; };
 [[nodiscard]] Depth depth(std::string_view name);
-/// The directory its shell says it is in (OSC 7), else where it started.
+/// The directory what runs in it is in (on Linux the process's own; else the one its shell says, OSC 7), else where it started.
 [[nodiscard]] std::string cwd(std::string_view name);
 /// Does the program on screen take the mouse / run full-screen?
 [[nodiscard]] bool takes_mouse(std::string_view name);
+/// What is running in it, for its tab: the program's own title, else its
+/// name; "" at the shell's prompt. As of the last settle().
+struct Running { std::string label; bool busy = false; };
+[[nodiscard]] Running running(std::string_view name);
+/// A program is at the prompt's place and draws in line with what was printed
+/// (an agent, a REPL): not the shell, nor one that has the whole screen.
+[[nodiscard]] bool inline_program(std::string_view name);
 /// Its text, ground and cursor colours as last drawn (grid()): the theme's,
 /// unless its program set its own (OSC 10/11/12).
 struct Colours { std::uint32_t fg = 0, bg = 0, cursor = 0; };

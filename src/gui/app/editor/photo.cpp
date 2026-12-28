@@ -2,6 +2,7 @@
 
 #include "photo.hpp"
 
+#include <string_view>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -585,6 +586,37 @@ mayag::ImageData decode_photo(std::span<const std::uint8_t> b) {
     if (b.size() > 6 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F') return decode_gif(b);
     if (b.size() > 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B') return decode_webp(b);
     return {};
+}
+
+std::optional<std::pair<int, int>> photo_size(std::span<const std::uint8_t> b) noexcept {
+    const auto le = [&](std::size_t o) { return b[o] | b[o + 1] << 8; };
+    const auto be = [&](std::size_t o) { return b[o] << 8 | b[o + 1]; };
+    const auto is = [&](std::size_t o, std::string_view s) {
+        for (std::size_t i = 0; i < s.size(); ++i) if (o + i >= b.size() || b[o + i] != static_cast<std::uint8_t>(s[i])) return false;
+        return true;
+    };
+    const auto sized = [](int w, int h) -> std::optional<std::pair<int, int>> {
+        if (w <= 0 || h <= 0) return std::nullopt;
+        return std::pair{w, h};
+    };
+    if (is(0, "GIF8") && b.size() >= 10) return sized(le(6), le(8));
+    if (is(0, "RIFF") && is(8, "WEBP") && b.size() >= 30) {
+        if (is(12, "VP8X")) return sized(1 + (le(24) | b[26] << 16), 1 + (le(27) | b[29] << 16));
+        if (is(12, "VP8L")) return sized(1 + (le(21) & 0x3FFF), 1 + ((b[22] >> 6 | b[23] << 2 | (b[24] & 0xF) << 10)));
+        if (is(12, "VP8 ")) return sized(le(26) & 0x3FFF, le(28) & 0x3FFF);
+        return std::nullopt;
+    }
+    if (b.size() < 4 || b[0] != 0xFF || b[1] != 0xD8) return std::nullopt;
+    for (std::size_t i = 2; i + 9 < b.size();) {   // a JPEG: segment after segment, to the frame's
+        if (b[i] != 0xFF) { ++i; continue; }
+        const int k = b[i + 1];
+        if (k == 0xFF) { ++i; continue; }
+        if (k == 0x01 || (k >= 0xD0 && k <= 0xD8)) { i += 2; continue; }
+        if (k >= 0xC0 && k <= 0xCF && k != 0xC4 && k != 0xC8 && k != 0xCC) return sized(be(i + 7), be(i + 5));
+        if (k == 0xDA) break;
+        i += 2 + static_cast<std::size_t>(be(i + 2));
+    }
+    return std::nullopt;
 }
 
 } // namespace eemacs::app

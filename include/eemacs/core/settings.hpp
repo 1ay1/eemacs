@@ -26,14 +26,14 @@ enum class Setting : std::uint8_t {
     ui_font_size, code_font_size, line_spacing, corners, shadows, animations, cursor_style, cursor_blink, soft_wrap, restore_session, typing_boost,
     // Lisp's alone (SettingInfo::lisp): the frontends keep the choice and tell it
     format_on_save, tidy_on_save, autosave, preview_tabs, native_dialogs, inline_hints, auto_complete, inline_blame,
-    term_scrollback, term_height, term_copy_on_select, term_close_on_exit,
+    term_scrollback, term_height, term_copy_on_select, term_close_on_exit, term_notify,
     // more of the look, and how code is typed
-    accent, code_font, panel_side, indent_size, indent_tabs, auto_pairs, match_brackets, auto_reload,
+    accent, code_font, panel_side, indent_size, indent_tabs, auto_pairs, vim_keys, match_brackets, auto_reload,
     // every part of the window's look is a choice (the GUI's)
     density, contrast, window_opacity, ui_font,
     command_search, dock_buttons, status_problems, status_position, status_branch, status_language,
     tab_icons, tab_close, tree_icons, tree_indent, tree_git, palette_position, backdrop, change_bars,
-    term_text_size, term_cursor,
+    term_text_size,
     // how text itself is drawn
     ligatures, text_smoothing, text_weight,
     selection_whitespace, sticky_scroll, minimap, fade_unused,

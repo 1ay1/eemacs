@@ -217,7 +217,9 @@ FIND: `eemacs--find-state' in the selected window."
                                      ('nil 'none) ((or 'bar) 'bar) ((or 'hbar) 'underline)
                                      (_ 'block))))
                             (and (fboundp 'eemacs--wrap-p) (eemacs--wrap-p) t)
-                            (and (bound-and-true-p eemacs--document-of) t)
+                            (cond ((bound-and-true-p eemacs--document-of) t)
+                                  ;; (Emacs Mode has image-mode's own view of it, and keys)
+                                  ((and eemacs-beginner buffer-file-name (derived-mode-p 'image-mode)) 'picture))
                             ;; the language a small mode is for, as the lexer calls it:
                             ;; the file's name may not say (Change Language)
                             (bound-and-true-p eemacs--code-language))))
@@ -258,16 +260,18 @@ FIND: `eemacs--find-state' in the selected window."
           (mapcar (lambda (c) (list (nth 0 c) (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c) (nth 6 c) (nth 7 c))) children)
           (eemacs--part menus (eemacs--menu-state))
           (or (eemacs--part settings-page (eemacs--custom-state)) (list eemacs--custom-tick nil))
-          ;; chrome the frame owns, asked for by a key: (PANEL-TOGGLES FILES-CHANGED REQUESTS COMMAND SHELL-REQUESTS)
+          ;; chrome the frame owns, asked for by a key: (PANEL-TOGGLES FILES-CHANGED REQUESTS COMMAND SHELL-REQUESTS HOST-STATE)
           (list eemacs--panel-toggles eemacs--files-changed
                 (car eemacs--frontend-request) (or (cdr eemacs--frontend-request) "")
-                (bound-and-true-p eemacs--shell-requests))
+                (bound-and-true-p eemacs--shell-requests)
+                (and (fboundp 'eemacs-remote--shown-state) (eemacs-remote--shown-state)))
           ;; the hover card's documentation: (ID LINE COL TEXT MARKDOWN-P) or nil
           eemacs--hover-doc
           ;; inline blame of the cursor line: (ID LINE TEXT) or nil
           (and (bound-and-true-p eemacs--blame)
                ;; only while the cursor is still on that line
                (eq (car eemacs--blame) (eemacs--window-id sel))
+               (eq (window-buffer sel) (nth 1 eemacs--blame-key))
                (with-current-buffer (window-buffer sel)
                  (eq (cadr eemacs--blame) (line-number-at-pos (window-point sel))))
                eemacs--blame)
@@ -294,9 +298,10 @@ FIND: `eemacs--find-state' in the selected window."
                                 (term (and (cdr ws) (eemacs--terminal-window))))
                             (and (or (cdr panes) term)
                                  (append (mapcar (lambda (w) (cons (eemacs--window-id w) (mapcar #'eemacs--tab-row (eemacs--pane-tabs w)))) panes)
-                                         ;; the terminal panel's own: a tab a shell
+                                         ;; the terminal panel's own: a tab a shell (t: it is a panel)
                                          (and term (list (cons (eemacs--window-id term)
-                                                               (mapcar (lambda (b) (list (buffer-name b) nil nil nil)) (eemacs--terminals)))))))))
+                                                               (cons t (mapcar (lambda (b) (list (buffer-name b) nil nil nil))
+                                                                               (eemacs--panel-terminals))))))))))
                      ;; (eemacs-extensions.el) (TICK PAGE), PAGE only when it changed
                      (and (fboundp 'eemacs-ext--state) (eemacs--part extensions (eemacs-ext--state)))
                      ;; (eemacs-find-page.el) (TICK PAGE) likewise

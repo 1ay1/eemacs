@@ -30,6 +30,7 @@ they are: nothing is formatted or tidied behind your back.)"
   (funcall (or (get symbol 'custom-set) #'set-default) symbol value)
   (pcase symbol
     ('eemacs-auto-pairs (electric-pair-mode (if value 1 -1)))
+    ('eemacs-vim (eemacs-vim--set value))
     ('eemacs-auto-reload (global-auto-revert-mode (if value 1 -1)))
     ((or 'eemacs-indent-size 'eemacs-indent-tabs)
      (when (fboundp 'eemacs--indent-like-file)
@@ -40,6 +41,7 @@ they are: nothing is formatted or tidied behind your back.)"
        (dolist (b (buffer-list)) (with-current-buffer b (when buffer-file-name (eemacs--maybe-eglot))))))
     ('eemacs-terminal-scrollback (setq term-buffer-maximum-size value))
     ('eemacs-terminal-height
+     (setq eemacs--terminal-rows nil)   ; (a height it was dragged to before: this one now)
      (when-let* ((w (eemacs--terminal-window)))
        (ignore-errors (window-resize w (- (round (* value (frame-height))) (window-total-height w))))))))
 

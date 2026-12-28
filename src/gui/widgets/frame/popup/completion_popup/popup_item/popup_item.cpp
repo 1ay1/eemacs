@@ -42,13 +42,13 @@ Node PopupItem::view(const Ctx& c) const {
     std::vector<Node> said;
     said.push_back(MatchedText{.text = name, .matches = &item.matches, .size = l.code - 0.5f, .base = face::fg_default, .hit = face::fg_accent, .mono = true}.view(c));
     if (paren != std::string::npos)
-        said.push_back((text_owned(item.label.substr(paren)) | font(l.code - 0.5f) | monospace | no_ligatures | fg(face::fg_dim) |
+        said.push_back((text_owned(item.label.substr(paren)) | font(l.code - 0.5f) | monospace | no_ligatures | fg(face::soft) |
                         ellipsis | shrink() | min_size(0, 0)).build());
     cells.push_back((h_list(std::move(said)) | width(label_w) | min_size(0, 0) | clip).build());
-    cells.push_back((text_owned(item.annotation) | font(l.ui_small) | fg(face::fg_faint) | ellipsis | width(note_w) |
+    cells.push_back((text_owned(item.annotation) | font(l.ui_small) | fg(selected ? face::soft : face::hush) | ellipsis | width(note_w) |
                      text_align(mayag::TextAlign::right)).build());
     return ListRow{.look = l, .target = target::PopupItem{static_cast<std::uint16_t>(index)}, .height = kHeight, .gap = 8,
-                   .pad_l = 5, .pad_r = 8, .selected = selected, .label = item.label}
+                   .pad_l = 5, .pad_r = 8, .selected = selected, .floats = true, .label = item.label}
         .view(c, std::move(cells));
 }
 

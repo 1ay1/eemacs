@@ -70,6 +70,7 @@ struct Divider         { SplitId split; std::uint8_t index; Axis axis; }; // bet
 struct Split           { SplitId split; };  // the split's box; resolves only between children
 // ── echo area ─────────────────────────────────────────────────────────────
 struct EchoArea        {};
+struct HostChip        {};      // the server the project is on
 struct Minibuffer      {};
 struct Candidate       { std::uint16_t index; };
 // ── popups ────────────────────────────────────────────────────────────────
@@ -85,7 +86,7 @@ using Target = std::variant<
     target::MenuTitle, target::MenuItem, target::Tab, target::TabClose, target::TabNew,
     target::BufferTab, target::BufferTabClose, target::HeaderCrumb, target::TextArea,
     target::Gutter, target::ScrollBar, target::ModeLine, target::ModeLineSeg,
-    target::Divider, target::Split, target::EchoArea, target::Minibuffer, target::Candidate,
+    target::Divider, target::Split, target::EchoArea, target::HostChip, target::Minibuffer, target::Candidate,
     target::PopupItem, target::WhichKeyEntry, target::TransientSuffix, target::Tooltip,
     target::SidebarRow, target::PageAction, target::PageRecent, target::PageSetting, target::ChooserOption,
     target::Palette, target::SidebarFilter, target::PageTab, target::FormatLinePart>;

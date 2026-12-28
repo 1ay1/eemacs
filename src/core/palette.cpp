@@ -30,6 +30,8 @@ PaletteText palette_text_for(std::string_view category) noexcept {
     if (category == "theme") return palette_text(PaletteFor::theme);
     if (category == "file") return {"Open a file \u2014 type a path", "", "open"};
     if (category == "search") return {"Search every file in the project", "", "go to"};
+    if (category == "task") return {"", "Pick one, or type any command", "run"};
+    if (category == "symbol") return {"", "", "go to"};
     return {"", "", "choose"};
 }
 
@@ -38,7 +40,7 @@ std::string prompt_placeholder(std::string_view prompt) {
     // Emacs's own prompts, in the words the menus use
     static constexpr std::pair<std::string_view, std::string_view> kPlain[] = {
         {"Goto line", "Go to line"}, {"Query replace", "Replace"}, {"Write file", "Save as"},
-        {"Find file", "Open file"},  {"Index item", "Go to symbol"},
+        {"Find file", "Open file"},  {"Index item", "Go to symbol"}, {"Pick an action", "Quick fixes"},
     };
     for (const auto& [emacs, plain] : kPlain)
         if (prompt.starts_with(emacs)) {
@@ -114,9 +116,12 @@ std::vector<PaletteRow> palette_rows(const MinibufferView& mb, const Naming& n) 
     if (mb.total == 0) return out;
     const bool easy = n.beginner();
     const bool plain = easy && mb.category == "command";
-    bool plain_seen = false;
+    // with nothing typed the list is parted: what was run lately, the editor's own, the rest of
+    // Emacs. Typed, the editor's own lead and need no heading.
+    const bool browsing = plain && mb.input.empty();
+    bool plain_seen = mb.offset > 0;
     for (const auto& r : mb.rows) {
-        PaletteRow row{.text = r.text, .annotation = r.annotation, .keys = {}, .group = {}, .matches = r.matches};
+        PaletteRow row{.text = r.text, .annotation = r.annotation, .keys = {}, .group = {}, .matches = r.matches, .command = {}};
         if (mb.category == "search") {
             // "file:line:col:text" -> under a FILE heading: the line's text, "line N" beside it
             const auto c1 = r.text.find(':'), c2 = c1 == std::string::npos ? c1 : r.text.find(':', c1 + 1);
@@ -153,8 +158,11 @@ std::vector<PaletteRow> palette_rows(const MinibufferView& mb, const Naming& n) 
             row.text = known ? std::string(label_for(n, *known)) : readable(r.text);
             if (known) row.annotation = std::string(info(*known).summary);
             // Emacs's own commands, in Emacs's words, come under a heading
-            if (known) plain_seen = true;
-            else if (plain_seen) row.group = "MORE COMMANDS";
+            row.command = known;
+            if (r.recent) row.group = "Recently used";
+            else if (known && browsing) row.group = "Commands";
+            else if (!known && (plain_seen || browsing)) row.group = "More commands";
+            plain_seen |= known.has_value();
             row.matches = orderless(row.text, mb.input).value_or(std::vector<int>{});
         }
         // Emacs describes Ctrl+Shift+I and Ctrl+Shift+M as the control characters they are

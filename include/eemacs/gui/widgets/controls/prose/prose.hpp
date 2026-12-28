@@ -12,10 +12,17 @@
 
 #include <string_view>
 
+#include <map>
+#include <optional>
+#include <string>
+
 #include <eemacs/gui/core/look.hpp>
+#include <eemacs/gui/core/target.hpp>
 #include <eemacs/gui/core/widget.hpp>
 
 namespace eemacs::gui {
+
+struct DocPicture;
 
 struct Prose {
     Look             look{};
@@ -23,6 +30,10 @@ struct Prose {
     float            column = 480;   // how wide the text is set
     bool             compact = false;
     bool             links = false;
+    /// A document in a pane: its blocks know their lines (target::DocLine),
+    /// tasks can be ticked, code copied; and its pictures, by name.
+    std::optional<WindowId>                  document{};
+    const std::map<std::string, DocPicture>* pictures = nullptr;
 
     [[nodiscard]] Node view(const Ctx& c) const;
     /// How wide `source` asks to be, compact: its longest line of code or

@@ -46,7 +46,7 @@ a list of (PATH INDEX WORKTREE), the two status letters.")
           (setq eemacs--git-again nil
                 eemacs--git-proc
                 (make-process
-                 :name "eemacs-git-status" :buffer out :noquery t :connection-type 'pipe
+                 :name "eemacs-git-status" :file-handler t :buffer out :noquery t :connection-type 'pipe
                  :command '("git" "--no-optional-locks" "status" "--porcelain=v2" "--branch" "-z" "--untracked-files=all")
                  :sentinel (lambda (p _)
                              (unless (process-live-p p)
@@ -98,32 +98,53 @@ a list of (PATH INDEX WORKTREE), the two status letters.")
                                       (diff-hunk-header . font-lock-comment-face) (diff-function . font-lock-comment-face)))
       (set-face-attribute face nil :background 'unspecified :foreground 'unspecified :weight 'unspecified :extend 'unspecified :inherit like))))
 
+(defvar eemacs--all-changes-seen nil "(COUNT . FRONT): the files' state when All Changes was last read, and whether its tab was in front.")
+(defvar eemacs--files-changed)
+(defun eemacs--all-changes-fill (b root)
+  "Read into B every change since the last commit in ROOT."
+  (with-current-buffer b
+    (let ((inhibit-read-only t) (at (point)))
+      (setq default-directory root)
+      (erase-buffer)
+      (process-file "git" nil t nil "--no-pager" "diff" "--no-color" "HEAD")
+      ;; the names and the changes; git's own bookkeeping isn't for reading
+      (goto-char (point-min))
+      (while (re-search-forward "^\\(?:diff --git\\|index\\) .*\n" nil t) (replace-match ""))
+      (when (= (point-min) (point-max)) (insert "No changes since the last commit\n"))
+      (unless (derived-mode-p 'diff-mode) (diff-mode))
+      (setq buffer-read-only t eemacs--tabbed t mode-name "Changes")
+      (setq-local display-line-numbers nil)
+      (set-buffer-modified-p nil)
+      (goto-char (min at (point-max))))))
+(defun eemacs--all-changes-again (&rest _)
+  "All Changes is read again when its tab is come back to, and when files or git's state changed under it."
+  (when-let* ((b (get-buffer "All Changes")))
+    (let ((front (and (eq (window-buffer) b) t)) (now (bound-and-true-p eemacs--files-changed)))
+      (unless (equal eemacs--all-changes-seen (cons now front))
+        (setq eemacs--all-changes-seen (cons now front))
+        (when front
+          (let ((w (selected-window)) (start (window-start)))
+            (eemacs--all-changes-fill b (buffer-local-value 'default-directory b))
+            (set-window-start w (min start (with-current-buffer b (point-max))))))))))
+(add-hook 'post-command-hook #'eemacs--all-changes-again)
+(add-hook 'buffer-list-update-hook #'eemacs--all-changes-again)
+
 (defun eemacs-all-changes ()
   "Show every file's changes since the last commit, one after another."
   (interactive)
   (let* ((root (eemacs--git-top)) (default-directory (or root default-directory)))
     (if (not root) (message "This folder isn't in version control")
-      (let ((b (get-buffer-create "All Changes")) (inhibit-read-only t))
-        (with-current-buffer b
-          (setq default-directory root)
-          (erase-buffer)
-          (call-process "git" nil t nil "--no-pager" "diff" "--no-color" "HEAD")
-          ;; the names and the changes; git's own bookkeeping isn't for reading
-          (goto-char (point-min))
-          (while (re-search-forward "^\\(?:diff --git\\|index\\) .*\n" nil t) (replace-match ""))
-          (when (= (point-min) (point-max)) (insert "No changes since the last commit\n"))
-          (diff-mode)
-          (setq buffer-read-only t eemacs--tabbed t mode-name "Changes")
-          (setq-local display-line-numbers nil)
-          (set-buffer-modified-p nil)
-          (goto-char (point-min)))
+      (let ((b (get-buffer-create "All Changes")))
+        (eemacs--all-changes-fill b root)
+        (with-current-buffer b (goto-char (point-min)))
+        (setq eemacs--all-changes-seen (cons (bound-and-true-p eemacs--files-changed) t))
         (switch-to-buffer b)))))
 
 (defun eemacs--git-call (&rest args)
   "Run git ARGS in the panel's repository, now; say what went wrong."
   (let ((default-directory (car eemacs--git)))
     (with-temp-buffer
-      (unless (zerop (apply #'call-process "git" nil t nil args))
+      (unless (zerop (apply #'process-file "git" nil t nil args))
         (message "Git: %s" (car (last (split-string (string-trim (buffer-string)) "\n")))))
       (eemacs-git-refresh))))
 

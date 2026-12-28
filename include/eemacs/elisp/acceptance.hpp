@@ -815,6 +815,8 @@ inline void scenario_debug(Run& r) {
                  "(eemacs-terminal-interrupt term-send-raw term-send-raw eemacs-terminal-copy)",
              "Ctrl+C interrupts, Ctrl+A and Ctrl+R are the shell's, Ctrl+Shift+C copies",
              r.lisp("(list (key-binding (kbd \"C-c\")) (key-binding (kbd \"C-a\")) (key-binding (kbd \"C-r\")) (key-binding (kbd \"C-S-c\")))"));
+    r.expect(r.lisp("(list (key-binding (kbd \"C-j\")) (key-binding (kbd \"C-`\")))") == "(eemacs-terminal-toggle eemacs-terminal)",
+             "Ctrl+J and Ctrl+` hide the panel from inside it", r.lisp("(key-binding (kbd \"C-j\"))"));
     r.expect(r.is("(not (memq (key-binding (kbd \"<escape>\")) '(eemacs-escape keyboard-quit)))") &&
                  r.is("(not (eq (key-binding (kbd \"<tab>\")) 'eemacs-tab))"),
              "Escape and Tab reach the program", r.lisp("(key-binding (kbd \"<escape>\"))"));
@@ -828,8 +830,41 @@ inline void scenario_debug(Run& r) {
              r.lisp("(list (count-lines term-home-marker (point-max)) term-height)"));
     (void)r.lisp("(eemacs-terminal-new)");
     r.h.settle();
+    if (r.beginner) {
+        r.expect(r.lisp("(list (key-binding (kbd \"C-p\")) (key-binding (kbd \"<f6>\")))") == "(eemacs-terminal-quick-open eemacs-terminal-next-pane)",
+                 "Ctrl+P and F6 are the editor's in a terminal too", r.lisp("(list (key-binding (kbd \"C-p\")) (key-binding (kbd \"<f6>\")))"));
+        // an agent is a program in a terminal: it is told which lines are meant
+        r.expect(r.lisp("(let ((f (make-temp-file \"eemacs-send\" nil \".txt\" \"one\\ntwo\\nthree\\n\")) said)"
+                        " (cl-letf (((symbol-function 'eemacs--terminal-raw) (lambda (s) (setq said s))))"
+                        "  (select-window (car (eemacs--panes)))"
+                        "  (find-file f) (goto-char 1) (push-mark 1 t t) (goto-char 9)"
+                        "  (eemacs-send-to-terminal))"
+                        " (prog1 (list (string-suffix-p (concat (file-name-nondirectory f) \":1-2 \") said) (eemacs-terminal-p) (buffer-name))"
+                        "  (kill-buffer (get-file-buffer f)) (delete-file f)))") == "(t t \"*Terminal 2*\")",
+                 "Ctrl+> names the file and the lines selected in the terminal shown, and goes there");
+        r.expect(r.lisp("(let (sent) (cl-letf (((symbol-function 'eemacs--desktop-notify) (lambda (a b) (push (list a b) sent))))"
+                        " (eemacs--terminal-wants-you \"*Terminal 2*\" \"\" \"\" \"\" t) (eemacs--terminal-wants-you \"*Terminal*\" \"agent\" \"Done\" \"\" t)"
+                        " (eemacs--terminal-wants-you \"*Terminal*\" \"agent\" \"Here\" \"\" nil)) (nreverse sent))") ==
+                     "((\"Terminal 2\" \"Wants your attention\") (\"Done\" \"agent\"))",
+                 "a program that wants the person is heard on the desktop, only when they are elsewhere");
+        r.h.settle();
+    }
     r.expect(r.lisp("(mapcar #'buffer-name (eemacs--terminals))") == "(\"*Terminal*\" \"*Terminal 2*\")" && r.is("(equal (buffer-name) \"*Terminal 2*\")"),
              "a second terminal has its own tab", r.lisp("(mapcar #'buffer-name (eemacs--terminals))"));
+    // a terminal's tab dragged out of the panel is one pane's tab, once; the panel keeps the others
+    const std::string places = "(list (mapcar (lambda (w) (mapcar #'buffer-name (eemacs--pane-tabs w))) (cdr (eemacs--panes)))"
+                               " (mapcar #'buffer-name (eemacs--panel-terminals)) (and (eemacs--terminal-window) (buffer-name (window-buffer (eemacs--terminal-window)))))";
+    r.e.link().post("(eemacs-drop-tab (eemacs--window-id (eemacs--terminal-window)) (eemacs--window-id (car (eemacs--panes))) \"*Terminal 2*\" 'right)");
+    r.h.settle();
+    r.expect(r.lisp(places) == "(((\"*Terminal 2*\")) (\"*Terminal*\") \"*Terminal*\")", "a terminal moves to a pane of its own", r.lisp(places));
+    {
+        int named = 0;
+        for (const auto& w : r.e.snapshot()->windows) for (const auto& t : w.tabs) named += t.name == "*Terminal 2*";
+        r.expect(named == 1, "and has one tab there", std::to_string(named));
+    }
+    (void)r.lisp("(eemacs--terminal-dock (get-buffer \"*Terminal 2*\"))");
+    r.h.settle();
+    r.expect(r.lisp(places) == "(nil (\"*Terminal*\" \"*Terminal 2*\") \"*Terminal 2*\")", "and back to the panel: its pane closes", r.lisp(places));
     (void)r.lisp("(progn (eemacs--terminal-close (get-buffer \"*Terminal 2*\")) (eemacs--terminal-close (get-buffer \"*Terminal*\")))");
     r.h.settle();
     r.expect(r.is("(and (null (eemacs--terminals)) (null (eemacs--terminal-window)) (eq (key-binding (kbd \"C-c\")) 'eemacs-copy))"),
@@ -918,6 +953,7 @@ inline void scenario_debug(Run& r) {
     }
     // what Settings offers reaches Lisp: every one of Lisp's own is a variable that exists, with values it takes
     {
+        (void)r.lisp("(setq eemacs-extensions-offline t)");   // (a switch that fetches what it needs, Vim keys, stays off the network)
         std::string missing;
         for (const auto& d : core::settings())
             if (d.lisp) {
@@ -1104,9 +1140,15 @@ inline void scenario_edit(Run& r) {
     r.type("Hi ");
     r.expect(r.text().starts_with("\"Hi alpha"), "typing types", r.text());
     r.keys(z ? "C-z" : "C-/");
+    if (z) {   // a word at a time: the space first
+        r.expect(r.text().starts_with("\"Hialpha"), "undo takes back a word's worth", r.text());
+        r.keys("C-z");
+    }
     r.expect(r.text().starts_with("\"alpha"), "undo", r.text());
     r.keys(z ? "C-S-z" : "C-?");
+    if (z) r.keys("C-S-z");
     r.expect(r.text().starts_with("\"Hi alpha"), "redo", r.text());
+    if (z) r.expect(r.lisp("(point)") == "4", "and the cursor is after what it brought back", r.lisp("(point)"));
     r.keys(z ? "C-s" : "C-x C-s");
     {
         std::ifstream f(r.dir / "a.txt");

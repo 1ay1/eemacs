@@ -40,7 +40,9 @@ enum class Command : std::uint8_t {
     extensions,
     split_left, split_up, pane_left, pane_right, pane_up, pane_down, swap_left, swap_right, swap_up, swap_down,
     move_tab_left, move_tab_right, move_tab_up, move_tab_down,
-    previous_edit, next_edit, open_changed_files, terminal_here, find_in_folder, web_browser, compare_files, mail,
+    previous_edit, next_edit, open_changed_files, terminal_here, send_to_terminal, find_in_folder, web_browser, compare_files, mail,
+    keyboard_shortcuts,
+    connect_server, forward_port, run_test, edit_results,
 };
 
 /// Where a command lives for someone who doesn't know Emacs: the palette

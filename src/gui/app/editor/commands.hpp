@@ -108,7 +108,7 @@ void change_setting(Model& m, eemacs::core::Setting s, int value);
 // What the frame-wide settings mean in numbers (core's option index → value).
 [[nodiscard]] int   fill_column_of(const Model& m);   // 72 / 80 / 100 / 120
 [[nodiscard]] float sidebar_width_of(const Model& m);
-/// A choice about the look (Setting::density ... term_cursor), as its option index.
+/// A choice about the look (Setting::density ... term_text_size), as its option index.
 [[nodiscard]] int look_opt(const Model& m, eemacs::core::Setting s);
 [[nodiscard]] bool  show_tab_bar(const Model& m);
 /// One status bar for the frame (else a mode line under each pane).
@@ -155,10 +155,16 @@ void stop_tree_filter(Model& m);
 /// problem is gone). Keep the result in a variable: problem searches point into it.
 [[nodiscard]] std::vector<eemacs::core::SampleProblem> problems_now(const Model& m);
 [[nodiscard]] Sidebar sidebar_of(const Model& m);
+/// The folder of the project panel under a point of the window (a file's: the one it is in); nullopt beside the panel.
+[[nodiscard]] std::optional<std::string> folder_at(const Model& m, mayag::Vec2 at);
 /// SidebarRow{i} clicked: a directory opens / closes, a file opens in the selected pane.
 void activate_tree(Model& m, int row);
 /// The project panel has the keys (a row of it was clicked, and nothing it asked is up).
 [[nodiscard]] bool tree_has_keys(const Model& m) noexcept;
+/// Ctrl+Shift+E: the project panel is shown and has the keys (on the open file's row); again, the file has them back.
+void focus_files_panel(Model& m);
+/// The project panel scrolls to `file`, if its folders are open.
+void show_in_tree(Model& m, const std::string& file);
 /// The project panel has the keys and `k` is one of its own (arrows, Enter, Tab, F2, Delete, a letter).
 [[nodiscard]] bool tree_owns_key(const Model& m, const mayag::KeyEvent& k) noexcept;
 /// The right-click menu for project panel row `row` (empty if out of range).
