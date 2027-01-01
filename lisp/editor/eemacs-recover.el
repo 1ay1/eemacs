@@ -133,10 +133,18 @@
         (run-with-timer 0.5 nil (lambda () (message "Brought back unsaved changes in %s" names)))))
     back))
 
+(defvar eemacs--auto-save-timer nil)
+(defun eemacs--auto-save-after (seconds)
+  "Emacs Mode's text is auto-saved when the keys have rested SECONDS; nil or 0: never."
+  (when eemacs--auto-save-timer (cancel-timer eemacs--auto-save-timer))
+  (setq eemacs--auto-save-timer
+        (and (numberp seconds) (> seconds 0)
+             (run-with-idle-timer seconds t (lambda () (when (and (not eemacs-beginner) auto-save-default) (do-auto-save t)))))))
+
 (defun eemacs--unsaved-start (config-dir)
   "At launch: find what was left in CONFIG-DIR, and keep this process's text there."
-  (run-with-idle-timer (max 1 (or auto-save-timeout 30)) t
-                       (lambda () (when (and (not eemacs-beginner) auto-save-default) (do-auto-save t))))
+  (eemacs--auto-save-after auto-save-timeout)
+  (add-variable-watcher 'auto-save-timeout (lambda (_ seconds &rest _) (eemacs--auto-save-after seconds)))
   (unless (string-match-p "eemacs-no-config" config-dir)
     (let ((dir (expand-file-name "unsaved/" config-dir)))
       (ignore-errors
