@@ -22,7 +22,8 @@ It goes into eemacs's own folder (`eemacs--server-dir'), not the system's."
 (defconst eemacs--server-recipes
   ;; (PROGRAM LANGUAGE MODES TOOL WHAT...): PROGRAM is what eglot runs for MODES
   ;; (`eglot-server-programs'), TOOL what installs it, WHAT its package(s)
-  '(("pyright-langserver" "Python" (python-mode python-ts-mode) npm "pyright")
+  ;; (pyright itself leaves imports as they were when a module is renamed)
+  '(("basedpyright-langserver" "Python" (python-mode python-ts-mode) npm "basedpyright")
     ("basedpyright-langserver" "Python" (python-mode python-ts-mode) pip "basedpyright")
     ("typescript-language-server" "JavaScript and TypeScript"
      (js-mode js-ts-mode typescript-ts-mode tsx-ts-mode eemacs-typescript-mode eemacs-typescriptreact-mode)
@@ -506,6 +507,9 @@ project's own Python, or every package installed there is one it can't find."
   (unless (default-value 'eglot-workspace-configuration)
     (setq-default eglot-workspace-configuration
                   (list :json (list :validate '(:enable t) :schemas eemacs--json-schemas)
+                        ;; (its own level marks nearly every line of a program without types; told
+                        ;; anything, it looks in src/ only when told that too, and a rename finds no import)
+                        :basedpyright '(:analysis (:typeCheckingMode "standard" :autoSearchPaths t))
                         :yaml '(:schemaStore (:enable t) :validate t :completion t :hover t)
                         :prisma '(:enableDiagnostics t)))))   ; (Prisma's server ends when it is told nothing)
 

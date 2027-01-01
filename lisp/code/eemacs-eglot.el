@@ -103,9 +103,10 @@ language opens on a server already up."
       (setq eemacs--eglot-idle idle)
       (setq eemacs--eglot-timer (and idle (run-with-timer 20 nil #'eemacs--eglot-reap))))))
 (defvar eemacs--eglot-timer nil)
-;; nothing ticks while every server has a file open
-(add-hook 'kill-buffer-hook
-          (lambda () (when (and (bound-and-true-p eglot--managed-mode) (not eemacs--eglot-timer))
+;; nothing ticks while every server has a file open.  (eglot leaves a buffer
+;; that is killed, or gets another mode, before any global hook of those runs)
+(add-hook 'eglot-managed-mode-hook
+          (lambda () (unless (or (bound-and-true-p eglot--managed-mode) eemacs--eglot-timer)
                        (setq eemacs--eglot-timer (run-with-timer 5 nil #'eemacs--eglot-reap)))))
 ;; "[jsonrpc] Server exited with status 9" is for the log, not a newcomer
 (with-eval-after-load 'jsonrpc

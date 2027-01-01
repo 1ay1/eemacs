@@ -37,6 +37,8 @@ def edits(old, new):
             out.append({"textDocument": {"uri": "file://" + path, "version": None},
                         "edits": [{"range": {"start": {"line": i, "character": m.start()}, "end": {"line": i, "character": m.end()}},
                                    "newText": stem(new)} for i, m in found]})
+        else:   # (as basedpyright does)
+            out.append({"textDocument": {"uri": "file://" + path, "version": None}, "edits": []})
     return {"documentChanges": out}
 
 

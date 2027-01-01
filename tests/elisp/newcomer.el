@@ -160,6 +160,11 @@
     (nc-is "the server hears of it" (nc-wait (lambda () (nc-read "proj/told"))) "new")
     (nc-is "a server that fails is no reason not to rename" (list (string-prefix-p ". Its imports may" (eemacs--move-file (nc-file "proj/new.zimp") (nc-file "proj/broken.zimp"))) (file-exists-p (nc-file "proj/broken.zimp"))) '(t t))
     (pop eemacs--errors)
+    ;; what no server knows of: an #include, a list of sources
+    (nc-write "proj/shape.h" "int a;\n") (nc-write "proj/shape.c" "#include \"shape.h\"\n") (nc-write "proj/list.txt" "shape.c shape.h\n") (nc-write "proj/no.txt" "myshape.h\n")
+    (nc-is "who still says it" (eemacs--move-file (nc-file "proj/shape.h") (nc-file "proj/form.h")) ". 2 files still say \"shape.h\"")
+    (nc-write "proj/a/in.h" "\n") (nc-write "proj/uses.c" "#include \"a/in.h\"\n") (nc-write "proj/near.c" "#include \"in.h\"\n")
+    (nc-is "where it was" (eemacs--move-file (nc-file "proj/a/in.h") (nc-file "proj/b/in.h")) ". uses.c still says \"a/in.h\"")
     (ignore-errors (eglot-shutdown-all))
     (mapc #'nc-gone (list open typed))))
 
