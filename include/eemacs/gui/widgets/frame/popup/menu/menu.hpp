@@ -5,9 +5,11 @@
 // type — item, separator, section header — and an item's check state is its
 // own sum (none / toggle / radio), so it cannot be "checked radio toggle".
 // Items are `target::MenuItem{menu, i}`: hover lights, click activates;
-// disabled items are drawn but have no target.
+// disabled items are drawn but have no target. One taller than the window
+// scrolls, with an arrow under it while there is more.
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -30,6 +32,10 @@ struct Menu {
     MenuId                   id{};
     std::vector<menu::Entry> entries;
     std::optional<int>       selected;   // keyboard selection
+    std::shared_ptr<mayag::ScrollState> scroll;
+
+    /// Scroll `s` so that entry `k` is in sight.
+    static void reveal(const std::vector<menu::Entry>& entries, int k, const Look& l, mayag::ScrollState& s);
 
     [[nodiscard]] Node view(const Ctx& c) const;
 };

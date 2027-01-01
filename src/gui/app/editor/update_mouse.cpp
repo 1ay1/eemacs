@@ -55,6 +55,7 @@ void close_menu(Model& m) {
 /// Open the menu under a menu-bar title.
 void show_menu(Model& m, MenuId id) {
     close_menu(m);
+    m.menu_scroll->offset = {};
     const auto n = std::to_underlying(id);
     if (n < kLispMenuBarFirst || n >= kLispMenuBarFirst + 32 || !m.snapshot || !g_engine) {
         m.open_menu = id;
@@ -465,6 +466,10 @@ Cmd update(Model& m, const Wheel& wh) {
             if (c->selected < c->offset) c->offset = c->selected;
             if (c->selected >= c->offset + 8) c->offset = c->selected - 7;
         }
+        return {};
+    }
+    if (std::holds_alternative<target::MenuItem>(*t)) {
+        m.menu_scroll->scroll_by(wh.g.delta);
         return {};
     }
     if (const auto* a = std::get_if<target::Act>(&*t); a && a->what >= Do::panel_row) {

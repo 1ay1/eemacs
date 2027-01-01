@@ -443,6 +443,7 @@ struct App {
     static Cmd update(Model& m, const Click& c) {
         if (terminal_at(m, c.g.node) || web_at(m, c.g.node)) return {};   // its press and release said it all
         if (terminal_find_click(m, c.g.node)) return {};
+        if (const auto t = decode(c.g.node); t && std::holds_alternative<target::MenuItem>(*t)) m.menu_scroll->offset = {};   // (a submenu takes its place)
         // the project panel: a click looks at a file (a preview tab), a double click opens it to stay
         if (const auto t = decode(c.g.node); t && c.g.count == 2 && g_engine && std::holds_alternative<target::SidebarRow>(*t))
             g_engine->post("(setq eemacs--keep-next t)");
@@ -459,7 +460,7 @@ struct App {
         // a press anywhere but on the project panel's rows takes the keys from it
         if (const auto t = decode(p.g.node); !t || !std::holds_alternative<target::SidebarRow>(*t)) m.tree_cursor.reset();
         // a menu this opens stays here (a submenu, in its menu's place)
-        if (const auto t = decode(p.g.node); !t || !std::holds_alternative<target::MenuItem>(*t)) m.menu_at = m.pointer;
+        if (const auto t = decode(p.g.node); !t || !std::holds_alternative<target::MenuItem>(*t)) m.menu_at = m.pointer, m.menu_scroll->offset = {};
         m.tab_drag.reset();
         m.tab_rects.clear();
         if (const auto t = decode(p.g.node); t && p.g.button == mayag::MouseButton::left && beginner(m) && g_engine) {

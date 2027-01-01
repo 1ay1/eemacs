@@ -78,11 +78,13 @@ void move_selection(int& sel, int& offset, int n, int delta, int rows) {
             if (const auto* it = std::get_if<menu::Item>(&spec.entries[static_cast<std::size_t>(i)]); it && it->enabled) break;
         }
         m.menu_sel = i;
+        Menu::reveal(spec.entries, i, m.look, *m.menu_scroll);
     };
     const auto titles = static_cast<int>(kMenuTitles.size());
     const auto shift = [&](int d) {
         m.open_menu = MenuId{static_cast<std::uint8_t>((std::to_underlying(id) + titles + d) % titles)};
         m.menu_sel = first_menu_item(m, *m.open_menu);
+        m.menu_scroll->offset = {};
     };
     if (plain(k, Key::escape) || ctrl(k, Key::g) || plain(k, Key::f10)) { m.open_menu.reset(); m.menu_sel.reset(); }
     else if (plain(k, Key::down)) step(+1);
@@ -202,6 +204,7 @@ Cmd update(Model& m, const KeyMsg& key) {
                     : plain(k, Key::enter) || plain(k, Key::right) ? MK::choose : MK::other;
         auto r = eemacs::core::mouse::lisp_menu_key(*m.snapshot->lisp_menu, m.menu_sel, mk);
         m.menu_sel = r.selected;
+        if (m.menu_sel) Menu::reveal(lisp_menu_entries(m), *m.menu_sel, m.look, *m.menu_scroll);
         if (!r.post.empty() && g_engine) g_engine->post(r.post);
         return {};
     }
@@ -232,7 +235,7 @@ Cmd update(Model& m, const KeyMsg& key) {
         message(m, "Quit", echo::Severity::hint);
         return {};
     }
-    if (plain(k, Key::f10)) { m.open_menu = MenuId{0}; m.menu_sel = first_menu_item(m, MenuId{0}); return {}; }
+    if (plain(k, Key::f10)) { m.open_menu = MenuId{0}; m.menu_sel = first_menu_item(m, MenuId{0}); m.menu_scroll->offset = {}; return {}; }
     if (plain(k, Key::f8)) return run(m, k.mods.shift ? Command::prev_problem : Command::next_problem);
     if (meta(k, Key::g)) { m.keys = "M-g"; m.overlay = overlay::WhichKey{"M-g"}; return {}; }
     if (ctrl(k, Key::x)) { m.keys = "C-x"; m.overlay = overlay::WhichKey{"C-x"}; return {}; }

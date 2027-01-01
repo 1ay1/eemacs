@@ -183,7 +183,8 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
              .add(Command::run_test).add(Command::run_task).add(Command::run_again).sep()
              .add(Command::magit_status).add(Command::complete_at_point).add(Command::eldoc).add(Command::show_problems)
              .add(Command::next_problem).add(Command::prev_problem).sep()
-             .add(Command::vc_diff).add(Command::next_change).add(Command::prev_change).sep()
+             .add(Command::vc_diff).add(Command::next_change).add(Command::prev_change)
+             .add(Command::git_set_aside).add(Command::git_bring_back).add(Command::git_undo_commit).sep()
              .add(Command::compare_files).add(Command::web_browser).add(Command::mail).add(Command::record_macro, on(m.macro));
         } else {
             b.add(Command::go_to_definition, "Find Definition (xref)").add(Command::find_references, "Find References (xref)")
@@ -204,6 +205,21 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
         break;
     }
     return std::move(b.s);
+}
+
+std::vector<menu::Entry> lisp_menu_entries(const Model& m) {
+    std::vector<menu::Entry> entries;
+    if (!m.snapshot || !m.snapshot->lisp_menu) return entries;
+    for (const auto& it : *m.snapshot->lisp_menu) {
+        using MI = eemacs::core::Snapshot::MenuItemView;
+        if (it.kind == MI::Kind::separator) { entries.push_back(menu::Separator{}); continue; }
+        const auto check = it.check == MI::Check::on ? menu::Check::on : it.check == MI::Check::off ? menu::Check::off
+                         : it.check == MI::Check::radio_on ? menu::Check::radio_on
+                         : it.check == MI::Check::radio_off ? menu::Check::radio_off : menu::Check::none;
+        entries.push_back(menu::Item{.label = it.label, .keys = beginner(m) ? eemacs::core::pretty_keys(it.keys, key_style(m)) : it.keys, .enabled = it.enabled, .check = check,
+                                     .submenu = it.kind == MI::Kind::submenu});
+    }
+    return entries;
 }
 
 MenuSpec context_spec(const Model& m) {

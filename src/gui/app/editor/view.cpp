@@ -278,21 +278,11 @@ Frame frame(const Model& m) {
     if (auto tf = terminal_find_bar(m)) f.floats.push_back({std::move(tf->first), anchor::OverWindow{tf->second}});
     // a menu Lisp built (context-menu-mode): drawn natively, items from Lisp
     if (m.snapshot && m.snapshot->lisp_menu) {
-        std::vector<menu::Entry> entries;
-        for (const auto& it : *m.snapshot->lisp_menu) {
-            using MI = eemacs::core::Snapshot::MenuItemView;
-            if (it.kind == MI::Kind::separator) { entries.push_back(menu::Separator{}); continue; }
-            const auto check = it.check == MI::Check::on ? menu::Check::on : it.check == MI::Check::off ? menu::Check::off
-                             : it.check == MI::Check::radio_on ? menu::Check::radio_on
-                             : it.check == MI::Check::radio_off ? menu::Check::radio_off : menu::Check::none;
-            entries.push_back(menu::Item{.label = it.label, .keys = beginner(m) ? eemacs::core::pretty_keys(it.keys, key_style(m)) : it.keys, .enabled = it.enabled, .check = check,
-                                         .submenu = it.kind == MI::Kind::submenu});
-        }
         if (m.lisp_menu_title)
-            f.floats.push_back({Menu{.id = kLispMenu, .entries = std::move(entries), .selected = m.menu_sel},
+            f.floats.push_back({Menu{.id = kLispMenu, .entries = lisp_menu_entries(m), .selected = m.menu_sel, .scroll = m.menu_scroll},
                                 anchor::Below{target::MenuTitle{*m.lisp_menu_title}}});
         else
-            f.floats.push_back({Menu{.id = kLispMenu, .entries = std::move(entries), .selected = m.menu_sel}, anchor::At{m.menu_at}});
+            f.floats.push_back({Menu{.id = kLispMenu, .entries = lisp_menu_entries(m), .selected = m.menu_sel, .scroll = m.menu_scroll}, anchor::At{m.menu_at}});
     }
     // a hover card, just under the word it explains (over it when the window ends first)
     if (m.hover && !m.minibuffer && !(m.snapshot && m.snapshot->minibuffer) && !m.open_menu && std::holds_alternative<overlay::None>(m.overlay))
@@ -335,7 +325,7 @@ Frame frame(const Model& m) {
     }
     if (m.open_menu) {
         auto spec = menu_spec(m, *m.open_menu);
-        Float fl{Menu{.id = *m.open_menu, .entries = std::move(spec.entries), .selected = m.menu_sel},
+        Float fl{Menu{.id = *m.open_menu, .entries = std::move(spec.entries), .selected = m.menu_sel, .scroll = m.menu_scroll},
                  anchor::Below{target::MenuTitle{*m.open_menu}}};
         if (!m.prefs.menu_bar) fl.anchor = anchor::At{mayag::Vec2{8.0f, 8.0f}};   // F10 with the bar hidden: from the corner
         f.floats.push_back(std::move(fl));
@@ -370,13 +360,13 @@ Frame frame(const Model& m) {
         },
         [&](const overlay::Context& c) {
             auto spec = context_spec(m);
-            f.floats.push_back({Menu{.id = kContextMenu, .entries = std::move(spec.entries)}, anchor::At{c.at ? c.at : m.menu_at}});
+            f.floats.push_back({Menu{.id = kContextMenu, .entries = std::move(spec.entries), .scroll = m.menu_scroll}, anchor::At{c.at ? c.at : m.menu_at}});
         },
         [&](const overlay::TreeMenu& t) {
-            f.floats.push_back({Menu{.id = kTreeMenu, .entries = tree_menu_entries(m, t.row)}, anchor::At{m.menu_at}});
+            f.floats.push_back({Menu{.id = kTreeMenu, .entries = tree_menu_entries(m, t.row), .scroll = m.menu_scroll}, anchor::At{m.menu_at}});
         },
         [&](const overlay::ChangeMenu& c) {
-            f.floats.push_back({Menu{.id = kChangeMenu, .entries = change_menu_entries(m, c.window, c.line)}, anchor::At{m.menu_at}});
+            f.floats.push_back({Menu{.id = kChangeMenu, .entries = change_menu_entries(m, c.window, c.line), .scroll = m.menu_scroll}, anchor::At{m.menu_at}});
         },
         [&](const overlay::QuitPrompt& q) {
             f.floats.push_back({quit_chooser(m, q.selected), anchor::Docked{}});

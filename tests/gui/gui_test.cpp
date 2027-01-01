@@ -476,6 +476,35 @@ void test_mouse() {
     });
 }
 
+void test_tall_menu() {
+    std::printf("menus: one taller than the window scrolls, by wheel and by key\n");
+    with_app([](auto& app) {
+        const auto click_title = [&] { app.click(encode(t_::MenuTitle{eemacs::gui::MenuId{4}})); for (int i = 0; i < 20; ++i) app.tick(); };
+        const auto& s = *app.model().menu_scroll;
+        const auto item = [&](std::uint8_t i) { return app.node_rect(encode(t_::MenuItem{eemacs::gui::MenuId{4}, i})); };
+        click_title();
+        CHECK(app.model().open_menu == eemacs::gui::MenuId{4});
+        CHECK(s.max_offset.y > 50 && s.offset.y == 0);
+        const auto over = item(2);
+        CHECK(over.has_value());
+        if (!over) return;
+        app.window().push(mayag::ScrollEvent{.delta = {0, -60}, .position = over->center()});
+        app.tick();
+        CHECK(s.offset.y == 60);
+        // Up, from nothing chosen: the last item, and it is in the window
+        app.send(KeyMsg{key(mayag::Key::up)});
+        for (int i = 0; i < 20; ++i) app.tick();
+        CHECK(app.model().menu_sel.has_value());
+        if (const auto last = app.model().menu_sel ? item(static_cast<std::uint8_t>(*app.model().menu_sel)) : std::nullopt) CHECK(last->bottom() < 420 && s.offset.y > 60);
+        else CHECK(false);
+        // opened again, it is at its top
+        app.send(KeyMsg{key(mayag::Key::escape)});
+        app.tick();
+        click_title();
+        CHECK(s.offset.y == 0);
+    }, {1280, 420});
+}
+
 void test_chrome_clicks() {
     std::printf("chrome: menus, which-key, M-x, theme switch, popups at point\n");
     with_app([](auto& app) {
@@ -2580,6 +2609,7 @@ int main(int argc, char** argv) {
     test_work_budget();
     test_mouse();
     test_chrome_clicks();
+    test_tall_menu();
     test_profiles();
     test_hover();
     test_persist();

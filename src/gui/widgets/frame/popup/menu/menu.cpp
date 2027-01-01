@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include <mayag/widget/icons.hpp>
+
 #include <eemacs/gui/core/target.hpp>
 #include <eemacs/gui/face/face.hpp>
 #include <eemacs/gui/widgets/controls/hairline/hairline.hpp>
@@ -11,6 +13,22 @@ namespace eemacs::gui {
 
 namespace {
 template <class... F> struct overloaded : F... { using F::operator()...; };
+constexpr float kSeparatorH = 11.0f, kMoreH = 16.0f;
+}
+
+void Menu::reveal(const std::vector<menu::Entry>& entries, int k, const Look& l, mayag::ScrollState& s) {
+    // what isn't an item or a line is a heading: they share the height that is left
+    float known = 0, before = 0;
+    int heads = 0, heads_before = 0;
+    for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
+        const auto& e = entries[static_cast<std::size_t>(i)];
+        const bool head = std::holds_alternative<menu::Header>(e);
+        const float h = head ? 0 : std::holds_alternative<menu::Separator>(e) ? kSeparatorH : l.row_h;
+        known += h, heads += head;
+        if (i < k) before += h, heads_before += head;
+    }
+    const float head_h = heads > 0 ? std::max(0.0f, s.content.y - known) / static_cast<float>(heads) : 0;
+    s.reveal(mayag::Rect{0, before + head_h * static_cast<float>(heads_before), 1, l.row_h}, l.row_h);
 }
 
 Node Menu::view(const Ctx& c) const {
@@ -37,6 +55,17 @@ Node Menu::view(const Ctx& c) const {
                         fg(face::hush) | pad(k == 0 ? 6 : 8, l.pad, 4, l.pad)).build();
             },
         }, entries[k]));
+    }
+    if (scroll) {
+        const float room = c.size.y - l.menu_h - 24;   // under the menu bar, clear of the window's edge
+        const bool more = scroll->content.y > room;
+        std::vector<Node> parts;
+        parts.push_back((v(node(v_list(std::move(rows)).build())) | mayag::dsl::scroll(*scroll, mayag::ScrollAxis::vertical) |
+                         max_size(1e6f, more ? room - kMoreH : room) | clip).build());
+        if (more)
+            parts.push_back((h(node(icon(c, Icon::chevron_down, 12, mayag::Color<mayag::Srgb>(face::fg_dim)))) | height(kMoreH) | center |
+                             opacity(scroll->offset.y < scroll->max_offset.y - 0.5f ? 1.0f : 0.0f)).build());
+        rows = std::move(parts);
     }
     return Surface{.look = l, .min_w = 220, .role = mayag::a11y::Role::menu}.view(c, std::move(rows));
 }

@@ -221,6 +221,7 @@ struct Model {
 
     std::optional<MenuId>    open_menu;
     std::optional<int>       menu_sel;
+    std::shared_ptr<mayag::ScrollState> menu_scroll = std::make_shared<mayag::ScrollState>();   // the open menu, when it is taller than the window
     Overlay                  overlay = overlay::None{};
     std::optional<MinibufferState> minibuffer;
     EchoState                echo = echo::Message{echo::Severity::hint,

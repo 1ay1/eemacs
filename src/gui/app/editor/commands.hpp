@@ -205,6 +205,8 @@ inline constexpr std::array<std::string_view, 6> kBeginnerMenuTitles{"File", "Ed
 
 [[nodiscard]] MenuSpec menu_spec(const Model& m, MenuId id);
 [[nodiscard]] MenuSpec context_spec(const Model& m);
+/// The entries of the menu Lisp has open.
+[[nodiscard]] std::vector<menu::Entry> lisp_menu_entries(const Model& m);
 
 
 struct MagitSuffix {

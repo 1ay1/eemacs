@@ -1393,9 +1393,12 @@ bool engine_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta) {
         if (const int n = rows_of(delta.y); n != 0) g_engine->post(repeat(n > 0 ? "(eemacs-popup-next)" : "(eemacs-popup-previous)", std::abs(n)));
         return true;
     }
-    // a menu, a hint, a button: the wheel over it moves nothing behind it
-    if (std::holds_alternative<target::MenuItem>(*t) || std::holds_alternative<target::Popup>(*t) ||
-        std::holds_alternative<target::FindStep>(*t) || std::holds_alternative<target::MenuTitle>(*t))
+    // a menu taller than the window; a hint, a button: the wheel over it moves nothing behind it
+    if (std::holds_alternative<target::MenuItem>(*t) || std::holds_alternative<target::Popup>(*t)) {
+        m.menu_scroll->scroll_by(delta);
+        return true;
+    }
+    if (std::holds_alternative<target::FindStep>(*t) || std::holds_alternative<target::MenuTitle>(*t))
         return true;
     // a row of a page that is a list: the page scrolls
     if (const auto* act = std::get_if<target::Act>(&*t); act && act->what >= Do::ext_select && act->what <= Do::find_replace) {
