@@ -525,6 +525,7 @@ F gives (ROWS ROW COLUMN [LETTERS])."
 (defun eemacs-markdown-wrap ()
   "The mark typed goes around the selection, which stays selected."
   (interactive "*")
+  (unless (use-region-p) (user-error "Select some text first"))
   (let ((mark (string last-command-event)) (beg (region-beginning)) (end (region-end)) (back (< (point) (mark))))
     (goto-char end) (insert mark) (goto-char beg) (insert mark)
     (set-mark (if back (1+ end) (1+ beg)))

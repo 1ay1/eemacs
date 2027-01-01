@@ -281,8 +281,13 @@ Frame frame(const Model& m) {
         if (m.lisp_menu_title)
             f.floats.push_back({Menu{.id = kLispMenu, .entries = lisp_menu_entries(m), .selected = m.menu_sel, .scroll = m.menu_scroll},
                                 anchor::Below{target::MenuTitle{*m.lisp_menu_title}}});
-        else
-            f.floats.push_back({Menu{.id = kLispMenu, .entries = lisp_menu_entries(m), .selected = m.menu_sel, .scroll = m.menu_scroll}, anchor::At{m.menu_at}});
+        else {
+            // (by a key, or by nothing clicked: at the cursor, where the window has one on screen)
+            const Window* w = m.menu_by_key || !m.menu_at ? find_window(m.tree, m.selected) : nullptr;
+            const bool cursor = w && !w->markdown && !w->picture && !w->table && !w->pages && !w->media && !w->page && !w->web;
+            f.floats.push_back({Menu{.id = kLispMenu, .entries = lisp_menu_entries(m), .selected = m.menu_sel, .scroll = m.menu_scroll},
+                                cursor ? Anchor{anchor::AtPoint{m.selected}} : Anchor{anchor::At{m.menu_at}}});
+        }
     }
     // a hover card, just under the word it explains (over it when the window ends first)
     if (m.hover && !m.minibuffer && !(m.snapshot && m.snapshot->minibuffer) && !m.open_menu && std::holds_alternative<overlay::None>(m.overlay))

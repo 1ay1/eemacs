@@ -113,7 +113,9 @@ that is there but can't be used while VARIABLE is nil.")
         (if (nth i bar) (eemacs--app-run (nth 2 (nth i bar)))
           (eemacs--menu-of (mapcar (lambda (x) (list (car x) (lambda () (eemacs--app-run (nth 2 x))) (eemacs--app-keys (nth 2 x)))) bar)))))))
 
-(defun eemacs-calc-clear () "Take everything off the calculator." (interactive) (calc-pop (calc-stack-size)))
+(defun eemacs-calc-clear () "Take everything off the calculator." (interactive)
+  (unless (derived-mode-p 'calc-mode) (user-error "Open the calculator first"))
+  (calc-pop (calc-stack-size)))
 
 ;; the keys the editor has for the same thing do it in these too
 (with-eval-after-load 'calc-ext

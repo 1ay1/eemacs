@@ -171,7 +171,7 @@ the guide, the cursor's shape ...): Lisp keeps the choice and tells the frame.")
 (defun eemacs-settings-left () "The choice before." (interactive) (eemacs-settings-change -1))
 
 (defun eemacs-settings-tab (by)
-  (let* ((tabs (eemacs-settings--tabs)) (i (or (cl-position eemacs-settings--tab tabs :test #'equal) 0)))
+  (let* ((tabs (or (eemacs-settings--tabs) (user-error "Open Settings first"))) (i (or (cl-position eemacs-settings--tab tabs :test #'equal) 0)))
     (setq eemacs-settings--tab (nth (mod (+ i by) (length tabs)) tabs))
     (eemacs-settings--draw)))
 (defun eemacs-settings-next-tab () "The next tab." (interactive) (eemacs-settings-tab 1))

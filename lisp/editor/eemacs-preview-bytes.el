@@ -180,5 +180,8 @@
     `(("Go To…" ,(funcall call #'eemacs-bytes-go)) ("Find Bytes or Text…" ,(funcall call #'eemacs-bytes-find) "C-f") ("Find Next" ,(funcall call #'eemacs-bytes-next) "F3") nil
       ("Open as Text" ,#'eemacs-bytes-text) nil)))
 
+(eemacs--only-in 'eemacs-bytes-mode '(eemacs-bytes-go eemacs-bytes-later eemacs-bytes-earlier eemacs-bytes-find eemacs-bytes-next eemacs-bytes-previous eemacs-bytes-text)
+                 "This file isn't shown as its bytes")
+
 (provide 'eemacs-preview-bytes)
 ;;; eemacs-preview-bytes.el ends here

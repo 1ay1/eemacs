@@ -217,7 +217,7 @@ the picture SPEC at the size the page gives it, never wider than the text."
                                (and eemacs--web-loading t))))))
                 ws)))
 
-(defun eemacs--web-url () (if eemacs--web-tab (car eemacs--web-page) (plist-get eww-data :url)))
+(defun eemacs--web-url () (if eemacs--web-tab (car eemacs--web-page) (plist-get (bound-and-true-p eww-data) :url)))
 (defun eemacs--web-name ()
   "What the page's tab is called: its title, else its site."
   (when eemacs-beginner
@@ -232,7 +232,8 @@ the picture SPEC at the size the page gives it, never wider than the text."
 
 (defun eemacs--web-try (f)
   "Run F, or say why it can't be done as the bar's buttons mean it."
-  (condition-case err (funcall f) (error (message "%s" (error-message-string err)))))
+  (if (not (derived-mode-p 'eww-mode)) (message "This isn't a web page")
+    (condition-case err (funcall f) (error (message "%s" (error-message-string err))))))
 
 (defun eemacs-web-back () "The page before." (interactive) (if eemacs--web-tab (eemacs--web-tell '(back)) (eemacs--web-try #'eww-back-url)))
 (defun eemacs-web-forward () "The page after." (interactive) (if eemacs--web-tab (eemacs--web-tell '(forward)) (eemacs--web-try #'eww-forward-url)))
@@ -243,7 +244,7 @@ the picture SPEC at the size the page gives it, never wider than the text."
         (eemacs--web-reading (eemacs--web-whole))
         (t (eemacs--web-try #'eww-readable))))
 (defun eemacs-web-outside () "Open the page in the system's browser." (interactive)
-  (eemacs--web-outside (eemacs--web-url)))
+  (eemacs--web-outside (or (eemacs--web-url) (user-error "This isn't a web page"))))
 (defun eemacs-web-address ()
   "Go to an address, or search the web for some words."
   (interactive)

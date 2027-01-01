@@ -407,6 +407,19 @@ its row lacks MISSING cells before it."
   (setq-local revert-buffer-function (lambda (&rest _) (eemacs--viewer-show) (set-visited-file-modtime) (set-buffer-modified-p nil))
               buffer-stale-function (lambda (&optional _n) (not (verify-visited-file-modtime)))))
 
+(defun eemacs--only-in (mode commands says)
+  "COMMANDS, asked for by name in a buffer that isn't in MODE, do nothing there but say what SAYS.
+They write over the text and close the buffer: a list of a database's tables came in place of a letter."
+  (dolist (c commands)
+    (advice-add c :before
+                (eval `(lambda (&rest _)
+                         (interactive (lambda (spec)
+                                        (unless (derived-mode-p ',mode) (user-error ,says))
+                                        (advice-eval-interactive-spec spec)))
+                         nil)
+                      t)
+                '((name . eemacs-only-in)))))
+
 (defun eemacs--viewer-show ()
   "Show this buffer's file again, as it is now."
   (let* ((how eemacs--preview-how) (b (current-buffer)))

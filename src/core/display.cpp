@@ -4,6 +4,7 @@
 #include <eemacs/core/display.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include <eemacs/core/edit.hpp>
@@ -489,10 +490,22 @@ const std::vector<DisplayMap::LineEdit>* DisplayMap::find(int l) const noexcept 
 bool DisplayMap::plain(int l) const {
     if (find(l)) return false;
     if (!cells_ || l < 0 || l >= doc_.line_count()) return true;
-    unsigned wide = 0;   // no early way out: vectorized, a megabyte's line is nothing
-    // (0xCC begins U+0300, the first accent that is drawn on the letter before it)
-    for (const char c : doc_.line(l)) wide |= static_cast<unsigned>(c == '\t') | static_cast<unsigned>(static_cast<unsigned char>(c) >= 0xCC);
-    return !wide;
+    const std::string_view s = doc_.line(l);
+    const auto look = [s] {
+        unsigned wide = 0;   // no early way out: vectorized, a megabyte's line is nothing
+        // (0xCC begins U+0300, the first accent that is drawn on the letter before it)
+        for (const char c : s) wide |= static_cast<unsigned>(c == '\t') | static_cast<unsigned>(static_cast<unsigned char>(c) >= 0xCC);
+        return !wide;
+    };
+    if (s.size() < 4096) return look();
+    // ... once: a frame asks it of the same line a dozen times
+    struct Known { std::uint64_t doc = 0; LineStamp stamp; std::string_view text; bool plain = false; };   // (text: compared by place, never read)
+    thread_local std::array<Known, 16> known;
+    const LineStamp stamp = doc_.stamp(l);
+    Known& k = known[static_cast<std::size_t>(l) % known.size()];
+    if (k.doc != doc_.id() || k.stamp != stamp || k.text.data() != s.data() || k.text.size() != s.size())
+        k = {.doc = doc_.id(), .stamp = stamp, .text = s, .plain = look()};
+    return k.plain;
 }
 
 std::vector<DisplayMap::LineEdit> DisplayMap::edits(int l) const {

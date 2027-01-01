@@ -143,5 +143,8 @@
     ,@(when eemacs--mail-parts `(("Save Attached Files…" ,(lambda () (call-interactively #'eemacs-mail-save)) "S")))
     ("Open as Text" ,#'eemacs-mail-text) nil))
 
+(eemacs--only-in 'eemacs-mail-view-mode '(eemacs-mail-list eemacs-mail-next eemacs-mail-previous eemacs-mail-later eemacs-mail-earlier eemacs-mail-text eemacs-mail-save)
+                 "This isn't a file of mail")
+
 (provide 'eemacs-preview-mail)
 ;;; eemacs-preview-mail.el ends here

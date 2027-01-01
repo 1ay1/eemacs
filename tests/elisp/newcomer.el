@@ -254,4 +254,18 @@
                    'help-fns--list-local-commands)
       (nc-is "the one without a key is told" (and (string-search "nc-nokey" ours) t) (eq mode 'nc-a-mode)))))
 
+;;; ── A command where it has nothing to do ─────────────────────────────────
+(save-window-excursion
+  (let ((b (find-file-noselect (nc-write "letter.txt" "Dear all\n"))) (eemacs-beginner t) (eemacs-command-titles nil))
+    (switch-to-buffer b) (insert "x")
+    (dolist (c '(eemacs-database-tables eemacs-database-later eemacs-archive-open eemacs-archive-extract-here eemacs-bytes-text eemacs-bytes-go eemacs-mail-text eemacs-mail-list
+                 eemacs-calc-clear eemacs-compare-done eemacs-web-outside eemacs-markdown-wrap eemacs-find-cut eemacs-settings-next-tab))
+      (nc-is (format "%s says so" c) (condition-case nil (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "1"))) (call-interactively c) 'done) (user-error 'said) (error 'err)) 'said)
+      (nc-is (format "%s leaves the text" c) (and (buffer-live-p b) (with-current-buffer b (list (buffer-string) (buffer-modified-p)))) '("xDear all\n" t)))
+    (let ((all '("eemacs-find-page-left" "eemacs-bytes-text" "eemacs-markdown-bold" "eemacs-web-find-type" "eemacs-fold" "calculator")))
+      (nc-is "nor is it offered" (eemacs-complete--here all) '("eemacs-fold" "calculator"))
+      (setq-local eemacs--md-on t)
+      (nc-is "but where it has" (eemacs-complete--here all) '("eemacs-markdown-bold" "eemacs-fold" "calculator")))
+    (nc-gone b)))
+
 (mapconcat #'identity (nreverse nc-bad) "")

@@ -212,6 +212,7 @@ struct CandidateView {
     std::string      keys;         // a command's binding ("C-x C-f"), or ""
     std::vector<int> matches;      // matched code-point indices
     bool             recent = false;   // a command run lately, listed first for it
+    std::string      title = {};       // what a beginner reads in place of `text` (a command of the editor's own)
 };
 
 struct MinibufferView {

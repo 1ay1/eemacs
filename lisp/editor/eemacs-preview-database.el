@@ -123,5 +123,8 @@
   `(,@(when (button-at (point)) `(("Show Its Rows" ,(lambda () (button-activate (button-at (point)))) "RET") nil))
     ,@(when eemacs--table `(("All Tables" ,#'eemacs-database-tables) ("Find…" ,(lambda () (call-interactively #'eemacs-database-find))) nil))))
 
+(eemacs--only-in 'eemacs-database-mode '(eemacs-database-show eemacs-database-tables eemacs-database-later eemacs-database-earlier eemacs-database-all eemacs-database-find)
+                 "This isn't a database")
+
 (provide 'eemacs-preview-database)
 ;;; eemacs-preview-database.el ends here

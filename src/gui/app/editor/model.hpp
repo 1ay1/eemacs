@@ -319,6 +319,7 @@ struct Model {
     std::optional<HoverTarget> hover;           // the card on screen
     std::optional<mayag::Vec2> pointer;         // where it last was
     std::optional<mayag::Vec2> menu_at;         // ... at the press that opened a context menu: it stays there
+    bool                       menu_by_key = false;    // a key was last: a menu Lisp opens is at the cursor, not at the pointer
     /// A file being dragged to a pane: its tab, from pane `window`; or, from
     /// the project panel, the file at `path` (`moved`: far enough to mean it).
     struct TabDrag { WindowId window{}; std::string name; bool moved = false; std::string path{}; };

@@ -169,10 +169,12 @@ std::atomic<std::int64_t> g_busy_ns{0};
 std::atomic<std::int64_t> g_told_ns{0};
 pthread_t                 g_lisp{};
 std::atomic<bool>         g_watched{false};   // that thread is there to ask
+std::atomic<bool>         g_telling{false};   // it is saying where it is
 
 void say(const char* text) { [[maybe_unused]] const auto n = ::write(STDERR_FILENO, text, std::strlen(text)); }
 
 void on_signal(int) {
+    struct Told { ~Told() { g_telling = false; } } told;
     say("eemacs: stalled in (innermost first):\n");
     int n = 0;
     for (const el::BtFrame* f = el::bt_top; f != nullptr && f-- > el::bt_base && n < 28; ++n) {
@@ -215,17 +217,22 @@ void watch() {
     const long every = e != nullptr ? std::atol(e) : 0;
     std::thread([ms, every] {
         std::int64_t told_at = 0;
+        bool         telling = false;
         for (;;) {
             std::this_thread::sleep_for(std::chrono::milliseconds(every > 0 ? std::min(every, 25L) : 25));
             const std::int64_t since = g_busy_ns.load(std::memory_order_relaxed);
             if (since == 0) continue;
             const std::int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            // (from the end of the last report: one that takes longer than EVERY
+            // was followed by the next at once, and Lisp never got on)
+            if (g_telling) { telling = true; continue; }
+            if (telling) { telling = false; told_at = now; }
             if (since == g_told_ns.load(std::memory_order_relaxed)) {
                 if (every <= 0 || now - told_at < every * 1'000'000) continue;
             } else if (now - since < ms * 1'000'000) continue;
             g_told_ns.store(since, std::memory_order_relaxed);
             told_at = now;
-            if (g_watched) ::pthread_kill(g_lisp, SIGUSR2);
+            if (g_watched) { g_telling = true; ::pthread_kill(g_lisp, SIGUSR2); }
         }
     }).detach();
 }
@@ -1487,6 +1494,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                         core::CandidateView cand{.text = str(nth(row, 0)), .annotation = str(nth(row, 1)),
                                                .keys = str(nth(row, 2))};
                         cand.recent = !el::nilp(nth(row, 4));
+                        cand.title = str(nth(row, 5));
                         for (el::Value i = nth(row, 3); el::consp(i); i = el::XCDR(i))
                             cand.matches.push_back(static_cast<int>(num(el::XCAR(i))));
                         v.rows.push_back(std::move(cand));

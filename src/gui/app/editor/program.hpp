@@ -419,6 +419,7 @@ struct App {
             if (beginner(m) && ev.key == mayag::Key::period && ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && !ev.mods.super && fix_hovered(m)) return {};
             if (auto key = emacs_key(ev)) {
                 clear_hover(m);   // a card about what was pointed at: typing has moved on
+                m.menu_by_key = true;
                 key_to_lisp(m, ev, *key);
             }
             return {};
@@ -460,7 +461,7 @@ struct App {
         // a press anywhere but on the project panel's rows takes the keys from it
         if (const auto t = decode(p.g.node); !t || !std::holds_alternative<target::SidebarRow>(*t)) m.tree_cursor.reset();
         // a menu this opens stays here (a submenu, in its menu's place)
-        if (const auto t = decode(p.g.node); !t || !std::holds_alternative<target::MenuItem>(*t)) m.menu_at = m.pointer, m.menu_scroll->offset = {};
+        if (const auto t = decode(p.g.node); !t || !std::holds_alternative<target::MenuItem>(*t)) m.menu_at = m.pointer, m.menu_by_key = false, m.menu_scroll->offset = {};
         m.tab_drag.reset();
         m.tab_rects.clear();
         if (const auto t = decode(p.g.node); t && p.g.button == mayag::MouseButton::left && beginner(m) && g_engine) {

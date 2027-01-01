@@ -1044,6 +1044,11 @@ void test_display_map() {
     CHECK(c->buffer_col(0, 1) == 0 && c->buffer_col(0, 3) == 1 && c->buffer_col(0, 4) == 1 && c->buffer_col(0, 8) == 3);
     CHECK(c->display_col(1, 1) == 2 && c->buffer_col(1, 2) == 1);
     CHECK(c->edits(2).empty() && c->display_col(2, 3) == 3);
+    // a long line is looked through once; two texts grown from the same one are each their own
+    const auto lng = Document::from(std::string(9000, 'a') + "\n", Lang::plain);
+    const auto flat = lng.apply(replace_range(lng, {0, 3}, {0, 3}, "b")), tabbed = lng.apply(replace_range(lng, {0, 3}, {0, 3}, "\t"));
+    const auto lf = DisplayMap::build({}, flat, 4)->with_cells(), lt = DisplayMap::build({}, tabbed, 4)->with_cells();
+    for (int i = 0; i < 2; ++i) CHECK(lf->plain(0) && !lt->plain(0) && lf->display_col(0, 8000) == 8000 && lt->display_col(0, 5) == 5 && lt->edits(0).size() == 1);
     // a conjunct is one, with its vowel signs (न्दी: two consonants and a sign, three cells); a consonant and its
     // sign alone are as they were; Tamil's pulli joins nothing
     const auto deva = Document::from("a\u0928\u094D\u0926\u0940b\n\u0939\u093F\n\u0B95\u0BCD\u0B95\n", Lang::plain);
@@ -1451,6 +1456,11 @@ int main() {
         CHECK(rows[0].command == Command::split_right && !rows[1].command);
         mb.rows[0].recent = true;
         CHECK(palette_rows(mb, zed)[0].group == "Recently used");
+        // a command of the editor's own that only Lisp has a name for reads by that name, among the editor's
+        mb.rows.push_back({.text = "eemacs-markdown-insert-table", .annotation = "Markdown: an empty table", .keys = {}, .matches = {}, .title = "Insert Table"});
+        CHECK(palette_rows(mb, zed).back().text == "Insert Table" && palette_rows(mb, zed).back().group == "Commands");
+        CHECK(palette_rows(mb, naming(Profile::emacs, false, false)).back().text == "eemacs-markdown-insert-table");
+        mb.rows.pop_back();
         mb.rows[0].recent = false;
         mb.input = "u";
         const auto typed = palette_rows(mb, zed);   // typed: the best matches need no heading

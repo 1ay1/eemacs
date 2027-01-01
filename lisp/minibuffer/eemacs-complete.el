@@ -43,12 +43,13 @@ used: the source decides what matches (a search, a server's answers).")
 
 (defvar eemacs-beginner nil
   "Non-nil in eemacs's Beginner profile (`eemacs-zed-mode' is on).")
+(declare-function eemacs--plain-title "eemacs-key-hints")
 
 (defun eemacs-complete-escape ()
   "Escape: close the minibuffer for a beginner; a Meta prefix otherwise."
   (interactive)
   (if eemacs-beginner
-      (abort-minibuffers)
+      (when (active-minibuffer-window) (abort-minibuffers))
     (setq unread-command-events (list 27))))
 
 (defvar eemacs-complete-map
@@ -263,6 +264,9 @@ beginner's palette: \"format\" finds Format Document before
 `format-find-file'.  Commands only their name matches stay in the list.
 With no INPUT, as Zed's palette: recently run commands, then the ones with
 a plain name in the frontend's order, then everything else."
+  (when (and eemacs-command-titles (not (assq 'eemacs-mc-next eemacs-command-titles)))   ; (the frontend sets the list when it is ready)
+    (setq eemacs-command-titles (append eemacs-command-titles eemacs-complete--own-titles)))
+  (setq cands (eemacs-complete--here cands))
   ;; an Emacs command a beginner's stands in for shows once ("Split Right")
   (let ((twice (make-hash-table :test 'equal)))
     (dolist (w eemacs-command-wrappers)
@@ -291,7 +295,8 @@ a plain name in the frontend's order, then everything else."
       (let (hits)
         (dolist (e eemacs-command-titles)
           (when (and (fboundp (car e)) (commandp (car e)))
-            (when-let* ((rank (eemacs-complete--plain-match words e)))
+            (when-let* ((rank (eemacs-complete--plain-match words e))
+                        ((eemacs-complete--here (list (symbol-name (car e))))))
               (push (cons rank (symbol-name (car e))) hits))))
         (setq hits (delete-dups (mapcar #'cdr (sort (nreverse hits) (lambda (a b) (< (car a) (car b)))))))
         (append hits (cl-remove-if (lambda (c) (member c hits)) cands))))))
@@ -317,6 +322,107 @@ named for them, and the rest of Emacs under names that read as words."
     (dolist (e eemacs-command-titles) (puthash (symbol-name (car e)) t titled))
     (seq-remove (lambda (c) (and (eemacs-complete--jargon-name-p c) (not (gethash c titled))))
                 cands)))
+
+(defconst eemacs-complete--places
+  (let ((any (lambda (prefix &rest names) (concat prefix (regexp-opt names) "\\'"))))
+    `(;; the keys of a page, a list or a field: nothing anyone asks for by name
+      ("-\\(?:-\\|\\(?:complete\\|popup\\|ext\\|settings\\|snippet\\|panel\\|find-page\\|row\\)-\\)" . nil)
+      ("-web-find-" . nil)
+      (,(funcall any "-find-" "copy" "cut" "delete-forward" "end" "enter" "home" "left" "right" "other-field" "replace-one" "replace-all"
+                 "select-all" "select-end" "select-home" "select-left" "select-right") . nil)
+      (,(funcall any "-markdown-" "wrap" "tab" "backtab" "enter" "follow-link" "preview" "beside") . nil)   ; (the last two are others' second names)
+      (,(funcall any "-" "tab" "backtab" "escape" "no-shortcut" "load-theme" "install-queued" "show-page" "page-up" "page-down" "mc-clear"
+                 "about" "choose-theme" "files-open") . nil)   ; (these three: others' second names)
+      ;; what only one kind of file or program has
+      ("-archive-" . (derived-mode-p 'eemacs-archive-mode))
+      ("-bytes-" . (derived-mode-p 'eemacs-bytes-mode))
+      ("-database-" . (derived-mode-p 'eemacs-database-mode))
+      (,(funcall any "-mail-" "list" "next" "previous" "earlier" "later" "save" "text") . (derived-mode-p 'eemacs-mail-view-mode))
+      ("-mail-next-field\\'" . (derived-mode-p 'message-mode))
+      ("-web-" . (derived-mode-p 'eemacs-browser-mode 'eww-mode))
+      ("-results-" . (derived-mode-p 'eemacs-results-mode))
+      ("-markdown-" . (bound-and-true-p eemacs--md-on))
+      ("-\\(?:next\\|previous\\|show\\)-sheet\\'" . (cdr (bound-and-true-p eemacs--sheets)))
+      ("-media-" . (eq (bound-and-true-p eemacs--shown-as) 'media))
+      ("-picture-keys\\'" . (eq (bound-and-true-p eemacs--shown-as) 'picture))
+      ("-picture-put-back\\'" . (bound-and-true-p eemacs--picture-trashed))
+      ("-calc-clear\\'" . (derived-mode-p 'calc-mode))
+      ("-compare-done\\'" . (derived-mode-p 'ediff-mode))
+      ;; what only a program that runs, or a server, has
+      (,(funcall any "-terminal-" "bottom" "clear" "close" "copy" "find" "interrupt" "next-pane" "paste" "quick-open" "select-all" "top")
+       . (and (fboundp 'eemacs-terminal-p) (eemacs-terminal-p)))
+      (,(funcall any "-terminal-" "next" "previous") . (bound-and-true-p eemacs--terminals))
+      (,(funcall any "-debug-" "into" "out" "over" "pause") . (bound-and-true-p eemacs-debug--status))
+      (,(concat "-remote-" (regexp-opt '("disconnect" "menu" "open-folder" "reconnect")) "\\'\\|-\\(?:up\\|down\\)load\\'")
+       . (and (fboundp 'eemacs-remote--current) (eemacs-remote--current)))))
+  "(REGEXP . FORM): the editor's commands that REGEXP finds are offered where FORM is so
+\(nil: nowhere, unless `eemacs-command-titles' names them).
+The first that finds one decides; one that none finds is offered everywhere.")
+(defvar eemacs-complete--place-of (make-hash-table :test 'equal :size 512) "NAME -> its entry of `eemacs-complete--places', or nil.")
+(defun eemacs-complete--place (c)
+  (let ((p (gethash c eemacs-complete--place-of 'unasked)))
+    (if (not (eq p 'unasked)) p
+      (puthash c (seq-find (lambda (p) (string-match-p (concat "\\`eemacs\\(?:" (car p) "\\)") c)) eemacs-complete--places) eemacs-complete--place-of))))
+(defun eemacs-complete--here (cands)
+  "CANDS, commands, without the editor's own that do nothing in the window the palette was opened from."
+  (let ((said (make-hash-table :test 'eq)) (w (minibuffer-selected-window)) (case-fold-search nil))
+    (with-current-buffer (if w (window-buffer w) (current-buffer))
+      (seq-filter (lambda (c)
+                    (or (not (string-prefix-p "eemacs-" c))
+                        (let ((place (eemacs-complete--place c)))
+                          (or (null place)
+                              (if (null (cdr place)) (assq (intern-soft c) eemacs-command-titles)   ; (a name was given to it after all)
+                                (let ((v (gethash place said 'unasked)))
+                                  (if (eq v 'unasked) (puthash place (and (eval (cdr place) t) t) said) v)))))))
+                  cands))))
+
+(defconst eemacs-complete--own-titles
+  '((eemacs-mc-next "Select Next Match" . "Select the word at the cursor; again, add a cursor at the next one like it")
+    (eemacs-mc-all "Select Every Match" . "A cursor at every place that is like the selection, or the word at the cursor")
+    (eemacs-mc-add-above "Add Cursor Above" . "One more cursor, on the line above")
+    (eemacs-mc-add-below "Add Cursor Below" . "One more cursor, on the line below")
+    (eemacs-newline-above "New Line Above" . "Start a line above this one")
+    (eemacs-newline-below "New Line Below" . "Start a line below this one")
+    (eemacs-undo-selection "Undo Selection" . "Take back the last cursor added, or the last change to what is selected")
+    (eemacs-find-all "Select Every Result" . "A cursor at each place the search found")
+    (eemacs-matching-bracket "Go to Matching Bracket" . "To the bracket that closes the one at the cursor, or opens it")
+    (eemacs-definition-beside "Go to Definition Beside" . "Open where the thing under the cursor is defined in a pane beside this one")
+    (eemacs-subword-left "Part of Word Left" . "Back to the start of a word's part, as in camelCase")
+    (eemacs-subword-right "Part of Word Right" . "To the end of a word's part, as in camelCase")
+    (eemacs-delete-subword-left "Delete Part of Word Left" . "Back to the start of a word's part, as in camelCase")
+    (eemacs-delete-subword-right "Delete Part of Word Right" . "To the end of a word's part, as in camelCase")
+    (eemacs-switch-recent "Recent Tabs" . "Go to the file used before this one")
+    (eemacs-switch-recent-back "Recent Tabs, the Other Way" . "Go to the file used the longest ago")
+    (eemacs-files-panel "Go to Project Panel" . "The arrows move among the files, Enter opens one")
+    (eemacs-close-window "Close Window or Workspace" . "Close this workspace; the last one closes the window")
+    (eemacs-save-as-is "Save without Formatting" . "Save the file just as it is")
+    (eemacs-view-bytes "Show as Bytes" . "Look at the file as the bytes it is made of")
+    (eemacs-stage-change "Stage This Change" . "Only the changed lines here go in the next commit")
+    (eemacs-git-commit "Commit What Is Ticked" . "Commit the files ticked in the Git panel, or every change when none is")
+    (eemacs-git-sync "Sync with Server" . "Take the server's commits in beside yours, then push both")
+    (eemacs-git-more "More Git Commands" . "Set changes aside, undo or change the last commit, switch branch")
+    (eemacs-terminal-toggle "Show or Hide Terminal" . "The terminal panel at the bottom")
+    (eemacs-terminal-next "Terminal: Next" . "") (eemacs-terminal-previous "Terminal: Previous" . "")
+    (eemacs-terminal-clear "Terminal: Clear" . "Empty it, with what scrolled away")
+    (eemacs-terminal-close "Terminal: Close" . "End what runs in it") (eemacs-terminal-find "Terminal: Find" . "Find in what was printed")
+    (eemacs-terminal-top "Terminal: Scroll to Top" . "The oldest output") (eemacs-terminal-bottom "Terminal: Scroll to Bottom" . "Back to the prompt")
+    (eemacs-debug-go "Debug: Continue" . "Go on to the next breakpoint, or start debugging")
+    (eemacs-debug-over "Debug: Step Over" . "Run this line") (eemacs-debug-into "Debug: Step Into" . "Go into the function this line calls")
+    (eemacs-debug-out "Debug: Step Out" . "Run to the end of this function") (eemacs-debug-pause "Debug: Pause" . "Stop the program where it is")
+    (eemacs-debug-restart "Debug: Start Again" . "Debug the same thing once more") (eemacs-debug-console "Debug: Output" . "What the program prints")
+    (eemacs-web-back "Web: Back" . "The page before") (eemacs-web-forward "Web: Forward" . "The page after") (eemacs-web-reload "Web: Reload" . "Get the page again")
+    (eemacs-web-reader "Web: Reader View" . "Only the page's main text, or all of it") (eemacs-web-find "Web: Find in Page" . "")
+    (eemacs-web-address "Web: Go to Address" . "An address, or words to search for") (eemacs-web-outside "Web: Open in System Browser" . "")
+    (eemacs-mail-setup "Set Up Mail" . "Read and send mail from an address of yours") (eemacs-news-setup "Set Up News" . "Newsgroups and mailing lists, open to everyone")
+    (eemacs-mail-next "Next Letter" . "") (eemacs-mail-previous "Previous Letter" . "") (eemacs-mail-list "All Letters" . "The list of this box's letters")
+    (eemacs-mail-save "Save Attached Files…" . "Put this letter's files in a folder") (eemacs-mail-text "Open Mail as Text" . "")
+    (eemacs-media-play "Play or Pause" . "") (eemacs-media-full-screen "Film on the Whole Screen" . "") (eemacs-media-screenshot "Save a Picture of the Film" . "")
+    (eemacs-calc-clear "Clear Calculator" . "") (eemacs-compare-done "End Comparison" . "The panes as they were before it")
+    (eemacs-results-open "Open This Result" . "") (eemacs-results-save "Save Every Changed File" . "")
+    (eemacs-remote-disconnect "Server: Disconnect" . "The files that are open stay on screen") (eemacs-remote-reconnect "Server: Connect Again" . "")
+    (eemacs-remote-open-folder "Server: Open Another Folder…" . "") (eemacs-remote-menu "Server…" . "What can be done about this project's server"))
+  "More of `eemacs-command-titles': the editor's commands that no menu of the frontend names.")
+
 (defconst eemacs-complete--acronyms
   '("HTML" "CSS" "JSON" "XML" "HTTP" "HTTPS" "URL" "URLS" "ASCII" "SQL" "PDF" "RSS" "RFC" "ISO" "API" "CSV" "TAB" "RET" "IRC" "FTP" "SSH" "GNU" "UTF" "CVS" "PNG" "SVG" "TLS")
   "Words in capitals that are no argument's name.")
@@ -493,20 +599,26 @@ runs in place of Emacs's (`eemacs-cut' for `kill-region'), set by the
 frontend from its command table.")
 
 (defvar eemacs-complete--asking-keys nil "Non-nil while looking up the key to show for a command.")
+(defun eemacs-complete--no-key-p (e)
+  "Is the event E none that is pressed: a click, a touch, a window that comes or goes?"
+  (and (symbolp e) (string-match-p "mouse\\|wheel\\|touch\\|pinch\\|drag-n-drop\\|-frame\\|-event\\|-bar\\|-window" (symbol-name e))))
 (defun eemacs-complete--key-for (sym)
   "The key to show for command SYM.  Emacs's choice (`where-is-internal'
 prefers ASCII sequences, so C-x C-f); with Zed's keys on, a single chord
 wins instead (Ctrl+Shift+F, not M-s p), as Zed's palette shows, and a
 command a beginner reaches through a wrapper shows the wrapper's key."
   (if (not (bound-and-true-p eemacs-zed-mode))
-      (where-is-internal sym nil t)
+      (let ((k (where-is-internal sym nil t)))
+        (if (seq-some #'eemacs-complete--no-key-p k)
+            (seq-find (lambda (k) (not (seq-some #'eemacs-complete--no-key-p k))) (where-is-internal sym))
+          k))
     (let* ((eemacs-complete--asking-keys t)
            (wrapper (cdr (assq sym eemacs-command-wrappers)))
            (keys (cl-remove-if (lambda (k) (let ((e (aref k 0)))   ; menu-bar, remap, mouse
                                              (or (consp e)
                                                  (and (symbolp e)
                                                       (or (memq e '(menu-bar tool-bar tab-bar remap header-line mode-line))
-                                                          (string-match-p "mouse\\|wheel" (symbol-name e)))))))
+                                                          (eemacs-complete--no-key-p e))))))
                                (append (and wrapper (where-is-internal wrapper nil nil))
                                        (where-is-internal sym nil nil)))))
       (setq keys (or (cl-remove-if (lambda (k) (member (vconcat k) (bound-and-true-p eemacs--alias-keys))) keys) keys))
@@ -538,10 +650,11 @@ documentation (two walks of every keymap, a handful of regexps) are the same.")
                                 (with-selected-window w
                                   (with-current-buffer (window-buffer w) (eemacs-complete--key-for sym)))
                               (eemacs-complete--key-for sym)))))
-            (doc (and sym (fboundp sym)
+            (titled (and sym eemacs-beginner (assq sym eemacs-command-titles)))
+            (doc (and sym (fboundp sym) (not titled)
                       (let ((d (ignore-errors (documentation sym t))))
                         (and d (eemacs-complete--plain-doc (car (split-string d "\n")))))))
-            (note (list (or doc "") (and key (eemacs-complete--key-text key)))))
+            (note (list (or (cddr titled) doc "") (and key (eemacs-complete--key-text key)))))
         (when notes (puthash cand note notes))
         note)))
     ('buffer
@@ -591,7 +704,8 @@ for a dynamic source, where the input occurs in it)."
 
 (defun eemacs-complete--state ()
   "For the frontends: nil, or (TOTAL INDEX OFFSET CATEGORY ROWS) with ROWS
-the shown candidates as (TEXT ANNOTATION KEY MATCHES RECENT)."
+the shown candidates as (TEXT ANNOTATION KEY MATCHES RECENT TITLE):
+TITLE is what a beginner reads for a command of the editor's own."
   (let ((mini (active-minibuffer-window)))
     (when mini
       (with-current-buffer (window-buffer mini)
@@ -603,7 +717,9 @@ the shown candidates as (TEXT ANNOTATION KEY MATCHES RECENT)."
                 (let* ((c (aref eemacs-complete--all i))
                        (ann (eemacs-complete--annotate (substring-no-properties c))))
                   (push (list (substring-no-properties c) (car ann) (cadr ann) (eemacs-complete--matches c)
-                              (and (eq eemacs-complete--category 'command) (< i eemacs-complete--recent)))
+                              (and (eq eemacs-complete--category 'command) (< i eemacs-complete--recent))
+                              (and eemacs-beginner (eq eemacs-complete--category 'command) (string-prefix-p "eemacs-" c)
+                                   (eemacs--plain-title (substring-no-properties c))))
                         rows))
                 (setq i (1+ i))))
             (list eemacs-complete--total eemacs-complete--index eemacs-complete--offset

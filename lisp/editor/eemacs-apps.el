@@ -156,6 +156,7 @@ light grey, made for a white page.)"
 (defun eemacs-compare-done ()
   "End the comparison, the windows as they were before it."
   (interactive)
+  (unless (derived-mode-p 'ediff-mode) (user-error "Nothing is being compared here"))
   (let ((before eemacs--compare-before))
     (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))) (ediff-quit nil))
     (setq eemacs--compare-before nil)

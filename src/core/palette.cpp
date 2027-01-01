@@ -156,14 +156,15 @@ std::vector<PaletteRow> palette_rows(const MinibufferView& mb, const Naming& n) 
         }
         if (plain) {
             const auto known = command_named(r.text);
-            row.text = known ? std::string(label_for(n, *known)) : readable(r.text);
+            row.text = known ? std::string(label_for(n, *known)) : !r.title.empty() ? r.title : readable(r.text);
             if (known) row.annotation = std::string(info(*known).summary);
+            const bool own = known || !r.title.empty();
             // Emacs's own commands, in Emacs's words, come under a heading
             row.command = known;
             if (r.recent) row.group = "Recently used";
-            else if (known && browsing) row.group = "Commands";
-            else if (!known && (plain_seen || browsing)) row.group = "More commands";
-            plain_seen |= known.has_value();
+            else if (own && browsing) row.group = "Commands";
+            else if (!own && (plain_seen || browsing)) row.group = "More commands";
+            plain_seen |= own;
             row.matches = orderless(row.text, mb.input).value_or(std::vector<int>{});
         }
         // Emacs describes Ctrl+Shift+I and Ctrl+Shift+M as the control characters they are

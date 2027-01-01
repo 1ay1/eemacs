@@ -214,5 +214,7 @@
                   ("Copy Name" ,(lambda () (kill-new (eemacs--packed-path f)) (message "Copied"))) nil))
       ("Extract Here" ,#'eemacs-archive-extract-here) ("Extract To…" ,#'eemacs-archive-extract-to) ("Find a File…" ,(lambda () (call-interactively #'eemacs-archive-find))) nil)))
 
+(eemacs--only-in 'eemacs-archive-mode '(eemacs-archive-open eemacs-archive-find eemacs-archive-extract-here eemacs-archive-extract-to) "This isn't an archive")
+
 (provide 'eemacs-preview-archive)
 ;;; eemacs-preview-archive.el ends here
