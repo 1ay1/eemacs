@@ -73,7 +73,26 @@ lines, which the frontend keeps the proportions of."
             (cons (cons (- (nth 2 e) (nth 0 e)) (- (nth 3 e) (nth 1 e)))
                   (mapcar #'eemacs--layout (cddr tree)))))))
 
+;; What the world calls a language or a kind of file, where Emacs has a name of its own for it.
+(defconst eemacs--plain-mode-names
+  '(("HTML+" . "HTML") ("nXML" . "XML") ("Shell-script" . "Shell Script") ("Elisp" . "Emacs Lisp") ("ObjC" . "Objective-C")
+    ("F90" . "Fortran") ("GNUmakefile" . "Makefile") ("BSDmakefile" . "Makefile") ("ReST" . "reStructuredText") ("Bat" . "Batch")
+    ("sed" . "Sed") ("Assembler" . "Assembly") ("Visual Basic .NET" . "Visual Basic")))
+(defconst eemacs--plain-file-names
+  '(("csv" . "CSV") ("tsv" . "TSV") ("psv" . "Table") ("log" . "Log") ("ini" . "INI") ("env" . "Environment") ("svg" . "SVG") ("toml" . "TOML")
+    ("properties" . "Properties") ("desktop" . "Desktop Entry"))
+  "By a file's ending, where the mode says less than that does.")
+(defun eemacs--plain-mode-name (s)
+  "S, a mode's name, as a newcomer knows it."
+  (or (and (or (member s '("Fundamental" "Plain Text" "nXML")) (string-prefix-p "Conf[" s))
+           (cdr (assoc (downcase (or (and buffer-file-name (file-name-extension buffer-file-name)) "")) eemacs--plain-file-names)))
+      (cdr (assoc s eemacs--plain-mode-names))
+      (and (string-prefix-p "Conf[" s) "Configuration")
+      (and (string-prefix-p "SQL[" s) "SQL")
+      s))
 (defun eemacs--mode-name ()
+  (let ((s (eemacs--mode-name-1))) (if (bound-and-true-p eemacs-beginner) (eemacs--plain-mode-name s) s)))
+(defun eemacs--mode-name-1 ()
   (let ((s (condition-case nil (format-mode-line mode-name 0) (error ""))))
     (cond ((equal s "")
            (capitalize (replace-regexp-in-string "-mode\\'" "" (symbol-name major-mode))))

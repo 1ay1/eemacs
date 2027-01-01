@@ -2,6 +2,7 @@
 
 #include <maya/dsl.hpp>
 
+#include <eemacs/core/commands.hpp>
 #include <eemacs/tui/core/glyphs.hpp>
 #include <eemacs/tui/core/chip.hpp>
 #include <eemacs/tui/core/lisp_face.hpp>
@@ -59,7 +60,7 @@ Element EchoArea::view() const {
         if (d.errors && d.warnings) probs.add("  ");
         if (d.warnings) probs.add(glyph::warning, Face::echo_warning).add(" " + std::to_string(d.warnings), Face::mode_line_dim);
         if (!d.any()) probs.add(glyph::check, Face::menu_check).add(" No problems", Face::mode_line_dim);
-        add(ModeSeg::diagnostics, std::move(probs));
+        if (d.any() || eemacs::core::mode_checked(s.buffer.major_mode)) add(ModeSeg::diagnostics, std::move(probs));
         Runs pos;
         pos.add("Ln " + std::to_string(s.point.line + 1) + ", Col " + std::to_string(s.point.col + 1), Face::mode_line_dim);
         add(ModeSeg::position, std::move(pos));

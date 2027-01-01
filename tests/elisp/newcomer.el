@@ -268,6 +268,13 @@
       (nc-is "but where it has" (eemacs-complete--here all) '("eemacs-markdown-bold" "eemacs-fold" "calculator")))
     (nc-gone b)))
 
+;;; ── A file is called what everyone calls it ──────────────────────────────
+(let ((names (lambda (beginner) (let ((eemacs-beginner beginner))
+               (mapcar (lambda (n) (let* ((b (find-file-noselect (nc-write (concat "names/" n) "x\n")))) (prog1 (with-current-buffer b (eemacs--mode-name)) (nc-gone b))))
+                       '("a.html" "a.xml" "a.svg" "a.csv" "a.ini" "a.service" "a.sql" "a.sh" "Makefile" "a.c"))))))
+  (nc-is "the names of files" (funcall names t) '("HTML" "XML" "SVG" "CSV" "INI" "Configuration" "SQL" "Shell Script" "Makefile" "C"))
+  (nc-is "Emacs's own in Emacs Mode" (seq-take (funcall names nil) 2) '("HTML+" "nXML")))
+
 ;;; ── A C++ file without modules isn't looked through for them ─────────────
 (require 'cc-mode)
 (nc-is "modules are where a statement starts"

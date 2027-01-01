@@ -628,6 +628,12 @@ std::string friendly_mode(std::string_view major) {
     return std::string(major);
 }
 
+bool mode_checked(std::string_view friendly) {
+    for (const std::string_view viewer : {"Archive", "Bytes", "Database", "Mail", "Folder"})
+        if (friendly == viewer) return false;
+    return true;
+}
+
 std::optional<std::vector<int>> orderless(std::string_view text, std::string_view input) {
     std::vector<int> hits;
     const auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };

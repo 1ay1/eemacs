@@ -183,7 +183,7 @@ Frame frame(const Model& m) {
             if (w.selected) {
                 status = FrameStatus{.window = w.id, .buffer = w.buffer, .point = w.vp.point,
                                      .page = w.page.has_value() || w.find_page.has_value() || w.markdown || w.picture || w.table || w.pages || w.web_view || is_terminal(w.buffer.name),   // a shell, a search or a web page has no problems or language to report
-                                     .problems = look_opt(m, eemacs::core::Setting::status_problems) != 0,
+                                     .problems = look_opt(m, eemacs::core::Setting::status_problems) != 0 && eemacs::core::mode_checked(w.buffer.major_mode),
                                      .position = look_opt(m, eemacs::core::Setting::status_position) != 0,
                                      .branch = look_opt(m, eemacs::core::Setting::status_branch) != 0,
                                      .language = look_opt(m, eemacs::core::Setting::status_language) != 0};

@@ -124,6 +124,9 @@ void set_own_keys(std::string_view spec);
 
 /// "ELisp/l" → "Emacs Lisp": a major mode as a beginner would say it.
 [[nodiscard]] std::string friendly_mode(std::string_view major);
+/// Does anything look for problems in a file of this (friendly) mode? Not in
+/// an archive, a database or a file's bytes, which are only looked at.
+[[nodiscard]] bool mode_checked(std::string_view friendly);
 /// "tokyo-night" as a beginner reads it: "Tokyo Night".
 [[nodiscard]] std::string friendly_theme(std::string_view name);
 
