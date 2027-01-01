@@ -166,10 +166,11 @@
        ("M-0" ,(lambda () (interactive) (eemacs--go-tab nil)))))
   (eemacs--bind eemacs-zed-map k c))
 ;; the arrows go by rows where long lines wrap
-(pcase-dolist (`(,from . ,to) '((next-line . eemacs-row-down) (previous-line . eemacs-row-up) (move-beginning-of-line . eemacs-row-start)
+(pcase-dolist (`(,from . ,to) '((next-line . eemacs-row-down) (previous-line . eemacs-row-up)
                                 (move-end-of-line . eemacs-row-end) (scroll-up-command . eemacs-page-down) (scroll-down-command . eemacs-page-up)))
   (define-key eemacs-zed-map (vector 'remap from)
               `(menu-item "" ,to :filter ,(lambda (c) (and (not (minibufferp)) (eemacs--wrap-cols) c)))))
+(define-key eemacs-zed-map [remap move-beginning-of-line] '(menu-item "" eemacs-row-start :filter eemacs--where-typed))
 ;; Ctrl+1..9 go to a pane (Emacs's would repeat the next key that many times)
 (dotimes (i 9) (eemacs--bind eemacs-zed-ctrl-map (format "C-%d" (1+ i)) (eemacs--focus-pane i)))
 ;; while finding, as in Zed's bar

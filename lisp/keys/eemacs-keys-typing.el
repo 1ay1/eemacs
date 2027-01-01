@@ -3,7 +3,12 @@
 ;;; Most characters never pair, and asking (`electric-pair-syntax-info') has a
 ;;; parser read the whole change first: longer than a frame in a big file.
 
+(require 'cl-lib)
 (defvar eemacs--parses)
+
+;; A keyboard has both: Delete takes what is after the cursor.  (Emacs starts as
+;; on a terminal that has one of them, and turns this on for a window.)
+(dolist (k '([delete] [kp-delete])) (define-key local-function-key-map k [deletechar]))
 
 (defun eemacs--apostrophe-p ()
   "Was the ' just typed one of a word (don't, x'), and no quote?  f'...' and b'x' are quotes, and so is one typed over."
@@ -38,7 +43,32 @@
            (memq (get-char-code-property c 'general-category) '(Mn Me)))))
 (defun eemacs--inside-cluster-p (pos)
   (and (> pos (point-min)) (< pos (point-max))
-       (or (eemacs--joins-before-p (char-after pos)) (eq (char-before pos) #x200d))))
+       (or (eemacs--joins-before-p (char-after pos)) (eq (char-before pos) #x200d)
+           ;; a flag is two letters
+           (and (<= #x1f1e6 (char-after pos) #x1f1ff)
+                (save-excursion (goto-char pos) (cl-oddp (skip-chars-backward "\U0001F1E6-\U0001F1FF")))))))
+(defun eemacs--erase-cluster (f n &rest more)
+  "Backspace after an emoji takes all of it: a family less its child is nothing anybody typed.
+\(An accent is taken off its letter, as everywhere.)"
+  (let ((c (char-before)) (to (point)))
+    (if (not (and (eql n 1) c (>= c #x200d) (bound-and-true-p eemacs-zed-mode) (not (use-region-p))
+                  (or (memq c '(#x200d #xfe0f #x20e3)) (>= c #x1f1e6))))
+        (apply f n more)
+      (let ((from (save-excursion
+                    (forward-char -1)
+                    (while (eemacs--inside-cluster-p (point)) (forward-char -1))
+                    (point))))
+        (if (= from (1- to)) (apply f n more) (delete-region from to))))))
+(dolist (f '(delete-backward-char backward-delete-char-untabify))
+  (advice-add f :around #'eemacs--erase-cluster '((name . eemacs-cluster))))
+(advice-add 'delete-forward-char :around
+            (lambda (f n &rest more)
+              (let ((from (point)) (to (1+ (point))))
+                (if (not (and (eql n 1) (bound-and-true-p eemacs-zed-mode) (not (use-region-p)) (eemacs--inside-cluster-p to)))
+                    (apply f n more)
+                  (while (eemacs--inside-cluster-p to) (setq to (1+ to)))
+                  (delete-region from to))))
+            '((name . eemacs-cluster)))
 (defvar-local eemacs--cluster-was nil "Where the cursor was before the command that is running.")
 (defun eemacs--cluster-note () (setq eemacs--cluster-was (point)))
 (defun eemacs--cluster-snap ()

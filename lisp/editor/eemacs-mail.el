@@ -216,7 +216,7 @@
                  (ignore-errors (completion-at-point)) (/= tick (buffer-chars-modified-tick)))
       (forward-line 1)
       ;; (what the mail program writes is not for filling in)
-      (while (and (message-point-in-header-p) (not (looking-at-p "\\(To\\|Cc\\|Bcc\\|Subject\\|Newsgroups\\):"))) (forward-line 1))
+      (while (and (not (eobp)) (message-point-in-header-p) (not (looking-at-p "\\(To\\|Cc\\|Bcc\\|Subject\\|Newsgroups\\):"))) (forward-line 1))
       (if (message-point-in-header-p) (end-of-line) (message-goto-body)))))
 (with-eval-after-load 'message
   (advice-add 'message-send :before #'eemacs-mail--before-send)

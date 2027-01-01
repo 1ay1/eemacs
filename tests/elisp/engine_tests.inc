@@ -1012,7 +1012,7 @@ void test_engine() {
         CHECK(e.eval("(list make-backup-files delete-selection-mode)") == "(t nil)");
         // a Mac: Ctrl stays Emacs's text keys, Zed's are on Cmd
         (void)e.eval("(eemacs-set-profile 'beginner 'mac)");
-        CHECK(e.eval("(key-binding (kbd \"C-a\"))") == "move-beginning-of-line");
+        CHECK(e.eval("(key-binding (kbd \"C-a\"))") == "eemacs-row-start");   // (the first letter, then the edge)
         CHECK(e.eval("(key-binding (kbd \"s-s\"))") == "eemacs-save");
         (void)e.eval("(eemacs-set-profile 'emacs 'pc)");
         (void)e.eval("(kill-buffer)");

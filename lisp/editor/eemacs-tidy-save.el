@@ -10,8 +10,11 @@
 one newline, as Zed does.  (Not in Markdown, where two spaces end a line;
 Save Without Formatting leaves everything as it is.)"
   :type 'boolean :group 'eemacs)
+(defconst eemacs--spaces-count "\\.\\(?:csv\\|tsv\\|tab\\|psv\\|snap\\|ambr\\|rej\\)\\'"
+  "Files where a space or tab at a line's end is part of what they say (a table's last column, empty).")
 (defun eemacs--tidy-before-save ()
   (when (and eemacs-beginner eemacs-tidy-on-save buffer-file-name (not buffer-read-only)
+             (not (let ((case-fold-search t)) (string-match-p eemacs--spaces-count buffer-file-name)))
              (not (derived-mode-p 'eemacs-plain-mode 'diff-mode)) (< (buffer-size) 5000000)
              (not (and (bound-and-true-p editorconfig-mode) (locate-dominating-file buffer-file-name ".editorconfig"))))
     (save-excursion

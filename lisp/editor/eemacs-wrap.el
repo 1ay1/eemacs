@@ -72,10 +72,12 @@ Text and Markdown always do, for a beginner." :type 'boolean :group 'eemacs)
 (defun eemacs-row-down (&optional n) "Down a row." (interactive "^p") (eemacs--move-rows (or n 1)))
 (defun eemacs-row-up (&optional n) "Up a row." (interactive "^p") (eemacs--move-rows (- (or n 1))))
 (defun eemacs-row-start ()
-  "To the start of the row, then of the line."
+  "To the start of the row, then to the line's first letter, then to the very start."
   (interactive "^")
-  (let* ((bol (line-beginning-position)) (rows (eemacs--rows-here)) (s (+ bol (nth (eemacs--row-at rows (- (point) bol)) (cdr rows)))))
-    (goto-char (if (= s (point)) bol s))))
+  (let* ((bol (line-beginning-position)) (rows (and (eemacs--wrap-cols) (eemacs--rows-here)))
+         (s (if rows (+ bol (nth (eemacs--row-at rows (- (point) bol)) (cdr rows))) bol))
+         (text (save-excursion (back-to-indentation) (point))))
+    (goto-char (cond ((and (> s text) (/= s (point))) s) ((/= text (point)) text) (t bol)))))
 (defun eemacs-row-end ()
   "To the end of the row, then of the line."
   (interactive "^")
