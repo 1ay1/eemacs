@@ -34,7 +34,7 @@ Node PanelRow::view(const Ctx& c) const {
                                                   : icon(c, r.kind == Row::Kind::open ? Icon::chevron_down : Icon::chevron_right, 10,
                                                          Rgb_(face::fg_dim)));
     bool kind_said = false;   // a definition: its kind is a tile (the word beside it would say it twice)
-    if (r.kind == Row::Kind::item) cells.push_back(symbol_badge(l, r.detail, &kind_said).view(c));
+    if (r.kind == Row::Kind::item && !r.detail.empty()) cells.push_back(symbol_badge(l, r.detail, &kind_said).view(c));
     const auto ink = r.current || value || r.kind == Row::Kind::item ? face::fg_default : r.letter ? status : face::fg_dim;
     cells.push_back(head ? (text_owned(r.label) | font(l.ui_small) | semibold | fg(ink)).build()
                          : (text_owned(r.label) | font(l.ui) | when(r.current && r.kind == Row::Kind::item, semibold) | fg(ink) | ellipsis |

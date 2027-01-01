@@ -27,7 +27,7 @@ Node SidePanel::view(const Ctx& c) const {
     parts.push_back(scroll ? (v(std::move(body)) | mayag::dsl::scroll(*scroll, mayag::ScrollAxis::vertical) | grow() | min_size(0, 0) | clip).build()
                            : (v(std::move(body)) | grow() | min_size(0, 0) | clip).build());
 
-    // ── what the panel can do: its buttons, the first two on one line ───
+    // ── what the panel can do: its buttons, as many on a line as fit ─────
     if (!panel.buttons.empty()) {
         std::vector<Node> bs;
         for (std::size_t k = 0; k < panel.buttons.size(); ++k) {
@@ -35,12 +35,7 @@ Node SidePanel::view(const Ctx& c) const {
             bs.push_back(Button{.look = l, .text = b.label, .target = target::Act{Do::panel_button, static_cast<std::uint16_t>(k)},
                                 .primary = b.primary, .grow = b.primary}.view(c));
         }
-        std::vector<Node> under;
-        while (bs.size() > 2) under.insert(under.begin(), std::move(bs.back())), bs.pop_back();
-        std::vector<Node> rows;
-        rows.push_back(h_list(std::move(bs), 6).build());
-        if (!under.empty()) rows.push_back(h_list(std::move(under), 6).build());
-        parts.push_back((v(node(Hairline{}.view(c)), v_list(std::move(rows), 6) | pad(8, 8))).build());
+        parts.push_back((v(node(Hairline{}.view(c)), h_list(std::move(bs), 6) | wrap | pad(8, 8))).build());
     }
     return (v_list(std::move(parts)) | width(pw - 1) | min_size(pw - 1, 0) | bg(face::bg_bar) |
             role(mayag::a11y::Role::list) | label(panel.title))
