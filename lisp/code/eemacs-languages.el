@@ -11,6 +11,7 @@
 ;;; together).  A package for the language (kotlin-mode, from the Extensions
 ;;; page) takes over when it is installed: its files are listed before these.
 
+(defvar c-module-key)
 (require 'cl-lib)
 
 (defconst eemacs--code-languages
@@ -1126,6 +1127,26 @@ module and PerlNavigator is not here."
 (add-to-list 'auto-mode-alist '("/\\(?:[[:alnum:]_.-]*requirements\\(?:[._-][[:alnum:]_.-]*\\)?\\|constraints\\)\\.txt\\'" . eemacs-requirements-mode))
 (when-let* ((config (cl-find-if (lambda (e) (and (eq (cdr e) 'conf-mode-maybe) (string-match-p (car e) "/config.x"))) auto-mode-alist)))
   (setq auto-mode-alist (append (delq config auto-mode-alist) (list config))))
+
+;; cc-mode looks at the start of each statement it is told of for a C++20 module's words, by walking back over the
+;; whole file as one opens, when a raw string with a bracket in it still trips that walk: half the time a file of
+;; 100 kB took to open.  It does nothing where no statement of the file starts with such a word.
+(defun eemacs--c++-modules-p ()
+  "May a statement of this C++ file start with `import', `module' or `export'?"
+  (save-excursion
+    (goto-char (point-min))
+    (let (found)
+      (while (and (not found) (re-search-forward c-module-key nil t))
+        (save-excursion
+          (goto-char (match-beginning 0))
+          (skip-chars-backward " \t")
+          (setq found (or (bolp) (memq (char-before) '(?\; ?{ ?} ?\) ?: ?>)) (and (eq (char-before) ?/) (eq (char-before (1- (point))) ?*))))))
+      (and found t))))
+(with-eval-after-load 'cc-engine
+  (advice-add 'c-before-after-change-check-c++-modules :around
+              (lambda (f beg end &rest more)
+                (when (or (< (- end beg) 5000) (eemacs--c++-modules-p)) (apply f beg end more)))
+              '((name . eemacs-modules-there))))
 
 (provide 'eemacs-languages)
 ;;; eemacs-languages.el ends here

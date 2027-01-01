@@ -268,4 +268,11 @@
       (nc-is "but where it has" (eemacs-complete--here all) '("eemacs-markdown-bold" "eemacs-fold" "calculator")))
     (nc-gone b)))
 
+;;; ── A C++ file without modules isn't looked through for them ─────────────
+(require 'cc-mode)
+(nc-is "modules are where a statement starts"
+       (mapcar (lambda (text) (with-temp-buffer (insert text) (delay-mode-hooks (c++-mode)) (eemacs--c++-modules-p)))
+               '("// a module may\nvoid f(int module);\n" "int x;\n  import std;\n" "export module a;" "int x; import <vector>;" "/* c */ module;\n" "int y;\n"))
+       '(nil t t t t nil))
+
 (mapconcat #'identity (nreverse nc-bad) "")

@@ -157,7 +157,8 @@ first Ctrl+Shift+P."
       (setq eemacs-complete--commands
             (cons (list (length features) (length load-history))
                   (eemacs-complete--plain-only
-                   (eemacs-complete--sort (all-completions "" obarray #'commandp) "")))))))
+                   (eemacs-complete--sort (all-completions "" obarray #'commandp) "")))))
+    (dolist (c (cdr eemacs-complete--commands)) (when (string-prefix-p "eemacs-" c) (eemacs-complete--place c)))))
 (unless noninteractive (run-with-idle-timer 2 nil #'eemacs-complete--warm))
 
 (defun eemacs-complete--compute-table ()
