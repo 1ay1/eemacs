@@ -22,6 +22,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <eemacs/core/own_program.hpp>
+
 extern char** environ;
 
 namespace eemacs::app::web {
@@ -293,10 +295,8 @@ void take_scrolls(Tab& t) {
 
 bool start(const std::string& name) {
     web::end(name);   // (not std's)
-    std::error_code ec;
-    auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (ec) return false;
-    if (!std::filesystem::exists(self, ec)) self = "/proc/self/exe";   // (a new version took its place: this one still runs)
+    const std::filesystem::path self = core::own_program();
+    if (self.empty()) return false;
     auto s = std::make_shared<Session>();
     s->name = name;
     static int count = 0;

@@ -24,6 +24,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <eemacs/core/own_program.hpp>
+
 namespace eemacs::app::launch {
 
 namespace {
@@ -128,11 +130,8 @@ std::optional<int> dispatch(int argc, char** argv) {
     std::vector<char*> av;
     for (auto& a : args) av.push_back(a.data());
     av.push_back(nullptr);
-    std::error_code ec;
-    if (const auto self = std::filesystem::read_symlink("/proc/self/exe", ec); !ec) {
-        const auto tui = self.parent_path() / "eemacs-tui";
-        ::execv(tui.c_str(), av.data());
-    }
+    const auto tui = std::filesystem::path(eemacs::core::own_program()).parent_path() / "eemacs-tui";
+    ::execv(tui.c_str(), av.data());
     ::execvp("eemacs-tui", av.data());
     std::fprintf(stderr, "eemacs: can't start the terminal editor (eemacs-tui): %s\n", std::strerror(errno));
     return 1;

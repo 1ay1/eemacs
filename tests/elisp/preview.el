@@ -115,11 +115,12 @@
 (pv-is "asked" (cdr (car eemacs--shell-requests)) "media\t7\tgo\t83")
 
 ;; a file of 40 GB (all hole) opens at once, whatever its name: it is looked at a piece at a time
+;; (by this program, which a test doesn't have: another eemacs is never started for it)
 (dolist (name '("huge.bin" "huge.txt" "huge.md"))
   (let ((f (pv-file name "text, it says")) (eemacs-beginner t))
     (call-process "truncate" nil nil nil "-s" "40G" f)
     (let ((b (find-file-noselect f)))
-      (unwind-protect (with-current-buffer b (pv-is name (list (derived-mode-p 'eemacs-viewer-mode) (< (buffer-size) 5000000)) '(eemacs-viewer-mode t))) (kill-buffer b) (delete-file f)))))
+      (unwind-protect (with-current-buffer b (pv-is name (list (derived-mode-p 'eemacs-viewer-mode) (< (buffer-size) 5000000) (get-process "eemacs-office")) '(eemacs-viewer-mode t nil))) (kill-buffer b) (delete-file f)))))
 ;; in Emacs Mode too, and when it is asked for as it is; there nothing asks "really open?" first
 (dolist (raw '(nil t))
   (let ((f (pv-file "huge.iso2" "x")) (eemacs-beginner nil) (inhibit-interaction t))

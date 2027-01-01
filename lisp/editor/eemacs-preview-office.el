@@ -12,10 +12,12 @@
 (defun eemacs--office-run (args then &optional apart)
   "Have this program read a file as ARGS say; THEN is called in this buffer with what it wrote, or with nil and why not.
 What was asked for before is no longer wanted, unless one of them is APART."
-  (let ((b (current-buffer)) (out (generate-new-buffer " *office*")) (why (generate-new-buffer " *office errors*")) (process-connection-type nil) p)
+  ;; (never the `eemacs' of PATH: an older one opens a window for words it doesn't know)
+  (if (not eemacs--self) (funcall then nil "This eemacs doesn't know its own program, which reads it.")
+   (let ((b (current-buffer)) (out (generate-new-buffer " *office*")) (why (generate-new-buffer " *office errors*")) (process-connection-type nil) p)
     (when (and (not apart) (process-live-p eemacs--preview-process)) (delete-process eemacs--preview-process))
     (setq p
-          (make-process :name "eemacs-office" :buffer out :command (cons (or eemacs--self "eemacs") args) :connection-type 'pipe :noquery (not apart) :coding 'utf-8-unix
+          (make-process :name "eemacs-office" :buffer out :command (cons eemacs--self args) :connection-type 'pipe :noquery (not apart) :coding 'utf-8-unix
                         :stderr (make-pipe-process :name "eemacs-office-errors" :buffer why :noquery t :sentinel #'ignore)
                         :sentinel (lambda (p _e)
                                     (when (memq (process-status p) '(exit signal))
@@ -24,7 +26,7 @@ What was asked for before is no longer wanted, unless one of them is APART."
                                         (let ((said (and mine fine (with-current-buffer out (buffer-string)))) (error (with-current-buffer why (string-trim (buffer-string)))))
                                           (kill-buffer out) (when-let* ((e (get-buffer-process why))) (delete-process e)) (kill-buffer why)
                                           (when mine (with-current-buffer b (funcall then said (if (string-empty-p error) "Reading it took too long." error))))))))))
-    (unless apart (setq eemacs--preview-process p))))
+    (unless apart (setq eemacs--preview-process p)))))
 (defun eemacs--header-acts (acts)
   "ACTS, (LABEL . COMMAND) each, as pieces of a `header-line-format' to click on."
   (mapcar (lambda (a)

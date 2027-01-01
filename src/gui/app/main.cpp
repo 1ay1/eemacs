@@ -17,6 +17,7 @@
 #include <eemacs/media/player.hpp>
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/mouse.hpp>
+#include <eemacs/core/own_program.hpp>
 #include <eemacs/office/office.hpp>
 #include "editor/web_canvas.hpp"
 #include "editor/web_fonts.hpp"
@@ -111,9 +112,8 @@ int main(int argc, char** argv) {
         }
         mayag::startup::mark("backend started");
         // "New Window" and "Open Project" start this program again
-        std::error_code ec;
-        if (const auto self = std::filesystem::read_symlink("/proc/self/exe", ec); !ec && eemacs::app::g_engine)
-            eemacs::app::g_engine->post("(setq eemacs-program " + eemacs::core::mouse::lisp_str(self.string()) + ")");
+        if (const auto self = eemacs::core::own_program(); !self.empty() && eemacs::app::g_engine)
+            eemacs::app::g_engine->post("(setq eemacs-program " + eemacs::core::mouse::lisp_str(self) + ")");
         eemacs::app::launch::started();
         return {};
     };

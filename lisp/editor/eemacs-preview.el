@@ -166,7 +166,7 @@ HOW is a plist like those of `eemacs-previews'; :shows is a document unless it s
 
 (defun eemacs--preview-run (from b command)
   "B shows the Markdown COMMAND makes of FROM's text."
-  (let* ((file (buffer-local-value 'buffer-file-name from)) (self (eq (car command) :self)) (program (if self (or eemacs--self "eemacs") (car command)))
+  (let* ((file (buffer-local-value 'buffer-file-name from)) (self (eq (car command) :self)) (program (if self eemacs--self (car command)))
          (args (delq nil (mapcar (lambda (a) (pcase a
                                                (:file (file-local-name file))
                                                (:name (file-name-nondirectory (or file (buffer-name from))))
@@ -176,8 +176,8 @@ HOW is a plist like those of `eemacs-previews'; :shows is a document unless it s
                                  (cdr command))))
          (had (buffer-local-value 'eemacs--preview-process b)))
     (when (process-live-p had) (delete-process had))
-    (if (not (executable-find program))
-        (eemacs--preview-say b (format "# %s isn't installed\n\nThis kind of file is shown with the help of `%s`. Install it and open the preview again.\n" program program))
+    (if (not (and program (executable-find program)))
+        (eemacs--preview-say b (if self "**This file can't be shown.** This eemacs doesn't know its own program, which reads it.\n" (format "# %s isn't installed\n\nThis kind of file is shown with the help of `%s`. Install it and open the preview again.\n" program program)))
       (let* ((out (generate-new-buffer " *preview*")) (process-connection-type nil) (default-directory (buffer-local-value 'default-directory from))
              (p (make-process :name "eemacs-preview" :buffer out :command (cons program args) :connection-type 'pipe :noquery t :coding 'utf-8-unix
                               :stderr (get-buffer-create " *preview errors*")

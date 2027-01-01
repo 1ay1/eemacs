@@ -27,6 +27,7 @@
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/faces_setup.hpp>
+#include <eemacs/core/own_program.hpp>
 #include <eemacs/core/project.hpp>
 #include <eemacs/core/remote.hpp>
 
@@ -79,10 +80,8 @@ using core::theme_dir;
 
 /// This program as the package installer starts it: (PROGRAM "--batch-eval").
 [[nodiscard]] inline std::string installer_lisp() {
-    std::error_code ec;
-    const auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (ec || self.empty()) return "nil";
-    return "(list " + lisp_str(self.string()) + " \"--batch-eval\")";
+    const auto self = core::own_program();
+    return self.empty() ? "nil" : "(list " + lisp_str(self) + " \"--batch-eval\")";
 }
 
 struct StartOptions {
