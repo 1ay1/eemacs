@@ -203,5 +203,19 @@ three characters wide (two on Pong's wide court)."
               (lambda (&rest _) (setq-local global-hl-line-mode nil) (when (fboundp 'hl-line-unhighlight) (hl-line-unhighlight)))
               '((name . eemacs))))
 
+;;; ── Help on a mode (C-h m, a click on its name) ──────────────────────────
+;;; It ends with the mode's commands that have no key, and looked for the keys of
+;;; every command there is before asking which are the mode's: a third of a second.
+
+(declare-function help-fns--list-local-commands "help-fns")
+(with-eval-after-load 'help-fns
+  (advice-add 'help-fns--list-local-commands :around
+              (lambda (f)
+                (let ((mine nil))
+                  (mapatoms (lambda (s) (when (and (commandp s) (command-modes s) (derived-mode-p (command-modes s))) (push s mine))))
+                  (if (not mine) ""
+                    (cl-letf (((symbol-function 'mapatoms) (lambda (g &rest _) (mapc g mine)))) (funcall f)))))
+              '((name . eemacs))))
+
 (provide 'eemacs-apps)
 ;;; eemacs-apps.el ends here

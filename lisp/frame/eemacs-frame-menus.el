@@ -10,6 +10,7 @@
 
 (defvar eemacs--menu nil
   "The open menu: (KEYMAP EVENT ITEMS), ITEMS a vector of (BINDING . DEF).")
+(defvar eemacs--popup nil "While `x-popup-menu' waits: (ANSWER . KEYS of the submenus gone into, last first).")
 
 (defun eemacs--menu-items (map)
   "MAP's visible items in order: a list of (KIND LABEL KEYS ENABLED CHECK DEF KEY),
@@ -259,7 +260,9 @@ The window draws its own; GNU Emacs's have its newsreader and its psychotherapis
     (when (and (symbolp map) (boundp map) (keymapp (symbol-value map))) (setq map (symbol-value map)))
     (setq eemacs--menu (and (keymapp map) (list map nil (vconcat (eemacs--menu-items map)))))))
 
-(defun eemacs-menu-close () (setq eemacs--menu nil))
+(defun eemacs-menu-close ()
+  (setq eemacs--menu nil)
+  (when eemacs--popup (throw 'exit nil)))
 
 ;; A command from a menu, the palette's box or a button runs between commands,
 ;; where the command loop ends no change and remembers no last command: three
@@ -278,16 +281,51 @@ runs with the event that opened the menu (`xref-find-definitions-at-mouse'
 reads it)."
   (let* ((items (nth 2 eemacs--menu)) (ev (nth 1 eemacs--menu))
          (it (and items (< -1 n (length items)) (aref items n))))
-    (cond ((null it) (setq eemacs--menu nil))
+    (cond ((null it) (eemacs-menu-close))
           ((not (nth 3 it)) nil)                          ; disabled: stays open
           ((eq (car it) 'submenu)
+           (when eemacs--popup (push (nth 6 it) (cdr eemacs--popup)))
            (setq eemacs--menu (list (nth 5 it) ev (vconcat (eemacs--menu-items (nth 5 it))))))
+          (eemacs--popup                                  ; (who asked runs it)
+           (setcar eemacs--popup (reverse (cons (nth 6 it) (cdr eemacs--popup))))
+           (eemacs-menu-close))
           (t
            (setq eemacs--menu nil)
            (let ((def (nth 5 it)) (in (or ev (nth 6 it))))
              (when (commandp def)
                (let ((last-input-event in) (last-command-event in))
                  (eemacs--run-command def (and ev (vector ev))))))))))
+
+;; GNU's own way to ask with a menu (`popup-menu', imenu by the mouse, the
+;; buttons of packages): it waits for the answer, the menu is the frontend's.
+(defun eemacs--popup-panes (panes)
+  "PANES, ((TITLE (LABEL . VALUE)...)...), as a keymap; several are submenus.  Each item's event is (VALUE)."
+  (let ((maps (mapcar (lambda (pane)
+                        (let ((m (make-sparse-keymap)))
+                          (dolist (it (cdr pane) m)
+                            (when it
+                              (nconc m (list (if (stringp it) (list (gensym) 'menu-item it #'ignore :enable nil)
+                                               (list (list (cdr it)) 'menu-item (car it) #'ignore))))))))
+                      panes)))
+    (if (not (cdr maps)) (car maps)
+      (nconc (make-sparse-keymap) (cl-mapcar (lambda (pane m) (list (gensym) 'menu-item (car pane) m)) panes maps)))))
+(unless (fboundp 'x-popup-menu)
+  (defun x-popup-menu (position menu)
+    "Ask with MENU, at the pointer: a keymap, a list of them, or (TITLE PANE...), PANE (TITLE (LABEL . VALUE)...).
+Returns the events that lead to what was chosen in a keymap, the VALUE in a pane; nil for none.
+POSITION nil shows nothing."
+    (let* ((keys (or (keymapp menu) (keymapp (car-safe menu))))
+           (map (cond ((keymapp menu) menu) (keys (make-composed-keymap menu)) (t (eemacs--popup-panes (cdr menu)))))
+           (items (and position (not noninteractive) (vconcat (eemacs--menu-items map)))))
+      (when (and items (> (length items) 0))
+        (when inhibit-interaction (signal 'inhibited-interaction nil))
+        (let* ((eemacs--popup (list nil))
+               (waited eemacs--popup)
+               ;; (a command run meanwhile, by whatever way, is no answer)
+               (pre-command-hook (cons (lambda () (when (eq eemacs--popup waited) (eemacs-menu-close))) (default-value 'pre-command-hook))))
+          (setq eemacs--menu (list map nil items))
+          (unwind-protect (recursive-edit) (setq eemacs--menu nil))
+          (if keys (car waited) (caar (last (car waited)))))))))
 
 (provide 'eemacs-frame-menus)
 ;;; eemacs-frame-menus.el ends here

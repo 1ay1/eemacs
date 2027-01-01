@@ -213,4 +213,45 @@
     (eemacs-ext--read-autoloads (nc-file "elpa"))
     (nc-is "an installed version over the one at hand" (list (nc-lib) eemacs--at-hand) '(2 (nc-other)))))
 
+;;; ── Keys every editor has ───────────────────────────────────────────────
+(save-window-excursion (save-current-buffer (let ((b (find-file-noselect (nc-write "keys.txt" ""))) (eemacs-beginner t) (was (bound-and-true-p eemacs-zed-mode)))
+  (switch-to-buffer b) (eemacs-zed-mode 1)
+  (cl-flet ((after (text at keys) (erase-buffer) (insert text) (goto-char at) (setq last-command nil) (execute-kbd-macro (kbd keys)) (list (buffer-substring-no-properties 1 (point-max)) (point))))
+    (nc-is "Delete takes what is after" (list (after "abcd" 3 "<delete>") (after "a\U0001F44D\U0001F3FDb" 2 "<delete>")) '(("abd" 3) ("ab" 2)))
+    (nc-is "Backspace what is before" (after "abcd" 3 "<backspace>") '("acd" 2))
+    (nc-is "Home: the first letter, then the edge, and back" (mapcar (lambda (k) (cadr (after "    x = 1" 10 k))) '("<home>" "<home> <home>" "<home> <home> <home>")) '(5 1 5))
+    (nc-is "an emoji is one" (mapcar (lambda (s) (car (after (concat "a" s) (+ 2 (length s)) "<backspace>")))
+                                      '("\U0001F469\u200D\U0001F469\u200D\U0001F467" "\U0001F44D\U0001F3FD" "\U0001F1EB\U0001F1F7" "\U0001F1EB\U0001F1F7\U0001F1E9\U0001F1EA" "\u2764\uFE0F" "\U0001F600" "e\u0301"))
+           '("a" "a" "a" "a\U0001F1EB\U0001F1F7" "a" "a" "ae")))
+  (unless was (eemacs-zed-mode -1))
+  (nc-gone b))))
+(let ((b (find-file-noselect (nc-write "cols.tsv" "a\tb\t\n1\t\t\n"))) (eemacs-beginner t))
+  (with-current-buffer b (goto-char 1) (insert "x") (save-buffer))
+  (nc-is "a table keeps its empty columns" (nc-read "cols.tsv") "xa\tb\t\n1\t\t\n")
+  (nc-gone b))
+
+;;; ── A package asks with a menu ───────────────────────────────────────────
+(cl-flet ((asked (menu &rest picks)
+            (let ((noninteractive nil) (inhibit-interaction nil))
+              (dolist (p picks) (run-with-timer 0 nil (lambda () (if p (eemacs-menu-choose p) (eemacs-menu-close)))))
+              (x-popup-menu t menu))))
+  (let ((map (make-sparse-keymap "M")) (sub (make-sparse-keymap "S")))
+    (define-key sub [deep] '(menu-item "Deep" ignore)) (define-key-after map [one] '(menu-item "One" ignore)) (define-key-after map [more] (list 'menu-item "More" sub))
+    (nc-is "its item, by its keys" (list (asked map 0) (asked map 1 0) (asked map nil)) '((one) (more deep) nil))
+    (nc-is "a pane's value" (list (asked '("T" ("P" ("Red" . red) ("Blue" . (b l)))) 1) (asked '("T" ("P" ("Red" . red)) ("Q" ("Green" . green))) 1 0)) '((b l) green))
+    (nc-is "no menu is left" (list eemacs--menu eemacs--popup) '(nil nil))))
+
+;;; ── Help on a mode: quicker, and the same ────────────────────────────────
+(require 'help-fns)
+(defun nc-nokey () "A command of two modes, on no key." (interactive nil nc-a-mode nc-b-mode) nil)
+(dolist (mode '(nc-a-mode text-mode))
+  (with-temp-buffer
+    (setq major-mode mode)
+    (let ((ours (help-fns--list-local-commands)))
+      (advice-mapc (lambda (f p) (when (eq (alist-get 'name p) 'eemacs) (advice-remove 'help-fns--list-local-commands f)
+                                   (unwind-protect (nc-is (format "the commands of %s" mode) ours (help-fns--list-local-commands))
+                                     (advice-add 'help-fns--list-local-commands :around f p))))
+                   'help-fns--list-local-commands)
+      (nc-is "the one without a key is told" (and (string-search "nc-nokey" ours) t) (eq mode 'nc-a-mode)))))
+
 (mapconcat #'identity (nreverse nc-bad) "")

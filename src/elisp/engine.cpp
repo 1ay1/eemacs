@@ -168,6 +168,7 @@ namespace stall {
 std::atomic<std::int64_t> g_busy_ns{0};
 std::atomic<std::int64_t> g_told_ns{0};
 pthread_t                 g_lisp{};
+std::atomic<bool>         g_watched{false};   // that thread is there to ask
 
 void say(const char* text) { [[maybe_unused]] const auto n = ::write(STDERR_FILENO, text, std::strlen(text)); }
 
@@ -199,6 +200,7 @@ void watch() {
     const long ms = v != nullptr ? std::atol(v) : 0;
     if (ms <= 0) return;
     g_lisp = ::pthread_self();
+    g_watched = true;
     {   // the unwinder is loaded at its first use, with malloc: now, not inside the handler
         void* warm[2];
         (void)::backtrace(warm, 2);
@@ -223,7 +225,7 @@ void watch() {
             } else if (now - since < ms * 1'000'000) continue;
             g_told_ns.store(since, std::memory_order_relaxed);
             told_at = now;
-            ::pthread_kill(g_lisp, SIGUSR2);
+            if (g_watched) ::pthread_kill(g_lisp, SIGUSR2);
         }
     }).detach();
 }
@@ -721,8 +723,9 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         stall::g_busy_ns.store(0, std::memory_order_relaxed);
         static const bool log = ::isatty(STDERR_FILENO) == 0;
         // (how much of it this thread worked: the rest it waited, for a process's
-        // answer or for its turn on a busy machine)
-        if (ms >= 100 && log)
+        // answer or for its turn on a busy machine; a child process, which installs a
+        // package, keeps nobody waiting: its last line is why it failed)
+        if (ms >= 100 && log && el::find_symbol_value(el::intern("noninteractive")) != Qt)
             std::fprintf(stderr, "eemacs: slow Lisp: %.120s took %.0f ms (%.0f ms of work) -- input waited for it\n", busy_with.c_str(), ms,
                          thread_cpu_ms() - busy_cpu);
     }
@@ -1890,7 +1893,9 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             rt = &runtime;
             runtime.run([this] {
                 raise_lisp_thread();   // here: the runtime runs Lisp on a thread of its own
-                return body();
+                const int rc = body();
+                stall::g_watched = false;
+                return rc;
             });
             rt = nullptr;
         });

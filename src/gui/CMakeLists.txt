@@ -51,6 +51,7 @@ foreach(app IN ITEMS eemacs-gui eemacs-gui-snap)
     eemacs_gui_pch(${app})
 endforeach()
 target_link_libraries(eemacs-gui PRIVATE eemacs::office)
+target_link_libraries(eemacs-gui-snap PRIVATE eemacs::office)
 eemacs_link_elisp(eemacs-gui)
 eemacs_link_elisp(eemacs-gui-snap)
 # the real editor, end to end: the engine behind the window, Emacs Mode on and
