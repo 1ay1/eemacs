@@ -1774,6 +1774,13 @@ void test_engine() {
         CHECK(bad == "\"\"");
     }
     {
+        std::printf("engine: nothing typed is lost in a crash; git without its words; shortcuts of one's own; a file renamed with its imports\n");
+        const std::string bad = e.eval("(progn (setq rig-root (file-name-as-directory (make-temp-file \"eemacs-nc\" t)) rig-server \"" EEMACS_MOVE_SERVER "\") (let ((eemacs-auto-eglot nil)) (with-temp-buffer (insert-file-contents \"" EEMACS_NEWCOMER_TEST "\")"
+                                       " (let (r form (lexical-binding t)) (while (setq form (ignore-error end-of-file (read (current-buffer)))) (setq r (eval form t))) (princ r)))))");
+        if (bad != "\"\"") std::printf("%s\n", bad.c_str());
+        CHECK(bad == "\"\"");
+    }
+    {
         std::printf("engine: kill-emacs ends the engine, not the process\n");
         (void)e.eval("(kill-emacs)");
         CHECK(!e.snapshot()->alive);

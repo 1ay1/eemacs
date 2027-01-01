@@ -27,6 +27,7 @@ set(EEMACS_LISP_MODULES
     minibuffer/eemacs-project-search.el
     minibuffer/eemacs-quick-open.el
     code/eemacs-eglot.el
+    code/eemacs-move-files.el
     code/eemacs-blame.el
     code/eemacs-treesit.el
     code/eemacs-indent.el
@@ -55,6 +56,7 @@ set(EEMACS_LISP_MODULES
     keys/eemacs-zed-mode.el
     editor/eemacs-workbench.el
     panels/eemacs-git-panel.el
+    panels/eemacs-git-more.el
     panels/eemacs-outline-panel.el
     panels/eemacs-dock.el
     editor/eemacs-folding.el
@@ -85,6 +87,7 @@ set(EEMACS_LISP_MODULES
     editor/eemacs-tidy-save.el
     editor/eemacs-comment-newline.el
     editor/eemacs-session.el
+    editor/eemacs-recover.el
     editor/eemacs-panes.el
     editor/eemacs-files.el
     remote/eemacs-remote.el
@@ -92,6 +95,7 @@ set(EEMACS_LISP_MODULES
     editor/eemacs-splits.el
     keys/eemacs-zed-keys.el
     keys/eemacs-key-hints.el
+    keys/eemacs-shortcuts.el
     keys/eemacs-vim.el
     panels/eemacs-debug.el
     panels/eemacs-terminal.el

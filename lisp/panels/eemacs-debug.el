@@ -28,22 +28,24 @@
 
 ;;; ── Breakpoints ─────────────────────────────────────────────────────────
 
-(defvar eemacs-debug--closed nil "(FILE LINE...): breakpoints in files that aren't open.")
+(defvar eemacs-debug--closed nil "(FILE (LINE . CONDITION)...): breakpoints in files that aren't open.")
 
 (defun eemacs-debug--overlays ()
   (sort (seq-filter (lambda (o) (overlay-get o 'eemacs-breakpoint)) (overlays-in (point-min) (1+ (point-max))))
         (lambda (a b) (< (overlay-start a) (overlay-start b)))))
-(defun eemacs-debug--put ()
+(defun eemacs-debug--put (&optional condition)
   (let ((o (make-overlay (line-beginning-position) (line-beginning-position))))
     (overlay-put o 'eemacs-breakpoint t)
+    (overlay-put o 'eemacs-condition condition)
     (setq eemacs-debug--here t)
     o))
-(defun eemacs-debug--lines (file)
-  "The lines of FILE with a breakpoint, now."
+(defun eemacs-debug--points (file)
+  "FILE's breakpoints, now: (LINE . CONDITION) each, CONDITION nil to stop every time."
   (let ((b (find-buffer-visiting file)))
     (if b (with-current-buffer b
             (save-restriction (widen)
-                              (delete-dups (mapcar (lambda (o) (line-number-at-pos (overlay-start o))) (eemacs-debug--overlays)))))
+                              (seq-uniq (mapcar (lambda (o) (cons (line-number-at-pos (overlay-start o)) (overlay-get o 'eemacs-condition))) (eemacs-debug--overlays))
+                                        (lambda (a b) (= (car a) (car b))))))
       (cdr (assoc file eemacs-debug--closed)))))
 (defun eemacs-debug--files ()
   "Every file with a breakpoint."
@@ -53,14 +55,14 @@
 
 (add-hook 'kill-buffer-hook
           (lambda ()
-            (when-let* ((file buffer-file-name) (lines (and (eemacs-debug--overlays) (eemacs-debug--lines file))))
-              (push (cons file lines) eemacs-debug--closed))))
+            (when-let* ((file buffer-file-name) (points (and (eemacs-debug--overlays) (eemacs-debug--points file))))
+              (push (cons file points) eemacs-debug--closed))))
 (add-hook 'find-file-hook
           (lambda ()
             (when-let* ((known (assoc buffer-file-name eemacs-debug--closed)))
               (setq eemacs-debug--closed (delq known eemacs-debug--closed))
               (save-excursion
-                (dolist (l (cdr known)) (goto-char (point-min)) (forward-line (1- l)) (eemacs-debug--put))))))
+                (pcase-dolist (`(,l . ,condition) (cdr known)) (goto-char (point-min)) (forward-line (1- l)) (eemacs-debug--put condition))))))
 
 (defun eemacs-debug-breakpoint ()
   "Stop here when debugging, or don't any more."
@@ -69,6 +71,21 @@
     (let ((here (seq-filter (lambda (o) (= (line-number-at-pos (overlay-start o)) (line-number-at-pos))) (eemacs-debug--overlays))))
       (if here (mapc #'delete-overlay here) (eemacs-debug--put)))
     (when eemacs-debug--status (eemacs-debug--send-breakpoints buffer-file-name))))
+
+(defun eemacs-debug-condition ()
+  "Stop here only when an expression is true (\"i == 10\"); none: every time."
+  (interactive)
+  (if (not buffer-file-name) (message "Save this in a file first")
+    (let* ((line (line-number-at-pos)) (b (current-buffer))
+           (on-line (lambda () (seq-filter (lambda (o) (= (line-number-at-pos (overlay-start o)) line)) (eemacs-debug--overlays))))
+           (old (seq-some (lambda (o) (overlay-get o 'eemacs-condition)) (funcall on-line)))
+           (new (string-trim (read-string "Stop here only when this is true: " old)))
+           (new (and (not (string-empty-p new)) new)))
+      (with-current-buffer b
+        (let ((here (funcall on-line)))
+          (if here (dolist (o here) (overlay-put o 'eemacs-condition new)) (save-excursion (eemacs-debug--put new))))
+        (when eemacs-debug--status (eemacs-debug--send-breakpoints buffer-file-name)))
+      (message (if new "Stops at line %d when %s" "Stops at line %d every time") line new))))
 
 (defun eemacs-debug-click (id line)
   "A click beside LINE's number (0-based) in window ID: runs the test that
@@ -157,7 +174,7 @@ program is, 3 both, 4 something that runs begins here.  LINE is 0-based."
 (defun eemacs-debug--send-breakpoints (file)
   (eemacs-debug--send "setBreakpoints"
                       (list :source (list :path (eemacs-debug--there file))
-                            :breakpoints (vconcat (mapcar (lambda (l) (list :line l)) (eemacs-debug--lines file))))))
+                            :breakpoints (vconcat (mapcar (lambda (p) (append (list :line (car p)) (and (cdr p) (list :condition (cdr p))))) (eemacs-debug--points file))))))
 
 ;;; ── Stopped somewhere ───────────────────────────────────────────────────
 
@@ -484,9 +501,9 @@ program is, 3 both, 4 something that runs begins here.  LINE is 0-based."
    (when-let* ((files (eemacs-debug--files)))
      (cons (list 'header 0 "Breakpoints" "" nil #'ignore)
            (mapcan (lambda (file)
-                     (mapcar (lambda (l) (list 'leaf 0 (format "%s:%d" (file-name-nondirectory file) l) "" nil
-                                               (lambda () (find-file file) (goto-char (point-min)) (forward-line (1- l)))))
-                             (eemacs-debug--lines file)))
+                     (mapcar (lambda (p) (list 'leaf 0 (format "%s:%d" (file-name-nondirectory file) (car p)) (if (cdr p) (concat "when " (cdr p)) "") nil
+                                               (lambda () (find-file file) (goto-char (point-min)) (forward-line (1- (car p))))))
+                             (eemacs-debug--points file)))
                    files)))))
 
 (defun eemacs-debug--buttons ()

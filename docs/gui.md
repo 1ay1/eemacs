@@ -525,6 +525,22 @@ Nothing waits that doesn't have to (`src/gui/app/main.cpp`, `launch.cpp`):
 - **While a word is being completed** its line's problem is underlined but not
   spelled out beside it: the list is what to read.
 
+## Nothing typed is lost, nothing needs looking up
+
+- **A crash costs a second.** Unsaved text, a new file's too, is kept in
+  `unsaved/` beside the settings whenever the keys rest (readable by you only;
+  encrypted files never), and the next start puts it back, still unsaved. A file
+  that changed on disk meanwhile is left alone and the text opens beside it. In
+  Emacs Mode Emacs's own auto-save does this.
+- **Git's rarer half.** The Git panel's More…: set changes aside and bring them
+  back, undo the last commit or change it. Both sides having new commits is one
+  button, Combine. A commit that was pushed is undone by another commit.
+- **Shortcuts of one's own.** Keyboard Shortcuts (Ctrl+K Ctrl+S): click a
+  command, press the keys. It says what they ran before; the menus follow.
+- **Renaming a file renames its imports**, where the language server can
+  (`workspace/willRenameFiles`), and says so when it didn't answer.
+- **Breakpoints that wait**: Conditional Breakpoint… stops only when `i == 10`.
+
 ## Design rules
 
 - **A widget is a value**: props + `Node view(const Ctx&) const`. No state, no globals, no

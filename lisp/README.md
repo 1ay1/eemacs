@@ -46,6 +46,7 @@ code/        code intelligence, out of the box
   eemacs-pages (HTML, Vue, Svelte, templates: where a line goes, tags that end themselves)
   eemacs-marked-text (AsciiDoc, Textile, wiki pages)
   eemacs-servers (fetches a language's server)
+  eemacs-move-files (a file renamed or moved takes its imports along)
   eemacs-tools (formatters and checkers that are programs of their own)
   eemacs-calm (nothing moves under the typing)
   eemacs-popup (completion)  eemacs-snippet (the places a completion leaves
@@ -63,6 +64,7 @@ keys/        Beginner mode: the keys and behaviour of Zed
   eemacs-zed-keys         keys Emacs gave another meaning; Ctrl+K's
   eemacs-vim              the Vim keys switch: evil, fitted to the editor
   eemacs-key-hints        a chord's hints in plain words; a click ends a chord
+  eemacs-shortcuts        shortcuts of one's own, changed from the Keyboard Shortcuts page
 
 editor/      what is around the text
   eemacs-workbench  eemacs-folding  eemacs-history  eemacs-tabs  eemacs-wrap
@@ -76,11 +78,13 @@ editor/      what is around the text
   eemacs-text-xref (definitions with no language server)  eemacs-replace-project  eemacs-tasks  eemacs-find-options
   eemacs-inline-hints  eemacs-selecting  eemacs-tidy-save
   eemacs-comment-newline  eemacs-session  eemacs-panes  eemacs-files
+  eemacs-recover (text not saved yet, kept through a crash)
   eemacs-splits (where things open; splitting; moving between panes)
 
 remote/      files and projects on other computers, over ssh (eemacs-remote-copy: upload, download)
 panels/      the panels and pages
   eemacs-git-panel  eemacs-outline-panel  eemacs-dock
+  eemacs-git-more   changes set aside and brought back, the last commit undone or changed
   eemacs-debug      the debugger
   eemacs-terminal   the terminal panel
   eemacs-setting    how the Settings page tells Lisp a choice

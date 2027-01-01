@@ -225,7 +225,8 @@ Cached on the active keymaps: `menu-bar-keymap' is too dear per keystroke."
               ("Next Change" . eemacs-next-change) ("Previous Change" . eemacs-previous-change)
               ("Next Merge Conflict" . eemacs-next-conflict))
     (plain-tools ("All Commands…" . execute-extended-command) nil
-                 ("Git…" . eemacs-git) ("Show All Changes" . eemacs-all-changes) ("File History…" . eemacs-file-history) nil
+                 ("Git…" . eemacs-git) ("Show All Changes" . eemacs-all-changes) ("File History…" . eemacs-file-history)
+                 ("Set Changes Aside…" . eemacs-git-set-aside) ("Bring Changes Back…" . eemacs-git-bring-back) ("Undo Last Commit" . eemacs-git-undo-commit) nil
                  ("Run Test at Cursor" . eemacs-run-test) ("Run Task…" . eemacs-run-task) ("Run Last Task Again" . eemacs-run-again) nil
                  ("Rename Symbol…" . eemacs-rename) ("Format Document" . eemacs-format))
     (help-menu ("Welcome Page" . eemacs-welcome) ("All Commands…" . execute-extended-command) nil

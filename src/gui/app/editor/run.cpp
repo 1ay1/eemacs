@@ -301,6 +301,7 @@ Cmd run_asked(Model& m, std::string_view what) {
         return {};
     }
     if (what.starts_with("panel ")) { show_panel(m, what.substr(6)); return {}; }
+    if (what.starts_with("keys ")) { eemacs::core::set_own_keys(what.substr(5)); return {}; }
     if (what.starts_with("project ")) {   // Open Folder: its top level now, the rest from a worker
         const std::string dir(what.substr(8));
         // (one on a server: all of it from the worker, nothing here waits for a network)

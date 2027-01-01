@@ -57,7 +57,8 @@ open, it goes when something is."
 (defvar eemacs-command-groups nil "((GROUP COMMAND...) ...), set by the frontend from its command table.")
 (defvar eemacs-command-titles) (defvar eemacs--tabbed) (defvar eemacs--document-of)
 (declare-function eemacs-complete--key-for "eemacs-complete") (declare-function eemacs--key-name "eemacs-zed-keys")
-(declare-function eemacs--document-refresh "eemacs-preview")
+(declare-function eemacs--document-refresh "eemacs-preview") (declare-function eemacs--shortcuts-acts "eemacs-shortcuts")
+(defvar eemacs--preview-acts)
 (defconst eemacs--more-shortcuts
   '(("EDIT" ("Move Line Up" . eemacs-move-line-up) ("Move Line Down" . eemacs-move-line-down)
      ("New Line Below" . eemacs-newline-below) ("New Line Above" . eemacs-newline-above)
@@ -71,7 +72,8 @@ open, it goes when something is."
   "The Keyboard Shortcuts page, in Markdown: every command that has a key, with the key it has now."
   (with-current-buffer (or (seq-find (lambda (b) (buffer-local-value 'buffer-file-name b)) (buffer-list)) (current-buffer))
     (concat
-     "# Keyboard Shortcuts\n"
+     "# Keyboard Shortcuts\n\nClick a command to give it other keys. [Any other command…](eemacs:change)"
+     (if (bound-and-true-p eemacs-shortcuts) " · [Reset them all…](eemacs:reset)\n" "\n")
      (mapconcat
       (lambda (g)
         (let (rows)
@@ -79,7 +81,7 @@ open, it goes when something is."
                          (append (delq nil (mapcar (lambda (s) (when-let* ((e (assq s eemacs-command-titles))) (cons (cadr e) s))) (cdr g)))
                                  (cdr (assoc (car g) eemacs--more-shortcuts))))
             (when-let* (((commandp sym)) (key (eemacs-complete--key-for sym)))
-              (push (format "| %s | `` %s `` |\n" title (string-replace "|" "\\|" (eemacs--key-name key))) rows)))
+              (push (format "| [%s](eemacs:%s) | `` %s `` |\n" title sym (string-replace "|" "\\|" (eemacs--key-name key))) rows)))
           (if (null rows) ""
             (concat "\n## " (capitalize (car g)) "\n\n| Command | Keys |\n|---|---|\n" (apply #'concat (nreverse rows))))))
       eemacs-command-groups ""))))
@@ -89,11 +91,13 @@ open, it goes when something is."
   (interactive)
   (if (not eemacs-beginner) (call-interactively #'describe-bindings)
     (eemacs--leave-prompt
-      (let ((text (eemacs--shortcuts-text)) (from (get-buffer-create " *shortcuts*")) (b (get-buffer-create "Keyboard Shortcuts")))
+      (let* ((text (eemacs--shortcuts-text)) (from (get-buffer-create " *shortcuts*")) (b (get-buffer-create "Keyboard Shortcuts"))
+             (commands (append (mapcar #'car eemacs-command-titles) (mapcan (lambda (g) (mapcar #'cdr (cdr g))) eemacs--more-shortcuts))))
         (with-current-buffer from (erase-buffer) (insert text))
         (with-current-buffer b
           (eemacs-page-mode)
-          (setq eemacs--document-of from eemacs--tabbed t buffer-undo-list t))
+          (setq eemacs--document-of from eemacs--tabbed t buffer-undo-list t
+                eemacs--preview-acts (eemacs--shortcuts-acts commands #'eemacs-keyboard-shortcuts)))
         (eemacs--document-refresh from b)
         (switch-to-buffer b)))))
 

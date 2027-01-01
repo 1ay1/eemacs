@@ -51,12 +51,15 @@ mayag::dsl::Icon command_icon(core::Command c) noexcept {
         case C::format_buffer: case C::complete_at_point: return I::sparkles;
         case C::show_problems: case C::next_problem: case C::prev_problem: return I::circle_alert;
         case C::debug_start: case C::debug_breakpoint: case C::debug_panel: case C::debug_stop: case C::debug_evaluate:
-        case C::debug_clear: return I::bug;
+        case C::debug_clear: case C::debug_condition: return I::bug;
 
         case C::switch_branch: return I::git_branch;
         case C::vc_next_action: return I::git_commit;
         case C::next_conflict: case C::previous_conflict: case C::keep_yours: case C::keep_theirs: case C::keep_both: return I::git_diff;
-        case C::file_history: return I::git_commit;
+        case C::file_history: case C::git_amend: return I::git_commit;
+        case C::git_set_aside: return I::arrow_down;
+        case C::git_bring_back: return I::arrow_up;
+        case C::git_undo_commit: return I::undo;
 
         case C::load_theme: case C::next_theme: return I::palette;
         case C::extensions: return I::plug;

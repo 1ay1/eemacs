@@ -178,6 +178,16 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Evaluate\u2026", "Work out an expression where the program is stopped", Category::code, ""},
     {Command::debug_clear, "eemacs-debug-clear", "", "Remove every breakpoint",
      "Remove All Breakpoints", "Remove every breakpoint", Category::code, ""},
+    {Command::debug_condition, "eemacs-debug-condition", "", "Stop at this line only when an expression is true",
+     "Conditional Breakpoint\u2026", "Stop at this line only when an expression is true", Category::code, ""},
+    {Command::git_set_aside, "eemacs-git-set-aside", "", "Put the changes since the last commit away (git stash)",
+     "Set Changes Aside\u2026", "Put every change since the last commit away, to bring back later (git stash)", Category::git, ""},
+    {Command::git_bring_back, "eemacs-git-bring-back", "", "Put changes that were set aside back (git stash pop)",
+     "Bring Changes Back\u2026", "Put changes that were set aside back into the files (git stash pop)", Category::git, ""},
+    {Command::git_undo_commit, "eemacs-git-undo-commit", "", "Take back the last commit; its changes stay",
+     "Undo Last Commit", "Take back the last commit; its changes stay in the files", Category::git, ""},
+    {Command::git_amend, "eemacs-git-amend", "", "Add what is staged to the last commit, with another message",
+     "Change Last Commit\u2026", "Add what is ticked to the last commit, or give it another message (git amend)", Category::git, ""},
     {Command::find_callers, "eemacs-find-callers", "", "List what calls the function at the cursor",
      "Find Callers", "List what calls the function at the cursor", Category::code, ""},
     {Command::file_history, "eemacs-file-history", "", "Show what a past commit did to this file",
@@ -358,6 +368,10 @@ constexpr auto kCommands = std::to_array<CommandInfo>({
      "Mouse Guide", "Everything you can click, drag and scroll", Category::help, ""},
     {Command::keyboard_shortcuts, "eemacs-keyboard-shortcuts", "", "List the keys and what each runs",
      "Keyboard Shortcuts", "Every shortcut, by what it is for", Category::help, ""},
+    {Command::change_shortcut, "eemacs-change-shortcut", "", "Choose a command and press the keys that are to run it",
+     "Change Keyboard Shortcut\u2026", "Choose a command and press the keys that are to run it", Category::help, ""},
+    {Command::reset_shortcuts, "eemacs-reset-shortcuts", "", "Give every command the keys it came with",
+     "Reset Keyboard Shortcuts\u2026", "Give every command the keys it came with", Category::help, ""},
     {Command::about, "about-eemacs", "", "Display information about eemacs",
      "About eemacs", "Version and credits", Category::help, ""},
 });
@@ -445,8 +459,25 @@ std::string pretty_keys(std::string_view emacs, KeyStyle s) {
     return out;
 }
 
+namespace {
+std::vector<std::pair<std::string, std::string>> g_own_keys;   // a command's Lisp name, its keys
+}
+
+void set_own_keys(std::string_view spec) {
+    g_own_keys.clear();
+    while (!spec.empty()) {
+        const auto end = std::min(spec.find('\x1f'), spec.size());
+        const auto one = spec.substr(0, end);
+        if (const auto sp = one.find(' '); sp != one.npos) g_own_keys.emplace_back(one.substr(0, sp), one.substr(sp + 1));
+        spec.remove_prefix(std::min(end + 1, spec.size()));
+    }
+}
+
 std::string keys_for(const Naming& n, Command c) {
     const CommandInfo& ci = info(c);
+    if (n.beginner() && n.zed_keys)
+        for (const auto& [name, keys] : g_own_keys)
+            if (name == ci.name || name == wrapper_of(ci.name)) return pretty_keys(keys, n.style);
     // Beginners in a frontend with Zed's keys (eemacs-zed-mode) see them: on
     // ⌘ for a Mac keyboard, on Ctrl for a PC. ⌘ alone never collides with
     // Emacs, so a Mac shows it even without the mode. Otherwise: Emacs's binding.

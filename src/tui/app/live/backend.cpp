@@ -576,6 +576,7 @@ void frontend_asked(std::string_view what) {
         g_project = std::make_shared<const eemacs::core::Project>(eemacs::core::Project::unread(std::string(what.substr(8))));
         return;
     }
+    if (what.starts_with("keys ")) { eemacs::core::set_own_keys(what.substr(5)); return; }
     if (!what.starts_with("display")) return;
     what.remove_prefix(7);
     std::optional<int> guide_on, guide_at;

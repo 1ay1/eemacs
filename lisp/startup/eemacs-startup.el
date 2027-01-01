@@ -136,6 +136,8 @@ friends show themselves from there)."
                 (eemacs--session-restore config-dir)))
           ((and welcome (null (eemacs--file-buffers)))
            (eemacs-welcome))))
+  ;; what was typed and not saved when the last one died
+  (when (fboundp 'eemacs--unsaved-start) (eemacs--unsaved-start config-dir))
   (eemacs--run-startup-hook 'emacs-startup-hook)
   (eemacs--run-startup-hook 'window-setup-hook)
   ;; (once the first frame is out: its mode is Lisp to load, and nobody is looking at it yet)

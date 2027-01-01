@@ -11,6 +11,8 @@
   "Bumped when an eemacs command adds, renames or deletes files: the frame's
 project panel reads the folder again.")
 
+(declare-function eemacs--move-file "eemacs-move-files")
+
 (defun eemacs--file-buffers-under (path)
   "Buffers visiting PATH or a file under it."
   (let ((p (directory-file-name (expand-file-name path))))
@@ -56,16 +58,9 @@ project panel reads the folder again.")
          (new (expand-file-name name (file-name-directory path))))
     (cond ((or (string-empty-p name) (string= name old)) nil)
           ((file-exists-p new) (message "%s already exists" name))
-          (t (let ((bufs (eemacs--file-buffers-under path)))
-               (make-directory (file-name-directory new) t)
-               (rename-file path new)
-               (dolist (b bufs)
-                 (with-current-buffer b
-                   (let ((modified (buffer-modified-p)))
-                     (set-visited-file-name (concat new (substring buffer-file-name (length path))) t t)
-                     (set-buffer-modified-p modified)))))
-             (cl-incf eemacs--files-changed)
-             (message "Renamed to %s" name)))))
+          (t (let ((more (eemacs--move-file path new)))
+               (cl-incf eemacs--files-changed)
+               (message "Renamed to %s%s" name more))))))
 
 (defun eemacs-open-to-side (file)
   "Open FILE in a pane beside this one."
@@ -99,15 +94,9 @@ project panel reads the folder again.")
           ((and move (equal from to)) (message "%s is there already" name))
           ((and move (file-exists-p to)) (message "There is a %s there already" name))
           (move
-           (let ((bufs (eemacs--file-buffers-under from)))
-             (rename-file from to)
-             (dolist (b bufs)
-               (with-current-buffer b
-                 (let ((modified (buffer-modified-p)))
-                   (set-visited-file-name (concat to (substring buffer-file-name (length from))) t t)
-                   (set-buffer-modified-p modified)))))
-           (cl-incf eemacs--files-changed)
-           (message "Moved %s" name))
+           (let ((more (eemacs--move-file from to)))
+             (cl-incf eemacs--files-changed)
+             (message "Moved %s%s" name more)))
           (t (let ((to (eemacs--free-name to)))
                (if (file-directory-p from) (copy-directory from to t t t) (copy-file from to))
                (cl-incf eemacs--files-changed)

@@ -212,6 +212,7 @@ a list of (PATH INDEX WORKTREE), the two status letters.")
       (eemacs-git-refresh))))
 
 (declare-function eemacs--conflicted-files "eemacs-conflicts")
+(declare-function eemacs-git-sync "eemacs-git-more") (declare-function eemacs-git-more "eemacs-git-more")
 (defun eemacs--git-stage (files on)
   ;; ticking a file says its conflicts are settled: not while the markers are in it
   (when-let* ((left (and on (eemacs--conflicted-files files (car eemacs--git)))))
@@ -252,7 +253,8 @@ to the files git knows."
     (when root
       (delq nil (list (and files (list (if (> staged 0) (format "Commit %d %s…" staged (if (= staged 1) "file" "files")) "Commit All…")
                   t #'eemacs-git-commit))
-            (cond ((> behind 0)
+            (cond ((and (> behind 0) (> ahead 0)) (list (format "Combine ↓%d ↑%d" behind ahead) nil #'eemacs-git-sync))
+                  ((> behind 0)
                    (list (format "Pull ↓%d" behind) nil
                          (lambda () (interactive) (eemacs--git-run root "Pulling…" "Up to date" "pull" "--ff-only"))))
                   ((or (> ahead 0) (not (nth 4 eemacs--git)))
@@ -260,7 +262,8 @@ to the files git knows."
                          (lambda () (interactive)
                            (if (nth 4 eemacs--git) (eemacs--git-run root "Pushing…" "Pushed" "push")
                              (eemacs--git-run root "Publishing…" "Published" "push" "-u" "origin" "HEAD")))))
-                  (t (list "Fetch" nil (lambda () (interactive) (eemacs--git-run root "Fetching…" "Fetched" "fetch"))))))))))
+                  (t (list "Fetch" nil (lambda () (interactive) (eemacs--git-run root "Fetching…" "Fetched" "fetch")))))
+            (list "More…" nil #'eemacs-git-more))))))
 
 (defun eemacs--git-discard (f)
   "Throw away F's changes, after asking."

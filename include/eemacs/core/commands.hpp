@@ -43,6 +43,7 @@ enum class Command : std::uint8_t {
     previous_edit, next_edit, open_changed_files, terminal_here, send_to_terminal, find_in_folder, web_browser, compare_files, mail,
     keyboard_shortcuts,
     connect_server, forward_port, run_test, edit_results,
+    git_set_aside, git_bring_back, git_undo_commit, git_amend, debug_condition, change_shortcut, reset_shortcuts,
 };
 
 /// Where a command lives for someone who doesn't know Emacs: the palette
@@ -110,6 +111,10 @@ struct Naming {
 [[nodiscard]] std::string pretty_key(std::string_view emacs, KeyStyle s);
 /// A key sequence: "C-x C-f" → "⌃X ⌃F" / "Ctrl+X, Ctrl+F".
 [[nodiscard]] std::string pretty_keys(std::string_view emacs, KeyStyle s);
+/// The shortcuts a user gave commands (`eemacs--shortcuts-spec': "COMMAND KEYS"
+/// each, \x1f between): keys_for shows them to a beginner instead of the
+/// command's own. For the thread that draws.
+void set_own_keys(std::string_view spec);
 /// A command's shortcut as the naming shows it ("" when it has none).
 [[nodiscard]] std::string keys_for(const Naming& n, Command c);
 /// A command's name as the naming shows it.

@@ -199,6 +199,12 @@ struct Started {
                      " (if (eq system-type 'darwin) 'mac 'pc))");
     }
     mark("profile");
+    {   // the user's own shortcuts, for the menus (later ones come as "keys ...": eemacs-shortcuts.el)
+        const std::string said = e.eval("(eemacs--shortcuts-spec)");
+        std::string spec;
+        for (std::size_t i = 1; i + 1 < said.size(); ++i) spec += said[i] == '\\' ? said[++i] : said[i];   // (as Lisp prints a string)
+        core::set_own_keys(spec);
+    }
     (void)e.eval("(setq default-directory " + lisp_str(root.string() + "/") + " eemacs--session-root default-directory)");
     for (const auto& f : files) {
         bool ok = true;
