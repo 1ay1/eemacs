@@ -303,14 +303,19 @@ a plain name in the frontend's order, then everything else."
   "Words only an Emacs user knows.  A beginner's palette shows none of them:
 the editor is the same program, named differently (VISION.md).")
 (defun eemacs-complete--jargon-p (s) (let ((case-fold-search t)) (string-match-p eemacs-complete--jargon s)))
+(defvar eemacs-complete--jargon-names (make-hash-table :test 'equal :size 6000)
+  "NAME -> `yes' or `no': is the command's name jargon?  Asked of five thousand names at the first palette.")
+(defun eemacs-complete--jargon-name-p (c)
+  (eq 'yes (or (gethash c eemacs-complete--jargon-names)
+               (puthash c (if (or (string-suffix-p "-mode" c) (eemacs-complete--jargon-p (string-replace "-" " " c))) 'yes 'no)
+                        eemacs-complete--jargon-names))))
 (defun eemacs-complete--plain-only (cands)
   "CANDS, commands, without Emacs's own whose very name is its jargon
 \(`save-some-buffers', `org-mode'): a beginner's palette has those the editor
 named for them, and the rest of Emacs under names that read as words."
   (let ((titled (make-hash-table :test 'equal :size 256)))
     (dolist (e eemacs-command-titles) (puthash (symbol-name (car e)) t titled))
-    (seq-remove (lambda (c) (and (not (gethash c titled))
-                                 (or (string-suffix-p "-mode" c) (eemacs-complete--jargon-p (string-replace "-" " " c)))))
+    (seq-remove (lambda (c) (and (eemacs-complete--jargon-name-p c) (not (gethash c titled))))
                 cands)))
 (defconst eemacs-complete--acronyms
   '("HTML" "CSS" "JSON" "XML" "HTTP" "HTTPS" "URL" "URLS" "ASCII" "SQL" "PDF" "RSS" "RFC" "ISO" "API" "CSV" "TAB" "RET" "IRC" "FTP" "SSH" "GNU" "UTF" "CVS" "PNG" "SVG" "TLS")

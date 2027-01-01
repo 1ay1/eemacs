@@ -129,7 +129,15 @@ background; the file (and later ones) switch to tree-sitter when it's done."
       (let ((ok (funcall f language query)))
         (puthash key (if ok 'yes 'no) eemacs--ts-valid)
         ok))))
+(defun eemacs--ts-first-valid-once (f language &rest queries)
+  (let* ((key (cons language queries)) (known (gethash key eemacs--ts-valid)))
+    (if known (car known)
+      (let ((query (apply f language queries)))
+        ;; (none, when the grammar isn't here yet, is no answer to keep)
+        (when query (puthash key (list query) eemacs--ts-valid))
+        query))))
 (with-eval-after-load 'treesit
+  (advice-add 'treesit-query-first-valid :around #'eemacs--ts-first-valid-once '((name . eemacs-valid-once)))
   (advice-add 'treesit-query-valid-p :around #'eemacs--ts-valid-once '((name . eemacs-valid-once))))
 
 ;; c-ts-mode keeps a second parser going for the FOR_EACH_* macros of Emacs's

@@ -13,6 +13,7 @@ its top (`(defvar isearch-string)`, `(declare-function ...)`).
 startup/     starting up
   eemacs-init         run init.el as Emacs would; install what it asks for
   eemacs-startup      init files, the first buffer, what was open
+  eemacs-at-hand      eglot, project, git and the common modes, in the startup snapshot
 
 frame/       what the frontends draw, asked of Lisp, and what a click means
   eemacs-frame-errors     errors a frame must survive; what waits for a prompt

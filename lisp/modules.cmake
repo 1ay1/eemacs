@@ -104,6 +104,7 @@ set(EEMACS_LISP_MODULES
     panels/eemacs-find-page.el
     panels/eemacs-results.el
     panels/eemacs-settings.el
+    startup/eemacs-at-hand.el
 )
 
 # The browser's own engine, in the order it is loaded: JavaScript, HTML, CSS.

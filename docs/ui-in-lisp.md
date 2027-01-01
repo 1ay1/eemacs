@@ -125,7 +125,8 @@ runs. eemacs keeps the same Lisp model and avoids each of these:
 6. **Fast Lisp, C++ where it's hot.** elispp's compiler beats GNU Emacs's
    native compiler on its benchmarks. Anything that measures hot (fuzzy
    matching, the lexer, diffs, scans) is a C++ primitive that Lisp calls.
-7. **Fast start.** elispp restores a heap snapshot (about 65 ms), and
+7. **Fast start.** elispp restores a heap snapshot (about 26 ms: what
+   opening code needs is in it, `eemacs-at-hand.el`), and
    init.el runs before the first frame.
 
 ### The collector never runs while you type

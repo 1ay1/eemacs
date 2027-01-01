@@ -29,6 +29,7 @@ init.el when eemacs loaded it), else eemacs's own init.el beside custom.el."
                  (and custom-file (expand-file-name "init.el" (file-name-directory custom-file)))
                  (locate-user-emacs-file "init.el"))))
 
+(declare-function eemacs--at-hand-anew "eemacs-at-hand")
 (defun eemacs--gnu-pre-init (init-file)
   "Before a GNU Emacs INIT-FILE (~/.emacs.d/init.el), as GNU's startup does:
 `user-emacs-directory' is its directory (where its elpa/ lives),
@@ -37,7 +38,8 @@ early-init.el turned `package-enable-at-startup' off."
   (let ((dir (file-name-directory init-file)))
     ;; ~/.emacs and ~/.emacs.el keep ~/.emacs.d/ as GNU does
     (unless (string-match-p "/\\.emacs\\(\\.el\\)?\\'" init-file)
-      (setq user-emacs-directory (file-name-as-directory dir)))
+      (setq user-emacs-directory (file-name-as-directory dir))
+      (eemacs--at-hand-anew))
     (setq package-user-dir (expand-file-name "elpa" user-emacs-directory))
     (let ((early (expand-file-name "early-init.el" user-emacs-directory)))
       (when (file-readable-p early)

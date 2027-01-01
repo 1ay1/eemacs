@@ -244,11 +244,13 @@ of the mode that switches it on, or nil."
 
 ;;; ── Startup: what was installed and switched on is there again ──────────
 
+(declare-function eemacs--at-hand-newer "eemacs-at-hand")
 (defun eemacs-ext--activate ()
   "Before init.el: make installed extensions loadable (their autoloads), if any are."
   (let ((dir (if (boundp 'package-user-dir) package-user-dir (locate-user-emacs-file "elpa"))))
     (when (and (not (bound-and-true-p package--activated)) (file-directory-p dir))
-      (if (featurep 'package)
+      ;; (loaded by the user's Lisp, that is, not by the editor's: eemacs-at-hand.el)
+      (if (and (featurep 'package) (not (memq 'package (bound-and-true-p eemacs--at-hand))))
           (with-demoted-errors "Extensions: %S" (package-activate-all))
         (eemacs-ext--read-autoloads dir)))))
 
@@ -268,7 +270,8 @@ newest version there, is all activating it does."
         (when (file-directory-p in)
           (add-to-list 'load-path in)
           (with-demoted-errors "Extensions: %S"
-            (load (expand-file-name (concat (car p) "-autoloads") in) t t)))))))
+            (load (expand-file-name (concat (car p) "-autoloads") in) t t)))))
+    (when newest (eemacs--at-hand-newer (mapcar (lambda (p) (intern (car p))) newest)))))
 
 (defun eemacs-ext--restore ()
   "After init.el: the modes switched on from the Extensions page, and its theme."
