@@ -5,11 +5,20 @@
 
 (defvar eemacs--parses)
 
+(defun eemacs--apostrophe-p ()
+  "Was the ' just typed one of a word (don't, x'), and no quote?  f'...' and b'x' are quotes, and so is one typed over."
+  (and (eq last-command-event ?\') (not (eq (char-after) ?\')) (eq (char-before) ?\')
+       (save-excursion
+         (forward-char -1)
+         (and (memq (char-syntax (or (char-before) ?\s)) '(?w ?_))
+              (not (looking-back "\\(?:^\\|[^[:alnum:]_]\\)\\(?:[bBrRuUfFtTL]\\{1,2\\}\\|u8\\)" (max (point-min) (- (point) 3))))
+              (not (nth 3 (syntax-ppss)))))))   ; (in a string it ends one)
 (advice-add 'electric-pair-post-self-insert-function :around
             (lambda (f &rest args)
-              (when (or (not (characterp last-command-event))
-                        (memq (char-syntax last-command-event) '(?\( ?\) ?\" ?$))
-                        (assq last-command-event electric-pair-pairs) (assq last-command-event electric-pair-text-pairs))
+              (when (and (or (not (characterp last-command-event))
+                             (memq (char-syntax last-command-event) '(?\( ?\) ?\" ?$))
+                             (assq last-command-event electric-pair-pairs) (assq last-command-event electric-pair-text-pairs))
+                         (not (eemacs--apostrophe-p)))
                 (if (not (eemacs--parse-behind-p)) (apply f args)
                   ;; as the text was last parsed: near enough to pair a bracket
                   (let ((syntax-propertize--done most-positive-fixnum)) (apply f args)))))

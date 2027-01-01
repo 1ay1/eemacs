@@ -1,9 +1,10 @@
 #pragma once
 // Window › Markdown
 //
-// A Markdown file as a document (Zed's preview): its headings, lists, tables
-// and code, in the interface's font. It scrolls in pixels, as a page does.
-// A link is `Act{link, i}`, i counting the document's links.
+// A Markdown file as a document: its headings, lists, tables, code, formulas
+// and diagrams, in the interface's font. It scrolls in pixels, as a page does;
+// its words can be selected and copied. What is where on it is its DocPage
+// (core/doc_page.hpp), kept in `doc` and made again when something changed.
 
 #include <memory>
 #include <optional>
@@ -30,14 +31,14 @@ struct Markdown {
     bool                                active = true;
 
     [[nodiscard]] Node view(const Ctx& c) const;
-    /// Where link `i` of `text` leads, "" when there is none.
-    [[nodiscard]] static std::string link(const Text& text, int i);
-    /// The line of the heading (or footnote) a link to `#name` means.
-    [[nodiscard]] static std::optional<int> anchor(const Text& text, std::string_view name);
-    /// What the document's pictures are called, in it.
-    [[nodiscard]] static std::vector<std::string> pictures(const Text& text);
-    /// The block of code that starts on `line`.
-    [[nodiscard]] static std::string code(const Text& text, int line);
+    /// On the way to what `#name` means in it (a heading, a footnote), folds
+    /// around it opened; false when there is no such place.
+    static bool go_to(DocState& doc, std::string_view name);
+    /// What is selected, as text.
+    [[nodiscard]] static std::string selected(const DocState& doc);
+    /// The line of the text that is at a place on the page.
+    [[nodiscard]] static int line_at(const DocState& doc, mayag::Vec2 at);
+    static constexpr float kAbove = 28, kBelow = 60;   // the page's margins
 };
 
 } // namespace eemacs::gui

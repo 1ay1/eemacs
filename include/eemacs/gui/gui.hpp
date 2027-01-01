@@ -66,6 +66,7 @@
 
 #include <eemacs/gui/core/command_icon.hpp>
 #include <eemacs/gui/core/geometry.hpp>
+#include <eemacs/gui/core/doc_page.hpp>
 #include <eemacs/gui/core/look.hpp>
 #include <eemacs/gui/core/sheet.hpp>
 #include <eemacs/gui/core/target.hpp>
@@ -169,5 +170,11 @@
 #include <eemacs/gui/widgets/frame/window_tree/window/text_area/text_line/text_line.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/web_bar/web_bar.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/web_view/web_view.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/media/media.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/media/media_panel/media_panel.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/media/time_line/time_line.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/pages/pages.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/pages_panel/pages_panel.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/table/table.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/window.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window_tree.hpp>

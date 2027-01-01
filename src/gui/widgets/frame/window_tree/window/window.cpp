@@ -15,7 +15,7 @@ Node Window::view(const Ctx& c) const {
     // gutter + scroll bar (a page is its viewport alone). The chrome drops segments to fit it.
     const float gutter_w = Gutter{.look = l, .total_lines = vp.text->line_count(), .numbers = display.numbers}.px_width();
     const float avail = vp.scroll->viewport.x <= 0 ? c.size.x
-                      : page || find_page || terminal || web_view || picture ? vp.scroll->viewport.x
+                      : page || find_page || terminal || web_view || picture || table || pages || media ? vp.scroll->viewport.x
                              : vp.scroll->viewport.x + gutter_w + (display.scroll_bar ? ScrollBar::kWidth : 0.0f);
     std::vector<Node> rows;
     if (lisp_tab_line) {
@@ -76,6 +76,12 @@ Node Window::view(const Ctx& c) const {
         rows.push_back(Markdown{.window = id, .look = l, .text = vp.text, .scroll = vp.scroll, .doc = vp.doc, .active = selected}.view(c));
     } else if (picture) {
         rows.push_back(Picture{.window = id, .look = l, .scroll = vp.scroll, .doc = vp.doc, .active = selected}.view(c));
+    } else if (table) {
+        rows.push_back(Table{.window = id, .look = l, .scroll = vp.scroll, .state = table, .active = selected}.view(c));
+    } else if (pages) {
+        rows.push_back(Pages{.window = id, .look = l, .scroll = vp.scroll, .state = pages, .active = selected}.view(c));
+    } else if (media) {
+        rows.push_back(Media{.window = id, .look = l, .scroll = vp.scroll, .state = media, .active = selected}.view(c));
     } else if (lisp_lines) {
         rows.push_back((v(node(LispLinesView{.look = l, .lines = &lisp_lines->lines, .faces = faces.get(), .cursor_line = lisp_lines->cursor_line, .cursor_col = lisp_lines->cursor_col, .pad_x = TextArea::kTextX}.view(c)))
                         | grow(1) | min_size(0, 0) | clip | on(target::TextArea{id})).build());

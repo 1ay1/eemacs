@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include <eemacs/gui/core/text.hpp>
 #include <eemacs/gui/face/face.hpp>
 #include <eemacs/gui/widgets/controls/backdrop/backdrop.hpp>
 #include <eemacs/gui/widgets/controls/hairline/hairline.hpp>
@@ -9,14 +10,22 @@
 
 namespace eemacs::gui {
 
+CompletionPopup::Columns CompletionPopup::fit(Columns before) const noexcept {
+    for (const auto& it : items) {
+        const int n = col_count(it.label);
+        before.names = std::max(before.names, n <= 20 ? 20 : n <= 28 ? 28 : kNames);
+        before.notes = before.notes || !it.annotation.empty();
+    }
+    return before;
+}
+
 Node CompletionPopup::view(const Ctx& c) const {
     using namespace mayag::dsl;
     const Look& l = look;
     const int n = static_cast<int>(items.size());
 
-    // two columns: the names, then what each is. Fixed: a list as wide as what
-    // is in it changed its width at every letter
-    const float label_w = kNames * l.cell_w, note_w = kNotes;
+    // two columns: the names, then what each is
+    const float label_w = static_cast<float>(columns.names) * l.cell_w, note_w = columns.notes ? kNotes : 0;
 
     std::vector<Node> list;
     for (int r = 0; r < rows && offset + r < n; ++r) {

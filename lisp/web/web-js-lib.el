@@ -856,7 +856,7 @@
       (puthash class (record 'js (wjs-prototype 'Array) nil 'Object nil nil nil) wjs--protos)
       (let ((f (wjs-constructor class 3 nil
                                 (lambda (_ &optional v from count &rest _)
-                                  (cond ((numberp v) (wjs-typed-array class (make-list (wjs-integer v) 0))) ((null v) (wjs-typed-array class nil))
+                                  (cond ((numberp v) (let ((n (wjs-integer v))) (when (< n 0) (wjs-throw-error "RangeError" "Invalid typed array length: %s" n)) (record 'js (wjs-prototype class) nil class (make-vector n 0) nil (cons 'typed (lambda (x) (wjs--coerce bits signed x))) n))) ((null v) (wjs-typed-array class nil))
                                         ((and (recordp v) (eq (aref v 3) 'ArrayBuffer)) (let ((from (wjs-integer from 0))) (wjs--typed-view class v from (if count (wjs-integer count) (/ (- (length (aref v 4)) from) bytes)))))
                                         ((functionp* (wjs-get v 'wjs@iterator)) (wjs-typed-array class (wjs-spread v))) (t (wjs-typed-array class (wjs-array-list v)))))))
             (whole (lambda (p) (wjs-define-hidden p (wjs-k "BYTES_PER_ELEMENT") bytes))))

@@ -17,9 +17,9 @@
 namespace eemacs::gui {
 
 struct Tooltip {
-    /// What the card is about: documentation (the title is a signature) or a
-    /// problem (a coloured badge leads, the title is the message).
-    enum class Kind : std::uint8_t { doc, error, warning, note };
+    /// What is wrong with what the card is about, over its documentation.
+    enum class Kind : std::uint8_t { error, warning, note };
+    struct Problem { Kind kind = Kind::error; std::string text; };
 
     Look                       look{};
     std::optional<std::string> title;
@@ -27,7 +27,7 @@ struct Tooltip {
     std::vector<std::string>   body;
     std::string                markdown;            // documentation in Markdown, instead of title and body
     float                      max_width = 380;
-    Kind                       kind = Kind::doc;
+    std::vector<Problem>       problems;            // the worst first: the card's edge is its colour
     std::string                footer;   // a quiet last line: "From flymake", a hint
     /// Signature help instead: one code line, [active_beg, active_end) (code
     /// points) the parameter being typed, drawn bold in the accent colour.

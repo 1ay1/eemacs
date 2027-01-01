@@ -174,6 +174,8 @@ is `save-buffers-kill-terminal', which asks file by file."
     (eemacs--bind m "<escape>" #'eemacs-escape t)
     (eemacs--bind m "<f1>" #'execute-extended-command)
     (eemacs--bind m "<f2>" #'eemacs-rename)
+    (eemacs--bind m "<f7>" #'eemacs-next-conflict)
+    (eemacs--bind m "S-<f7>" #'eemacs-previous-conflict)
     (eemacs--bind m "<f8>" #'eemacs-next-problem)
     (eemacs--bind m "S-<f8>" #'eemacs-previous-problem)
     (eemacs--bind m "<f12>" #'eemacs-go-to-definition)

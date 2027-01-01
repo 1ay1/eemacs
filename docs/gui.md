@@ -83,6 +83,8 @@ include/eemacs/gui/
         │       │   │                    │       │   ├── ExtraCaret · Squiggle · InlineImage · SidewaysBar
         │       │   └── scroll_bar/      │       │   └── ScrollBar (overview ruler)
         │       ├── markdown/            │       ├── Markdown (a file as a document)
+        │       ├── table/               │       ├── Table (a CSV file)
+        │       ├── pages/               │       ├── Pages (a PDF)
         │       ├── terminal/            │       ├── Terminal (a program's cells)
         │       ├── page/                │       ├── Page (Welcome, Settings, Extensions)
         │       │   ├── hero/ action_card/ recent_row/ search_box/ section_tabs/
@@ -186,8 +188,14 @@ A language server has something to say at every letter of a half-typed line.
   line's appear when the cursor leaves it. Elsewhere only hints that differ
   are redrawn.
 - **The parameters card** stays over the call's bracket as the arguments are
-  typed. **The completion list** has one width, starts under the word, and
-  picks its side of the line by the longest it can be.
+  typed. **The completion list** is as wide as its names need and never
+  narrows under the word it is for, starts under the word, and picks its side
+  of the line by the longest it can be.
+- **The colours** of the line being typed (`src/gui/app/editor/ahead.cpp`): a
+  half-written line is read another way with each key, so a word behind the
+  cursor changes colour once and then only when the typing pauses (0.4 s).
+  `build/bin/eemacs-gui-latency PROJECT FILE --live` counts the letters whose
+  colour went and came back; `LIVE_BLINKS=1` names them.
 - The bulb, the lit brackets, the uses of a name and the line's author belong
   to where the cursor is: they go with the key that made them out of date.
 
@@ -248,22 +256,44 @@ Change Language on an untitled buffer colours it, and Save As under a new
 ending does. **And every language is
 edited as one**: Kotlin, Swift, Zig, Haskell and some hundred more that Emacs
 has no mode for get a small one (`lisp/code/eemacs-languages.el`): Ctrl+/
-writes their comment, a new line is indented by the brackets around it, the
-outline lists their functions and types, and their language server starts if
-it is installed. A package for the language takes over when it is installed.
-Format Document changes nothing in a file nothing here has rules for.
+writes their comment, a new line is indented by the brackets around it or by
+the words that open and close a block (`do … end`, `If … End If`, a colon),
+which move as they are typed, the outline lists their functions and types, and
+their language server starts. C, C++, Java, C#, JavaScript, SQL, Pascal, Verilog
+and VHDL, and the tree-sitter modes, are laid out the same way
+(`eemacs--laid-out-as`): Emacs's own put a `{` half a level in, and a tree is
+mostly errors while a function is being written. **A page** (HTML, Vue, Svelte,
+Astro, and Jinja, ERB, Blade, Handlebars, Go and the other templates) goes by its
+tags and its template's blocks, and in a script or a style sheet by that one's
+(`lisp/code/eemacs-pages.el`); `<div>` gets its `</div>`, `</` finishes itself,
+and Ctrl+/ writes the comment of the language the line is in: `//` in the script,
+`/* */` in the style, `{/* */}` among React's tags. A package for the language takes over when it is
+installed. The rest of the languages GitHub knows, some 420, are a row each in
+`core/more_languages.inc`: COBOL, Gherkin, Vim script, Motoko, with their own
+words in more than 350 of them (from pygments and other editors' grammars). They cost
+nothing until a file would else be plain text; where several languages share an
+ending (`.m`, `.v`, `.pl`, `.cls`, `.h`), what is in the file decides.
+A new file is indented as the project's formatter is told to (`.clang-format`,
+`.prettierrc`), else as the files beside it.
+**Format Document and saving use the project's own formatter**
+(`lisp/code/eemacs-tools.el`): prettier, biome, ruff, black and the others, from
+its `node_modules` or `.venv` first, before the language server where the project
+has a configuration for it. A save uses one only where the project asks for it or
+the language has one style (gofmt). eslint, ruff, hadolint and the like report
+beside the server. Nothing here has rules for a file: it stays as it is.
 **A language's server comes by itself**, as in Zed: the first file of
-Python, JavaScript or TypeScript, JSON, CSS, HTML, YAML, a shell script, a
-Dockerfile, Svelte, PHP, Go, C or C++, Rust, Lua, TOML, LaTeX, Typst, Zig,
-CMake, Clojure, GLSL, WGSL, Just, Odin, Gleam, Starlark, Protocol Buffers,
-GraphQL, Prisma, Solidity, Elm, ReScript, Graphviz, Perl, AWK, Fortran,
-Terraform or jq
+any of some ninety languages (`eemacs--server-recipes` lists them)
 whose server is not on this computer fetches it in the background (by npm,
-pip or go, or as the download its makers publish for Linux; nothing of a
-package runs while it installs) into eemacs's own folder, and
+pip, go or the language's own package manager, or as the download its makers
+publish for Linux; npm runs none of a package's install scripts) into
+eemacs's own folder, and
 the open files of the language are taken up by it when it is there
 (`lisp/code/eemacs-servers.el`; Settings › Editor › Get language servers
-turns it off; a server you installed yourself is the one used). JSON and
+turns it off; a server you installed yourself is the one used, and before
+it the one in the project's `node_modules`; a project's `.venv` or `venv` is
+the Python its types come from). What can't be fetched is said once, in a
+sentence that names it: Java's server needs Java, Dart's comes with the Dart
+SDK. zls is the one made for the `zig` that is here. JSON and
 YAML files of well-known names (package.json, tsconfig.json, a GitHub
 workflow) are completed and checked against their schemas. Where
 there is no server, the popup offers the names in the file, then those in
@@ -320,7 +350,25 @@ The palette also has Sort Lines (and Z to A), Remove Duplicate
 Lines, Reverse Lines, Trim Trailing Spaces, Uppercase, Lowercase, Title Case
 and Delete Line: on the selection, else the file (lines) or the word.
 
-**Find in Project** (Ctrl+Shift+F, `lisp/panels/eemacs-find-page.el`, drawn by
+**Merge conflicts** (`lisp/code/eemacs-conflicts.el`) are settled where they
+stand: a file that has them opens at the first, your side and theirs tinted and
+named, with Keep Yours, Keep Theirs and Keep Both to click over each. F7 and
+Shift+F7 go from one to the next, and one undo takes a choice back. Until the
+last is gone the language server's problems wait, saving doesn't format, and the
+Git panel doesn't tick the file. The marker lines are still the file's text.
+
+**Diffs** (Show All Changes, Show Changes, File History, a `.patch`) have their
+lines in the colours of the file they are of, each side read by itself, over the
+red and the green, with the words that differ marked (`core::word_diff`, not a
+`diff` process for each). `lisp/code/eemacs-diff-colours.el` does it with the
+lexer that colours code in Markdown: a screen costs about a millisecond. **File History** asks
+git in the background and lists the file's commits, through its renames.
+
+**A tag's two names** are one in HTML, XML and JSX: change either and the other
+follows, as one change to undo (`lisp/code/eemacs-tag-pairs.el`;
+`eemacs-rename-tags` turns it off).
+
+**Find in Project** (Ctrl+Shift+F, its lines coloured as code; `lisp/panels/eemacs-find-page.el`, drawn by
 `find_page/`) is one of them. Matches are listed a group a file while ripgrep
 finds them; only the rows in sight are made, and rows are sent only when they
 changed. It can be kept to a folder (the project panel's *Find in Folder*) or
@@ -370,8 +418,8 @@ Nothing waits that doesn't have to (`src/gui/app/main.cpp`, `launch.cpp`):
   window. Installed extensions are made loadable by reading their autoloads,
   without `package.el`; in Beginner mode git is asked about a file after it is
   shown. `MAYAG_STARTUP=1 eemacs --foreground FILE` prints where the time
-  went: mayag's phases, `eemacs: engine` (Emacs's Lisp from its snapshot,
-  then eemacs's own) and `eemacs: startup` (settings, the profile, the files).
+  went: mayag's phases, `eemacs: engine` (Emacs's Lisp and eemacs's own, from
+  the snapshot the first start leaves in `~/.cache/elispp`) and `eemacs: startup` (settings, the profile, the files).
 - **Leaving.** Quit, the close button and Ctrl+C in the shell that started it
   all end the same way: Lisp saves what changed (the list of recent files
   only if it did), the window is taken off the screen, and the process ends
@@ -440,18 +488,38 @@ Nothing waits that doesn't have to (`src/gui/app/main.cpp`, `launch.cpp`):
   miniature beside the text, in its syntax colours, with problems, changed
   lines, the selection and a search's matches marked: one canvas node however
   long the file.
+- **A table is one canvas.** `core::Sheet` notes where each row of a CSV file
+  begins and nothing else; `Table` cuts and draws the rows in sight, so a
+  million of them scroll as ten do. Large files are read, sorted and added up
+  on a thread (`core::SheetView`). A cell edited changes the file's own text.
+- **A PDF is another process.** `eemacs --pdf-pages FILE` (`app/editor/pdf*.cpp`)
+  holds the document open with Poppler's library, looked for as it runs and
+  never linked, or asks Poppler's programs. A broken file can only end that
+  process. Pages in sight are drawn at the size they are shown, two at a time;
+  those a fling went past never are.
+- **One card for a word.** What is wrong with it is over what it is, and
+  `Ctrl+.` while the card is up fixes the word under the pointer.
 - **Documentation is a document.** A hover card draws what the language
   server wrote (Markdown) with the `Prose` control — headings, inline code,
   lists, code blocks coloured by their language — the same control that
   draws a Markdown file's preview, and the card is as wide as what it says.
   The preview (Ctrl+Shift+V, or Ctrl+K V beside the text; it follows what is
-  typed) reads what a README is written with: tables with their columns'
-  sides, task lists, quotes that hold lists and code as deep as they are
-  written, GitHub's alerts (`> [!NOTE]`) in their colours, what is written
-  under a list's item, links by name and footnotes, character references,
-  `<kbd>` `<br>` `<img>`. A picture is not drawn yet: its words stand for it
-  and lead to it. A link to a heading of the same page does not scroll to it,
-  and the page does not follow the cursor in the text.
+  typed, and where the text is scrolled) reads all of CommonMark (its own 652
+  examples are a test), what GitHub adds (tables, task lists, alerts in their
+  colours, footnotes, `:emoji:`, bare addresses, `$maths$` and `$$` blocks,
+  ` ```mermaid ` diagrams) and the HTML of a README: centred headers,
+  `<details>` that fold, `<picture>`, sized pictures, tables and lists as tags.
+  A picture on the web stays a link: reading a document asks nobody for
+  anything. Its words can be selected and copied, a link to a heading goes
+  there, a task's box ticks it in the text, a double click goes to the text,
+  and a right click opens the page in the browser or writes it as one file of
+  HTML.
+  What is where on a page is one value, `DocPage` (core/doc_page.hpp): the
+  drawing, the pointer, the selection and the scrolling all read it, only the
+  part in sight is built, and it is set again only when something changed.
+  Formulas (core/math*.cpp) and diagrams (core/diagram*.cpp) are laid out in
+  the core as SVG (`core/figure.hpp`), drawn as pictures at the screen's
+  sharpness, and stand in an exported page as they are.
   A long signature wraps inside the card; a card with no room under its word
   opens over it instead of covering it.
 - **While a word is being completed** its line's problem is underlined but not

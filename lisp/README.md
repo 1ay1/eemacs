@@ -42,6 +42,11 @@ minibuffer/  prompts
 
 code/        code intelligence, out of the box
   eemacs-eglot  eemacs-treesit  eemacs-indent  eemacs-diagnostics
+  eemacs-languages (the modes Emacs hasn't got, by brackets and by words)
+  eemacs-pages (HTML, Vue, Svelte, templates: where a line goes, tags that end themselves)
+  eemacs-marked-text (AsciiDoc, Textile, wiki pages)
+  eemacs-servers (fetches a language's server)
+  eemacs-tools (formatters and checkers that are programs of their own)
   eemacs-calm (nothing moves under the typing)
   eemacs-popup (completion)  eemacs-snippet (the places a completion leaves
   to fill in)  eemacs-signature  eemacs-navigate
@@ -61,7 +66,12 @@ keys/        Beginner mode: the keys and behaviour of Zed
 
 editor/      what is around the text
   eemacs-workbench  eemacs-folding  eemacs-history  eemacs-tabs  eemacs-wrap
-  eemacs-markdown  eemacs-web (eww pages)  eemacs-apps (games, built-in apps)
+  eemacs-preview (what files are shown as)  eemacs-preview-kinds (notebooks, fonts, songs)
+  eemacs-media (what a film's or a song's bar and keys ask for)
+  eemacs-preview-office (workbooks)  eemacs-preview-archive (archives)  eemacs-preview-bytes (what is no text)  eemacs-preview-database (SQLite)  eemacs-preview-mail (letters)
+  eemacs-picture (a picture's menu, and what is done with its file)
+  eemacs-markdown (colours)  eemacs-markdown-page (HTML, links)
+  eemacs-markdown-edit (lists, tables, completion)  eemacs-web (eww pages)  eemacs-apps (games, built-in apps)
   eemacs-app-bar (buttons over them)  eemacs-mail (setting up mail and news)
   eemacs-text-xref (definitions with no language server)  eemacs-replace-project  eemacs-tasks  eemacs-find-options
   eemacs-inline-hints  eemacs-selecting  eemacs-tidy-save
@@ -83,3 +93,8 @@ To add a module: write it in the folder it belongs to, and list it in
 `modules.cmake` after what it needs (the build fails on a file that is not
 listed, or a listed one that is missing). `ninja accept` checks that every
 function is defined once across all of them.
+
+The modules are loaded once, by the first start of a build; later ones restore
+them from a snapshot of the heap. So a module does nothing at load that is this
+process's alone (the `PATH`, the time, a timer at a set time, a process): that
+goes in `eemacs--at-start-hook`. `ELISPP_SNAPSHOT=0` loads them every time.

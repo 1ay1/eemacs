@@ -125,13 +125,17 @@ names in the file (a language server is asked from the first)."
       ;; eglot's exit function expands snippets and applies extra edits
       (when exit (funcall exit cand 'finished)))))
 
-(defun eemacs-popup--says-more-p (cand)
-  "Would taking CAND change the text: is it more than what is typed?"
+(defun eemacs-popup--says-more-p (cand &optional beg end)
+  "Would taking CAND change the text: is it more than what is typed (from BEG to END)?"
   (or (not (string= (substring-no-properties cand)
-                    (buffer-substring-no-properties eemacs-popup--beg eemacs-popup--end)))
+                    (buffer-substring-no-properties (or beg eemacs-popup--beg) (or end eemacs-popup--end))))
       (let ((item (get-text-property 0 'eglot--lsp-item cand)))
         (and item (or (eql (plist-get item :insertTextFormat) 2)
                       (> (length (plist-get item :additionalTextEdits)) 0))))))
+
+(defun eemacs-popup--idle-p (items beg end)
+  "Is what is typed from BEG to END all there is in ITEMS?  Then there is nothing to show."
+  (and items (null (cdr items)) (not (eemacs-popup--says-more-p (car items) beg end))))
 
 (defun eemacs-popup-enter ()
   "Take the selected candidate; when it is only what was typed already,
@@ -191,6 +195,7 @@ Enter is Enter (a new line)."
   (let ((items (eemacs-popup--candidates beg end table pred)))
     (cond
      ((null items) (eemacs-popup--hide) nil)
+     ((and eemacs-popup--auto (eemacs-popup--idle-p items beg end)) (eemacs-popup--hide) nil)
      ((and (null (cdr items)) (not eemacs-popup--auto))   ; one match on M-/: just insert it
       (setq eemacs-popup--props completion-extra-properties)
       (completion--replace beg end (substring-no-properties (car items)))
@@ -440,7 +445,7 @@ its own for a bracket, a colon and Backspace."
          (let ((items (eemacs-popup--candidates eemacs-popup--beg eemacs-popup--end eemacs-popup--table nil))
                (again (and (eemacs-popup--lsp-p)
                            (or eemacs-popup--partial (< (point) (or eemacs-popup--from 0))))))
-           (if items
+           (if (and items (not (eemacs-popup--idle-p items eemacs-popup--beg eemacs-popup--end)))
                (progn (setq eemacs-popup--items (vconcat items) eemacs-popup--index 0 eemacs-popup--offset 0
                             eemacs-popup--doc nil)
                       (eemacs-popup--ask-doc))

@@ -39,6 +39,9 @@ struct ImageSpec {
 /// aspect), then :max-width/:max-height, then :scale — as Emacs sizes it.
 [[nodiscard]] std::pair<float, float> image_display_size(const ImageSpec& s, float natural_w, float natural_h) noexcept;
 
+/// The cells `s` takes: a wide letter two, an accent on the letter before it none.
+[[nodiscard]] int text_cells(std::string_view s) noexcept;
+
 /// [beg, end) shown as `text` instead: beg == end inserts it, empty text
 /// with beg < end hides the range. A range may span lines (a fold).
 /// `image` (1-based, into the window's images) shows that picture instead.

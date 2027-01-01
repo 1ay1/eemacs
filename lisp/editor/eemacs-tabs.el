@@ -181,6 +181,7 @@ there, to stay; near an EDGE of TO, in a new pane on that side."
 (declare-function eemacs-terminal-p "eemacs-terminal") (declare-function eemacs--terminal-dock "eemacs-terminal")
 (declare-function eemacs--panel-terminals "eemacs-terminal") (declare-function eemacs--terminal-panel-settle "eemacs-terminal")
 (declare-function eemacs-terminal-tab-menu "eemacs-terminal")
+(declare-function eemacs--previewable "eemacs-preview") (declare-function eemacs-preview "eemacs-preview") (declare-function eemacs-preview-beside "eemacs-preview")
 (defun eemacs-tab-menu (id name)
   "A right click on NAME's tab in window ID."
   (if (and (get-buffer name) (fboundp 'eemacs-terminal-p) (eemacs-terminal-p (get-buffer name))) (eemacs-terminal-tab-menu name)
@@ -198,6 +199,10 @@ there, to stay; near an EDGE of TO, in a new pane on that side."
       (funcall add nil nil)
       (funcall add (if (buffer-local-value 'eemacs--pinned b) "Unpin Tab" "Pin Tab") (lambda () (interactive) (eemacs-pin-tab b)))
       (funcall add nil nil)
+      (when (with-current-buffer b (eemacs--previewable))
+        (funcall add "Preview" (funcall in #'eemacs-preview) "C-S-v")
+        (funcall add "Preview Beside" (funcall in #'eemacs-preview-beside) "C-k v")
+        (funcall add nil nil))
       (funcall add "Split Right" (funcall in (eemacs--split-to 'right)) "C-\\")
       (funcall add "Split Down" (funcall in (eemacs--split-to 'below)))
       (funcall add "Split Left" (funcall in (eemacs--split-to 'left)))

@@ -7,11 +7,14 @@
 // cell the program reads in update(). That is mayag's ScrollState idiom,
 // carried through value-typed props.
 
+#include <array>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <mayag/mayag.hpp>
@@ -20,6 +23,7 @@
 #include <eemacs/core/overlay.hpp>
 #include <eemacs/core/engine_view.hpp>
 
+#include <eemacs/gui/core/doc_page.hpp>
 #include <eemacs/gui/core/geometry.hpp>
 #include <eemacs/gui/core/text.hpp>
 
@@ -51,19 +55,33 @@ struct Diagnostic {
 using Overlays = eemacs::core::Overlays;
 using OverlayKind = eemacs::core::OverlayKind;
 
-/// A rendered document's own state (a Markdown preview): its pictures, and
-/// where in its text the view is on its way to. Shared by copies of the window.
-struct DocPicture {
-    std::string   file;                  // absolute
-    std::uint32_t handle = 0;            // its texture, 0 until it is decoded
-    float         w = 0, h = 0;
-    bool          failed = false;
+/// A folder's pictures at a glance, in the place of the one looked at.
+struct PictureGrid {
+    std::string                                     folder;
+    std::shared_ptr<const std::vector<std::string>> names;
+    int                                             at = 0;      // the one Enter opens
+    std::map<int, std::uint32_t>                    thumbs;      // the textures of those in sight, 0: it can't be shown
+    std::shared_ptr<mayag::ScrollState>             scroll = std::make_shared<mayag::ScrollState>();
 };
+
+/// A rendered document's own state (a Markdown preview): what its text says,
+/// that set for the pane's width, its pictures, what is selected, and where
+/// the view is on its way to. Shared by copies of the window.
 struct DocState {
     const Text*                       of = nullptr;   // the text `pictures` were read from
-    std::map<std::string, DocPicture> pictures;       // by what the text calls them
+    DocPictures     pictures;         // by what the text calls them
+    int             pictured = 0;     // counts what came of them: the page is set again
+    std::uint64_t   inked = 0;        // the colours and size its formulas and diagrams were drawn in
+    std::shared_ptr<const std::vector<eemacs::core::markdown::Block>> blocks;
+    std::shared_ptr<const DocPage> page;
+    std::uint64_t   page_key = 0;
+    std::set<int>   folds;            // those that are not as they were written
+    std::uint32_t   from = 0, to = 0; // what is selected of the page's words
+    std::string     find;             // what Find looks for: marked on the page
+    int             find_line = -1;   // and the line of the text it is at
+    std::optional<mayag::Vec2> press, drag;   // where the pointer went down on the page, and is: the next frame knows the letters there
     double          want = -1;        // a line of the text to bring to the top; its fraction, how far on to the next block
-    double          goal = -1;        // the offset that is, once it was measured
+    double          goal = -1;        // the offset to go to
     bool            to_end = false;
     int             followed = -1;    // the top line of the text's own pane, as last followed
     // a picture's file (picture.hpp)
@@ -72,8 +90,43 @@ struct DocState {
     std::uint64_t   bytes = 0;
     mayag::Vec2     natural{};        // the picture's own size
     bool            drawing = false;  // an SVG: sharp at any size
+    std::string     format;           // "PNG"; empty when it isn't known
+    std::uint64_t   film = 0;         // names it when its format can move
+    std::optional<bool> playing;      // it does move: is it now?
     float           zoom = 0;         // 0: whole, in the pane
-    mayag::Tracked  pane{}, from{}, next{};
+    int             way = 1;          // how it was turned here (pictures::way_up)
+    std::uint64_t   key = 0;          // of its textures
+    bool            away = false;     // a copy of what is on another machine: nothing is beside it
+    bool            looked = false;   // its folder was asked for
+    int             place = 1, among = 1;   // it is this one of so many there
+    bool            info = false;     // the panel is open
+    std::shared_ptr<const std::vector<std::pair<std::string, std::string>>> about;   // what it says
+    std::uint64_t   described = 0;    // (of which of its textures that was asked)
+    std::string     said;             // what a key did, for a moment
+    double          said_at = -100;   // (Picture::clock)
+    bool            whole = false;    // it has the whole screen
+    double          moved = -100;     // when the pointer last did there
+    std::uint8_t    ground = 0;       // what is under it: a board, something dark, something light
+    std::optional<bool> slides;       // a slideshow: does it go on by itself?
+    struct Sharp { std::uint32_t handle = 0; mayag::Rect of{}; };
+    std::optional<Sharp> sharp;       // zoomed far in: this part of it again, its pixels as squares
+    std::string     pixel;            // the colour under the pointer
+    std::shared_ptr<PictureGrid> grid;
+    bool            resting = false, full = false;   // looked at for longer than a moment: all of its pixels are worth reading
+    struct Before { std::uint32_t handle = 0; mayag::Vec2 natural{}; std::uint64_t key = 0; int w = 0, h = 0; bool same = false; };
+    std::optional<Before> before;     // what was here, shown until this one can be
+
+    /// This comes in the place of `was` (itself, turned).
+    void follow(const DocState& was) {
+        std::optional<Before> last = was.before;
+        float most = 0;
+        for (const auto& [name, p] : was.pictures)
+            if (p.handle != 0 && p.w > most) most = p.w, last = Before{p.handle, was.natural, was.key, static_cast<int>(p.w), static_cast<int>(p.h)};
+        before = last;
+        if (before) before->same = this == &was;
+        about = was.about;
+        moved = was.moved;
+    }
 };
 
 /// What part of which text, and where point and mark are.

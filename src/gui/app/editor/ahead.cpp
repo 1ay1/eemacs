@@ -14,6 +14,7 @@
 
 #include "editor/backend.hpp"
 #include "editor/commands.hpp"
+#include "editor/reduce.hpp"
 
 #include <eemacs/core/keylat.hpp>
 
@@ -51,7 +52,7 @@ using eemacs::core::SyntaxSpan;
     if (s.plain_chars.empty() || s.minibuffer || s.find || s.lisp_menu) return nullptr;
     Window* w = selected_window(m);
     if (!w || std::to_underlying(w->id) != s.selected || !w->vp.text) return nullptr;
-    if (is_page(w->buffer.name) || w->buffer.readonly || w->vp.mark || w->markdown || w->lisp_lines || w->utility || w->app_buffer ||
+    if (is_page(w->buffer.name) || w->buffer.readonly || w->vp.mark || w->markdown || w->table || w->pages || w->lisp_lines || w->utility || w->app_buffer ||
         w->terminal || w->web_view)
         return nullptr;
     const int l = w->vp.point.line;
@@ -191,6 +192,11 @@ void recolour(const Model& m, std::string_view mode, std::vector<SyntaxSpan>& ru
     const auto beg = static_cast<std::uint32_t>(w.beg), end = static_cast<std::uint32_t>(w.end);
     const auto* colour = found(seen_key(mode, 'W', w.before, line.substr(w.beg, w.end - w.beg)));
     if (!colour && w.end - w.beg == 1) colour = found(seen_key(mode, 'w', w.before));
+    // (what a name is colours it as long as it is a name: the language server said so, and that it was
+    // plain the last time, before the server knew, takes nothing away. Only a word of the language does.)
+    const auto of = [](std::uint32_t packed_colour) { return packed_colour == kPlain ? S::text : static_cast<S>((packed_colour >> 16) - 1); };
+    const auto name = [](S x) { return x == S::property || x == S::function || x == S::type; };
+    if (colour && in && name(in->syntax) && (name(of(*colour)) || of(*colour) == S::text)) return;
     if (colour) put(runs, beg, end, *colour);
     else if (in && (in->syntax == S::op || in->syntax == S::punct)) cut(runs, beg, end);   // a name typed between two brackets is neither
 }
@@ -231,6 +237,99 @@ void learn(Model& m, const Model::Ahead& a) {
     if (wd.end - wd.beg == 1) m.ahead_seen[seen_key(mode, 'w', wd.before)] = colour(wd.beg);
 }
 
+// ── colours that hold still ─────────────────────────────────────────────
+//
+// A line that is being typed is wrong until it is done, and a parser reads
+// it another way with each key: `std` in `std::vector<std` was a name, a
+// type, a name, a type. What is behind the cursor has one change for free
+// (`print` becomes a function as its bracket is typed); after that it keeps
+// the colour it is drawn in until Lisp has said another for kColoursHold.
+// Nothing goes back so soon to the colour it just had.
+
+[[nodiscard]] std::uint32_t colour_at(std::span<const SyntaxSpan> runs, std::size_t byte) noexcept {
+    const SyntaxSpan* s = covering(runs, byte);
+    return s ? packed(*s) : kPlain;
+}
+/// The words and signs of `line` before byte `limit`: f(beg, end).
+template <class F> void each_token(std::string_view line, std::size_t limit, F&& f) {
+    for (std::size_t i = 0; i < limit;) {
+        std::size_t e = i + 1;
+        if (word_byte(line[i])) while (e < line.size() && word_byte(line[e])) ++e;
+        if (e <= limit && line[i] != ' ' && line[i] != '\t') f(i, e);
+        i = e;
+    }
+}
+[[nodiscard]] std::size_t same_start(std::string_view a, std::string_view b) noexcept {
+    return static_cast<std::size_t>(std::ranges::mismatch(a, b).in1 - a.begin());
+}
+[[nodiscard]] Model::Calm::Token& token(Model::Calm& c, std::size_t beg) {
+    const auto b = static_cast<std::uint32_t>(beg);
+    if (const auto it = std::ranges::find(c.tokens, b, &Model::Calm::Token::beg); it != c.tokens.end()) return *it;
+    return c.tokens.emplace_back(Model::Calm::Token{.beg = b});
+}
+void turn(Model::Calm::Token& t, std::uint32_t was, Model::Calm::Clock::time_point now) { t.before = was, t.at = now, t.since = {}; }
+void show_runs(Window& w, int line, std::vector<SyntaxSpan> runs) {
+    auto now = std::make_shared<Text>();
+    std::vector<std::vector<SyntaxSpan>> one;
+    one.push_back(std::move(runs));
+    now->doc = w.vp.text->doc.with_syntax(line, std::move(one));
+    now->faces = w.vp.text->faces;
+    w.vp.text = std::move(now);
+}
+/// A key was drawn ahead: that is the line as it is drawn now.
+void drawn(Model& m, const Window& w, std::size_t from) {
+    auto& c = m.calm;
+    if (c.line != w.vp.point.line || c.buffer != w.buffer.name) return;
+    c.text = w.vp.text->line(c.line);
+    const auto runs = w.vp.text->syntax(c.line);
+    std::erase_if(c.tokens, [&](const auto& t) { return t.beg >= from; });
+    if (from > 0 && from < c.text.size() && word_byte(c.text[from]) && word_byte(c.text[from - 1])) {   // the word it went into
+        const std::size_t beg = word_around(c.text, from).beg;
+        if (const auto was = colour_at(c.runs, beg); was != colour_at(runs, beg)) turn(token(c, beg), was, Model::Calm::Clock::now());
+    }
+    c.runs.assign(runs.begin(), runs.end());
+}
+/// Lisp's frame, before the keys it hasn't: hold what changed behind the cursor.
+void steady(Model& m) {
+    auto& c = m.calm;
+    c.held = false;
+    Window* w = selected_window(m);
+    const int l = w ? w->vp.point.line : -1;
+    if (!w || !w->vp.text || l < 0 || l >= w->vp.text->line_count() || w->vp.text->line(l).size() > 4096) {
+        c.line = -1;
+        return;
+    }
+    const auto now = Model::Calm::Clock::now();
+    const std::string line(w->vp.text->line(l));
+    const auto lisps = w->vp.text->syntax(l);
+    std::vector<SyntaxSpan> runs(lisps.begin(), lisps.end());
+    c.lisps = runs;
+    if (c.line != l || c.buffer != w->buffer.name || now - c.typed > std::chrono::seconds(1)) {   // nobody types here: Lisp's as it is
+        c.line = l, c.buffer = w->buffer.name, c.tokens.clear();
+        each_token(line, line.size() + 1, [&](std::size_t b, std::size_t) { c.tokens.push_back({.beg = static_cast<std::uint32_t>(b), .turned = true}); });
+    } else {
+        const std::size_t same = same_start(line, c.text), limit = std::min(same, byte_of_col(line, w->vp.point.col));
+        std::erase_if(c.tokens, [&](const auto& t) { return t.beg >= same; });
+        bool changed = false;
+        each_token(line, limit, [&](std::size_t b, std::size_t e) {
+            const auto was = colour_at(c.runs, b), is = colour_at(lisps, b);
+            auto& t = token(c, b);
+            if (was == is) { t.since = {}; return; }
+            const bool back = is == t.before && now - t.at < kColoursHold, typing = e == limit;
+            // (what a quote or a comment's sign makes of the text behind it is seen at once; it isn't taken back at once)
+            const bool words = prose(covering(c.runs, b)) || prose(covering(lisps, b));
+            if (words && !back) return turn(t, was, now);
+            if (!back && (typing || !std::exchange(t.turned, true))) return turn(t, was, now);
+            if (t.since == Model::Calm::Clock::time_point{}) t.since = now;
+            if (now - t.since >= kColoursHold) return turn(t, was, now);
+            put(runs, static_cast<std::uint32_t>(b), static_cast<std::uint32_t>(e), was);
+            changed = true;
+        });
+        if (changed) show_runs(*w, l, runs), c.held = true;
+    }
+    c.text = line, c.runs = std::move(runs);
+}
+
 /// Put `text` in at the cursor of `w` ("": take out the character before
 /// it). False, and nothing changed, when this is no key to draw ahead.
 [[nodiscard]] bool draw(Model& m, Window& w, std::string_view text) {
@@ -250,18 +349,22 @@ void learn(Model& m, const Model::Ahead& a) {
     if (!e.changed || e.added != 0 || e.removed != 0) return false;
     const int n = erase ? -1 : col_count(text);
 
-    // the text, with its colours where Lisp gives them (a lexed file's line is lexed again)
+    // the text, with its colours where Lisp gives them. A lexed file's line is lexed again, and what
+    // the language server said of it (the runs with a face) is laid over that as it was: without it
+    // every key took the server's colours off the line until Lisp's frame brought them back
     const bool lisp_colours = t.doc.external_syntax();
-    std::vector<SyntaxSpan> runs;
+    auto runs = erase ? runs_erased(t.doc.syntax(p.line), at, 1) : runs_typed(t.doc.syntax(p.line), line, at, text.size(), word_byte(text[0]));
     if (lisp_colours) {
-        runs = erase ? runs_erased(t.doc.syntax(p.line), at, 1) : runs_typed(t.doc.syntax(p.line), line, at, text.size(), word_byte(text[0]));
         if (!erase && text.size() == 1 && m.ahead_faces == t.faces) recolour(m, w.buffer.major_mode, runs, e.new_line(0), at, text[0]);
+    } else {
+        std::erase_if(runs, [](const SyntaxSpan& s) { return s.face == 0; });
+        for (auto& run : runs) run.syntax = eemacs::core::Syntax::text;
     }
     auto doc = t.doc.apply(e, nullptr, p.line + 1);
-    if (lisp_colours) {
+    if (lisp_colours || !runs.empty()) {
         std::vector<std::vector<SyntaxSpan>> one;
         one.push_back(std::move(runs));
-        doc = doc.with_syntax(p.line, std::move(one));
+        doc = lisp_colours ? doc.with_syntax(p.line, std::move(one)) : doc.with_syntax_over(p.line, std::move(one));
     }
     auto now = std::make_shared<Text>();
     now->doc = std::move(doc);
@@ -289,6 +392,7 @@ void learn(Model& m, const Model::Ahead& a) {
     w.vp.point.col += n;
     w.buffer.modified = true;
     TextArea::reveal_column(w.vp, m.look);
+    drawn(m, w, erase ? at - 1 : at);
     return true;
 }
 
@@ -300,8 +404,22 @@ void learn(Model& m, const Model::Ahead& a) {
 
 } // namespace
 
+Cmd update(Model& m, const ColoursSettle&) {
+    auto& c = m.calm;
+    Window* w = selected_window(m);
+    // (keys on their way: their frame settles it)
+    if (!std::exchange(c.held, false) || !m.ahead.empty() || !w || !w->vp.text || w->vp.point.line != c.line || w->buffer.name != c.buffer ||
+        w->vp.text->line(c.line) != c.text)
+        return {};
+    show_runs(*w, c.line, c.lisps);
+    c.runs = c.lisps;
+    for (auto& t : c.tokens) t.since = {};
+    return {};
+}
+
 void type_to_lisp(Model& m, std::string_view text) {
     Window* w = pane(m);
+    m.calm.typed = Model::Calm::Clock::now();
     const bool drawn = w && lisp_known(m) && draw(m, *w, text);
     g_engine->type(text);
     if (drawn) {
@@ -312,6 +430,7 @@ void type_to_lisp(Model& m, std::string_view text) {
 
 void key_to_lisp(Model& m, const mayag::KeyEvent& ev, const eemacs::core::Key& key) {
     bool drawn = false;
+    if (ev.key == mayag::Key::backspace) m.calm.typed = Model::Calm::Clock::now();
     if (ev.key == mayag::Key::backspace && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && !ev.mods.super)
         if (Window* w = pane(m); w && lisp_known(m)) drawn = draw(m, *w, {});
     g_engine->send(key);
@@ -322,9 +441,10 @@ void key_to_lisp(Model& m, const mayag::KeyEvent& ev, const eemacs::core::Key& k
 }
 
 void replay_ahead(Model& m) {
-    if (m.ahead.empty()) return;
     for (const auto& a : m.ahead)
         if (a.seq == m.snapshot->seq) learn(m, a);
+    steady(m);
+    if (m.ahead.empty()) return;
     std::erase_if(m.ahead, [&](const Model::Ahead& a) { return a.seq <= m.snapshot->seq; });
     if (m.ahead.empty()) return;
     // a frame from before some of them (a timer's, a server's answer): they are still on their way

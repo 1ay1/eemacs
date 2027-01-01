@@ -10,7 +10,7 @@ file(GLOB_RECURSE EEMACS_TUI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DI
 add_library(eemacs_tui STATIC ${EEMACS_TUI_SOURCES})
 add_library(eemacs::tui ALIAS eemacs_tui)
 target_include_directories(eemacs_tui PUBLIC ${PROJECT_SOURCE_DIR}/include)
-target_link_libraries(eemacs_tui PUBLIC maya::app eemacs::core)
+target_link_libraries(eemacs_tui PUBLIC maya::app eemacs::core eemacs::media PRIVATE eemacs::pictures)
 target_compile_options(eemacs_tui PUBLIC -fdiagnostics-color=never)
 eemacs_warnings(eemacs_tui)
 
@@ -22,7 +22,7 @@ target_link_libraries(eemacs_tui_app PUBLIC eemacs::tui eemacs::core)
 eemacs_warnings(eemacs_tui_app)
 
 add_executable(eemacs-tui app/main.cpp)
-target_link_libraries(eemacs-tui PRIVATE eemacs_tui_app)
+target_link_libraries(eemacs-tui PRIVATE eemacs_tui_app eemacs::office)
 eemacs_link_elisp(eemacs-tui)
 add_executable(eemacs-tui-snap app/snap.cpp)
 target_link_libraries(eemacs-tui-snap PRIVATE eemacs_tui_app)

@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 
+#include <eemacs/office/office.hpp>
 #include <maya/host/run.hpp>
 
 #include "demo/commands.hpp"
@@ -74,6 +75,8 @@ static_assert(maya::Program<App>);
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 2 && argv[1] == eemacs::media::kChild) return eemacs::media::child(argc, argv);   // (plays one film or song for a window)
+    if (const auto rc = eemacs::office::child(argc, argv)) return *rc;   // `--document FILE CACHE`: one document as Markdown
 #if EEMACS_HAVE_ELISP
     eemacs::elisp::LispScope lisp;   // Lisp stops before statics die
     // the package installer's child: Lisp only, no terminal
@@ -102,6 +105,7 @@ int main(int argc, char** argv) {
         live::g_project = std::move(started->project);
         live::g_engine = &eemacs::elisp::engine().link();
         demo::g_tell_lisp = [](const std::string& form) { if (live::g_engine) live::g_engine->post(form); };
+        struct Quiet { ~Quiet() { live::media_end(); } } const quiet;   // (players write down where they were)
         return maya::run<live::App>({
             .title        = "eemacs",
             .mouse        = true,

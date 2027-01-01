@@ -46,6 +46,8 @@
 #include <eemacs/core/file_index.hpp>
 #include <eemacs/core/keylat.hpp>
 #include <eemacs/core/language_words.hpp>
+#include <eemacs/core/markdown.hpp>
+#include <eemacs/core/word_diff.hpp>
 #include <eemacs/core/scopes.hpp>
 #include <elispp/defun.hpp>
 
@@ -147,6 +149,14 @@ void parse_init_records(std::string_view out, core::InitResult& r) {
                                 core::InitSetting{std::string(rec.substr(b + 1)),
                                                   std::stoi(std::string(rec.substr(a + 1, b - a - 1)))});
     }
+}
+
+/// (NAME ID LINE OPEN CLOSE) of a language: what it is called and how it writes a comment.
+[[nodiscard]] el::Value facts_list(const core::LanguageFacts& f) {
+    el::Value l = Qnil;
+    el::GcRoot keep(l);
+    for (const auto s : {f.close, f.open, f.line, f.id, f.name}) l = el::cons(el::make_string_auto(std::string(s)), l);
+    return l;
 }
 
 /// kill-emacs unwinds the Lisp thread with this (nothing catches it).
@@ -398,14 +408,48 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             for (auto w = words.rbegin(); w != words.rend(); ++w) out = el::cons(el::make_string_auto(std::string(*w)), out);
             return out;
         });
+        // (TEXT TITLE DIR): Markdown as a page of HTML; DIR: where its pictures are, put in the page itself (nil: only named)
+        DEFUN("eemacs--markdown-page", (Value text, Value title, Value dir) -> Value {
+            if (!el::stringp(text)) return Qnil;
+            core::markdown::PageOptions o;
+            if (el::stringp(title)) o.title = str(title);
+            if (el::stringp(dir)) o.picture = [at = str(dir)](std::string_view name) { return core::markdown::picture_data(at, name); };
+            return el::make_string(core::markdown::page(str(text), o), true);
+        });
+        // (A B) → (GONE . COME): which words of A aren't in B and of B not in A, ((BEG . END)...) each, in characters from 0
+        DEFUN("eemacs--word-diff", (Value a, Value b) -> Value {
+            if (!el::stringp(a) || !el::stringp(b)) return Qnil;
+            const std::string x = str(a), y = str(b);
+            const auto d = core::word_diff(x, y);
+            const auto list = [](const std::string& s, const core::WordDiff::Ranges& all) {
+                Value out = Qnil;
+                el::GcRoot keep(out);
+                std::vector<std::int64_t> ends;
+                std::int64_t at = 0;
+                std::size_t byte = 0;
+                const auto walk = [&](std::size_t to) {
+                    for (; byte < to; ++byte) at += (static_cast<unsigned char>(s[byte]) & 0xC0) != 0x80;
+                    return at;
+                };
+                for (const auto& [from, to] : all) ends.push_back(walk(from)), ends.push_back(walk(to));
+                for (std::size_t i = ends.size(); i >= 2; i -= 2) out = el::cons(el::cons(el::make_fixnum(ends[i - 2]), el::make_fixnum(ends[i - 1])), out);
+                return out;
+            };
+            Value gone = list(x, d.gone);
+            el::GcRoot keep(gone);
+            Value come = list(y, d.come);
+            return el::cons(gone, come);
+        });
         // (LANGUAGE TEXT) → ((BEG END . KIND)...): what the lexer makes of TEXT read as LANGUAGE (a name:
-        // "python", "c++", "kt"), in characters from 0, KIND a core::Syntax; nil for a language it has no words for
+        // "python", "c++", "kt", or a file's path with a / in it), in characters from 0, KIND a core::Syntax; nil for a language it has no words for
         DEFUN("eemacs--lex", (Value lang, Value text) -> Value {
             Value out = Qnil;
             el::GcRoot keep(out);
             if (!el::stringp(lang) || !el::stringp(text)) return out;
-            const core::Lang l = core::lang_named(str(lang));
-            if (l == core::Lang::plain || l == core::Lang::markdown) return out;
+            const std::string named = str(lang);
+            const std::size_t slash = named.rfind('/');   // (a file's path: the language of that)
+            const core::Lang l = slash == std::string::npos ? core::lang_named(named) : core::lang_for(std::string_view(named).substr(slash + 1));
+            if (l == core::Lang::plain || (l == core::Lang::markdown && slash == std::string::npos)) return out;
             const std::string s = str(text);
             const auto doc = core::Document::from(s, l);
             // each line's first character, counted once; a run's ends are counted along its line
@@ -451,6 +495,27 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             const std::string_view id = core::lang_id(l);
             return id.empty() ? Qnil : el::make_string_auto(std::string(id));
         });
+        // (FILE) → what a file no mode is told of is: a mode's name, (NAME ID LINE OPEN CLOSE) of a language, or nil
+        DEFUN("eemacs--file-language", (Value file) -> Value {
+            if (!el::stringp(file)) return Qnil;
+            const std::string f = str(file);
+            if (const auto mode = core::mode_of_file(f); !mode.empty()) return el::make_string_auto(std::string(mode));
+            const auto l = core::facts_of(core::lang_for(f));
+            return l ? facts_list(*l) : Qnil;
+        });
+        // (NAME) → the same of any language, by an id, an ending or what a ```fence calls it; nil: none is known
+        DEFUN("eemacs--language-facts", (Value name) -> Value {
+            const auto l = el::stringp(name) ? core::facts_named(str(name)) : std::nullopt;
+            return l ? facts_list(*l) : Qnil;
+        });
+        // every language of the rest, as (NAME ID LINE OPEN CLOSE)
+        DEFUN("eemacs--more-languages", () -> Value {
+            Value out = Qnil;
+            el::GcRoot keep(out);
+            const auto all = core::more_languages();
+            for (auto it = all.rbegin(); it != all.rend(); ++it) out = el::cons(facts_list(*it), out);
+            return out;
+        });
         // the browser's own Lisp, not loaded here: ((NAME . SOURCE)...) in load order
         DEFUN("eemacs--web-modules", () -> Value {
             Value out = Qnil;
@@ -481,6 +546,8 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             const std::string font = g_unpack_font(std::string(el::xstring(bytes)->sv()));
             return font.empty() ? Qnil : el::make_string(font, false);
         });
+        // the program that keeps a tab's connections, or nil
+        DEFUN("eemacs--web-net-program", () -> Value { return g_web_net.empty() ? Qnil : el::make_string(g_web_net, true); });
         // (TEXT MODULE) → the tree of a script (js_parse.cpp)
         DEFUN("eemacs--js-parse", (Value text, Value module) -> Value {
             const auto* s = el::xstring(text);
@@ -1284,8 +1351,15 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 bv.special = !el::nilp(nth(r, 10));
                 bv.no_trailing = !el::nilp(nth(r, 11));
                 bv.wrap = !el::nilp(nth(r, 13));
-                bv.picture = el::symbolp(nth(r, 14)) && !el::nilp(nth(r, 14)) && el::symbol_name(nth(r, 14)) == "picture";
-                bv.preview = !el::nilp(nth(r, 14)) && !bv.picture;
+                if (el::symbolp(nth(r, 14)) && !el::nilp(nth(r, 14))) {
+                    const std::string_view k = el::symbol_name(nth(r, 14));
+                    bv.preview = k == "document", bv.picture = k == "picture", bv.table = k == "table", bv.pages = k == "pages", bv.media = k == "media";
+                }
+                if (el::symbolp(nth(r, 16)) && !el::nilp(nth(r, 16))) {
+                    using Offer = eemacs::core::BufferView::Offer;
+                    const std::string_view k = el::symbol_name(nth(r, 16));
+                    bv.offer = k == "beside" ? Offer::beside : k == "shown" ? Offer::shown : k == "text" ? Offer::text : Offer::none;
+                }
                 if (el::symbolp(nth(r, 12)) && !el::nilp(nth(r, 12))) {
                     const std::string_view c = el::symbol_name(nth(r, 12));
                     using C = BufferView::Cursor;
@@ -1602,12 +1676,15 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     fp->rows_tick = static_cast<std::uint64_t>(num(nth(x, 13)));
                     if (const el::Value rows = nth(x, 14); el::consp(rows) || el::nilp(rows)) {
                         auto out = std::make_shared<std::vector<core::Snapshot::FindPage::Row>>();
+                        core::Lang lang = core::Lang::plain;
                         for (el::Value l = rows; el::consp(l); l = el::XCDR(l)) {
                             const el::Value r = el::XCAR(l);
                             core::Snapshot::FindPage::Row row{.file = num(nth(r, 0)) == 0, .text = str(nth(r, 1)), .detail = str(nth(r, 2)),
                                                               .closed = !el::nilp(nth(r, 3)), .spans = {}};
                             for (el::Value sp = nth(r, 4); el::consp(sp); sp = el::XCDR(sp))
                                 row.spans.emplace_back(static_cast<int>(num(nth(el::XCAR(sp), 0))), static_cast<int>(num(nth(el::XCAR(sp), 1))));
+                            if (row.file) lang = core::lang_for(std::string_view(row.text).substr(row.text.rfind('/') + 1));
+                            else row.colours = core::colours_of(lang, row.text);
                             out->push_back(std::move(row));
                         }
                         fp->rows = std::move(out);
@@ -1703,6 +1780,31 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
     }
 
     // ── the Lisp thread ──
+    /// eemacs's own Lisp, over Emacs's. It is kept in the snapshot, so a module may do nothing
+    /// as it is loaded that is this process's alone: that goes in `eemacs--at-start-hook'.
+    void preload() {
+        if (rt->eval_to_string("(and (fboundp 'advice-add) (fboundp 'add-variable-watcher))") != "t") return;   // no Emacs: body says so
+        rt->eval("(setq noninteractive nil)");
+        // nothing a key asks of a parser waits for it (elispp: treesit_ensure_parsed)
+        rt->eval("(setq treesit-defer-slow-parses t)");
+        // an interactive Emacs fontifies: global-font-lock-mode's default
+        // was computed while batch (noninteractive) loaded it
+        rt->eval("(unless (getenv \"EEMACS_NO_FONT_LOCK\") (global-font-lock-mode 1))");
+        rt->eval("(defvar eemacs--at-start-hook nil \"What each start does of its own: it is not in the snapshot.\")"
+                 "(defun eemacs--at-start () (run-hooks 'eemacs--at-start-hook))");
+        // a fault in one is a broken build, not a missing Emacs, so say which
+        // file and the error (startup then fails)
+        for (std::size_t i = 0; i < k_driver_count; ++i) {
+            try {
+                rt->eval(k_drivers[i].source);
+            } catch (const el::LispSignal& e) {
+                std::fprintf(stderr, "eemacs: %s failed to load: %s\n", k_drivers[i].name,
+                             rt->eval_to_string("(error-message-string (quote " + rt->prin1(el::cons(e.sym, e.data)) + "))").c_str());
+                throw;
+            }
+        }
+        rt->eval("(provide 'eemacs-preloaded)");
+    }
     int body() {
         stall::watch();
         try {
@@ -1713,33 +1815,16 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 if (timed) std::fprintf(stderr, "eemacs: engine  %8.1f ms  %s\n",
                                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), what);
             };
-            rt->bootstrap();
-            mark("bootstrap (the snapshot of Emacs's own Lisp)");
+            rt->bootstrap();   // Emacs's own Lisp and eemacs's (preload), out of the snapshot of the first start
             el::gc_defer_to_idle = true;   // collect between commands, not during them
-            if (rt->eval_to_string("(and (fboundp 'advice-add) (fboundp 'add-variable-watcher))") != "t") {
+            if (rt->eval_to_string("(featurep 'eemacs-preloaded)") != "t") {
                 std::lock_guard lk(m);
                 state = State::failed;
                 cv.notify_all();
                 return 1;
             }
-            rt->eval("(setq noninteractive nil)");
-            // nothing a key asks of a parser waits for it (elispp: treesit_ensure_parsed)
-            rt->eval("(setq treesit-defer-slow-parses t)");
-            // an interactive Emacs fontifies: global-font-lock-mode's default
-            // was computed while batch (noninteractive) loaded it
-            rt->eval("(unless (getenv \"EEMACS_NO_FONT_LOCK\") (global-font-lock-mode 1))");
-            // eemacs's own Lisp: a fault in one is a broken build, not a missing
-            // Emacs, so say which file and the error (startup then fails)
-            const auto driver = [&](const char* name, const char* src) {
-                try {
-                    rt->eval(src);
-                } catch (const el::LispSignal& e) {
-                    std::fprintf(stderr, "eemacs: %s failed to load: %s\n", name,
-                                 rt->eval_to_string("(error-message-string (quote " + rt->prin1(el::cons(e.sym, e.data)) + "))").c_str());
-                    throw;
-                }
-            };
-            for (std::size_t i = 0; i < k_driver_count; ++i) driver(k_drivers[i].name, k_drivers[i].source);
+            mark("bootstrap (the snapshot of Emacs's own Lisp, and eemacs's)");
+            rt->eval("(eemacs--at-start)");   // what is this process's: its PATH, the time
             mark("eemacs's Lisp");
             rt->add_buffer_observer(this);
             {
@@ -1799,6 +1884,8 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         thread = std::thread([this] {
             elispp::Options o;
             o.noninteractive = false;
+            o.preload = [this] { preload(); };
+            o.preload_key = "eemacs";   // (the Lisp is in the program, which the snapshot is of)
             elispp::Runtime runtime(o, this);
             rt = &runtime;
             runtime.run([this] {

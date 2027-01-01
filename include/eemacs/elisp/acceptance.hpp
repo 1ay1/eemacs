@@ -1133,6 +1133,107 @@ inline void scenario_text(Run& r) {
     }
 }
 
+inline void scenario_markdown(Run& r) {
+    r.title("Markdown: lists, tables, marks, links, completion, problems, folds");
+    const bool z = r.beginner;
+    // d.md holding TEXT, the cursor where its ^ is
+    const auto open = [&](std::string text) {
+        r.reset();
+        const auto at = text.find('^');
+        text.erase(at, 1);
+        std::ofstream(r.dir / "d.md") << text;
+        (void)r.lisp("(progn (find-file " + Run::str(r.path("d.md")) + ") (goto-char " + std::to_string(at + 1) + ") (deactivate-mark))");
+        r.h.settle();
+    };
+    // the text with the cursor as ^ and lines ended by /
+    const auto see = [&] {
+        auto s = r.lisp("(with-current-buffer (window-buffer (selected-window)) (string-replace \"\\n\" \"/\""
+                        " (concat (buffer-substring-no-properties 1 (point)) \"^\" (buffer-substring-no-properties (point) (point-max)))))");
+        return s.size() >= 2 ? s.substr(1, s.size() - 2) : s;
+    };
+    const auto check = [&](const char* what, const std::string& text, std::string_view keys, const std::string& want) {
+        open(text);
+        r.keys(keys);
+        const auto got = see();
+        r.expect(got == want, what, got);
+    };
+    const char* undo = z ? "C-z" : "C-/";
+
+    check("Enter goes on with a list", "- a^\n", "<return>", "- a/- ^/");
+    r.keys("<return>");
+    r.expect(see() == "- a/^/", "and an empty item ends it", see());
+    check("Enter counts on, and the rest of the list with it", "1. a^\n2. b\n", "<return>", "1. a/2. ^/3. b/");
+    r.keys(undo);
+    r.expect(r.text().find("3.") == std::string::npos, "in one step of Undo", see());
+    check("a new task isn't done", "- [x] a^\n", "<return>", "- [x] a/- [ ] ^/");
+    check("a quote goes on", "> a^\n", "<return>", "> a/> ^/");
+    check("a list in a quote goes on", "> - a^\n", "<return>", "> - a/> - ^/");
+    check("in code Enter is Enter", "```\n- a^\n```\n", "<return>", "```/- a/^/```/");
+    check("Tab puts an item under the one above, with its own", "1. a\n2. b^\n   - k\n3. c\n", "<tab>", "1. a/   1. b^/      - k/2. c/");
+    r.keys("S-<tab>");
+    r.expect(see() == "1. a/2. b^/   - k/3. c/", "and Shift+Tab takes it out again", see());
+    r.sound("Markdown lists");
+
+    check("Tab lines a table up and goes to the next cell", "|a^|b|\n|-|:-:|\n|\xE6\x97\xA5\xE6\x9C\xAC|x\\|y|\n", "<tab>",
+          "| a    |  ^b   |/| ---- | :--: |/| \xE6\x97\xA5\xE6\x9C\xAC | x\\\\|y |/");
+    check("Tab in the last cell adds a row", "| a   | b   |\n| --- | --- |\n| 1   | 2^   |\n", "<tab>",
+          "| a   | b   |/| --- | --- |/| 1   | 2   |/| ^    |     |/");
+    check("Enter in a table adds a row", "| a   | b   |\n| --- | --- |\n| 1^   | 2   |\n", "<return>",
+          "| a   | b   |/| --- | --- |/| 1   | 2   |/| ^    |     |/");
+    r.sound("Markdown tables");
+
+    if (z) {
+        check("a numbered list counts again when a line moves", "1. a\n2. b^\n3. c\n", "M-<up>", "1. b^/2. a/3. c/");
+        check("and when one is deleted", "1. a\n2. b^\n3. c\n", "C-S-k", "1. a/2. c^/");
+        check("Ctrl+B makes the selection bold", "^one two\n", "C-S-<right> C-b", "**one^** two/");
+        r.keys("C-b");
+        r.expect(see() == "one^ two/", "and plain again", see());
+        check("a * goes around the selection", "^one two\n", "C-S-<right> *", "*one^* two/");
+        check("Ctrl+K I is italic", "one tw^o\n", "C-k i", "one *tw^o*/");
+        check("Ctrl+K = makes a heading", "a^\n", "C-k =", "# a^/");
+        check("Ctrl+K - takes it back", "# a^\n", "C-k -", "a^/");
+        check("Ctrl+K X ticks a task", "- [ ] a^\n", "C-k x", "- [x] a^/");
+
+        open("^one two\n");
+        (void)r.lisp("(kill-new \"https://x.y/z\")");
+        r.keys("C-S-<right> C-v");
+        r.expect(see() == "[one](https://x.y/z)^ two/", "an address pasted over words makes them a link", see());
+
+        open("[a](#two)^\n\n# One\n\n## Two\n");
+        r.keys("<f12>");
+        r.expect(see().find("/^## Two") != std::string::npos, "Go to Definition on a link goes to its heading", see());
+        open("[b](b.txt)^\n");
+        r.keys("<f12>");
+        r.expect(r.buffer().find("b.txt") != std::string::npos, "and to its file", r.buffer());
+        r.sound("Markdown marks and links");
+
+        open("# Some heading\n\n^\n");
+        r.type("[x](#");
+        r.expect(r.is("(bound-and-true-p eemacs-popup-mode)"), "the headings are offered after (#");
+        r.keys("<return>");
+        r.expect(see().find("[x](#some-heading^") != std::string::npos, "and Enter takes one", see());
+        open("^\n");
+        r.type(":rock");
+        r.expect(r.is("(bound-and-true-p eemacs-popup-mode)"), "emoji are offered by name");
+        r.sound("Markdown completion");
+
+        open("<!-- toc -->\n<!-- /toc -->\n\n# One\n\n## Tw^\n");
+        r.type("o");
+        r.keys("C-s");
+        r.expect(see().find("- [One](#one)/  - [Two](#two)/") != std::string::npos, "saving brings the table of contents up to date", see());
+
+        open("^# One\ntext\n\n## Two\nmore\n\n# Three\n");
+        (void)r.lisp("(eemacs-fold)");
+        r.expect(r.lisp("(let ((o (seq-find (lambda (o) (overlay-get o 'eemacs-fold)) (overlays-in 1 (point-max))))) (and o (line-number-at-pos (overlay-end o))))") == "5",
+                 "a heading folds all that is under it");
+    }
+    open("[a](nowhere.md) [b](#no) [c](b.txt)\n\n```\n# no heading\n^```\n");
+    r.expect(r.lisp("(length (eemacs--md-problems))") == "2", "links that go nowhere are problems, the others aren't", r.lisp("(eemacs--md-problems)"));
+    r.expect(r.lisp("(eemacs--md-headings)") == "nil", "a comment in code is no heading");
+    r.expect(r.is("(bound-and-true-p flymake-mode)"), "and the editor shows them");
+    r.sound("Markdown problems and folds");
+}
+
 inline void scenario_edit(Run& r) {
     r.title("editing by keyboard: type, undo, redo, copy, paste, indent, find, save");
     r.reset();
@@ -1518,10 +1619,12 @@ inline int run(Engine& e, Host& h, bool beginner, const std::filesystem::path& o
     scenario_debug(r);
         scenario_text(r);
         scenario_edit(r);
+        scenario_markdown(r);
         scenario_panes(r);
         scenario_newcomer(r);
         scenario_idle(r);
     }
+    if (part == "markdown") scenario_markdown(r);   // (by itself: it is among the scenarios too)
     if (part == "crawl" || part == "all") crawl(r);
     if (part == "commands" || part == "all") palette_commands(r);
     std::printf("%s: %d checks, %d failed, %.1f s\n", r.failures ? "NOT ACCEPTED" : "accepted", r.checks, r.failures,

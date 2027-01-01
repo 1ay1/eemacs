@@ -6,7 +6,7 @@
 # static initialisers, so their objects must reach the executable directly
 # (out of a static archive the linker would drop them). Link an app with
 # eemacs_link_elisp(target); core and the widget tests never link it.
-add_library(eemacs_elisp OBJECT engine.cpp remote_lisp.cpp js_parse.cpp css_scan.cpp css_match.cpp html_scan.cpp web_text.cpp js_compile.cpp js_runtime.cpp js_lib.cpp seq_fast.cpp drivers.cpp mirror.cpp init_runner.cpp gnu_batch.cpp)
+add_library(eemacs_elisp OBJECT engine.cpp remote_lisp.cpp js_parse.cpp css_scan.cpp css_match.cpp html_scan.cpp web_text.cpp web_lines.cpp js_compile.cpp js_runtime.cpp js_lib.cpp seq_fast.cpp drivers.cpp mirror.cpp init_runner.cpp gnu_batch.cpp)
 target_include_directories(eemacs_elisp PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(eemacs_elisp PUBLIC eemacs::core PRIVATE elispp::lisp)
 eemacs_warnings(eemacs_elisp)
@@ -52,6 +52,11 @@ eemacs_test(eemacs-elisp-tests ${PROJECT_SOURCE_DIR}/tests/elisp/elisp_test.cpp 
 set_tests_properties(eemacs-elisp-tests PROPERTIES RUN_SERIAL TRUE)
 target_include_directories(eemacs-elisp-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(eemacs-elisp-tests PRIVATE EEMACS_REMOTE_TEST="${PROJECT_SOURCE_DIR}/tests/elisp/remote.el"
+                           EEMACS_MARKDOWN_TEST="${PROJECT_SOURCE_DIR}/tests/elisp/markdown.el"
+                           EEMACS_PREVIEW_TEST="${PROJECT_SOURCE_DIR}/tests/elisp/preview.el"
+                           EEMACS_CONFLICTS_TEST="${PROJECT_SOURCE_DIR}/tests/elisp/conflicts.el"
+                           EEMACS_TAGS_TEST="${PROJECT_SOURCE_DIR}/tests/elisp/tags_and_diffs.el"
+                           EEMACS_LANGUAGES_TEST="${PROJECT_SOURCE_DIR}/tests/elisp/languages.el"
                            EEMACS_FAKE_SSH="${PROJECT_SOURCE_DIR}/tests/elisp/fake_ssh.sh")
 target_compile_definitions(eemacs-elisp-tests PRIVATE EEMACS_SLOW_LSP="${PROJECT_SOURCE_DIR}/tests/elisp/slow_lsp.py"
                                                       EEMACS_COMPLETE_LSP="${PROJECT_SOURCE_DIR}/tests/elisp/complete_lsp.py"

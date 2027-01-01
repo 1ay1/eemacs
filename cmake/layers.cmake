@@ -5,18 +5,22 @@
 # maya::task_key, ...). A missing one is added there.
 #
 # Inside eemacs every header is under one include/, so nothing but this keeps
-# the parts apart: core knows no other part, elisp knows core, the widget
-# libraries know core, and a frontend never names the other.
+# the parts apart: core knows no other part, nor do pictures and media, elisp knows
+# core, the widget libraries know core, and a frontend never names the other.
+# office (other programs' files) knows pictures, for its inflate.
 file(GLOB_RECURSE sources
      ${ROOT}/src/*.[ch]pp ${ROOT}/include/*.[ch]pp ${ROOT}/tests/*.[ch]pp ${ROOT}/tests/*.inc)
 set(bad "")
 set(crossed "")
 # part | its folders (under the source dir) | the parts it may not include
 set(rules
-    "core|src/core/,include/eemacs/core/|elisp,gui,tui"
-    "elisp|src/elisp/,include/eemacs/elisp/|gui,tui"
-    "gui widgets|src/gui/core/,src/gui/face/,src/gui/widgets/,include/eemacs/gui/|elisp,tui"
-    "tui widgets|src/tui/core/,src/tui/face/,src/tui/widgets/,src/tui/input/,include/eemacs/tui/|elisp,gui"
+    "core|src/core/,include/eemacs/core/|pictures,office,media,elisp,gui,tui"
+    "pictures|src/pictures/,include/eemacs/pictures/|core,office,media,elisp,gui,tui"
+    "media|src/media/,include/eemacs/media/|core,pictures,office,elisp,gui,tui"
+    "office|src/office/,include/eemacs/office/|core,media,elisp,gui,tui"
+    "elisp|src/elisp/,include/eemacs/elisp/|office,gui,tui"
+    "gui widgets|src/gui/core/,src/gui/face/,src/gui/widgets/,include/eemacs/gui/|office,elisp,tui"
+    "tui widgets|src/tui/core/,src/tui/face/,src/tui/widgets/,src/tui/input/,include/eemacs/tui/|office,elisp,gui"
     "gui|src/gui/app/|tui"
     "tui|src/tui/app/|gui")
 foreach(f IN LISTS sources)

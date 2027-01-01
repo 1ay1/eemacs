@@ -40,31 +40,39 @@
                      ("Look at them first" (eemacs-search-project from))
                      ("Replace all" (eemacs--project-replace from to (mapcar #'car hits) many))))))))))
 
+(defun eemacs--edit-file (f change)
+  "Have CHANGE edit the text of file F, open or not, and save it: (F BEFORE AFTER).
+Nil when CHANGE says nil: it had nothing to do.  An error when F isn't UTF-8."
+  (let ((open (find-buffer-visiting f)))
+    (if open
+        (with-current-buffer open
+          (let ((clean (not (buffer-modified-p))) (before (save-restriction (widen) (buffer-string))) (inhibit-message t))
+            (when (save-excursion (save-restriction (widen) (goto-char (point-min)) (funcall change)))
+              (when clean (eemacs-save-as-is))   ; (else its owner saves it, with what else was changed)
+              (list f before (save-restriction (widen) (buffer-string))))))
+      ;; byte for byte: the file's encoding and line ends stay as they are
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert-file-contents-literally f)
+        (let* ((before (buffer-string)) (text (decode-coding-string before 'utf-8-unix)) after)
+          (unless (equal (encode-coding-string text 'utf-8-unix) before) (error "Not UTF-8"))
+          (with-temp-buffer
+            (insert text)
+            (goto-char (point-min))
+            (when (funcall change) (setq after (encode-coding-string (buffer-string) 'utf-8-unix))))
+          (when after
+            (erase-buffer) (insert after)
+            (let ((coding-system-for-write 'no-conversion)) (write-region nil nil f nil 'silent))
+            (list f before after)))))))
+
 (defun eemacs--project-replace (from to files many)
   (let ((fold (not (let ((case-fold-search nil)) (string-match-p "[[:upper:]]" from)))) done failed)
     (dolist (f files)
       (condition-case nil
-          (let ((open (find-buffer-visiting f)))
-            (if open
-                (with-current-buffer open
-                  (let ((before (save-restriction (widen) (buffer-string))) (case-fold-search fold) (inhibit-message t))
-                    (save-excursion (save-restriction (widen) (goto-char (point-min))
-                                                      (while (search-forward from nil t) (replace-match to t t))))
-                    (eemacs-save-as-is)
-                    (push (list f before (save-restriction (widen) (buffer-string))) done)))
-              ;; byte for byte: the file's encoding and line ends stay as they are
-              (with-temp-buffer
-                (set-buffer-multibyte nil)
-                (insert-file-contents-literally f)
-                (let* ((before (buffer-string)) (case-fold-search fold)
-                       (text (decode-coding-string before 'utf-8-unix)))
-                  (if (not (equal (encode-coding-string text 'utf-8-unix) before)) (push f failed)   ; not UTF-8
-                    (let ((after (encode-coding-string
-                                  (with-temp-buffer (insert text) (goto-char (point-min)) (let ((case-fold-search fold)) (while (search-forward from nil t) (replace-match to t t))) (buffer-string))
-                                  'utf-8-unix)))
-                      (erase-buffer) (insert after)
-                      (let ((coding-system-for-write 'no-conversion)) (write-region nil nil f nil 'silent))
-                      (push (list f before after) done)))))))
+          (when-let* ((edit (eemacs--edit-file f (lambda ()
+                                                   (let ((case-fold-search fold)) (while (search-forward from nil t) (replace-match to t t)))
+                                                   t))))
+            (push edit done))
         (error (push f failed))))
     (setq eemacs--project-replaced done)
     (cl-incf eemacs--files-changed)

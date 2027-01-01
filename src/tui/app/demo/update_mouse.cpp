@@ -48,6 +48,7 @@ void scroll(Window& w, int lines, int cols) {
         [](const target::PageRecent& x) -> std::optional<WindowId> { return x.window; },
         [](const target::PageSetting& x) -> std::optional<WindowId> { return x.window; },
         [](const target::PageTab& x) -> std::optional<WindowId> { return x.window; },
+        [](const target::PreviewButton& x) -> std::optional<WindowId> { return x.window; },
         [](const auto&) -> std::optional<WindowId> { return std::nullopt; },
     }, t);
 }

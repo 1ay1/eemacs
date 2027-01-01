@@ -452,6 +452,11 @@ Node TextArea::view(const Ctx& c) const {
                         layers.push_back(Wash{.at = {0, row_y(li)}, .size = {vp_w, high(li)}, .ink = ink}.view(c));
                         continue;
                     }
+                    if (o.beg >= cols && o.end > cols) {   // what the line's end is on goes on to the window's edge
+                        const auto p = place_on(li, cols);
+                        layers.push_back(Wash{.at = {p.x, p.y}, .size = {std::max(0.0f, vp_w - p.x), lh}, .ink = ink}.view(c));
+                        continue;
+                    }
                     if (const int b = std::min(o.end, cols); b > o.beg)
                         boxes(li, o.beg, b, [&](float x0, float y, float w) {
                             layers.push_back(Wash{.at = {x0, y}, .size = {w, lh}, .ink = ink, .radius = 3}.view(c));

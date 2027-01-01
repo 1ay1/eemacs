@@ -81,6 +81,12 @@ struct BufferView {
     bool          wrap = false;      // long lines continue on the next row
     bool          preview = false;   // Markdown shown as a document (its text is this buffer's)
     bool          picture = false;   // a picture's file, shown as one
+    bool          table = false;     // comma or tab separated text, shown as rows and columns
+    bool          pages = false;     // a PDF, shown as its pages (its text is this buffer's, a form feed after each)
+    bool          media = false;     // a film or a song, played
+    /// It can be shown as something else: what the button for it does.
+    enum class Offer : std::uint8_t { none, beside, shown, text };   // shown: its preview is open; text: this is the preview, in its text's place
+    Offer         offer = Offer::none;
     /// Its own `cursor-type' when set locally (evil's states): the shape.
     enum class Cursor : std::uint8_t { frontend, block, bar, underline, none };
     Cursor        cursor = Cursor::frontend;
@@ -404,6 +410,7 @@ struct Snapshot {
             std::string text, detail;        // its path and how many; a match's line and its number
             bool        closed = false;      // its matches are folded away
             std::vector<std::pair<int, int>> spans;   // the match in `text`, in characters
+            std::vector<SyntaxSpan> colours;   // of the text, as code
         };
         std::uint64_t tick = 0;
         std::string query, replace, files, scope, note;

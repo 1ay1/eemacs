@@ -1,10 +1,12 @@
 // eemacs::app — hover cards: rest the pointer on a word, after a moment a card
-// explains it. A problem under the pointer wins (flymake's message, in a red
-// or amber card); otherwise the word's documentation (eldoc). Moving to
+// explains it: what is wrong with it (flymake's problems, in a red or amber
+// card), and under that the word's documentation (eldoc). Moving to
 // another word, typing, clicking or scrolling dismisses it.
 
 #include "editor/reduce.hpp"
 #include "editor/backend.hpp"
+
+#include <format>
 
 #include <eemacs/core/changes.hpp>
 #include <eemacs/core/hover.hpp>
@@ -27,7 +29,7 @@ namespace {
 [[nodiscard]] std::optional<HoverTarget> word_under(const Model& m, mayag::Vec2 at) {
     std::optional<HoverTarget> out;
     for_each_window(m.tree, [&](const Window& w) {
-        if (out || w.markdown || w.picture || is_page(w.buffer.name)) return;
+        if (out || w.markdown || w.picture || w.table || w.pages || is_page(w.buffer.name)) return;
         const auto it = m.text_rects.find(std::to_underlying(w.id));
         if (it == m.text_rects.end() || !it->second.ready()) return;
         const mayag::Rect r{it->second.position.target(), it->second.extent.target()};
@@ -66,46 +68,20 @@ namespace {
     return std::string(line.substr(a, e - a));
 }
 
-} // namespace
-
-std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h) {
-    const Window* w = find_window(m.tree, h.window);
-    if (!w) return std::nullopt;
-    const bool easy = beginner(m);
-    if (h.gutter) {   // a change mark: what the line was (core's sample history; git in a real build)
-        const int li = h.word.beg.line;
-        std::optional<eemacs::core::ChangeKind> kind;
-        if (w->vp.all_new) kind = eemacs::core::ChangeKind::added;
-        for (const auto& f : w->vp.fringe)
-            if (f.line == li)
-                kind = f.mark == FringeMark::added      ? std::optional(eemacs::core::ChangeKind::added)
-                     : f.mark == FringeMark::modified ? std::optional(eemacs::core::ChangeKind::modified)
-                     : f.mark == FringeMark::removed  ? std::optional(eemacs::core::ChangeKind::removed)
-                                                      : kind;
-        if (!kind) return std::nullopt;
-        std::vector<std::string_view> was;
-        if (const Buffer* b = buffer_named(m, w->buffer.name))
-            for (const auto& c : b->changes)
-                if (c.line == li) was.assign(c.was.begin(), c.was.end());
-        auto card = eemacs::core::change_card(*kind, was, easy);
-        Tooltip t{.title = std::move(card.title), .code_title = false, .body = std::move(card.body), .max_width = 460};
-        t.footer = std::move(card.footer);
-        return t;
+/// What is wrong with the word, the worst first.
+[[nodiscard]] std::vector<Tooltip::Problem> problems_at(const Window& w, const HoverTarget& h) {
+    std::vector<Tooltip::Problem> out;
+    for (const Diagnostic& d : w.vp.diagnostics) {
+        if (!overlaps(d.range, h.word) || std::ranges::contains(out, d.message, &Tooltip::Problem::text)) continue;
+        out.push_back({d.severity == Severity::error ? Tooltip::Kind::error : d.severity == Severity::warning ? Tooltip::Kind::warning : Tooltip::Kind::note, d.message});
     }
-    // a help-echo under the pointer (dired, help buttons, links): Lisp's text
-    if (w->vp.hovered >= 0 && w->vp.hovered < static_cast<int>(w->vp.hover.size()))
-        if (const auto& hr = w->vp.hover[static_cast<std::size_t>(w->vp.hovered)]; !hr.help.empty()) {
-            Tooltip t{.title = hr.help, .code_title = false, .max_width = 420};
-            return t;
-        }
-    for (const Diagnostic& d : w->vp.diagnostics)
-        if (overlaps(d.range, h.word)) {
-            Tooltip t{.title = d.message, .max_width = 420};
-            t.kind = d.severity == Severity::error ? Tooltip::Kind::error
-                   : d.severity == Severity::warning ? Tooltip::Kind::warning : Tooltip::Kind::note;
-            t.footer = std::string(eemacs::core::hover_footer(true, easy));
-            return t;
-        }
+    std::ranges::stable_sort(out, {}, &Tooltip::Problem::kind);
+    if (out.size() > 4) out.resize(4);
+    return out;
+}
+
+/// What the word is: what Lisp said of it, or the bench's own.
+[[nodiscard]] std::optional<Tooltip> docs_card(const Model& m, const HoverTarget& h, bool easy) {
     if (on_engine(m)) {   // the engine: eldoc's answer (the language server's hover, docstrings)
         const auto& doc = m.snapshot ? m.snapshot->hover_doc : std::nullopt;
         if (!doc || doc->window != std::to_underlying(h.window) || doc->line != h.word.beg.line + 1 ||
@@ -153,6 +129,47 @@ std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h) {
         return t;
     }
     return std::nullopt;
+}
+
+} // namespace
+
+std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h) {
+    const Window* w = find_window(m.tree, h.window);
+    if (!w) return std::nullopt;
+    const bool easy = beginner(m);
+    if (h.gutter) {   // a change mark: what the line was (core's sample history; git in a real build)
+        const int li = h.word.beg.line;
+        std::optional<eemacs::core::ChangeKind> kind;
+        if (w->vp.all_new) kind = eemacs::core::ChangeKind::added;
+        for (const auto& f : w->vp.fringe)
+            if (f.line == li)
+                kind = f.mark == FringeMark::added      ? std::optional(eemacs::core::ChangeKind::added)
+                     : f.mark == FringeMark::modified ? std::optional(eemacs::core::ChangeKind::modified)
+                     : f.mark == FringeMark::removed  ? std::optional(eemacs::core::ChangeKind::removed)
+                                                      : kind;
+        if (!kind) return std::nullopt;
+        std::vector<std::string_view> was;
+        if (const Buffer* b = buffer_named(m, w->buffer.name))
+            for (const auto& c : b->changes)
+                if (c.line == li) was.assign(c.was.begin(), c.was.end());
+        auto card = eemacs::core::change_card(*kind, was, easy);
+        Tooltip t{.title = std::move(card.title), .code_title = false, .body = std::move(card.body), .max_width = 460};
+        t.footer = std::move(card.footer);
+        return t;
+    }
+    // a help-echo under the pointer (dired, help buttons, links): Lisp's text
+    if (w->vp.hovered >= 0 && w->vp.hovered < static_cast<int>(w->vp.hover.size()))
+        if (const auto& hr = w->vp.hover[static_cast<std::size_t>(w->vp.hovered)]; !hr.help.empty()) {
+            Tooltip t{.title = hr.help, .code_title = false, .max_width = 420};
+            return t;
+        }
+    std::vector<Tooltip::Problem> wrong = problems_at(*w, h);
+    auto t = docs_card(m, h, easy);
+    if (wrong.empty()) return t;
+    if (!t) t = Tooltip{.max_width = 460};
+    if (easy && on_engine(m)) t->footer = "Ctrl+. for fixes";   // (program.hpp: the key is about what the card is about)
+    t->problems = std::move(wrong);
+    return t;
 }
 
 namespace {
@@ -213,6 +230,15 @@ Cmd update(Model& m, const Moved& mv) {
     const std::uint32_t seq = ++m.hover_seq;
     return Cmd::after(mayag::TaskKey{"hover"}, *delay,
                       Msg{HoverFire{seq}});
+}
+
+bool fix_hovered(Model& m) {
+    if (!m.hover || m.hover->gutter || !g_engine) return false;
+    const Window* w = find_window(m.tree, m.hover->window);
+    if (!w || problems_at(*w, *m.hover).empty()) return false;
+    g_engine->post(std::format("(eemacs-quick-fix-at {} {} {})", std::to_underlying(m.hover->window), m.hover->word.beg.line + 1, m.hover->word.beg.col));
+    clear_hover(m);
+    return true;
 }
 
 Cmd update(Model& m, const HoverFire& h) {

@@ -140,6 +140,69 @@ a list of (PATH INDEX WORKTREE), the two status letters.")
         (setq eemacs--all-changes-seen (cons (bound-and-true-p eemacs--files-changed) t))
         (switch-to-buffer b)))))
 
+;; what became of one file: its commits, newest first, and what each did to it
+(declare-function eemacs--blame-age "eemacs-blame")
+(defun eemacs--file-history-read (text file)
+  "`git log's TEXT about FILE: (LABEL HASH NAME-THEN) each."
+  (let ((seen (make-hash-table :test 'equal)) out)
+    (dolist (c (split-string text "\1" t))
+      (pcase-let* ((`(,hash ,at ,who ,rest) (split-string c "\0")) (lines (split-string (or rest "") "\n" t))
+                   (label (format "%s  (%s, %s)" (or (car lines) "") who (eemacs--blame-age (string-to-number (or at "0"))))))
+        ;; (two may read the same)
+        (when (gethash label seen) (setq label (format "%s %s" label (substring hash 0 7))))
+        (puthash label t seen)
+        (push (list label hash (or (cadr lines) (file-name-nondirectory file))) out)))
+    (nreverse out)))
+(defvar eemacs--file-history-proc nil)
+(defun eemacs--file-history (file done)
+  "Call DONE with FILE's commits, newest first, through its renames; nobody waits for git meanwhile."
+  (when (process-live-p eemacs--file-history-proc) (delete-process eemacs--file-history-proc))
+  (let ((default-directory (file-name-directory file)) (out (generate-new-buffer " *eemacs-history*")))
+    (setq eemacs--file-history-proc
+          (make-process :name "eemacs-history" :file-handler t :buffer out :noquery t :connection-type 'pipe :coding 'utf-8-unix
+                        :command (list "git" "--no-pager" "log" "--follow" "-n" "500" "--name-only" "--format=%x01%H%x00%at%x00%an%x00%s" "--" (file-name-nondirectory file))
+                        :sentinel (lambda (p _)
+                                    (unless (process-live-p p)
+                                      (let ((text (and (buffer-live-p out) (with-current-buffer out (buffer-string)))) (mine (eq p eemacs--file-history-proc)))
+                                        (when (buffer-live-p out) (kill-buffer out))
+                                        (when mine
+                                          (setq eemacs--file-history-proc nil)
+                                          (run-with-timer 0 nil done (and (eql 0 (process-exit-status p)) text (eemacs--file-history-read text file)))))))))
+    ;; (a long history takes git seconds)
+    (message "Reading the history of %s…" (file-name-nondirectory file))))
+(defun eemacs--file-history-show (file root commit)
+  "What COMMIT, one of `eemacs--file-history', did to FILE."
+  (let ((b (get-buffer-create (format "%s @ %s" (file-name-nondirectory file) (substring (nth 1 commit) 0 7)))))
+    (with-current-buffer b
+      (let ((inhibit-read-only t))
+        (setq default-directory (expand-file-name root))
+        (erase-buffer)
+        (process-file "git" nil '(t nil) nil "--no-pager" "show" "--no-color" "--format=%s%n%n%an, %ad%n%b" "--date=format:%e %B %Y, %H:%M" "-M" (nth 1 commit) "--" (concat ":/" (nth 2 commit)))
+        (goto-char (point-min))
+        (while (re-search-forward "^\\(?:diff --git\\|index\\) .*\n" nil t) (replace-match ""))
+        (diff-mode)
+        (setq buffer-read-only t eemacs--tabbed t mode-name "Changes")
+        (setq-local display-line-numbers nil)
+        (set-buffer-modified-p nil) (goto-char (point-min))))
+    (switch-to-buffer b)))
+(defun eemacs-file-history ()
+  "Choose one of this file's commits, and see what it changed in it."
+  (interactive)
+  (let* ((file buffer-file-name) (root (and file (locate-dominating-file file ".git"))) (from (current-buffer)))
+    (cond ((null file) (message "Open a file first"))
+          ((null root) (message "This file isn't in version control"))
+          (t (eemacs--file-history
+              file
+              (lambda (all)
+                (cond ((null all) (message "This file hasn't been committed yet"))
+                      ;; (who has gone on to something else isn't asked)
+                      ((or (minibufferp (window-buffer (selected-window))) (not (eq from (window-buffer (selected-window))))) (message nil))
+                      (t (message nil)
+                         (let* ((pick (completing-read (format "History of %s: " (file-name-nondirectory file))
+                                                       (lambda (s p a) (if (eq a 'metadata) '(metadata (display-sort-function . identity) (cycle-sort-function . identity)) (complete-with-action a all s p))) nil t))
+                                (c (assoc pick all)))
+                           (when c (eemacs--file-history-show file root c)))))))))))
+
 (defun eemacs--git-call (&rest args)
   "Run git ARGS in the panel's repository, now; say what went wrong."
   (let ((default-directory (car eemacs--git)))
@@ -148,7 +211,13 @@ a list of (PATH INDEX WORKTREE), the two status letters.")
         (message "Git: %s" (car (last (split-string (string-trim (buffer-string)) "\n")))))
       (eemacs-git-refresh))))
 
+(declare-function eemacs--conflicted-files "eemacs-conflicts")
 (defun eemacs--git-stage (files on)
+  ;; ticking a file says its conflicts are settled: not while the markers are in it
+  (when-let* ((left (and on (eemacs--conflicted-files files (car eemacs--git)))))
+    (setq files (seq-difference files left #'eq))
+    (find-file (expand-file-name (car (car left)) (car eemacs--git)))
+    (message "%s still has merge conflicts. Settle them, then tick it" (file-name-nondirectory (car (car left)))))
   (when files
     (apply #'eemacs--git-call
            (append (cond (on '("add" "-A" "--"))

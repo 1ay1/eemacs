@@ -70,6 +70,8 @@ void type_to_lisp(Model& m, std::string_view text);
 void key_to_lisp(Model& m, const mayag::KeyEvent& ev, const eemacs::core::Key& key);
 /// The last step of apply_snapshot: what Lisp has not run yet, drawn again.
 void replay_ahead(Model& m);
+/// How long a colour that changes under the typing has to last before it is drawn.
+inline constexpr std::chrono::milliseconds kColoursHold{400};
 
 /// The echo row: the engine's message, or its minibuffer and candidates.
 [[nodiscard]] EchoState engine_echo(const Model& m);
@@ -110,8 +112,9 @@ bool engine_drag(Model& m, mayag::Vec2 local);
 bool engine_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta);
 /// The picture a pane shows (the selected one's), larger, smaller, its own
 /// size or whole; false when it shows none.
-enum class PictureZoom : std::uint8_t { out, in, own, whole };
-bool zoom_picture(Model& m, std::optional<WindowId> pane, PictureZoom how);
+enum class PictureZoom : std::uint8_t { out, in, own, whole, fill };
+/// What is at `at` in the pane (its middle) stays there.
+bool zoom_picture(Model& m, std::optional<WindowId> pane, PictureZoom how, std::optional<mayag::Vec2> at = {});
 bool drag_picture(Model& m, const mayag::Dragged& g);
 
 /// A menu item, palette row, page button or toolbar click names a command.

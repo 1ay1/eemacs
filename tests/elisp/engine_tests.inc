@@ -549,10 +549,15 @@ void test_engine() {
             CHECK(line() == "pair(q, q)");
             CHECK(e.wait_for(e.send(named("escape"))));
             CHECK(e.eval("eemacs-snippet-mode") == "nil" && line() == "pair(q, q)");
-            // a word typed in full: the list has only it, and Enter is Enter
-            (void)e.eval("(progn (delete-region (line-beginning-position) (line-end-position)) (insert \"private_ke\"))");
-            CHECK(e.wait_for(e.type("y")));
+            // a word typed in full, and nothing longer begins with it: no list that says it again, and Enter is Enter
+            (void)e.eval("(progn (delete-region (line-beginning-position) (line-end-position)) (insert \"private_k\"))");
+            CHECK(e.wait_for(e.type("e")));
             CHECK(until([](const auto& s) { return s.popup && s.popup->total == 1; }));
+            CHECK(e.wait_for(e.type("y")));
+            CHECK(until([](const auto& s) { return !s.popup; }));
+            (void)e.eval("(sit-for 0.7)");
+            e.wait_idle();
+            CHECK(!e.snapshot()->popup);
             const std::string lines_before = e.eval("(count-lines (point-min) (point-max))");
             CHECK(e.wait_for(e.send(named("return"))));
             CHECK(!e.snapshot()->popup && e.eval("(count-lines (point-min) (point-max))") != lines_before);
@@ -1506,12 +1511,12 @@ void test_engine() {
                      "        (push (cons id f) bad)))))"
                      " bad)") == "nil");
         CHECK(e.eval("(list (eemacs--language-of \"/tmp/a.kt\") (eemacs--language-of \"c++\") (eemacs--language-of \"/tmp/a.thrift\") (eemacs--language-of \"/tmp/notes.txt\")"
-                     " (and (member \"suspend\" (eemacs--language-words \"kotlin\")) t) (eemacs--language-words \"/tmp/a.thrift\")"
+                     " (and (member \"suspend\" (eemacs--language-words \"kotlin\")) t) (and (member \"struct\" (eemacs--language-words \"/tmp/a.thrift\")) t)"
                      " (with-temp-buffer (eemacs-kotlin-mode) eemacs--code-language)"
                      " (mapcar (lambda (n) (with-temp-buffer (let ((buffer-file-name n)) (delay-mode-hooks (set-auto-mode)) major-mode)))"
                      "  '(\"/tmp/a.jsonl\" \"/tmp/a.pgsql\" \"/tmp/Snakefile\" \"/tmp/a.luau\" \"/tmp/a.res\" \"/tmp/requirements.txt\" \"/tmp/a.sml\")))") ==
-              "(\"kotlin\" \"cpp\" \"code-slash\" nil t nil \"kotlin\""
-              " (js-json-mode sql-mode python-mode lua-mode eemacs-rescript-mode eemacs-requirements-mode eemacs-sml-mode))");
+              "(\"kotlin\" \"cpp\" \"thrift\" nil t t \"kotlin\""
+              " (js-json-mode sql-mode eemacs-snakemake-mode lua-mode eemacs-rescript-mode eemacs-requirements-mode eemacs-sml-mode))");
         // whether a grammar knows a keyword is asked once
         CHECK(e.eval("(let ((n 0)) (clrhash eemacs--ts-valid)"
                      " (list (eemacs--ts-valid-once (lambda (&rest _) (setq n (1+ n)) t) 'c \"q\")"
@@ -1528,7 +1533,7 @@ void test_engine() {
         CHECK(e.eval("(with-temp-buffer (let ((buffer-file-name \"/tmp/a.go\")) (delay-mode-hooks (set-auto-mode))"
                      " (and (memq major-mode '(go-ts-mode eemacs-go-mode)) t)))") == "t");
         // with no language server: the language's own words, where the lexer has its table
-        CHECK(e.eval("(list (and (member \"def\" (eemacs--language-words \"/x/a.py\")) t) (eemacs--language-words \"/x/a.thrift\"))") == "(t nil)");
+        CHECK(e.eval("(list (and (member \"def\" (eemacs--language-words \"/x/a.py\")) t) (eemacs--language-words \"/x/yarn.lock\"))") == "(t nil)");
         CHECK(e.eval("(with-temp-buffer (insert \"alpha beta\\n\") (setq buffer-file-name \"/x/a.py\")"
                      " (prog1 (let ((w (eemacs-popup--words))) (list (car w) (and (member \"lambda\" w) t)))"
                      "   (setq buffer-file-name nil)))") == "(\"beta\" t)");
@@ -1546,8 +1551,8 @@ void test_engine() {
                      " (eemacs-markdown-mode) (font-lock-ensure)"
                      " (mapcar (lambda (s) (goto-char (point-min)) (search-forward s) (get-text-property (match-beginning 0) 'face))"
                      "  '(\"# T\" \"def\" \"f(\" \"# c\" \"None\" \"# U\" \"# plain\")))") ==
-              "(font-lock-keyword-face font-lock-keyword-face font-lock-function-name-face font-lock-comment-face"
-              " font-lock-constant-face font-lock-keyword-face nil)");
+              "((bold font-lock-keyword-face) font-lock-keyword-face font-lock-function-name-face font-lock-comment-face"
+              " font-lock-constant-face (bold font-lock-keyword-face) nil)");
         // a page's style sheet is marked as CSS without losing that it is coloured (it was coloured again, alone,
         // from the middle of its line: the <style> before it went plain)
         CHECK(e.eval("(with-temp-buffer (insert \"<p>\\n  <style>a { color: red }\\n  b { top: 0 }\\n  </style>\\n</p>\\n\") (mhtml-mode)"
@@ -1572,12 +1577,12 @@ void test_engine() {
         // on its maker's own site is asked for by its version; a tool this computer lacks is mentioned once
         CHECK(e.eval("(let (bad) (dolist (r eemacs--server-recipes)"
                      "  (let ((c (eemacs--server-command r)))"
-                     "    (unless (and (consp c) (seq-every-p #'stringp c)"
+                     "    (unless (and (or (consp c) (eq (nth 3 r) 'sdk)) (seq-every-p #'stringp c)"
                      "                 (not (seq-some (lambda (a) (string-match-p \"%[A-Z]\" a)) (if (equal (car c) \"sh\") (nthcdr 3 c) c))))"
                      "      (push (car r) bad))))"
                      " (list bad (length eemacs--server-recipes)"
                      "  (car (last (eemacs--server-command (assoc \"terraform-ls\" eemacs--server-recipes)) 3))))") ==
-              "(nil 38 \"https://releases.hashicorp.com/terraform-ls/{v}/terraform-ls_{v}_linux_amd64.zip\")");
+              "(nil 91 \"https://releases.hashicorp.com/terraform-ls/{v}/terraform-ls_{v}_linux_amd64.zip\")");
         CHECK(e.eval("(let ((eemacs--server-said 'unread)) (list (eemacs--server-said-p \"Xlang\") (and (eemacs--server-said-p \"Xlang\") t)"
                      " (let ((eemacs--server-said 'unread)) (and (eemacs--server-said-p \"Xlang\") t))"
                      " (progn (delete-file (expand-file-name \"mentioned\" (eemacs--server-dir))) nil)))") == "(nil t t nil)");
@@ -1596,6 +1601,24 @@ void test_engine() {
                      "    (unless hit (push (car r) bad))))"
                      " (list bad (and (string-match-p (regexp-quote \"(\\\"neocmakelsp\\\" \\\"stdio\\\")\") (prin1-to-string eglot-server-programs)) t)))") ==
               "(nil t)");
+        // zls is asked for by the zig that is here, and as the latest only with none; a server that is no use
+        // without its language says what to install, and so does one that only comes with it
+        CHECK(e.eval("(cl-flet ((pick (mode &rest have) (cl-letf (((symbol-function 'executable-find) (lambda (p &rest _) (car (member p have))))"
+                     "                                             ((symbol-function 'eemacs--server-linux-p) #'always))"
+                     "                    (with-temp-buffer (setq major-mode mode) (let ((r (eemacs--server-recipe))) (if (car r) (list (car r) (nth 3 r)) (nthcdr 1 r)))))))"
+                     " (list (pick 'eemacs-zig-mode \"curl\" \"zig\") (pick 'eemacs-zig-mode \"curl\") (pick 'java-mode \"curl\" \"python3\")"
+                     "  (pick 'java-mode \"curl\" \"python3\" \"java\") (car (pick 'eemacs-dart-mode \"curl\")) (pick 'eemacs-vue-mode \"npm\")))") ==
+              "((\"zls\" zig) (\"zls\" github) (\"Java\" \"Java (21 or newer)\" \"eemacs fetches the rest itself\")"
+              " (\"jdtls\" github) \"Dart\" (\"vue-language-server\" vue))");
+        // the server in the project's node_modules is the one started, and its .venv's Python the one told of
+        CHECK(e.eval("(let* ((root (file-name-as-directory (make-temp-file \"eemacs-own\" t))) (default-directory (concat root \"src/\")))"
+                     " (dolist (f '(\"src/a\" \"node_modules/.bin/svelteserver\" \".venv/bin/python\"))"
+                     "   (make-directory (file-name-directory (concat root f)) t) (write-region \"\" nil (concat root f) nil 'silent))"
+                     " (prog1 (list (equal (nth 3 (eemacs--own-contact (list 1 2 3 (list \"svelteserver\" \"--stdio\") 5)))"
+                     "                     (list (concat root \"node_modules/.bin/svelteserver\") \"--stdio\"))"
+                     "              (nth 3 (eemacs--own-contact (list 1 2 3 (list \"gopls\") 5)))"
+                     "              (equal (eemacs--project-python) (concat root \".venv/bin/python\")))"
+                     "   (delete-directory root t)))") == "(t (\"gopls\") t)");
         CHECK(e.eval("(with-temp-buffer (setq buffer-file-name \"/tmp/a.py\") (python-mode) (eemacs--server-wanted)"
                      " (prog1 (list eemacs--server-queue (process-live-p eemacs--server-process)) (setq buffer-file-name nil)))") == "(nil nil)");
         // a click in a no-focus child frame runs the binding there, and the
@@ -1714,6 +1737,41 @@ void test_engine() {
         if (bad != "\"\"") std::printf("%s\n", bad.c_str());
         CHECK(bad == "\"\"");
         std::filesystem::remove_all(root);
+    }
+    {
+        std::printf("engine: writing Markdown: lists, tables, marks, renaming a heading, what links to it\n");
+        const std::string bad = e.eval("(progn (setq rig-root (file-name-as-directory (make-temp-file \"eemacs-md\" t))) (with-temp-buffer (insert-file-contents \"" EEMACS_MARKDOWN_TEST "\")"
+                                       " (let (r form (lexical-binding t)) (while (setq form (ignore-error end-of-file (read (current-buffer)))) (setq r (eval form t))) (princ r))))");
+        if (bad != "\"\"") std::printf("%s\n", bad.c_str());
+        CHECK(bad == "\"\"");
+    }
+    {
+        std::printf("engine: merge conflicts: found, drawn, settled, taken back\n");
+        const std::string bad = e.eval("(progn (setq rig-root (file-name-as-directory (make-temp-file \"eemacs-cf\" t))) (let ((eemacs-auto-eglot nil)) (with-temp-buffer (insert-file-contents \"" EEMACS_CONFLICTS_TEST "\")"
+                                       " (let (r form (lexical-binding t)) (while (setq form (ignore-error end-of-file (read (current-buffer)))) (setq r (eval form t))) (princ r)))))");
+        if (bad != "\"\"") std::printf("%s\n", bad.c_str());
+        CHECK(bad == "\"\"");
+    }
+    {
+        std::printf("engine: a tag's two names, the code in a diff\n");
+        const std::string bad = e.eval("(progn (setq rig-root (file-name-as-directory (make-temp-file \"eemacs-td\" t))) (let ((eemacs-auto-eglot nil)) (with-temp-buffer (insert-file-contents \"" EEMACS_TAGS_TEST "\")"
+                                       " (let (r form (lexical-binding t)) (while (setq form (ignore-error end-of-file (read (current-buffer)))) (setq r (eval form t))) (princ r)))))");
+        if (bad != "\"\"") std::printf("%s\n", bad.c_str());
+        CHECK(bad == "\"\"");
+    }
+    {
+        std::printf("engine: files shown as what they are: tables, notebooks, diagrams\n");
+        const std::string bad = e.eval("(progn (setq rig-root (file-name-as-directory (make-temp-file \"eemacs-pv\" t))) (with-temp-buffer (insert-file-contents \"" EEMACS_PREVIEW_TEST "\")"
+                                       " (let (r form (lexical-binding t)) (while (setq form (ignore-error end-of-file (read (current-buffer)))) (setq r (eval form t))) (princ r))))");
+        if (bad != "\"\"") std::printf("%s\n", bad.c_str());
+        CHECK(bad == "\"\"");
+    }
+    {
+        std::printf("engine: four hundred languages: what a file is, where its lines go, who formats and checks it\n");
+        const std::string bad = e.eval("(progn (setq rig-root (file-name-as-directory (make-temp-file \"eemacs-la\" t))) (with-temp-buffer (insert-file-contents \"" EEMACS_LANGUAGES_TEST "\")"
+                                       " (let (r form (lexical-binding t)) (while (setq form (ignore-error end-of-file (read (current-buffer)))) (setq r (eval form t))) (princ r))))");
+        if (bad != "\"\"") std::printf("%s\n", bad.c_str());
+        CHECK(bad == "\"\"");
     }
     {
         std::printf("engine: kill-emacs ends the engine, not the process\n");

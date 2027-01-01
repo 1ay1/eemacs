@@ -31,6 +31,9 @@
   deferred (waiting 0)                  ; scripts for after the parser; how much is on its way
   timers render (state "loading") loaded dead title referrer
   ui hits selection (since 0) response pointer pressed base-node reach shadows faces letters shown (held 0) stale fetched
+  marks                                 ; what is being looked for, wherever it is: [TEXT ((FROM . TO)...)] by text, or nil
+  coming                                ; its text while it comes: [CODING BYTES], or t when it is read whole
+  (cost 0) soon                         ; how long it took to work out last (s); is it to be shown for the first time now?
   refont)                               ; set when a font came or went: every text is to be measured again
 
 (defvar wpg--shadows nil "HOST -> engine, while the page is laid out.")
@@ -108,6 +111,7 @@
   (dolist (tm (wpg-timers page)) (cancel-timer (cdr tm)))
   (when (wpg-render page) (cancel-timer (wpg-render page)))
   (setf (wpg-timers page) nil (wpg-render page) nil)
+  (wnet-drop page)
   (wpg-with page (wdc-drop-all wdc-page-canvases) (setq wdc-page-canvases nil wst-watched nil)))
 
 ;;; ── What the document asks of its page ──────────────────────────────────
@@ -123,7 +127,7 @@
     id))
 (defun wpg--get (page url options done)
   "Fetch for PAGE: DONE is called with its things in force, unless it is gone."
-  (wnet-fetch url (append options (list :referrer (wpg-referrer-of page url) :for (wpg-url page)))
+  (wnet-fetch url (append options (list :owner page :referrer (wpg-referrer-of page url) :for (wpg-url page)))
               (let ((from (wpg--clock page))) (lambda (r) (wpg--note-fetched page "resource" url from r) (unless (wpg-dead page) (wpg-with page (funcall done r)))))))
 (defun wpg--clock (page) (* 1000 (- (float-time) (wpg-since page))))
 (defun wpg--note-fetched (page kind url from r)
@@ -179,9 +183,9 @@
   "document.write: read TEXT where the parser is, at once; or put it at the end."
   (let ((p (wpg-parser page)))
     (if (null p) (let ((b (wpg--body page))) (when b (dolist (k (wh-parse-fragment text b)) (wd-unlink k) (wd-append b k))))
-      (let ((s (wh-parser-s p)) (pos (wh-parser-pos p)) (stop (wh-parser-stop p)))
-        (setf (wh-parser-s p) text (wh-parser-pos p) 0 (wh-parser-stop p) nil)
-        (wh-run p)
+      (let ((s (wh-parser-s p)) (pos (wh-parser-pos p)) (stop (wh-parser-stop p)) (more (wh-parser-more p)))
+        (setf (wh-parser-s p) text (wh-parser-pos p) 0 (wh-parser-stop p) nil (wh-parser-more p) 'write)
+        (unwind-protect (wh-run p) (setf (wh-parser-more p) more))
         (setf (wh-parser-s p) (concat (substring (wh-parser-s p) (wh-parser-pos p)) (substring s pos)) (wh-parser-pos p) 0 (wh-parser-stop p) (or stop (wh-parser-stop p)))))))
 (defun wpg--push-state (page state url replace)
   (let ((to (if url (wdm-url url (wpg-base page)) (wpg-url page))))
@@ -320,17 +324,30 @@
   (wpg-show-soon page))
 (defun wpg-repaint (page) "PAGE looks different, though nothing in it moved." (setf (wpg-stale page) t) (wpg-show-soon page))
 (defun wpg-show-soon (page)
-  (unless (or (wpg-render page) (wpg-dead page))
-    (setf (wpg-render page) (run-with-timer (if (wpg-root page) 0.012 0.03) nil #'wpg--render page))))
+  (cond
+   ((wpg-dead page))
+   ((wpg-root page)
+    (unless (wpg-render page)
+      ;; (a page still being read grows with each piece: most of the time is for reading it)
+      (setf (wpg-render page) (run-with-timer (if (wpg-parser page) (max 0.03 (min 1.0 (* 4 (wpg-cost page)))) 0.012) nil #'wpg--render page))))
+   ;; for the first time as soon as all it takes is here
+   ((and (not wh) (not (wpg-soon page)) (wpg-ready-p page))   ; (while text is read, it is looked at after that: `wpg--go-on')
+    (when (wpg-render page) (cancel-timer (wpg-render page)))
+    (setf (wpg-soon page) t (wpg-render page) (run-with-timer 0 nil #'wpg--render page)))
+   ((null (wpg-render page)) (setf (wpg-render page) (run-with-timer (max 0.05 (- 4 (- (float-time) (wpg-since page)))) nil #'wpg--render page)))))
+(defun wpg-ready-p (page)
+  "Can PAGE be shown for the first time: has it a body, and the sheets it is to be shown with?"
+  (let ((b (wpg--body page)))
+    (and b (or (null (wpg-parser page)) (wd-first b)) (not (seq-some (lambda (s) (eq (cdr s) 'coming)) (wpg-sheets page))))))
 (defun wpg--render (page)
-  (setf (wpg-render page) nil)
+  (setf (wpg-render page) nil (wpg-soon page) nil)
   (unless (wpg-dead page)
     ;; nothing is shown before the sheets it is to be shown with are here, unless they take their time
-    (if (and (null (wpg-root page)) (< (- (float-time) (wpg-since page)) 4) (or (null (wpg--body page)) (seq-some (lambda (s) (eq (cdr s) 'coming)) (wpg-sheets page))))
-        (setf (wpg-render page) (run-with-timer 0.04 nil #'wpg--render page))
-      (condition-case err (progn (wpg-flush page)
+    (if (and (null (wpg-root page)) (< (- (float-time) (wpg-since page)) 3.9) (not (wpg-ready-p page)))
+        (wpg-show-soon page)
+      (condition-case err (progn (let ((from (float-time))) (wpg-flush page) (setf (wpg-cost page) (- (float-time) from)))
                                  ;; (a font that is nearly here is worth a moment: the page doesn't change under one's eyes)
-                                 (if (and (not (wpg-shown page)) (< (- (float-time) (wpg-since page)) 2.5) (seq-some (lambda (f) (eq (aref f 6) 'coming)) (wpg-faces page)) (< (setf (wpg-held page) (1+ (wpg-held page))) 14))
+                                 (if (and (not (wpg-shown page)) (< (- (float-time) (wpg-since page)) 2.5) (seq-some (lambda (f) (and (aref f 8) (eq (aref f 6) 'coming))) (wpg-faces page)) (< (setf (wpg-held page) (1+ (wpg-held page))) 5))
                                      (setf (wpg-render page) (run-with-timer 0.025 nil #'wpg--render page))
                                    (wpg-with page (wst-look-soon))
                                    (when (or (wpg-stale page) (not (wpg-shown page))) (setf (wpg-shown page) t (wpg-stale page) nil) (wpg-tell page :changed))) (unless (wpg-loaded page) (wpg-with page (wpg--maybe-loaded page)))) (error (wpg--console page "error" (format "layout: %S" err)))))))
@@ -380,7 +397,7 @@
                      (setf (wd-state n) (plist-put (wd-state n) :sheet url))
                      (setq text 'coming)
                      (wpg--expect page)
-                     (wpg--get page url '(:accept "text/css,*/*;q=0.1") (lambda (r) (wpg--sheet-came page n url r)))))))))
+                     (wpg--get-early page url '(:accept "text/css,*/*;q=0.1") (lambda (r) (wpg--sheet-came page n url r)))))))))
     (cond (text
            (if old (setcdr old text) (push (cons n text) (wpg-sheets page)))
            (when (stringp text) (wpg--imports page n))
@@ -443,8 +460,8 @@
 
 ;;; ── Its own fonts ───────────────────────────────────────────────────────
 
-;;; A face: [FAMILY WEIGHT-FROM WEIGHT-TO ITALIC URL RANGES STATE FILE], STATE
-;;; nil, `coming', `here' or `gone'.  One is asked for when text would be set in
+;;; A face: [FAMILY WEIGHT-FROM WEIGHT-TO ITALIC URL RANGES STATE FILE WAIT], STATE
+;;; nil, `coming', `here' or `gone'; WAIT: its page would rather not be seen in another.  One is asked for when text would be set in
 ;;; it, and until it comes the next font named stands in.
 
 (defun wpg--know-faces (page descriptors)
@@ -454,7 +471,7 @@
       (let* ((get (lambda (k) (cdr (assoc k d)))) (family (funcall get "font-family")) (url (wpg--face-url (funcall get "src"))) (w (split-string (or (funcall get "font-weight") "400")))
              (num (lambda (s) (pcase s ("normal" 400) ("bold" 700) ((pred stringp) (let ((n (string-to-number s))) (if (> n 0) (round n) 400)))))))
         (when (and family url)
-          (let* ((f (vector (downcase (wpg--unquote (string-trim family))) (funcall num (car w)) (funcall num (or (cadr w) (car w))) (not (string-match-p "\\`\\(?:normal\\)?\\'" (or (funcall get "font-style") ""))) url (wpg--ranges (funcall get "unicode-range")) nil nil))
+          (let* ((f (vector (downcase (wpg--unquote (string-trim family))) (funcall num (car w)) (funcall num (or (cadr w) (car w))) (not (string-match-p "\\`\\(?:normal\\)?\\'" (or (funcall get "font-style") ""))) url (wpg--ranges (funcall get "unicode-range")) nil nil (not (member (funcall get "font-display") '("swap" "fallback" "optional")))))
                  (was (seq-find (lambda (o) (and (equal (aref o 4) url) (equal (aref o 0) (aref f 0)) (equal (aref o 1) (aref f 1)) (eq (aref o 3) (aref f 3)))) old)))
             (push (or was f) faces)))))
     (setf (wpg-faces page) (nreverse faces))))
@@ -628,19 +645,65 @@
 
 (defun wpg-load (page options &optional done)
   "Get PAGE's address and show what comes.  DONE is called when its document is known."
-  (wnet-fetch (wpg-url page) (append options (list :document t :accept "text/html,application/xhtml+xml,application/xml;q=0.9,image/png,image/svg+xml,*/*;q=0.8"))
-              (lambda (r) (unless (wpg-dead page) (wpg--came page r) (when done (funcall done))))))
+  (let ((known (lambda () (when done (funcall (prog1 done (setq done nil)))))))
+    (wnet-fetch (wpg-url page) (append options (list :owner page :document t :accept "text/html,application/xhtml+xml,application/xml;q=0.9,image/png,image/svg+xml,*/*;q=0.8"
+                                                     :stream (lambda (r bytes) (unless (wpg-dead page) (wpg--comes page r bytes known)))))
+                (lambda (r) (unless (wpg-dead page) (wpg--came page r) (funcall known))))))
+(defun wpg--answered (page r)
+  "PAGE's address was answered with R: that is what it is now."
+  (let ((to (plist-get r :url)) (frag (string-search "#" (wpg-url page))))
+    (setf (wpg-response page) (list :status (or (plist-get r :status) 0) :type (wnet-type r) :error (plist-get r :error)))
+    (when to (setf (wpg-url page) (concat to (if (and frag (not (string-search "#" to))) (substring (wpg-url page) frag) ""))))))
+(defun wpg--comes (page r bytes known)
+  "More of PAGE's text, BYTES, is here; the rest isn't yet."
+  (let ((c (wpg-coming page)))
+    (cond
+     ((eq c t))
+     ((null c)
+      (if (or (not (member (wnet-type r) '("text/html" "application/xhtml+xml"))) (string-match-p "\\`[ ]*attachment" (or (wnet-header r "content-disposition") ""))) (setf (wpg-coming page) t)
+        (setf (wpg-coming page) (vector nil "")) (wpg--comes page r bytes known)))
+     (t
+      (let ((all (concat (aref c 1) bytes)))
+        (aset c 1 all)
+        (cond
+         ;; what it is written in, it says at its start
+         ((aref c 0) (wpg--feed page nil))
+         ((or (>= (length all) 1024) (string-match-p "charset=" (or (wnet-header r "content-type") "")))
+          (let ((coding (wnet-coding all (or (wnet-header r "content-type") ""))))
+            (if (not (memq coding '(utf-8 windows-1252))) (setf (wpg-coming page) t)
+              (aset c 0 coding) (when (string-prefix-p "\xef\xbb\xbf" all) (aset c 1 (substring all 3)))
+              (wpg--answered page r) (funcall known)
+              (wpg-with page
+                (setq wdm-start-time (float-time)) (setf (wpg-since page) (float-time))
+                (setf (wpg-parser page) (wh-parse-document "" (wpg-document page) (and wpg-scripts #'wpg--parsed-script)) (wh-parser-more (wpg-parser page)) t))
+              (wpg--feed page nil))))))))))
+(defun wpg--feed (page last)
+  "Read what has come of PAGE's text; LAST: that is all."
+  (let* ((c (wpg-coming page)) (all (aref c 1)) (n (length all)) (end n) (p (wpg-parser page)))
+    (unless last
+      ;; a character, or a line's end, may be cut in two
+      (when (eq (aref c 0) 'utf-8)
+        (let ((i (1- n)) (k 0)) (while (and (>= i 0) (< k 3) (= #x80 (logand #xc0 (aref all i)))) (setq i (1- i) k (1+ k)))
+             (when (and (>= i 0) (>= (aref all i) #xc0) (< k (cond ((>= (aref all i) #xf0) 3) ((>= (aref all i) #xe0) 2) (t 1)))) (setq end i))))
+      (when (and (> end 0) (eq (aref all (1- end)) ?\r)) (setq end (1- end))))
+    (aset c 1 (substring all end))
+    (when p
+      (let ((text (string-replace "\r" "\n" (string-replace "\r\n" "\n" (decode-coding-string (substring all 0 end) (aref c 0))))))
+        (wpg-with page
+          (wpg--ahead page text)
+          (wh-feed p text last)
+          (wpg--go-on page))))))
 (defun wpg--canvas-drawn (page n)
   "What canvas N shows is another: whoever shows PAGE gets it."
   (let* ((had (plist-get (wd-state n) :canvas-key)) (key (and (wd-connected-p n) (wpg-tell page :canvas n had))))
     (unless (eql had key) (setf (wd-state n) (plist-put (wd-state n) :canvas-key key)) (wpg-repaint page))))
 (defun wpg--came (page r)
   "The page's own text, or whatever its address had, is here."
-  (let* ((frag (string-search "#" (wpg-url page))) (type (wnet-type r)) (status (or (plist-get r :status) 0)) (body (or (plist-get r :body) "")) (name (wh-escape (file-name-nondirectory (wpg-url page)))) (to (plist-get r :url)))
-    (wpg--note-fetched page "navigation" (or to (wpg-url page)) 0 r)
-    (setf (wpg-response page) (list :status status :type type :error (plist-get r :error)))
-    (when to (setf (wpg-url page) (concat to (if (and frag (not (string-search "#" to))) (substring (wpg-url page) frag) ""))))
+  (let* ((type (wnet-type r)) (status (or (plist-get r :status) 0)) (body (or (plist-get r :body) "")) (name (wh-escape (file-name-nondirectory (wpg-url page)))) (streamed (and (vectorp (wpg-coming page)) (aref (wpg-coming page) 0))))
+    (wpg--note-fetched page "navigation" (or (plist-get r :url) (wpg-url page)) 0 r)
+    (unless streamed (wpg--answered page r))
     (cond
+     (streamed (wpg--feed page t))
      ((plist-get r :error) (wpg-parse page (wpg--message "This page can’t be opened" (wpg-url page) (plist-get r :error))))
      ((string-match-p "\\`[ ]*attachment" (or (wnet-header r "content-disposition") "")) (wpg-tell page :download r))
      ((and (string-empty-p body) (>= status 400)) (wpg-parse page (wpg--message "This page can’t be opened" (wpg-url page) (format "The server said %d." status))))
@@ -660,21 +723,30 @@
     (setf (wpg-parser page) (wh-parse-document text (wpg-document page) (and wpg-scripts #'wpg--parsed-script)))
     (wpg--go-on page)))
 (defun wpg--ahead (page text)
-  "Ask for the scripts TEXT will want, before it is read."
+  "Ask for the scripts and sheets TEXT will want, before it is read."
   (let ((from 0) (n 0) (case-fold-search t))
+    (while (and (< n 30) (string-match "<link[ \n][^>]*>" text from))
+      (setq from (match-end 0) n (1+ n))
+      (let ((tag (match-string 0 text)))
+        (when (and (string-match-p "[ \n]rel=[\"']?stylesheet[\"' >/]" tag) (string-match "[ \n]href=\\(\"\\([^\"]*\\)\"\\|'\\([^']*\\)'\\|\\([^ \n>]+\\)\\)" tag))
+          (let* ((u (or (match-string 2 tag) (match-string 3 tag) (match-string 4 tag))) (url (condition-case nil (wdm-url (wh-decode u t) (wpg-base page)) (error nil))))
+            (when (and url (string-prefix-p "http" url)) (wpg--early page url "text/css,*/*;q=0.1"))))))
+    (setq from 0 n 0)
     (while (and wpg-scripts (< n 60) (string-match "<script[^>]*[ \n]src=\\(\"\\([^\"]*\\)\"\\|'\\([^']*\\)'\\|\\([^ \n>]+\\)\\)[^>]*>" text from))
       (setq from (match-end 0) n (1+ n))
       (let ((tag (match-string 0 text)) (u (or (match-string 2 text) (match-string 3 text) (match-string 4 text))))
         (unless (string-match-p "nomodule" tag) (let ((url (condition-case nil (wdm-url (wh-decode u t) (wpg-url page)) (error nil)))) (when (and url (string-prefix-p "http" url)) (wpg--early page url))))))))
-(defun wpg--early (page url)
+(defun wpg--early (page url &optional accept)
   "Get URL now, for whoever asks for it later."
   (unless (gethash (cons :early url) (wpg-modules page))
     (let ((c (list nil)))
       (puthash (cons :early url) c (wpg-modules page))
-      (wnet-fetch url (list :referrer (wpg-referrer-of page url) :for (wpg-url page)) (lambda (r) (let ((then (cdr c))) (setcar c r) (setcdr c nil) (dolist (f (reverse then)) (funcall f r))))))))
-(defun wpg--get-script (page url done)
+      (wnet-fetch url (list :owner page :referrer (wpg-referrer-of page url) :for (wpg-url page) :accept (or accept "*/*")) (lambda (r) (let ((then (cdr c))) (setcar c r) (setcdr c nil) (dolist (f (reverse then)) (funcall f r))))))))
+(defun wpg--get-script (page url done) (wpg--get-early page url nil done))
+(defun wpg--get-early (page url options done)
+  "Get URL, or take it from what was asked for early."
   (let ((c (gethash (cons :early url) (wpg-modules page))) (f (lambda (r) (unless (wpg-dead page) (wpg-with page (funcall done r))))))
-    (cond ((null c) (wpg--get page url nil done)) ((car c) (funcall f (car c))) (t (setcdr c (cons f (cdr c))) nil))))
+    (cond ((null c) (wpg--get page url options done)) ((car c) (funcall f (car c))) (t (setcdr c (cons f (cdr c))) nil))))
 
 (defun wpg--parsed-script (n)
   "The parser has read script N whole."
@@ -700,7 +772,8 @@
       (setf (wpg-parser page) nil (wpg-state page) "interactive") (setq wdm--ready "interactive")
       (wpg--soon page) (wpg--title page)
       (wdm-dispatch (wpg-document page) (wdm-event 'Event "readystatechange"))
-      (wpg--deferred page))))
+      (wpg--deferred page))
+    (unless (or (wpg-root page) wh) (wpg-show-soon page))))
 (defun wpg--deferred (page)
   "Run what waited for the parser, in its order."
   (when (null (wpg-parser page))

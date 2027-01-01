@@ -40,13 +40,17 @@ enum class Layer : std::uint8_t {
 /// What the chrome's buttons do (`target::Act`); `arg` is a row or a button.
 enum class Do : std::uint8_t {
     files_panel, git_panel, outline_panel, terminal, search, back, forward, new_file, split,
-    panel_row, panel_check, panel_button, link, debug_panel, open_folder, new_terminal,
+    panel_row, panel_check, panel_button, debug_panel, open_folder, new_terminal,
     ext_select, ext_act, ext_extra,   // the Extensions page: a row, its Install / Remove, its theme or switch
     find_row, find_field, find_toggle, find_replace,   // Find in Project: a row, a field, an option, Replace (a file's row, 0xFFFF: all)
     host,        // the server's name at the left of the bottom bar: what can be done about it
     branch,      // the branch's name over the project panel: switch, or start one
     more_tabs,   // the "+N" beside a pane's tabs (a PaneAct): the open files, to pick from
-    pic_out, pic_in, pic_full, pic_fit, pic_text,   // the bar over a picture (a PaneAct): smaller, larger, its own size, whole; a drawing's text
+    pic_out, pic_in, pic_full, pic_fit, pic_text, pic_play,   // the bar over a picture (a PaneAct): smaller, larger, its own size, whole; a drawing's text; a film paused or played
+    pic_before, pic_after, pic_left, pic_right, pic_info, pic_save, pic_more, pic_whole, pic_grid, pic_slides,   // ... the pictures beside it; turned; what its file says; kept as it is turned; the rest, as a menu; the whole screen; its folder at a glance; a slideshow paused
+    media_play, media_before, media_after, media_mute, media_left, media_chapters, media_words, media_speed, media_more, media_whole, media_outside,   // a player's bar (a PaneAct)
+    page_go, preview,   // a PDF's page number: to another (PaneActs); the file beside what it is
+    pages_panel, pages_outline, pages_thumbs, pages_marks, pages_finds, pages_about, pages_back, pages_chapter, pages_view,   // a PDF's side panel, what it shows; back from a link; to another chapter; how pages are shown (PaneActs)
     web_back, web_forward, web_reload, web_address, web_reader, web_outside, web_more,   // the browser's bar (a PaneAct)
 };
 
@@ -58,9 +62,21 @@ struct PaneAct         { WindowId window; Do what; };              // a pane's o
 struct FoldMark        { WindowId window; std::uint32_t line; };   // the arrow beside a line's number
 struct BreakAt         { WindowId window; std::uint32_t line; };   // where a line's breakpoint goes
 struct ChangeAt        { WindowId window; std::uint32_t line; };   // a line's change bar: a click opens what a right click on the line does
-struct DocLine         { WindowId window; std::uint32_t line; };   // a block of a rendered document, and the line of the text it is from
+struct DocBody         { WindowId window; };                       // a rendered document's page (doc_page.hpp)
+struct DocLink         { WindowId window; std::uint32_t index; };  // a link in it: one of the page's `links`
+struct DocFold         { WindowId window; std::uint32_t index; };  // the summary of a <details>
 struct DocCheck        { WindowId window; std::uint32_t line; };   // its task's box
-struct DocCopy         { WindowId window; std::uint32_t line; };   // a block of code's Copy
+struct DocCopy         { WindowId window; std::uint32_t part; };   // a block of code's Copy: which of the page's `parts`
+struct MediaPart       { WindowId window; std::uint8_t part; };    // what is held in a player's bar: 0 the time line, 1 how loud, 2 the bar between them, 3 the panel between its rows
+struct PagesRow        { WindowId window; std::uint32_t index; };  // a row of a PDF's side panel: a heading, a page, a mark, a find
+struct PagesFold       { WindowId window; std::uint32_t index; };  // the arrow before a heading
+struct PagesGround     { WindowId window; };                       // the panel around its rows
+struct PagesEdge       { WindowId window; };                       // its edge: drag to size it
+struct PagesMark       { WindowId window; std::uint32_t index; };  // something marked on a PDF's page
+struct PagesField      { WindowId window; std::uint32_t index; };  // a place on it to fill in
+struct PagesInk        { WindowId window; std::uint8_t what; };    // the popup at a selection: a way to mark it
+struct MediaSet        { WindowId window; std::uint16_t row; std::uint8_t op; };   // a row of a player's panel: 0 itself, 1 less, 2 more, 3 as it was, 8 and up a colour
+struct PictureAt       { WindowId window; std::uint32_t index; };  // a small picture of a folder's: which of its files
 struct QuickFix        { WindowId window; };                 // the gutter's bulb: fixes offered at the cursor
 struct StickyLine      { WindowId window; std::uint32_t line; };   // a scope line pinned at the top of the text
 struct Minimap         { WindowId window; };                 // the file from far away: press or drag to go there
@@ -118,7 +134,9 @@ using Target = std::variant<
     target::PageSetting, target::ChooserOption, target::SidebarRow, target::SidebarFilter, target::SidebarGround, target::PageTab,
     target::FormatLinePart, target::FrameRoot, target::FindStep, target::SideBar, target::Act, target::FoldMark, target::BreakAt,
     target::PaneAct, target::AppAct, target::PanelEdge, target::QuickFix, target::StickyLine, target::Minimap, target::Pane, target::ChangeAt,
-    target::DocLine, target::DocCheck, target::DocCopy>;
+    target::DocBody, target::DocLink, target::DocFold, target::DocCheck, target::DocCopy,
+    target::PagesRow, target::PagesFold, target::PagesGround, target::PagesEdge, target::PagesMark, target::PagesField, target::PagesInk,
+    target::MediaPart, target::MediaSet, target::PictureAt>;
 
 namespace target_detail {
 

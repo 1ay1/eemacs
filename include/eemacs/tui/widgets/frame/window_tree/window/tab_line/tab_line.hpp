@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include <eemacs/core/engine_view.hpp>
 #include <eemacs/tui/core/widget.hpp>
 #include <eemacs/tui/input/interaction.hpp>
 
@@ -27,6 +28,7 @@ struct TabLine : widget {
     int              current = 0;
     bool             active = true;
     Interaction      ix{};
+    eemacs::core::BufferView::Offer preview{};   ///< the button at its end: the file shown as what it is, or back to its text
 
     [[nodiscard]] Element view() const;
 };

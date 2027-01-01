@@ -21,6 +21,12 @@ MAYAG_FROZEN(eemacs::core::Project);
 MAYAG_SENDABLE(eemacs::core::ChangeBars::Diff);
 MAYAG_FROZEN(eemacs::core::ChangeBars::Diff);
 
+// A film is read by one worker at a time, and the model lets go of it meanwhile.
+MAYAG_SENDABLE(eemacs::app::Reel);
+
+// What a worker found out about a picture is its own until it is told, and only read then.
+MAYAG_SENDABLE(eemacs::app::PictureNews);
+
 namespace eemacs::app {
 
 struct KeyMsg    { mayag::KeyEvent ev; };
@@ -35,6 +41,7 @@ struct SideWheel { bool zoom = false; };     // the wheel, with Shift held (or C
 struct Dismissed { std::uint64_t node; };   // a click outside an overlay
 struct Resized   { mayag::Vec2 size; };
 struct Moved     { mayag::Vec2 at; };            // the pointer moved (window coords)
+struct ColoursSettle {};                      // the typing paused: Lisp's colours, as they are (ahead.cpp)
 struct HoverFire { std::uint32_t seq; };         // a hover delay ran out
 struct Quit      {};
 struct Pasted    { std::string text; };       // the clipboard's answer to Paste
@@ -50,6 +57,10 @@ struct ClipboardIs { std::string text; };     // the OS clipboard, read on focus
 /// A Lisp image decoded on a worker (images.hpp), ready to upload; no
 /// pixels if mayag couldn't decode it.
 struct Decoded     { std::uint64_t key = 0; int w = 0, h = 0; std::optional<mayag::Shared<mayag::ImageData>> pixels; };
+/// A film's next frame, read on a worker, and the film back (none: the picture doesn't move); no pixels: it is over.
+struct FilmRead    { std::uint64_t key = 0; Reel reel; std::optional<mayag::Shared<mayag::ImageData>> pixels; int ms = 100; };
+struct FilmDue     { std::uint64_t key = 0; };   // the frame on screen has had its time
+struct InSight     { bool seen = true; };        // can anyone see the window?
 /// The code font Settings chose is loaded and in the stack (mayag::LoadFont).
 struct FontIn      {};
 /// A terminal the window runs has something new: output, an ended program, a size to apply.
@@ -63,9 +74,9 @@ struct FilesDropped { std::vector<std::string> paths; mayag::Vec2 at{}; };
 /// A moment after a terminal's command: read the project folder again.
 struct RescanNow   {};
 
-using Msg = std::variant<SideWheel, KeyMsg, Typed, Click, Press, Drag, Release, Wheel, Enter, Dismissed, Resized, Moved, HoverFire, Quit, Pasted,
-                         EngineFrame, Focused, ClipboardIs, Rescanned, HeadsRead, Diffed, Decoded, FontIn, ShellOut, WebOut, ShellPaste, RescanNow, FilesDropped>;
-using Cmd = mayag::Cmd<Msg, mayag::write_clipboard, mayag::read_clipboard, mayag::read_clipboard_data, mayag::upload_image, mayag::set_title, mayag::load_font, mayag::text_look, mayag::text_lcd>;
+using Msg = std::variant<SideWheel, KeyMsg, Typed, Click, Press, Drag, Release, Wheel, Enter, Dismissed, Resized, Moved, HoverFire, ColoursSettle, Quit, Pasted,
+                         EngineFrame, Focused, ClipboardIs, Rescanned, HeadsRead, Diffed, Decoded, FontIn, ShellOut, WebOut, ShellPaste, RescanNow, FilesDropped, FilmRead, FilmDue, InSight, PictureNews>;
+using Cmd = mayag::Cmd<Msg, mayag::write_clipboard, mayag::write_clipboard_data, mayag::read_clipboard, mayag::read_clipboard_data, mayag::upload_image, mayag::release_image, mayag::set_title, mayag::set_fullscreen, mayag::load_font, mayag::text_look, mayag::text_lcd>;
 
 /// The git and folder reads the model asked for (rescan_wanted, change bars
 /// without a HEAD text), each on a worker: a frame never waits for a process.
@@ -81,10 +92,12 @@ using Cmd = mayag::Cmd<Msg, mayag::write_clipboard, mayag::read_clipboard, mayag
 [[nodiscard]] Cmd update(Model& m, const Dismissed& d);
 [[nodiscard]] Cmd update(Model& m, const Moved& mv);
 [[nodiscard]] Cmd update(Model& m, const HoverFire& h);
+[[nodiscard]] Cmd update(Model& m, const ColoursSettle&);
 [[nodiscard]] Cmd update(Model& m, const Pasted& p);
 /// The card for a hover target: its problem if one sits under it, else its
 /// documentation; nothing for words the bench knows nothing about.
 [[nodiscard]] std::optional<Tooltip> hover_card(const Model& m, const HoverTarget& h);
+bool fix_hovered(Model& m);   // the fixes for the problem whose card is up; false: none is
 /// Drop the card and any pending delay (a key, a click, a scroll).
 inline void clear_hover(Model& m) { m.hover.reset(); m.hover_pending.reset(); }
 

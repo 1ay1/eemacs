@@ -180,7 +180,8 @@
 (wh--deftags wh-head base link meta script style title noscript template basefont bgsound)
 
 (cl-defstruct (wh-parser (:constructor wh-parser-make) (:copier nil))
-  (s "") (pos 0) document html head body open formatting fragment on-script stop form foster skip-newline scripting)
+  (s "") (pos 0) document html head body open formatting fragment on-script stop form foster skip-newline scripting
+  more)   ; t: the text goes on, what isn't whole yet waits; `write': it doesn't, but it isn't the document's end
 
 (defvar wh nil "The parser at work.")
 (defsubst wh--top () (car (wh-parser-open wh)))
@@ -370,13 +371,15 @@
       (unless (or (get tag 'wh-block) (memq tag '(p script style link meta template title base))) (wh--reconstruct))
       (wh--put tag attrs))))
 
+(defun wh--raw-end (s from tag) (if (fboundp 'eemacs--html-end-of) (eemacs--html-end-of s from (symbol-name tag)) (let ((case-fold-search t)) (string-match (format "</%s[ \t\n\r\f/>]" tag) s from))))
+(defun wh--raw-p (tag) (or (get tag 'wh-raw) (memq tag '(textarea title)) (and (eq tag 'noscript) (wh-parser-scripting wh))))
 (defun wh--put (tag attrs)
   "Open TAG as it is; raw text goes in at once, a script runs."
   (let ((n (wh--push tag attrs)))
     (cond
      ((get tag 'wh-void) (wh--pop))
-     ((or (get tag 'wh-raw) (memq tag '(textarea title)) (and (eq tag 'noscript) (wh-parser-scripting wh)))
-      (let* ((s (wh-parser-s wh)) (from (wh-parser-pos wh)) (case-fold-search t) (e (if (fboundp 'eemacs--html-end-of) (eemacs--html-end-of s from (symbol-name tag)) (string-match (format "</%s[ \t\n\r\f/>]" tag) s from))) (end (or e (length s))) (text (substring s from end)))
+     ((wh--raw-p tag)
+      (let* ((s (wh-parser-s wh)) (from (wh-parser-pos wh)) (e (wh--raw-end s from tag)) (end (or e (length s))) (text (substring s from end)))
         (setf (wh-parser-pos wh) (if e (let ((c (string-search ">" s e))) (if c (1+ c) (length s))) (length s)))
         (when (eq tag 'textarea) (setq text (string-remove-prefix "\n" text)))
         (when (memq tag '(textarea title)) (setq text (wh-decode text)))
@@ -436,10 +439,11 @@
 
 (defun wh-run (parser)
   "Go on with PARSER to the end, or to where it is stopped; non-nil at the end."
-  (let ((wh parser) (case-fold-search nil))
-    (while (and (not (wh-parser-stop wh)) (< (wh-parser-pos wh) (length (wh-parser-s wh))))
-      (let* ((s (wh-parser-s wh)) (i (wh-parser-pos wh)) (lt (string-search "<" s i)) (n (length s)))
+  (let ((wh parser) (case-fold-search nil) wait)
+    (while (and (not wait) (not (wh-parser-stop wh)) (< (wh-parser-pos wh) (length (wh-parser-s wh))))
+      (let* ((s (wh-parser-s wh)) (i (wh-parser-pos wh)) (lt (string-search "<" s i)) (n (length s)) (more (eq (wh-parser-more wh) t)))
         (cond
+         ((and more (or (null lt) (and (= lt i) (< (- n i) 10)))) (setq wait t))
          ((null lt) (setf (wh-parser-pos wh) n) (wh--characters (wh-decode (substring s i))))
          ((> lt i) (setf (wh-parser-pos wh) lt) (wh--characters (wh-decode (substring s i lt))))
          (t
@@ -447,10 +451,15 @@
             (cond
              ;; (a tag is read natively where it can be, html_scan.cpp: the same reading)
              ((and (or (<= ?a c ?z) (<= ?A c ?Z)) (fboundp 'eemacs--html-tag))
-              (let ((a (eemacs--html-tag s i))) (setf (wh-parser-pos wh) (nth 2 a)) (wh--start (car a) (nth 1 a) (nth 3 a))))
+              (let* ((a (eemacs--html-tag s i)) (e (nth 2 a)))
+                (if (and more (or (>= e n) (and (wh--raw-p (car a)) (let ((r (wh--raw-end s e (car a)))) (not (and r (string-search ">" s r))))))) (setq wait t)
+                  (setf (wh-parser-pos wh) e) (wh--start (car a) (nth 1 a) (nth 3 a)))))
              ((or (<= ?a c ?z) (<= ?A c ?Z))
               (string-match "[^ \t\n\r\f/>]+" s (1+ i))
-              (let* ((tag (intern (downcase (match-string 0 s)))) (a (wh--attributes s (match-end 0)))) (setf (wh-parser-pos wh) (nth 1 a)) (wh--start tag (car a) (nth 2 a))))
+              (let* ((tag (intern (downcase (match-string 0 s)))) (a (wh--attributes s (match-end 0))) (e (nth 1 a)))
+                (if (and more (or (>= e n) (and (wh--raw-p tag) (let ((r (wh--raw-end s e tag))) (not (and r (string-search ">" s r))))))) (setq wait t)
+                  (setf (wh-parser-pos wh) e) (wh--start tag (car a) (nth 2 a)))))
+             ((and more (not (string-search (cond ((eq (string-search "<!--" s i) i) "-->") ((eq (string-search "<![CDATA[" s i) i) "]]>") (t ">")) s i)) (memq c '(?/ ?! ??))) (setq wait t))
              ((and (eq c ?/) (< (+ i 2) n) (let ((d (aref s (+ i 2)))) (or (<= ?a d ?z) (<= ?A d ?Z))) (fboundp 'eemacs--html-tag))
               (let ((a (eemacs--html-tag s i))) (setf (wh-parser-pos wh) (nth 2 a)) (wh--end (car a))))
              ((and (eq c ?/) (< (+ i 2) n) (let ((d (aref s (+ i 2)))) (or (<= ?a d ?z) (<= ?A d ?Z))))
@@ -471,7 +480,10 @@
                 (unless (and (eq c ?/) (<= e from))
                   (let ((c (wd-comment (substring s (min from e) e)))) (if (wh-parser-open wh) (wh--insert c) (wd-link (wh-parser-document wh) c nil))))))
              (t (setf (wh-parser-pos wh) (1+ i)) (wh--characters "<"))))))))
-    (when (and (not (wh-parser-stop wh)) (not (wh-parser-fragment wh))) (wh--need-body) t)))
+    (when (and (not (wh-parser-stop wh)) (not (wh-parser-more wh)) (not (wh-parser-fragment wh))) (wh--need-body) t)))
+(defun wh-feed (parser text &optional last)
+  "PARSER's text goes on with TEXT, and with LAST ends there."
+  (setf (wh-parser-s parser) (concat (substring (wh-parser-s parser) (wh-parser-pos parser)) text) (wh-parser-pos parser) 0 (wh-parser-more parser) (not last)))
 
 (defun wh-parse-document (text document &optional on-script)
   "A parser of TEXT into DOCUMENT, at its start (`wh-run' goes on with it)."

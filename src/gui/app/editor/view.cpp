@@ -9,6 +9,8 @@
 
 #include "editor/backend.hpp"
 #include "editor/terminal.hpp"
+#include "editor/players.hpp"
+#include "editor/previews.hpp"
 #include "editor/web.hpp"
 
 namespace eemacs::app {
@@ -142,7 +144,7 @@ Frame frame(const Model& m) {
         w.number = n++;
         if (beginner(m) && on_engine(m) && w.tabs && w.panel) w.tab_buttons = TabLine::Buttons{.terminal = true};
         else if (beginner(m) && on_engine(m) && w.tabs && w.buffer.name != "*Debug Console*")   // every pane, as in Zed: tabs stay put when focus moves
-            w.tab_buttons = TabLine::Buttons{m.snapshot && m.snapshot->can_go_back, m.snapshot && m.snapshot->can_go_forward};
+            w.tab_buttons = TabLine::Buttons{m.snapshot && m.snapshot->can_go_back, m.snapshot && m.snapshot->can_go_forward, false, w.preview_offer};
         w.recording = m.macro && w.selected ? std::optional<std::string>("Def") : std::nullopt;
         if (w.buffer.name == "Welcome") w.page = welcome_page(m);
         else if (w.buffer.name == "Settings") w.page = settings_page(m);
@@ -160,6 +162,8 @@ Frame frame(const Model& m) {
                 }
             }
         }
+        previews_decorate(m, w);
+        media_decorate(m, w);
         w.find_page.reset();
         if (w.buffer.name == "Find in Project" && m.snapshot && m.snapshot->find_page) w.find_page = FindPage{.state = m.snapshot->find_page};
         if (!terminal_of(m, w.id).empty()) terminal_decorate(m, w);   // a shell the window runs: drawn as a terminal
@@ -178,7 +182,7 @@ Frame frame(const Model& m) {
             w.mode_line = false;
             if (w.selected) {
                 status = FrameStatus{.window = w.id, .buffer = w.buffer, .point = w.vp.point,
-                                     .page = w.page.has_value() || w.find_page.has_value() || w.markdown || w.picture || is_terminal(w.buffer.name),   // a shell or a search has no problems or language to report
+                                     .page = w.page.has_value() || w.find_page.has_value() || w.markdown || w.picture || w.table || w.pages || w.web_view || is_terminal(w.buffer.name),   // a shell, a search or a web page has no problems or language to report
                                      .problems = look_opt(m, eemacs::core::Setting::status_problems) != 0,
                                      .position = look_opt(m, eemacs::core::Setting::status_position) != 0,
                                      .branch = look_opt(m, eemacs::core::Setting::status_branch) != 0,
@@ -186,7 +190,7 @@ Frame frame(const Model& m) {
                 if (w.picture && w.vp.doc->natural.x > 0) {
                     const auto& d = *w.vp.doc;
                     const double kb = static_cast<double>(d.bytes) / 1024;
-                    status->note = std::format("{} \u00D7 {}  \u00B7  {}", std::lround(d.natural.x), std::lround(d.natural.y),
+                    status->note = std::format("{}{}{} \u00D7 {}  \u00B7  {}", d.format, d.format.empty() ? "" : "  \u00B7  ", std::lround(d.natural.x), std::lround(d.natural.y),
                                                kb < 1 ? std::format("{} bytes", d.bytes) : kb < 1024 ? std::format("{:.0f} KB", kb) : std::format("{:.1f} MB", kb / 1024));
                 }
                 // a terminal, Settings, a search: no file of the project, but still in it (the bar
@@ -242,7 +246,7 @@ Frame frame(const Model& m) {
             const mayag::Vec2 o = it->second.position.target(), on = TextArea::place(w->vp, m.look, w->vp.point);
             const float top = o.y + on.y, full = CompletionPopup::height(10) + 8;
             pop->above = top + m.look.line_h + full > m.size.y && top > full;
-            pop->doc_room = m.size.x - (o.x + on.x - back) - CompletionPopup::width(m.look) - 18;
+            pop->doc_room = m.size.x - (o.x + on.x - back) - pop->width() - 18;
         }
         const bool above = pop->above;
         f.floats.push_back({std::move(*pop), anchor::AtPoint{m.selected, back, above}});
@@ -387,6 +391,11 @@ Frame frame(const Model& m) {
                                 anchor::AtPoint{e.window}});
         },
     }, m.overlay);
+    if (m.whole)
+        if (const Window* w = find_window(m.tree, *m.whole); w && w->media) f.stage = w->media, f.stage_of = w->id;
+    if (m.picture_whole)
+        if (const Window* w = find_window(m.tree, *m.picture_whole); w && w->picture)
+            f.picture_stage = Picture{.window = w->id, .look = {}, .scroll = w->vp.scroll, .doc = w->vp.doc};
     return f;
 }
 

@@ -7,6 +7,7 @@
 #include <set>
 #include <fstream>
 
+#include <eemacs/core/word_diff.hpp>
 #include <eemacs/core/commands.hpp>
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/fuzzy.hpp>
@@ -362,22 +363,39 @@ void test_table() {
         // elisp: strings across lines, special forms, quoted symbols
         const Document el = Document::from("(defun my/go (x)\n  \"Doc\nstring\"\n  'sym)", Lang::elisp);
         CHECK(el.syntax(0).size() >= 2 && el.syntax(2).front().syntax == Syntax::string);
+        {   // the words that differ
+            using R = WordDiff::Ranges;
+            const auto d = word_diff("return value < low;", "return value <= low;");
+            CHECK(d.gone.empty() && (d.come == R{{14, 15}}));
+            const auto e = word_diff("a = foo(x, y)", "a = bar(x, z)");
+            CHECK((e.gone == R{{4, 7}, {11, 12}}) && (e.come == R{{4, 7}, {11, 12}}));
+            const auto f = word_diff("int one two = 3;", "int three four = 3;");
+            CHECK((f.gone == R{{4, 11}}) && (f.come == R{{4, 14}}));   // two words and what parts them: one mark
+            CHECK(word_diff("alpha beta", "nothing alike here").gone.empty() && word_diff("x", "x").come.empty() && word_diff("", "x").come.empty());
+            const std::string big(200000, 'a'), many = [] { std::string s; for (int i = 0; i < 9000; ++i) s += "a "; return s; }();
+            CHECK(word_diff(big, big + "b").gone.size() <= 1 && word_diff(many, many + "b").gone.empty());
+        }
+        {   // a line by itself, as Find in Project shows it
+            const auto k = colours_of(Lang::cpp, "return \"a\"; // b");
+            CHECK(k.size() >= 3 && k.front().syntax == Syntax::keyword && k.front().end == 6 && k.back().syntax == Syntax::comment);
+            CHECK(colours_of(Lang::cpp, " * goes on").front().syntax == Syntax::comment && colours_of(Lang::plain, "int x").empty());
+        }
         CHECK(lang_for("CMakeLists.txt") == Lang::cmake && lang_for("x.hpp") == Lang::cpp && lang_for("init.el") == Lang::elisp);
         CHECK(lang_for("k.cu") == Lang::cpp && lang_for("m.ixx") == Lang::cpp && lang_for("a/Jenkinsfile") == Lang::groovy &&
-              lang_for("a/justfile") == Lang::code_hash && lang_for("x.gleam") == Lang::gleam &&
-              lang_for("x.cabal") == Lang::code_dash && lang_for("u.network") == Lang::config);
-        CHECK(lang_for("A.KT") == Lang::kotlin && lang_for("p/go.mod") == Lang::code_slash && lang_for("x.vue") == Lang::html &&
+              lang_id(lang_for("a/justfile")) == "just" && lang_for("x.gleam") == Lang::gleam &&
+              lang_id(lang_for("x.cabal")) == "cabal" && lang_for("u.network") == Lang::config);
+        CHECK(lang_for("A.KT") == Lang::kotlin && lang_id(lang_for("p/go.mod")) == "gomod" && lang_for("x.vue") == Lang::html &&
               lang_for(".gitignore") == Lang::ignore && lang_for("requirements.txt") == Lang::ignore &&
               lang_for("Dockerfile.dev") == Lang::dockerfile && lang_for(".env.local") == Lang::config &&
               lang_for("Makefile") == Lang::makefile && lang_for("notes.txt") == Lang::plain && lang_for("*scratch*") == Lang::elisp &&
-              lang_for("a.R") == Lang::r && lang_for("a.S") == Lang::code_semi);
+              lang_for("a.R") == Lang::r && lang_id(lang_for("a.S")) == "asm");
         CHECK(lang_named("C++") == Lang::cpp && lang_named("python") == Lang::python && lang_named("typescriptreact") == Lang::tsx && lang_for("a.tsx") == Lang::tsx && lang_for("a.jsx") == Lang::tsx &&
               lang_for("a.ts") == Lang::typescript && lang_named("javascript") == Lang::typescript && lang_named("tsx") == Lang::tsx &&
               lang_named("sh") == Lang::shell && lang_named("kt") == Lang::kotlin && lang_named("C#") == Lang::csharp &&
               lang_named("nonsense") == Lang::plain && lang_named("") == Lang::plain);
         CHECK(lang_id(Lang::kotlin) == "kotlin" && lang_id(Lang::code_slash) == "code-slash" && lang_id(Lang::plain).empty());
         const auto has = [](std::string_view of, std::string_view w) { return std::ranges::contains(language_words(of), w); };
-        CHECK(has("x.kt", "suspend") && has("kotlin", "suspend") && has("x.sql", "select") && language_words("x.thrift").empty() &&
+        CHECK(has("x.kt", "suspend") && has("kotlin", "suspend") && has("x.sql", "select") && has("x.thrift", "struct") && has("x.feature", "Scenario") && has("x.smk", "rule") && has("Snakefile", "def") && language_words("yarn.lock").empty() &&
               language_words("notes.txt").empty());
     }
     {   // each language by its own words and its own way of writing a comment, a string, a name
@@ -635,6 +653,10 @@ void test_table() {
         // a language with no table of its own: the words most share, and the name a def gives
         CHECK(is(Lang::code_slash, "struct point { } // note", "point") == T && is(Lang::code_slash, "struct point { } // note", "note") == C &&
               is(Lang::code_hash, "proc main =", "main") == F);
+        // and one of the rest its own: "is" and "do" are words of Gherkin's text, not of its grammar
+        CHECK(is(lang_named("gherkin"), "Scenario: it is what I do", "Scenario") == K && is(lang_named("gherkin"), "Scenario: it is what I do", "is") != K &&
+              is(lang_named("gherkin"), "Feature: Todo List", "List") != T &&
+              is(lang_named("thrift"), "struct A { 1: i32 b } // note", "i32") == T && is(lang_named("verilog"), "assign a = 8'hff; wire b;", "wire") != Syntax::string);
         CHECK(is(Lang::erlang, "go(X) -> ok. % note", "note") == C && is(Lang::zig, "const x = @import(\"std\");", "@import") == Syntax::preproc &&
               is(Lang::hcl, "resource \"a\" \"b\" { count = 1 } // note", "note") == C && is(Lang::hcl, "x = 1 # note", "note") == C &&
               is(Lang::nim, "proc run*(x: int) #[ a #[ b ]# deep ]#", "run") == F && is(Lang::nim, "proc run*(x: int) #[ a #[ b ]# deep ]#", "deep") == C &&
@@ -891,7 +913,7 @@ void test_markdown() {
     std::printf("markdown: blocks and spans\n");
     namespace md = markdown;
     using K = md::Block::Kind;
-    const auto d = md::parse("# A *b* title\n\nSome **bold** and `co|de`, a [link](http://x.y \"t\") and snake_case_name\nnext line.\n\n- one\n  - [x] two\n3. three\n\n> quoted\n> more\n\n```cpp\nint x;\n```\n\n| a | b |\n|---|---|\n| 1 | `2|3` |\n\n---\n");
+    const auto d = md::parse("# A *b* title\n\nSome **bold** and `co|de`, a [link](http://x.y \"t\") and snake_case_name\nnext line.\n\n- one\n  - [x] two\n3. three\n\n> quoted\n> more\n\n```cpp\nint x;\n```\n\n| a | b |\n|---|---|\n| 1 | `2\\|3` |\n\n---\n");
     CHECK(d.size() == 9);
     if (d.size() == 9) {
         CHECK(d[0].kind == K::heading && d[0].level == 1 && d[0].spans.size() == 3 && d[0].spans[1].italic);
@@ -913,11 +935,11 @@ void test_markdown() {
     if (r.size() == 4) {
         const auto& p = r[0].spans;
         CHECK(r[0].line == 3 && p.size() == 8 && p[1].text == "the docs" && p[1].link == "https://d.x/y z" && p[3].text == "docs" && p[3].link == p[1].link);
-        CHECK(p.size() == 8 && p[5].image && p[5].text == "a logo" && p[5].link == "img/l(1).png" && p[6].text == "[1]" && p[6].link == "#fn-n");
+        CHECK(p.size() == 8 && p[5].image && p[5].text == "a logo" && p[5].link == "img/l(1).png" && p[6].text == "1" && p[6].link == "#fn-n");
         const auto& q = r[1].spans;
         CHECK(q.size() == 12 && q[0].text == "AT&T \u00a9 \u00a9 \u2014 &nope; " && q[1].code && q[1].text == "Ctrl" && q[3].code && q[4].text == "\nnext ");
         CHECK(q.size() == 12 && q[5].bold && q[7].link == "u" && q[7].text == "l" && q[9].link == "mailto:me@x.org" && q[11].image && q[11].link == "p.png" && q[11].text == "P");
-        CHECK(r[2].kind == K::rule && r[3].kind == K::item && r[3].marker == "1." && r[3].anchor == "fn-n" && r[3].spans.size() == 3 && r[3].spans[1].italic);
+        CHECK(r[2].kind == K::rule && r[3].kind == K::item && r[3].marker == "1." && r[3].anchor == "fn-n" && r[3].spans.size() == 4 && r[3].spans[1].italic);
     }
     // quotes hold blocks, alerts name themselves, what is under an item is the item's, a table's columns have sides
     const auto n = md::parse("> [!WARNING]\n> Mind\n> the gap\n>\n> - one\n> > deeper\n> ```sh\n> ls\n> ```\n\n1. first\n\n   more of it\n\n   ```c\n   int x;\n   ```\n2. second\n\nout\n\n| l | c | r |\n|:--|:-:|--:|\n| 1 | 2 | 3 |\n\n````md\n```\nin\n```\n````\n");
@@ -1031,6 +1053,10 @@ void test_display_map() {
     CHECK(dv->edits(1).empty());
     const auto te = dv->edits(2);
     CHECK(te.size() == 1 && te[0].beg == 0 && te[0].end == 2 && te[0].width == 1);
+    // a key's cap is a picture, two cells; what a code font lacks is put in a cell of its own (half-width kana, Thai)
+    const auto cap = DisplayMap::build({}, Document::from("1\uFE0F\u20E3|\n\uFF8A\uFF9D|\n\u0E01\u0E31\u0E1A|\n\u263A|\u26A1|\n", Lang::plain), 4)->with_cells();
+    CHECK(cap->display_col(0, 3) == 2 && cap->display_col(1, 2) == 2 && cap->edits(1).size() == 2 && cap->display_col(2, 3) == 2 && cap->edits(2).size() == 2);
+    CHECK(cap->edits(3).size() == 2 && cap->display_col(3, 2) == 2 && cap->display_col(3, 3) == 4);
     // क्ष, प्र and र्क are written as one letter: one cell each
     const auto one = Document::from("\u0915\u094D\u0937\u092A\u094D\u0930\u0930\u094D\u0915\n", Lang::plain);
     const auto oe = DisplayMap::build({}, one, 4)->with_cells()->edits(0);

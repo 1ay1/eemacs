@@ -54,12 +54,16 @@ Element Completions::render(int w) const {
     const auto rows_ = layout(*this);
     const int n = static_cast<int>(candidates.size());
 
-    // marginalia: annotations start in one column, after the widest text shown
-    int text_w = 0;
-    for (const auto& r : rows_)
-        if (r.candidate >= 0)
-            text_w = std::max(text_w, width_of(candidates[static_cast<std::size_t>(r.candidate)].text));
-    const int ann_col = std::clamp(text_w + 6, 16, std::max(16, w * 3 / 5));
+    // marginalia: annotations start in one column, after the widest text shown; long ones
+    // leave the text 3/5 of the width, short ones ("line 12") all they don't need
+    int text_w = 0, side_w = 0;
+    for (const auto& r : rows_) {
+        if (r.candidate < 0) continue;
+        const auto& c = candidates[static_cast<std::size_t>(r.candidate)];
+        text_w = std::max(text_w, width_of(c.text));
+        side_w = std::max(side_w, (c.annotation.empty() ? 0 : width_of(c.annotation) + 2) + (c.keys.empty() ? 0 : width_of(c.keys) + 3));
+    }
+    const int ann_col = std::clamp(text_w + 6, 16, std::max({16, w * 3 / 5, w - side_w - 3}));
 
     // scroll indicator: a slim bar in the right-most column
     const bool scrollable = n > rows;

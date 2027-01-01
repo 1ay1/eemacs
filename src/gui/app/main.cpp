@@ -10,12 +10,17 @@
 // key is Lisp's, so C-x C-f opens real files, C-x C-s writes them, and
 // init.el's bindings are the editor's. The window is redisplay and input.
 
+#include "editor/pdf.hpp"
+#include "editor/previews.hpp"
 #include "editor/start.hpp"
 
+#include <eemacs/media/player.hpp>
 #include <eemacs/core/config.hpp>
 #include <eemacs/core/mouse.hpp>
+#include <eemacs/office/office.hpp>
 #include "editor/web_canvas.hpp"
 #include "editor/web_fonts.hpp"
+#include "editor/web_net.hpp"
 #include "launch.hpp"
 
 #include <cstdio>
@@ -30,6 +35,10 @@ int main(int argc, char** argv) {
 #if EEMACS_HAVE_ELISP
     if (const auto rc = eemacs::elisp::run_gnu_batch(argc, argv)) return *rc;   // `eemacs --batch`: a package's child process
 #endif
+    if (argc == 3 && std::string_view(argv[1]) == "--pdf-pages") return eemacs::app::pdf::child(argv[2]);   // (reads one PDF for a window)
+    if (argc == 2 && std::string_view(argv[1]) == eemacs::app::web_net::kChild) return eemacs::app::web_net::child();   // (keeps a browser tab's connections)
+    if (argc > 2 && argv[1] == eemacs::media::kChild) return eemacs::media::child(argc, argv);   // (plays one film or song for a window)
+    if (const auto rc = eemacs::office::child(argc, argv)) return *rc;   // `--document FILE CACHE`: one document as Markdown
     if (const auto rc = eemacs::app::launch::dispatch(argc, argv)) return *rc;
     if (const auto rc = eemacs::app::launch::detach(argc, argv)) return *rc;
     mayag::startup::mark("main");
@@ -42,6 +51,7 @@ int main(int argc, char** argv) {
     eemacs::elisp::g_text_metrics = &eemacs::app::web_text_metrics;
     eemacs::elisp::g_canvas = &eemacs::app::web_canvas;
     eemacs::elisp::g_unpack_font = &eemacs::app::web_unpack_font;
+    eemacs::elisp::g_web_net = eemacs::app::web_net::program();
     eemacs::elisp::g_text_width = &eemacs::app::web_text_width;   // (a browser tab is this program, run with --batch-eval)
     if (const auto rc = eemacs::app::run_batch(argc, argv)) return *rc;
     // A first launch asks "new to Emacs / know Emacs"; the answer and every
@@ -88,7 +98,7 @@ int main(int argc, char** argv) {
         if (const auto v = eemacs::core::load_custom(eemacs::app::g_config_path).get("eemacs-window-opacity"); v && *v != "1.0")
             cfg.transparent = true;
     if (!std::getenv("MAYAG_PHOTON"))   // its report is printed on the way out
-        eemacs::app::g_exit = [] { std::fflush(nullptr); eemacs::app::launch::leaving(0); eemacs::app::shell::leave_all(); std::_Exit(0); };
+        eemacs::app::g_exit = [] { std::fflush(nullptr); eemacs::app::launch::leaving(0); eemacs::app::shell::leave_all(); eemacs::app::pages_leave(); std::_Exit(0); };
     // the window is open: the program starts once Lisp is up too
     const auto ready = [&backend](const std::shared_ptr<mayag::typo::FontStack>&) -> std::monostate {
         if (backend.valid() && !backend.get()) {

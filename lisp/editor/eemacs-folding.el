@@ -4,16 +4,20 @@
 ;;
 ;; By indentation, as Zed does: a line folds what is indented deeper below it,
 ;; and a closing bracket under it comes up beside the dots.  Any language.
+;; (Markdown says how deep its headings and fences are: eemacs-markdown-edit.el.)
 
 (require 'cl-lib)
 (require 'seq)
+
+(defvar-local eemacs--fold-column #'current-column
+  "Says how deep the line is whose first letter point is on.")
 
 (defun eemacs--fold-next (limit)
   "Go to the next line with text before LIMIT; its indentation, or nil."
   (let (col)
     (while (and (not col) (zerop (forward-line 1)) (< (point) limit))
       (skip-chars-forward " \t")
-      (unless (eolp) (setq col (current-column))))
+      (unless (eolp) (setq col (funcall eemacs--fold-column))))
     col))
 
 (defun eemacs--fold-end ()
@@ -23,7 +27,7 @@
       (forward-line 0)
       (skip-chars-forward " \t")
       (unless (eolp)
-        (setq col (current-column))
+        (setq col (funcall eemacs--fold-column))
         (while (and (setq next (eemacs--fold-next limit)) (> next col)) (setq end (line-end-position)))
         (when end
           (if (and next (= next col) (memq (char-after) '(?\} ?\) ?\]))) (point) end))))))
@@ -63,10 +67,10 @@
 (defun eemacs--fold-header ()
   "Go to the line whose block point is in, unless it folds by itself."
   (unless (or (eemacs--fold-at) (eemacs--fold-end))
-    (let ((col (progn (back-to-indentation) (current-column))) found)
+    (let ((col (progn (back-to-indentation) (funcall eemacs--fold-column))) found)
       (while (and (not found) (zerop (forward-line -1)))
         (skip-chars-forward " \t")
-        (when (and (not (eolp)) (< (current-column) col)) (setq found t))))))
+        (when (and (not (eolp)) (< (funcall eemacs--fold-column) col)) (setq found t))))))
 
 (defun eemacs-fold () "Fold the block the cursor is in." (interactive)
   (let ((p (point)))
@@ -91,7 +95,7 @@
     (while (not (eobp))
       (skip-chars-forward " \t")
       (if (eolp) (forward-line 1)
-        (let ((col (current-column)))
+        (let ((col (funcall eemacs--fold-column)))
           (while (and stack (>= (car stack) col)) (pop stack))
           (let ((deep (1+ (length stack))) o)
             (when (and (= deep (or level 1)) (setq o (eemacs--fold-here))) (goto-char (overlay-end o)))
@@ -129,7 +133,7 @@
                   (while (and more (< n (+ h 40)))
                     (let ((o (eemacs--fold-at)))
                       (skip-chars-forward " \t")
-                      (unless (eolp) (push (list line (current-column) (and o t)) lines))
+                      (unless (eolp) (push (list line (funcall eemacs--fold-column) (and o t)) lines))
                       (when o (let ((from (point))) (goto-char (overlay-end o)) (setq line (+ line (count-lines from (point)) -1)))))
                     (setq n (1+ n) line (1+ line) more (and (zerop (forward-line 1)) (not (eobp))))
                     (when (and (>= n h) lines) (setq more nil))))

@@ -16,6 +16,11 @@
 #include "editor/web_tab.hpp"
 #include "editor/vcs.hpp"
 #include "editor/watch.hpp"
+#include "editor/documents.hpp"
+#include "editor/films.hpp"
+#include "editor/players.hpp"
+#include "editor/viewers.hpp"
+#include "editor/previews.hpp"
 
 #include <eemacs/core/bell.hpp>
 #include <eemacs/core/keylat.hpp>
@@ -46,11 +51,12 @@ struct App {
         if (g_engine) {   // the engine owns buffers and windows
             if (g_project) m.branch = g_project->branch();
             g_engine->post("(setq eemacs-has-panels t)");
+            g_engine->post("(when (fboundp 'eemacs--pages-drawn) (eemacs--pages-drawn))");
             g_engine->post("(setq eemacs--frontend-answered (car eemacs--frontend-request))");   // this frame says when it has done what Lisp asked
             // a beginner's terminals are the window's own (shell.hpp): Lisp asks for them by name
             if (shell::g_allowed.load() && shell::available()) {
                 g_engine->post("(setq eemacs-native-terminal t)");
-                g_engine->post("(setq eemacs-native-browser t)");   // and its web pages (web.hpp)
+                g_engine->post("(setq eemacs-native-browser t eemacs-native-player t)");   // and its web pages (web.hpp)
             }
             m.rescan_wanted = g_project != nullptr;
             apply_snapshot(m, g_engine->snapshot());
@@ -105,7 +111,9 @@ struct App {
             if (g_exit) g_exit();
             return Cmd::quit();
         }
-        Cmd pics = Cmd::batch(decode_wanted(m), read_wanted(m), terminal_asked(m), terminal_refit(m));
+        Cmd beside = picture_settle(m, true);
+        Cmd pics = Cmd::batch(std::move(beside), decode_wanted(m), films_settle(m), media_settle(m), read_wanted(m), terminal_asked(m), terminal_refit(m));
+        if (m.calm.held) pics = Cmd::batch(std::move(pics), Cmd::after(mayag::TaskKey{"colours"}, kColoursHold, Msg{ColoursSettle{}}));
         {   // the OS window is named for the project and the file, as other editors' are
             const Window* w = find_window(m.tree, m.selected);
             std::string title = g_project ? g_project->name() : std::string("eemacs");
@@ -126,6 +134,7 @@ struct App {
         // a kill in Lisp: the OS clipboard gets it (once)
         if (m.snapshot && m.snapshot->clipboard_seq != m.clipboard_seq) {
             m.clipboard_seq = m.snapshot->clipboard_seq;
+            m.clipboard_wordless = false;
             return Cmd::batch(std::move(pics), Cmd(mayag::WriteClipboard{m.snapshot->clipboard}));
         }
         return pics;
@@ -165,8 +174,10 @@ struct App {
             m.image_line_h = m.look.line_h;
             g_engine->set_image_measure(&measure_image, m.look.cell_w, m.look.line_h);
         }
-        if (m.pictures_wanted.empty()) return {};
         std::vector<Cmd> tasks;
+        for (const auto id : std::exchange(m.pictures_done, {})) tasks.push_back(Cmd(mayag::ReleaseImage{id}));
+        while (auto j = m.picture_turns.next()) m.pictures_wanted.emplace_back(std::move(j->spec), j->w, j->h);
+        if (m.pictures_wanted.empty() && tasks.empty()) return {};
         for (auto& [spec, w, h] : m.pictures_wanted)
             tasks.push_back(Cmd::task(
                 [](mayag::Sink<Msg> out, std::uint64_t key, std::string type, std::string file, std::string data, std::string ink, std::string ground,
@@ -189,17 +200,42 @@ struct App {
         return Cmd::batch(std::move(tasks));
     }
     static Cmd update(Model& m, Decoded d) {
-        auto& p = m.pictures[{d.key, d.w, d.h}];
+        const PictureTurns::Key key{d.key, d.w, d.h};
+        const bool viewers = m.picture_turns.done(key);
+        if (viewers && !m.picture_turns.wanted(key) && picture_slow({static_cast<float>(d.w), static_cast<float>(d.h)})) {
+            m.pictures.erase(key);   // (gone past while it was read: a hundred megabytes nobody looks at)
+            return decode_wanted(m);
+        }
+        auto& p = m.pictures[key];
         p.coming = false;
         if (p.version > 0) web::wake();   // a page's canvas: it may have been drawn on again meanwhile
         if (!d.pixels) {
             p.failed = true;
-            return {};
+            if (!viewers) return {};
+            if (m.snapshot) apply_snapshot(m, m.snapshot);   // (the pane says so)
+            return picture_done(m, {});
         }
         if (p.handle != 0) return mayag::upload(p.handle, std::move(*d.pixels));   // (the texture stays, with other pixels)
         p.handle = m.next_picture++;
+        const auto handle = p.handle;
         if (m.snapshot) apply_snapshot(m, m.snapshot);   // windows pick the texture up
-        return mayag::upload(p.handle, std::move(*d.pixels));
+        Cmd shown = mayag::upload(handle, std::move(*d.pixels));
+        Cmd beside = picture_settle(m);   // (it is here: those beside it are read ahead)
+        return Cmd::batch(std::move(shown), std::move(beside), decode_wanted(m), films_settle(m));   // (and one that moves begins)
+    }
+    static Cmd update(Model& m, const PictureNews& n) {
+        return picture_done(m, picture_news(m, n));
+    }
+    /// A picture's pane may show another, or the same turned.
+    static Cmd picture_done(Model& m, Cmd done) {
+        Cmd beside = picture_settle(m);
+        return Cmd::batch(std::move(done), std::move(beside), decode_wanted(m), films_settle(m));
+    }
+    static Cmd update(Model& m, FilmRead r)       { return film_read(m, std::move(r)); }
+    static Cmd update(Model& m, const FilmDue& d) { return film_due(m, d); }
+    static Cmd update(Model& m, const InSight& s) {
+        m.in_sight = s.seen;
+        return films_settle(m);
     }
     /// The window gained focus: another app may have copied something; Lisp's
     /// yank asks interprogram-paste-function, which will answer with it.
@@ -248,7 +284,8 @@ struct App {
         if (m.snapshot) apply_snapshot(m, m.snapshot);   // shows them, or asks again if the text moved on
         return read_wanted(m);
     }
-    static Cmd update(Model&, const ClipboardIs& c) {
+    static Cmd update(Model& m, const ClipboardIs& c) {
+        m.clipboard_wordless = c.text.empty();   // (a picture, maybe: document_key)
         if (g_engine) {
             std::string s = "(eemacs-clipboard-changed \"";
             for (const char ch : c.text) {
@@ -295,7 +332,7 @@ struct App {
         return terminal_refit(m, true);
     }
     static Cmd update(Model& m, const WebOut&) {
-        Cmd c = web_settle(m);
+        Cmd c = Cmd::batch(web_settle(m), pages_settle(m), media_settle(m));
         return Cmd::batch(std::move(c), decode_wanted(m));
     }
     static Cmd update(Model& m, const ShellOut&) {
@@ -323,6 +360,7 @@ struct App {
             const mayag::Vec2 o = it->second.position.target(), s = it->second.extent.target();
             if (d.at.x >= o.x && d.at.x < o.x + s.x && d.at.y >= o.y && d.at.y < o.y + s.y) on = w.id;
         });
+        if (auto done = on ? media_drop(m, *on, d.paths) : std::nullopt) return std::move(*done);
         if ((on && terminal_drop(m, *on, d.paths)) || !g_engine) return {};
         std::string files = "(list";
         for (const auto& p : d.paths) files += " " + eemacs::core::mouse::lisp_str(p);
@@ -335,6 +373,7 @@ struct App {
         return {};
     }
     static Cmd update(Model& m, const ShellPaste& p) {
+        if (document_paste(m, p) || pages_paste(m, p)) return {};
         terminal_paste(m, p);
         return {};
     }
@@ -363,6 +402,10 @@ struct App {
             if (!lisp_behind(m)) {
                 if (auto done = terminal_key(m, k.ev)) return std::move(*done);   // a terminal's keys go to its program
                 if (auto done = web_key(m, k.ev)) return std::move(*done);        // a web page's to the page
+                if (auto done = document_key(m, k.ev)) return std::move(*done);   // a document's: what is selected on it
+                if (auto done = media_key(m, k.ev)) return std::move(*done);      // a film's, a song's
+                if (auto done = picture_key(m, k.ev)) return picture_done(m, std::move(*done));    // the pictures beside one
+                if (auto done = preview_key(m, k.ev)) return std::move(*done);    // a table's cells, a PDF's pages
             }
             // Ctrl+[ outdents (Zed's, beside Ctrl+]); to Emacs that key is Escape, the start of other
             // keys, so a beginner's goes as the Shift+Tab that does the same
@@ -372,6 +415,8 @@ struct App {
                 ev.mods.ctrl = false;
                 ev.mods.shift = true;
             }
+            // (Ctrl+. with a problem's card up is about that problem, wherever the cursor is)
+            if (beginner(m) && ev.key == mayag::Key::period && ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && !ev.mods.super && fix_hovered(m)) return {};
             if (auto key = emacs_key(ev)) {
                 clear_hover(m);   // a card about what was pointed at: typing has moved on
                 key_to_lisp(m, ev, *key);
@@ -384,6 +429,10 @@ struct App {
         ++m.typed.count;
         if (on_engine(m)) {
             if (!frame_owns_keys(m)) {
+                if (!lisp_behind(m) && film_text(m, t.text)) return films_settle(m);
+                if (auto done = lisp_behind(m) ? std::nullopt : media_text(m, t.text)) return std::move(*done);
+                if (!lisp_behind(m) && pages_text(m, t.text)) return {};
+                if (auto done = lisp_behind(m) ? std::nullopt : picture_text(m, t.text)) return picture_done(m, std::move(*done));
                 if (lisp_behind(m) || (!terminal_text(m, t.text) && !web_text(m, t.text))) type_to_lisp(m, t.text);
             }
             else if ((m.tree_filter && m.tree_filter->typing) || m.theme_browse.typing || tree_has_keys(m)) return eemacs::app::update(m, t);   // the panel's filter and rows, Settings' theme search
@@ -397,7 +446,11 @@ struct App {
         // the project panel: a click looks at a file (a preview tab), a double click opens it to stay
         if (const auto t = decode(c.g.node); t && c.g.count == 2 && g_engine && std::holds_alternative<target::SidebarRow>(*t))
             g_engine->post("(setq eemacs--keep-next t)");
-        if (engine_click(m, c.g.node, c.g.local, c.g.count, c.g.button)) return {};
+        if (const auto t = decode(c.g.node); t && on_engine(m)) {
+            if (auto done = media_click(m, *t, c.g.count, c.g.button)) return std::move(*done);
+            if (auto done = picture_click(m, *t, c.g.button)) return picture_done(m, std::move(*done));
+        }
+        if (engine_click(m, c.g.node, c.g.local, c.g.count, c.g.button)) return films_settle(m);
         return persisted(m, c);
     }
     static Cmd update(Model& m, const Press& p) {
@@ -426,7 +479,8 @@ struct App {
         if (on_engine(m) && beginner(m) && g_engine) g_engine->post("(when (fboundp 'eemacs--end-chord) (eemacs--end-chord))");
         if (auto done = terminal_press(m, p.g)) return std::move(*done);
         if (web_press(m, p.g)) return {};
-        if (engine_press(m, p.g.node, p.g.local, p.g.button, p.g.mods)) return {};
+        if (const auto t = decode(p.g.node); t && on_engine(m) && media_press(m, *t, p.g.local, p.g.button)) return {};
+        if (engine_press(m, p.g.node, p.g.local, p.g.button, p.g.mods)) return films_settle(m);
         return persisted(m, p);
     }
     static Cmd update(Model& m, const Release& r) {
@@ -435,11 +489,15 @@ struct App {
         const auto* seam = std::get_if<grab::Seam>(&m.grab);
         const std::optional<SplitId> parted = seam ? std::optional<SplitId>(seam->split) : std::nullopt;
         m.grab = grab::None{};
-        m.picture_drag.reset();
+        const bool dragged = std::exchange(m.picture_drag, std::nullopt).has_value();
+        m.doc_drag.reset();
+        pages_release(m);
+        m.preview_drag.reset();
+        if (dragged) return picture_settle(m);   // (another part of it is in sight)
         if (sized) persist_settings(m);   // the panel's new width is kept
         if (parted) send_pane_sizes(m, *parted);
         if (auto done = terminal_release(m, r.g)) return std::move(*done);
-        if (web_release(m, r.g)) return {};
+        if (web_release(m, r.g) || media_release(m)) return {};
         // a tab let go over another pane moves there; near a pane's right or bottom edge it gets a pane of its own
         // (a file from the project panel opens there)
         if (const auto drop = tab_drop(m); drop && g_engine) {
@@ -469,14 +527,21 @@ struct App {
             if (std::abs(d.g.travel.x()) + std::abs(d.g.travel.y()) > 10) m.tab_drag->moved = true;
             return {};
         }
-        if (terminal_drag(m, d.g) || web_drag(m, d.g)) return {};
-        if (drag_picture(m, d.g)) return {};
+        if (terminal_drag(m, d.g) || web_drag(m, d.g) || media_drag(m, d.g)) return {};
+        if (drag_picture(m, d.g) || document_drag(m, d.g) || preview_drag(m, d.g)) return {};
         if (engine_drag(m, d.g.local)) return {};
         return eemacs::app::update(m, d);
     }
     static Cmd update(Model& m, const Wheel& w) {
         if (terminal_wheel(m, w.g) || web_wheel(m, w.g)) return {};
         if (theme_menu_wheel(m, decode(w.g.node), w.g.delta.y > 0 ? -3 : w.g.delta.y < 0 ? 3 : 0)) return {};   // Settings' theme dropdown
+        if (const auto t = decode(w.g.node); t && on_engine(m)) {
+            const auto* ta = std::get_if<target::TextArea>(&*t);
+            const auto* part = std::get_if<target::MediaPart>(&*t);
+            const auto* set = std::get_if<target::MediaSet>(&*t);
+            if (auto done = ta || part || set ? media_wheel(m, ta ? ta->window : part ? part->window : set->window, w.g.delta) : std::nullopt) return std::move(*done);
+            if (auto done = picture_wheel(m, *t, w.g.delta)) return std::move(*done);
+        }
         if (engine_wheel(m, w.g.node, w.g.delta)) return {};
         return eemacs::app::update(m, w);
     }
@@ -486,13 +551,16 @@ struct App {
     static Cmd update(Model& m, const Resized& r)   {
         m.size = r.size;
         send_frame_size(m);
-        return terminal_refit(m);
+        return Cmd::batch(media_resized(m), picture_resized(m), terminal_refit(m));
     }
     static Cmd update(Model& m, const Moved& mv)    {
         web_moved(m, mv.at);
-        return eemacs::app::update(m, mv);
+        media_moved(m, mv.at);
+        Cmd seen = picture_moved(m, mv.at);
+        return Cmd::batch(std::move(seen), eemacs::app::update(m, mv));
     }
     static Cmd update(Model& m, const HoverFire& h) { return eemacs::app::update(m, h); }
+    static Cmd update(Model& m, const ColoursSettle& s) { return eemacs::app::update(m, s); }
     // the window's close button (and ⌘Q from the Dock / logout): the same as C-q, so unsaved
     // edits ask first; with nothing unsaved it quits
     static Cmd update(Model& m, const Quit&) {
@@ -567,6 +635,7 @@ struct App {
         return std::nullopt;
     }
     static std::optional<Msg> on(const Model&, const mayag::FocusEvent& f) { return Focused{f.focused}; }
+    static std::optional<Msg> on(const Model&, const mayag::SightEvent& s) { return InSight{s.seen}; }
     static std::optional<Msg> on(const Model&, const mayag::DropEvent& d) {
         return d.paths.empty() ? std::nullopt : std::optional<Msg>(FilesDropped{d.paths, d.position});
     }

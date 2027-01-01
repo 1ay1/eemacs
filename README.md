@@ -56,9 +56,111 @@ the GUI, Settings › Appearance › Accent recolours the cursor, the selection
 and whatever is chosen (eight hues, each at the lightness that reads on the
 theme), and Code font lists the coding fonts installed.
 
+## Markdown
+
+Ctrl+Shift+V shows a Markdown file as a page, Ctrl+K V beside its text: it
+follows what you type and where you scroll. It reads all of CommonMark, what
+GitHub adds (tables, tasks, alerts, footnotes, `:emoji:`, maths, Mermaid
+diagrams) and the HTML of a README. Formulas and diagrams are drawn by eemacs
+itself: no browser, nothing to install, and nothing is asked of the network
+(pictures on the web are links until you ask for them). Select and copy, tick a
+task, fold a `<details>`, double-click to go to the text; a right click opens
+the page in the browser, or writes it as one HTML file. In a terminal the same
+page is drawn in cells: formulas in letters, and flowcharts, sequence, state,
+class and entity diagrams, pies, Gantt charts and mindmaps in lines and boxes.
+
+Writing it: Enter goes on with a list, Tab nests it and numbers follow; Tab
+walks a table and lines it up; `*`, `_` and `` ` `` go around what is selected;
+an address pasted over words makes a link, a picture pasted is kept beside the
+file; `](` offers files and headings; links that lead nowhere are underlined.
+F2 on a heading renames it and the links to it, in every file of the project;
+Shift+F12 lists where it is linked from.
+
+## Languages
+
+Nearly every language GitHub knows is recognised, coloured, commented and
+indented, with nothing to install. For more than eighty a language server
+comes by itself the first time you open a file (Settings turns that off).
+Pages, components and templates are laid out by their tags and blocks, tags
+close themselves, and Ctrl+/ knows the script from the markup.
+Format Document and saving use your project's prettier, biome, ruff or black,
+and eslint, ruff and shellcheck say what they find as you type.
+
+## Previews
+
+**Preview**, at the end of a file's tabs (Ctrl+K V, or Ctrl+Shift+V in its
+place), shows the file as what it is, and follows what you type; clicked again
+it closes, and where it took the text's place it reads **Text**, the way back:
+
+- **CSV and TSV** are a table: a click on a name sorts, Enter edits a cell in
+  the file itself, what is selected is added up under it. A million rows are
+  read and sorted off to the side; only those in sight are ever drawn.
+- **HTML** is the page, drawn by the browser built in, before it is saved.
+- **Jupyter notebooks** open as notebooks: words, code, and what it printed and
+  plotted. Nothing in them is run.
+- **PDFs** open as pages, with their table of contents beside them (F9; `G`
+  goes to a chapter, `[` and `]` to the one before or after): Find, select
+  and copy, links, zoom, thumbnails. Selected text can be highlighted,
+  underlined, struck out or given a note, and forms filled in (Tab goes to the
+  next field), saved in the file itself. A page, or a part of one (`X`), can be
+  copied as a picture; files attached to it can be saved. Written again (LaTeX
+  ran), the page is drawn anew where you were. They are read by a process of
+  their own, with [Poppler](https://poppler.freedesktop.org)'s library or
+  programs, which the system has to have.
+- **Films and songs** play in their window, whatever mpv can play. The time line
+  shows the frame under the pointer and the chapters; a panel (V) has the rest:
+  subtitles in one language or two, their timing, size, height and colours, a
+  file of them dropped on the film, a line of them looked for and gone to
+  (`ffmpeg`); the sound's tracks, timing, tone and an even loudness; the
+  picture's shape and colours; speed, a part over and over, a time to stop. H
+  says the last line again, W fills the pane, F the screen, and each opens where
+  you left off. A song's time line is its loudness, and the next one in its
+  folder follows. `?` lists the keys. They are played by a process of their
+  own, with [mpv](https://mpv.io)'s library, which the system has to have.
+- **Mermaid** files (`.mmd`) are the diagram, **fonts** a sheet of their
+  letters.
+- **Pictures** open as pictures: PNG, JPEG, GIF, SVG, BMP, ICO, XPM, XBM and PNM
+  by eemacs's own code; WebP, AVIF, HEIC, JPEG XL and TIFF where the system has
+  their libraries. Those that move play (Space pauses).
+- **Word documents** (`.docx`, `.odt`, `.rtf`, and `.doc` back to Word 6),
+  **slides** (`.pptx`, `.odp`, `.ppt`) and **books** (`.epub`, `.fb2`) are read by
+  eemacs itself, with their tables, pictures and notes; a `.docx`'s formulas, comments and unaccepted
+  changes too. **Workbooks** (`.xlsx`, `.ods`, and `.xls` back to Excel 4) open as
+  tables with their sheets' names over them. All of them are only shown, never
+  changed.
+- **Archives** (zip, jar, tar and its kinds, 7z, rar, iso, deb, rpm, cpio) open
+  as a list of folders and files: a click opens a file to read, Extract Here
+  takes all of it out, to a new folder. ZIP is read by eemacs itself, the
+  others by [libarchive](https://libarchive.org) where the system has it, discs
+  written as UDF by 7-Zip.
+- **Databases** (SQLite, whatever the file is called) open as the list of their
+  tables; a click shows a table's rows, ten thousand at a time, and Find looks
+  through all of them. Read by the system's SQLite library, never written.
+- **Programs and other files that aren't text** open as their bytes: where,
+  the numbers, the letters, and a line that says what the file is. Any size, a
+  piece at a time; Find takes text or bytes, and Open as Text is a click away.
+- **Letters** (.eml, .mht) are pages, and a box of them (.mbox) is a list to
+  click on. Attached files open from the page. Nothing is loaded from the web.
+- **Calendars** (.ics), **address cards** (.vcf), **certificates** and
+  **torrents** are pages that say what is in them.
+- **Org** and **reStructuredText** are read by eemacs itself. LaTeX, Typst,
+  Textile and MediaWiki files are pages where `pandoc` is installed.
+
+A terminal shows the tables and the documents too, plays the films and songs,
+and shows a PDF's text; pictures and films are drawn in full where the terminal
+can (kitty, Ghostty), in blocks of colour elsewhere. Over ssh a picture that
+moves stands still there: every frame would go down the wire.
+
+What a file is shown as is a table in Lisp, and your own go in it:
+
+```elisp
+(eemacs-add-preview "\\.adoc\\'" :program '("downdoc" "-"))   ; a program that writes Markdown
+(eemacs-add-preview "\\.log\\'" :text #'my-log-as-markdown)   ; or a function
+```
+
 ## Terminal
 
-Ctrl+` opens the terminal panel. In the GUI's Beginner setup each tab is a
+Ctrl+\` opens the terminal panel. In the GUI's Beginner setup each tab is a
 program on a pty, read on a thread of its own into a grid by
 [toe](third_party/toe) (the terminal library: true colour, the kitty
 keyboard, mouse reporting, bracketed paste, scrollback) and drawn by mayag's

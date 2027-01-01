@@ -33,6 +33,7 @@ include/eemacs/tui/                      (src/tui/ mirrors it, one small TU per 
     │       ├── text_area/               │       ├── TextArea
     │       │   ├── gutter/              │       │   ├── Gutter (fringe + line numbers)
     │       │   └── scroll_bar/          │       │   └── ScrollBar (overview marks)
+    │       ├── document/                │       ├── Document (a Markdown preview, instead of the text)
     │       └── mode_line/               │       └── ModeLine (responsive segments)
     ├── echo_area/                       ├── EchoArea ::= Idle | Message | Prompt
     │   ├── minibuffer/                  │   ├── Minibuffer
@@ -41,6 +42,24 @@ include/eemacs/tui/                      (src/tui/ mirrors it, one small TU per 
         ├── menu/ completion_popup/          Menu | CompletionPopup (corfu) |
         └── which_key/ transient/ tooltip/   WhichKey | Transient | Tooltip
 ```
+
+## Markdown preview
+
+Ctrl+K V shows a Markdown file as a document beside its text, "Preview" in the command palette
+in its place (Ctrl+Shift+V too, in a terminal with the kitty keyboard protocol). `core::markdown::parse` gives the
+blocks, `document/layout` turns them into rows of cells (a pure function of blocks, width and folds),
+and `DocState` keeps both until the text or the width changes; only the visible rows are drawn.
+
+A Mermaid diagram is drawn in letters by `core::diagram_letters` (`src/core/diagram_letters*.cpp`): the
+kinds hand over what they read (`Sketch`, `Talk`, `Bars`), the layout of the GUI's drawing places the boxes,
+and each line is led round them on whole cells, with as few turns and crossings as it can have. Where a
+diagram is too wide its texts are wrapped, then it goes down instead of across. What still doesn't fit, or is
+of another kind (timelines, git graphs, quadrants ...), is shown as its text.
+Arrows, Page Up/Down, Space, Home and End scroll; Tab goes through links, task boxes and folds, and
+Enter follows, ticks or opens the one it is on. A click does the same; a double click goes to the text.
+
+A CSV or TSV file is a table (`table/`, over `core::SheetView`): arrows, Page Up/Down, Home and End move, Shift
+selects, Enter edits a cell, Ctrl+C copies; a click on a name sorts, the wheel with Shift goes sideways.
 
 ## Design rules
 

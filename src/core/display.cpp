@@ -58,6 +58,14 @@ namespace {
     return it != std::begin(kMarks) && c <= std::prev(it)->second;
 }
 
+/// Is `c` a letter of one cell that a code font hardly ever has? Drawn from another
+/// font, at that font's width, it moved all after it off the cells they are counted in:
+/// each is put in a cell of its own. (Thai and Lao letters don't join.)
+[[nodiscard]] bool from_elsewhere(char32_t c) noexcept {
+    return (c >= 0x0E00 && c <= 0x0EFF) || (c >= 0xFF61 && c <= 0xFFDC) || (c >= 0xFFE8 && c <= 0xFFEE) || (c >= 0xE000 && c <= 0xF8FF) ||
+           (c >= 0x1D400 && c <= 0x1D7FF) || (c >= 0x2600 && c <= 0x27BF) || (c >= 0x2B00 && c <= 0x2BFF) || (c >= 0x1F000 && c <= 0x1FAFF) || c >= 0xF0000;   // (\u263A may come from the font of the emoji, twice as wide)
+}
+
 /// The Indic scripts whose blocks are laid out alike (Devanagari to Malayalam): where in its block `c` stands.
 [[nodiscard]] constexpr bool indic(char32_t c) noexcept { return c >= 0x0900 && c <= 0x0D7F; }
 /// Does `c` join the consonant after it to the one before: a virama, where the script writes conjuncts
@@ -91,6 +99,17 @@ namespace {
     return {c, len};
 }
 } // namespace
+
+int text_cells(std::string_view s) noexcept {
+    int n = 0;
+    for (std::size_t i = 0; i < s.size();) {
+        if (static_cast<unsigned char>(s[i]) < 0x80) { ++n, ++i; continue; }
+        const auto [c, len] = decode_at(s, i);
+        if (!joins_before(c)) n += two_cells(c) ? 2 : 1;
+        i += len;
+    }
+    return n;
+}
 
 std::pair<float, float> image_display_size(const ImageSpec& s, float w, float h) noexcept {
     if (w <= 0 || h <= 0) return {0, 0};
@@ -537,9 +556,10 @@ std::vector<DisplayMap::LineEdit> DisplayMap::edits(int l) const {
                     const auto [n, nlen] = decode_at(s, j);
                     if (!joins_before(n)) break;
                     j += nlen, ++more;
+                    if (n == 0xFE0F) w = 2;   // (a key's cap: 1\uFE0F\u20E3)
                 }
             }
-            if (b == '\t' || w != 1 || more > 0) out.push_back({.beg = col, .end = col + 1 + more, .width = w, .own = true});
+            if (b == '\t' || w != 1 || more > 0 || from_elsewhere(c)) out.push_back({.beg = col, .end = col + 1 + more, .width = w, .own = true});
             skip_to = std::max(skip_to, col + 1 + more);
             at += w;
         }

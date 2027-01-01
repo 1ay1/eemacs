@@ -52,6 +52,8 @@ struct TextMetrics { double ascent = 0.93, descent = 0.24, gap = 0, x_height = 0
 inline TextMetrics (*g_text_metrics)(const std::string& family, int weight, bool italic) = nullptr;
 /// A web font's file unpacked (WOFF2, WOFF); "" when it isn't one.
 inline std::string (*g_unpack_font)(const std::string& bytes) = nullptr;
+/// The program that keeps a browser tab's connections (run with --web-net); "" when there is none.
+inline std::string g_web_net;
 /// This process is a headless Lisp child (--batch-eval): what Lisp prints goes
 /// to its standard output, as a batch Emacs's does; there is no echo area.
 inline bool g_headless = false;

@@ -80,6 +80,18 @@ selected goes in as a line, above the cursor's."
         (unless (bolp) (insert "\n"))   ; (the file's last line, copied without an end)
         (move-to-column col)))))
 
+(defun eemacs--pasted (text)
+  "TEXT of several lines, pasted into the terminal eemacs runs in: put in the file as it is.
+Where something else has the keyboard (a prompt, a shell), it is typed."
+  (let ((text (replace-regexp-in-string "\r\n?" "\n" text)))
+    (if (or (minibufferp) (active-minibuffer-window) buffer-read-only (bound-and-true-p isearch-mode)
+            (not (eq (key-binding "a") 'self-insert-command)))
+        (setq unread-command-events (append (mapcar (lambda (c) (if (eq c ?\n) ?\r c)) text) unread-command-events))
+      (undo-boundary)
+      (when (use-region-p) (delete-region (region-beginning) (region-end)))
+      (insert text)
+      (undo-boundary))))
+
 (defun eemacs-select-all ()
   "Select the whole file (in a prompt, what's typed: its label can't be typed over)."
   (interactive)
@@ -130,14 +142,24 @@ came back as `/ doc'.)  Nil when no line there has text."
 (defun eemacs-comment ()
   "Comment out the line (or the selected lines); again, uncomment."
   (interactive)
-  (if (not comment-start)
-      (message "This kind of file has no comments")
-    (let ((r (eemacs--line-range)) (rg (use-region-p)))
-      (cond ((not (string-empty-p (or comment-end "")))   ; comments with two ends (CSS, HTML, C's /* */): Emacs's way
-             (comment-or-uncomment-region (car r) (max (car r) (1- (cdr r)))))
-            ((eemacs--toggle-line-comments (car r) (cdr r)))
-            ((not rg) (insert (string-trim-right comment-start) " ")))   ; an empty line: a comment begins
-      (when rg (setq deactivate-mark nil)))))
+  (let* ((r (eemacs--line-range)) (rg (use-region-p))
+         (here (and (bound-and-true-p eemacs-beginner) (eemacs--comment-at (save-excursion (goto-char (car r)) (skip-chars-forward " \t\n" (cdr r)) (point))))))
+    (pcase here   ; (what a comment is on this line is not always what it is in the file)
+      (`(,line ,open ,close)
+       (let* ((two (string-empty-p line)) (comment-start (concat (if two open line) " ")) (comment-end (if two (concat " " close) ""))
+              (comment-start-skip (concat (regexp-quote (if two open line)) "+[ \t]*")) (comment-end-skip (if two (concat "[ \t]*" (regexp-quote close)) "[ \t]*$"))
+              (comment-use-syntax nil) (comment-continue nil) (comment-padding " "))
+         (eemacs--comment-lines r rg)))
+      (_ (if comment-start (eemacs--comment-lines r rg) (message "This kind of file has no comments"))))))
+(defun eemacs--comment-lines (r rg)
+  "Comment the lines R (BEG . END), or uncomment them; RG: they are selected."
+  (cond ((and (not rg) (not (string-empty-p (or comment-end ""))) (save-excursion (beginning-of-line) (looking-at-p "[ \t]*$")))
+         (insert (string-trim-right comment-start) " ") (save-excursion (insert " " (string-trim-left comment-end))))   ; an empty line: a comment begins
+        ((not (string-empty-p (or comment-end "")))   ; comments with two ends (CSS, HTML): Emacs's way
+         (comment-or-uncomment-region (car r) (max (car r) (1- (cdr r)))))
+        ((eemacs--toggle-line-comments (car r) (cdr r)))
+        ((not rg) (insert (string-trim-right comment-start) " ")))
+  (when rg (setq deactivate-mark nil)))
 
 (defun eemacs--move-lines (n)
   "Move the line (or the selected lines) N lines down (up if negative)."
@@ -271,7 +293,8 @@ known, Emacs needn't read the whole text to choose one."
                     (not (equal "Replace it" (eemacs--choose (format "%s is there already" short) "Keep it" "Replace it"))))
                (user-error "Not saved: %s was kept" short))
               (t (make-directory (file-name-directory file) t)
-                 (write-file file nil)))))
+                 (if (not (and old (bound-and-true-p eemacs--shown-as))) (write-file file nil)
+                   (copy-file old file t) (find-file file))))))   ; (its bytes aren't here)
     (cl-incf eemacs--files-changed)   ; the panel shows the new file
     (when (and eemacs-beginner buffer-file-name)
       (message "Saved %s" (file-name-nondirectory buffer-file-name)))))
@@ -361,6 +384,13 @@ none left closes."
         (call-interactively #'eemacs-quick-fix))
       (when (and (bound-and-true-p eemacs-beginner) (/= tick (buffer-chars-modified-tick)))
         (message "Fixed. Ctrl+Z undoes it")))))
+
+(defun eemacs-quick-fix-at (id line col)
+  "The fixes for what is at LINE (1-based) and COL in window ID: Ctrl+. over a problem's card."
+  (when-let* ((w (eemacs--window id)))
+    (select-window w)
+    (goto-char (point-min)) (forward-line (1- line)) (eemacs--goto-col col)
+    (eemacs-quick-fix-click id)))
 
 (defun eemacs-sticky-click (id line)
   "A click on a line pinned at the top of window ID: go to LINE (0-based)."

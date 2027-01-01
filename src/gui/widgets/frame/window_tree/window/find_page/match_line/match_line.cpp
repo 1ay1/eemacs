@@ -15,9 +15,23 @@ Node MatchLine::view(const Ctx&) const {
     const Look& l = look;
     const auto& r = *row;
     std::vector<Node> runs;
+    // text between the matches, in the colours of its language
     const auto plain = [&](std::string_view s) {
-        if (!s.empty())
-            runs.push_back((text_owned(std::string(s)) | font(l.code - 1) | monospace | fg(selected ? face::fg_default : face::fg_dim)).build());
+        const auto put = [&](std::string_view part, mayag::var::Token ink) {
+            if (!part.empty()) runs.push_back((text_owned(std::string(part)) | font(l.code - 1) | monospace | fg(ink)).build());
+        };
+        const auto rest = selected ? face::fg_default : face::fg_dim;
+        std::size_t p = static_cast<std::size_t>(s.data() - r.text.data());
+        const std::size_t end = p + s.size();
+        const std::string_view all = r.text;
+        for (const auto& k : r.colours) {
+            const std::size_t b0 = std::clamp<std::size_t>(k.beg, p, end), e0 = std::clamp<std::size_t>(k.end, b0, end);
+            if (e0 == b0) continue;
+            put(all.substr(p, b0 - p), rest);
+            put(all.substr(b0, e0 - b0), token_of(k.syntax));
+            p = e0;
+        }
+        put(all.substr(p, end - p), rest);
     };
     int at = 0;
     const int n = col_count(r.text);

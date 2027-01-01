@@ -29,10 +29,19 @@
 #include <eemacs/core/tabs.hpp>
 #include <eemacs/core/undo.hpp>
 #include <eemacs/gui/gui.hpp>
+#include <eemacs/pictures/pictures.hpp>
+
+#include "editor/turns.hpp"
 
 namespace eemacs::app {
 
 using namespace eemacs::gui;
+
+/// A film being read (films.hpp).
+struct Reel { std::shared_ptr<pictures::Film> film; };
+/// Something found out or done for a picture away from the UI thread, and what comes of it (viewers.cpp).
+struct PictureThen;
+struct PictureNews { std::shared_ptr<const PictureThen> then; };
 
 struct Buffer {
     BufferInfo                  info;
@@ -110,6 +119,31 @@ struct Model {
     /// and the faces those colours are numbers of.
     std::unordered_map<std::string, std::uint32_t> ahead_seen;
     std::shared_ptr<const eemacs::core::FaceSet>   ahead_faces;
+    /// The word the completions are for, and the widest their list has been for it.
+    struct PopupOf {
+        std::uint32_t                         window = 0;
+        Pos                                   word{};
+        eemacs::gui::CompletionPopup::Columns columns{0, false};
+    };
+    std::optional<PopupOf> popup_of;
+    /// The cursor's line as it was drawn last, while it is typed on (ahead.cpp: steady):
+    /// what a word's colour is told to be, for as long as it isn't sure.
+    struct Calm {
+        using Clock = std::chrono::steady_clock;
+        struct Token {
+            std::uint32_t     beg = 0;
+            bool              turned = false;   // it has had its one change
+            Clock::time_point since{};          // Lisp has said another colour from then on
+            std::uint32_t     before = ~0u;     // the colour it had until `at`
+            Clock::time_point at{};
+        };
+        std::string                            buffer, text;
+        int                                    line = -1;
+        std::vector<eemacs::core::SyntaxSpan>  runs, lisps;   // as drawn, and as Lisp has them
+        std::vector<Token>                     tokens;
+        Clock::time_point                      typed{};
+        bool                                   held = false;  // a colour drawn isn't Lisp's: ColoursSettle puts that right
+    } calm;
     int                      engine_profile = -1;   // the profile Lisp was last told
     bool                     profile_asked = false; // ... and hasn't shown yet (until then its own isn't followed)
     /// The faces Lisp last reported, and the frame theme made from them
@@ -147,7 +181,24 @@ struct Model {
     std::map<std::tuple<std::uint64_t, int, int>, Picture> pictures;
     /// Pictures apply_snapshot found missing, for the next update to decode.
     std::vector<std::tuple<eemacs::core::ImageSpec, int, int>> pictures_wanted;
+    PictureTurns               picture_turns;         // the viewers' own wait here instead
+    std::vector<std::uint32_t> pictures_done;         // textures nothing shows any more
     std::uint32_t            next_picture = 0x10000;
+    /// A picture's file that may move, by DocState::film (films.hpp).
+    struct Moving {
+        Reel reel;                                                  // empty while a worker has it
+        std::optional<mayag::Shared<mayag::ImageData>> next;        // read ahead
+        int  ms = 0, next_ms = 0;                                   // how long the frame on screen is shown, and the next
+        std::chrono::steady_clock::time_point until{};              // when the one on screen has had its time
+        bool reading = false, waiting = false;                      // a worker, a timer
+        bool still = false, moves = false, paused = false, ended = false;   // (neither of the first two: not known yet)
+    };
+    std::map<std::uint64_t, Moving> films;
+    std::optional<WindowId>  picture_whole;           // the pane whose picture has the whole screen
+    mayag::Vec2              picture_whole_size{};    // how large that was
+    std::optional<WindowId>  whole;                   // the pane whose film has the whole screen
+    mayag::Vec2              whole_size{};            // the largest the window was since
+    bool                     in_sight = true;         // someone can see the window
     float                    image_cell_w = 0, image_line_h = 0;   // the cell the engine was told
     int                      frame_cols = 0, frame_lines = 0;      // the frame size the engine was told
     int                      text_cols = 0;                        // of which the windows' text gets
@@ -276,6 +327,11 @@ struct Model {
     bool                       zoom_wheel = false;     // ... or Ctrl: a picture grows
     struct PictureDrag { WindowId window{}; mayag::Vec2 from{}; };   // a picture moved about in its pane, and where it was
     std::optional<PictureDrag> picture_drag;
+    struct DocDrag { WindowId window{}; mayag::Vec2 from{}; float offset = 0; };   // words of a document being selected: where that began, and how far it was scrolled
+    std::optional<DocDrag>     doc_drag;
+    struct PreviewDrag { WindowId window{}; mayag::Vec2 from{}; };   // on a table or a PDF: where it began
+    std::optional<PreviewDrag> preview_drag;
+    bool                       clipboard_wordless = false;   // no text on it when we were last come back to
     bool                       menu_hovered = false;   // the open menu-bar menu opened under a moving pointer
     std::optional<HoverTarget> hover_pending;   // waiting out the delay
     std::uint32_t              hover_seq = 0;   // the latest delay's id (older timers are stale)

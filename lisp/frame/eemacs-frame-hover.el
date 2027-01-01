@@ -36,7 +36,7 @@ The answer is `eemacs--hover-doc' (the frame draws a card from it)."
                ;; what's under the pointer, not the call around it; and nothing
                ;; that marks the buffer there (the quick-fix sign is the cursor's)
                (unless (memq f '(eglot-signature-eldoc-function eglot-highlight-eldoc-function
-                                 eglot-code-action-suggestion))
+                                 eglot-code-action-suggestion flymake-eldoc-function))   ; (a problem is in the card already)
                (let* ((mine nil)
                       (cb (lambda (s &rest _)
                             (when (and (stringp s) (not (string-empty-p s))) (push (substring-no-properties s) docs))

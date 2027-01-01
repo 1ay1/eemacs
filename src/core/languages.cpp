@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 
@@ -47,7 +49,7 @@ constexpr Row kRows[] = {
     {Lang::c, "c", "c"},
     {Lang::elisp, "elisp emacs-lisp el", "el eld emacs /*scratch*"},
     {Lang::python, "python py python3 starlark cython mojo",
-     "py pyi pyw pyx pxd bzl star bazel mojo smk vy xsh /BUILD /WORKSPACE /Tiltfile /SConstruct /SConscript /wscript /Snakefile /BUCK"},
+     "py pyi pyw pyx pxd bzl star bazel mojo vy xsh /BUILD /WORKSPACE /Tiltfile /SConstruct /SConscript /wscript /BUCK"},
     {Lang::rust, "rust rs ron", "rs ron"},
     {Lang::shell, "shell sh bash zsh console",
      "sh bash zsh ksh ebuild eclass bats /PKGBUILD /APKBUILD /.bashrc /.zshrc /.profile /.bash_profile /.zprofile /.zshenv /.bash_aliases /.xinitrc /.envrc"},
@@ -56,7 +58,7 @@ constexpr Row kRows[] = {
      "/.prettierrc /.eslintrc /.babelrc /.swcrc /.stylelintrc /flake.lock /composer.lock"},
     {Lang::markdown, "markdown md", "md markdown mdx mkd"},
     {Lang::go, "go golang", "go"},
-    {Lang::typescript, "typescript ts javascript js qml", "ts js mjs cjs mts cts es6 qml"},
+    {Lang::typescript, "typescript ts javascript js qml", "ts js mjs cjs mts cts es6 qml qbs"},
     {Lang::tsx, "typescriptreact tsx jsx javascriptreact", "tsx jsx"},
     {Lang::toml, "toml", "toml /Cargo.lock /poetry.lock /uv.lock /pdm.lock /Pipfile"},
     {Lang::yaml, "yaml yml", "yaml yml sls cff /.clang-format /.clang-tidy /.clangd /pubspec.lock /.condarc /.gemrc"},
@@ -138,6 +140,16 @@ constexpr Row kRows[] = {
     {Lang::code_semi, "code-semi asm assembly nasm autohotkey beancount ledger", "asm s S nasm ahk beancount ledger"},
     {Lang::code_percent, "code-percent prolog mermaid", "pro mmd mermaid"},
 };
+
+/// A row of the rest (more_languages.inc).
+struct More {
+    std::string_view name, id, files, line, open, close, quotes, like, words, types;
+    int              flags = 0;
+};
+struct Also { std::string_view mode, files; };
+using namespace std::string_view_literals;
+#include "more_languages.inc"
+constexpr std::size_t kMoreCount = std::size(kMore);
 
 /// The words most languages share, with one way of writing a comment.
 [[nodiscard]] ed::Language general(std::string_view line, std::string_view open, std::string_view close, std::string_view quotes) {
@@ -853,14 +865,49 @@ constexpr std::size_t kLangs = static_cast<std::size_t>(Lang::ignore) + 1;
     return all;
 }
 
+/// The table of a language of the rest: made when the first of its files is read.
+[[nodiscard]] ed::Language make_more(const More& m) {
+    const Lang like = m.like.empty() ? Lang::plain : lang_named(m.like);
+    ed::Language l;
+    if (const ed::Language* t = like == Lang::plain ? nullptr : language_of(like)) {
+        l = *t;
+        l.line_comment = m.line, l.line_comment2 = {}, l.block_open = m.open, l.block_close = m.close;
+        l.words = {};
+        for (auto w : words(m.words)) l.keywords.push_back(w);   // (Snakemake's, that are not Python's)
+    } else if (m.words.empty()) l = general(m.line, m.open, m.close, m.quotes);
+    else {
+        l = base(m.name, m.line, m.open, m.close, m.quotes);
+        l.keywords = words(m.words), l.types = words(m.types);
+        l.at_decorators = l.def_names = true;
+    }
+    l.name = m.name;
+    l.nocase = (m.flags & 1) != 0;
+    if (l.nocase || (m.flags & 8)) l.capitalized_types = false;
+    l.comment_leads = (m.flags & 2) != 0;
+    return ed::detail::sorted(std::move(l));
+}
+[[nodiscard]] const ed::Language& more_table(std::size_t i) {
+    static std::array<std::once_flag, kMoreCount> once;
+    static std::array<ed::Language, kMoreCount>   all;
+    std::call_once(once[i], [&] { all[i] = make_more(kMore[i]); });
+    return all[i];
+}
+[[nodiscard]] constexpr Lang more_lang(std::size_t i) { return static_cast<Lang>(kLangs + i); }
+
 struct Index {
     std::unordered_map<std::string_view, Lang> names, files, endings;
+    std::unordered_map<std::string_view, std::string_view> modes;   // kAlso's: a file's ending, or "/Name", and its mode
     std::vector<std::pair<std::string_view, Lang>> begins;
 };
 
 [[nodiscard]] const Index& index() {
     static const Index all = [] {
         Index x;
+        for (std::size_t i = 0; i < kMoreCount; ++i) {   // (words of its own go before a comment's)
+            if (!(kMore[i].flags & 4)) continue;
+            x.names.try_emplace(kMore[i].id, more_lang(i));
+            for (auto f : words(kMore[i].files)) (f.starts_with('/') ? x.files.try_emplace(f.substr(1), more_lang(i)) : x.endings.try_emplace(f, more_lang(i)));
+        }
         for (const Row& r : kRows) {
             for (auto n : words(r.names)) x.names.try_emplace(n, r.lang);
             for (auto f : words(r.files)) {
@@ -869,6 +916,15 @@ struct Index {
                 else x.files.try_emplace(f.substr(1), r.lang);
             }
         }
+        for (std::size_t i = 0; i < kMoreCount; ++i) {
+            x.names.try_emplace(kMore[i].id, more_lang(i));
+            for (auto f : words(kMore[i].files)) {
+                if (f.starts_with('/')) x.files.try_emplace(f.substr(1), more_lang(i));
+                else x.endings.try_emplace(f, more_lang(i));
+            }
+        }
+        for (const Also& a : kAlso)
+            for (auto f : words(a.files)) x.modes.try_emplace(f, a.mode);
         return x;
     }();
     return all;
@@ -884,7 +940,8 @@ struct Index {
 
 const ed::Language* language_of(Lang l) {
     const auto i = static_cast<std::size_t>(l);
-    if (i >= kLangs) return nullptr;
+    if (i >= kLangs + kMoreCount) return nullptr;
+    if (i >= kLangs) return &more_table(i - kLangs);
     const ed::Language& t = tables()[i];
     return t.name.empty() ? nullptr : &t;
 }
@@ -902,6 +959,8 @@ Lang lang_for(std::string_view name) noexcept {
     if (const auto it = x.endings.find(ext); it != x.endings.end()) return it->second;
     const std::string low = lower(ext);   // README.MD, MAIN.CPP
     if (const auto it = x.endings.find(low); it != x.endings.end()) return it->second;
+    for (auto at = base.find('.'); at < dot; at = base.find('.', at + 1))   // x.haml.deface
+        if (const auto it = x.endings.find(base.substr(at + 1)); it != x.endings.end()) return it->second;
     return Lang::plain;
 }
 
@@ -913,7 +972,44 @@ Lang lang_named(std::string_view name) noexcept {
     return Lang::plain;
 }
 
+std::string_view mode_of_file(std::string_view name) {
+    const auto& modes = index().modes;
+    const std::string at(name.substr(name.rfind('/') + 1));
+    if (const auto it = modes.find("/" + at); it != modes.end()) return it->second;
+    for (std::size_t dot = at.find('.'); dot != std::string::npos; dot = at.find('.', dot + 1)) {   // x.erb.deface, then x.deface
+        const std::string ext = at.substr(dot + 1);
+        for (const std::string& e : {ext, lower(ext)})
+            if (const auto it = modes.find(e); it != modes.end()) return it->second;
+    }
+    return {};
+}
+
+std::optional<LanguageFacts> facts_of(Lang l) {
+    const auto i = static_cast<std::size_t>(l);
+    if (i < kLangs || i >= kLangs + kMoreCount) return std::nullopt;
+    const More& m = kMore[i - kLangs];
+    return LanguageFacts{m.name, m.id, m.line, m.open, m.close};
+}
+std::optional<LanguageFacts> facts_named(std::string_view name) {
+    Lang l = lang_named(name);
+    if (l == Lang::plain) return std::nullopt;
+    if (auto rest = facts_of(l)) return rest;
+    if (l == Lang::markdown) return LanguageFacts{"Markdown", "markdown", "", "<!--", "-->"};
+    const std::string_view id = lang_id(l);
+    if (l == Lang::elisp) l = Lang::lisp;
+    const ed::Language* t = language_of(l);
+    if (!t) return std::nullopt;
+    return LanguageFacts{t->name, id, t->line_comment, t->block_open, t->block_close};
+}
+std::vector<LanguageFacts> more_languages() {
+    std::vector<LanguageFacts> out;
+    for (std::size_t i = 0; i < kMoreCount; ++i)
+        if (!(kMore[i].flags & 4)) out.push_back(*facts_of(more_lang(i)));
+    return out;
+}
+
 std::string_view lang_id(Lang l) noexcept {
+    if (const auto i = static_cast<std::size_t>(l); i >= kLangs && i < kLangs + kMoreCount) return kMore[i - kLangs].id;
     for (const Row& r : kRows)
         if (r.lang == l) return r.names.substr(0, r.names.find(' '));
     return {};

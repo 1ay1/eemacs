@@ -6,7 +6,7 @@
 //     TabLine
 //     ├── IconButton*   back · forward            (a pane of files)
 //     ├── FileTab*      a tab each; "+N" for those that don't fit
-//     └── IconButton*   new file · split   |   new terminal (the panel)
+//     └── IconButton*   Preview (or Text, in one) · new file · split   |   new terminal (the panel)
 //
 // Targets: `BufferTab`, `BufferTabClose`, `PaneAct{window, what}`
 // (middle-click a tab to close it is the program's call). Tabs that don't
@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include <eemacs/core/engine_view.hpp>
 #include <eemacs/gui/core/look.hpp>
 #include <eemacs/gui/core/widget.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/tab_line/file_tab/file_tab.hpp>
@@ -31,7 +32,11 @@ struct TabLine {
     std::vector<Tab> tabs;
     /// Zed's buttons: back and forward before the tabs, new and split after
     /// (nullopt: none).
-    struct Buttons { bool back = false, forward = false; bool terminal = false; };   // terminal: only "new terminal"
+    struct Buttons {
+        bool back = false, forward = false;
+        bool terminal = false;   ///< only "new terminal"
+        eemacs::core::BufferView::Offer preview{};   ///< the file can be shown as what it is
+    };
     std::optional<Buttons> buttons;
     int              current = 0;
     int              lifted = -1;    ///< the tab being dragged elsewhere (-1: none)

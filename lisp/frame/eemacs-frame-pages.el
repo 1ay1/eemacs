@@ -57,7 +57,7 @@ open, it goes when something is."
 (defvar eemacs-command-groups nil "((GROUP COMMAND...) ...), set by the frontend from its command table.")
 (defvar eemacs-command-titles) (defvar eemacs--tabbed) (defvar eemacs--document-of)
 (declare-function eemacs-complete--key-for "eemacs-complete") (declare-function eemacs--key-name "eemacs-zed-keys")
-(declare-function eemacs--document-refresh "eemacs-markdown")
+(declare-function eemacs--document-refresh "eemacs-preview")
 (defconst eemacs--more-shortcuts
   '(("EDIT" ("Move Line Up" . eemacs-move-line-up) ("Move Line Down" . eemacs-move-line-down)
      ("New Line Below" . eemacs-newline-below) ("New Line Above" . eemacs-newline-above)

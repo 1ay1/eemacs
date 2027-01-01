@@ -217,12 +217,16 @@ FIND: `eemacs--find-state' in the selected window."
                                      ('nil 'none) ((or 'bar) 'bar) ((or 'hbar) 'underline)
                                      (_ 'block))))
                             (and (fboundp 'eemacs--wrap-p) (eemacs--wrap-p) t)
-                            (cond ((bound-and-true-p eemacs--document-of) t)
-                                  ;; (Emacs Mode has image-mode's own view of it, and keys)
-                                  ((and eemacs-beginner buffer-file-name (derived-mode-p 'image-mode)) 'picture))
+                            (cond ((bound-and-true-p eemacs--shown-as))
+                                  ((bound-and-true-p eemacs--web-tab) nil)
+                                  ((bound-and-true-p eemacs--document-of) 'document)
+                                  ;; (Emacs Mode has image-mode's own view of it, and keys; not in a terminal)
+                                  ((and (or eemacs-beginner (bound-and-true-p eemacs--tui-pictures)) buffer-file-name (derived-mode-p 'image-mode)) 'picture))
                             ;; the language a small mode is for, as the lexer calls it:
                             ;; the file's name may not say (Change Language)
-                            (bound-and-true-p eemacs--code-language))))
+                            (bound-and-true-p eemacs--code-language)
+                            ;; it can be shown as something else: the button that does
+                            (and eemacs-beginner (fboundp 'eemacs--preview-offer) (eemacs--preview-offer)))))
                   (nreverse bufs))
           (and mini
                (with-current-buffer (window-buffer mini)

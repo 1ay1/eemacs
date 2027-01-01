@@ -25,6 +25,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <unistd.h>
@@ -98,6 +99,54 @@ template <class A> struct Probe {
     std::vector<Waited> waits;
     std::vector<double> key_ui, key_apply, news_apply;
     std::size_t ahead = 0, ahead_wrong = 0, ahead_recoloured = 0;
+    /// A letter whose colour goes and comes back: what an eye sees as flicker.
+    struct Seen { std::string line; std::vector<std::uint32_t> now, before; std::vector<double> at; };
+    Seen drawn_line;
+    std::size_t blinks = 0, blinks_around = 0;
+    std::map<int, Seen> around;   // the lines near it, by their distance from the last one (typing makes lines above)
+    Clock::time_point began = Clock::now();
+    void look(const char* why) {
+        const auto* w = eemacs::gui::find_window(app.model().tree, app.model().selected);
+        if (!w || !w->vp.text) return;
+        for (int l = std::max(0, w->vp.point.line - 30), n = w->vp.text->line_count(); l < std::min(n, w->vp.point.line + 40); ++l) {
+            if (l == w->vp.point.line) continue;
+            auto& d = around[n - l];
+            const std::string text(w->vp.text->line(l));
+            const auto r = w->vp.text->syntax(l);
+            const auto c = visible(text, {r.begin(), r.end()});
+            const double at = ms_since(began);
+            if (text != d.line) { d = {text, c, c, std::vector<double>(text.size(), at)}; continue; }
+            bool told = false;
+            for (std::size_t i = 0; i < c.size(); ++i) {
+                if (c[i] == d.now[i]) continue;
+                if (c[i] == d.before[i] && at - d.at[i] < 400) {
+                    ++blinks_around;
+                    if (std::getenv("LIVE_BLINKS") && !std::exchange(told, true)) std::printf("  around: at %.0f ms (%.0f ms after) %s: line %d byte %zu of \"%s\"\n", at, at - d.at[i], why, l, i, text.c_str());
+                }
+                d.before[i] = d.now[i], d.now[i] = c[i], d.at[i] = at;
+            }
+        }
+        const std::string line(w->vp.text->line(w->vp.point.line));
+        const auto runs = w->vp.text->syntax(w->vp.point.line);
+        const auto col = visible(line, {runs.begin(), runs.end()});
+        auto& d = drawn_line;
+        const double t = ms_since(began);
+        // (the same line, longer or shorter by what was typed: only what stands before that is compared)
+        const auto same = static_cast<std::size_t>(std::ranges::mismatch(line, d.line).in1 - line.begin());
+        const bool on = same + 3 >= std::min(line.size(), d.line.size()) && same > 0;
+        d.now.resize(line.size()), d.before.resize(line.size()), d.at.resize(line.size());
+        bool said = false;
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            if (!on || i >= same) { d.now[i] = d.before[i] = col[i], d.at[i] = t; continue; }
+            if (col[i] == d.now[i]) continue;
+            if (col[i] == d.before[i] && t - d.at[i] < 400) {
+                ++blinks;
+                if (std::getenv("LIVE_BLINKS") && !std::exchange(said, true)) std::printf("  blink at %.0f ms (%.0f ms after) %s: byte %zu of \"%s\"\n", t, t - d.at[i], why, i, line.c_str());
+            }
+            d.before[i] = d.now[i], d.now[i] = col[i], d.at[i] = t;
+        }
+        d.line = line;
+    }
     /// Frames Lisp made by itself (a server's answer, a timer): what folding one in costs.
     void news(std::shared_ptr<const eemacs::core::Snapshot>& seen) {
         auto now = e.snapshot();
@@ -106,6 +155,7 @@ template <class A> struct Probe {
         const double c0 = cpu_ms();
         app.send(EngineFrame{});
         news_apply.push_back(cpu_ms() - c0);
+        look("by Lisp itself");
     }
     void live(std::string_view text, double gap_ms) {
         auto seen = e.snapshot();
@@ -116,6 +166,7 @@ template <class A> struct Probe {
             else app.window().type(std::string(1, text[i]));
             app.tick();
             key_ui.push_back(cpu_ms() - c0);
+            look("a key");
             // drawn already, by the window itself, in the frame the key came in?
             const bool drawn = !app.model().ahead.empty() && app.model().ahead.back().seq == g_engine->sent();
             struct Shown { std::string line; eemacs::gui::Pos point; std::vector<eemacs::core::SyntaxSpan> runs; };
@@ -133,6 +184,7 @@ template <class A> struct Probe {
             c0 = cpu_ms();
             app.send(EngineFrame{});
             key_apply.push_back(cpu_ms() - c0);
+            look("Lisp's frame of a key");
             if (drawn) {   // was it what Lisp then drew?
                 const Shown truth = shown();
                 if (truth.line != guess.line || truth.point != guess.point) {
@@ -258,12 +310,12 @@ int main(int argc, char** argv) {
             const double up_ms = ms_since(up);
             // twice: what the window learns of Lisp's colours the first time (ahead.cpp) it uses the second
             for (int pass = 0; pass < 2; ++pass) {
-                const std::size_t keys0 = p.waits.size(), ahead0 = p.ahead, wrong0 = p.ahead_wrong, other0 = p.ahead_recoloured;
+                const std::size_t keys0 = p.waits.size(), ahead0 = p.ahead, wrong0 = p.ahead_wrong, other0 = p.ahead_recoloured, blinks0 = p.blinks, near0 = p.blinks_around;
                 p.live(code, gap ? std::atof(gap) : 30.0);
                 std::printf("live typing (%s), %s time: %zu keys, drawn ahead of Lisp in the frame the key came in: %zu; "
-                            "Lisp's frame had other text %zu times, other colours %zu\n",
+                            "Lisp's frame had other text %zu times, other colours %zu; letters whose colour blinked: %zu, on the lines around it: %zu\n",
                             copy.filename().c_str(), pass ? "second" : "first", p.waits.size() - keys0, p.ahead - ahead0,
-                            p.ahead_wrong - wrong0, p.ahead_recoloured - other0);
+                            p.ahead_wrong - wrong0, p.ahead_recoloured - other0, p.blinks - blinks0, p.blinks_around - near0);
             }
             std::vector<double> w;
             for (const auto& k : p.waits) w.push_back(k.ms);

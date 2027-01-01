@@ -147,6 +147,16 @@ LexState lex(Lang lang, std::string_view s, LexState in, std::vector<SyntaxSpan>
 
 }  // namespace
 
+std::vector<SyntaxSpan> colours_of(Lang l, std::string_view line) {
+    std::vector<SyntaxSpan> out;
+    std::vector<ed::Span> scratch;
+    // (one that begins " * " is in a comment that was opened above)
+    if (const std::size_t at = line.find_first_not_of(" \t"); at != std::string_view::npos && line.substr(at, 2) == "* " && (l == Lang::cpp || l == Lang::c || l == Lang::typescript || l == Lang::rust || l == Lang::go))
+        return {{0, static_cast<std::uint32_t>(line.size()), Syntax::comment}};
+    (void)lex(l, line, {}, out, scratch);
+    return out;
+}
+
 // ── representation ───────────────────────────────────────────────────────
 
 struct Document::Carry : LexState {

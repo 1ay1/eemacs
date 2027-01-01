@@ -227,11 +227,41 @@ that is INPUT, one that starts with it, one that has it."
             (lambda (&rest _) (when-let* ((dir (eemacs--folder-to-make))) (make-directory dir t)))
             '((name . eemacs-folder)))
 
+;; every format the frame can draw (src/pictures) opens as a picture, not as its bytes
+(defconst eemacs-picture-files "\\.\\(?:a?png\\|jpe?g\\|jfif\\|gif\\|webp\\|avif\\|hei[cf]\\|jxl\\|tiff?\\|bmp\\|ico\\|svg\\|x[bp]m\\|p[bgnp]m\\)\\'"
+  "The files that are pictures.")
+(add-to-list 'auto-mode-alist (cons eemacs-picture-files 'image-mode))
+
 ;; "Type M-x image-toggle-display to view the image as text": the picture's own bar has it
 (defun eemacs--image-quietly (f &rest args)
-  (let ((inhibit-message (or inhibit-message (bound-and-true-p eemacs-beginner)))) (apply f args)))
+  (if (not (bound-and-true-p eemacs-beginner)) (apply f args)
+    ;; (which way up it lies: the frame turns it, and to look for that here is half the time it takes to open)
+    (cl-letf ((inhibit-message t) ((symbol-function 'exif-parse-buffer) #'ignore)) (apply f args))))
 (with-eval-after-load 'image-mode
   (dolist (f '(image-mode image-toggle-display)) (advice-add f :around #'eemacs--image-quietly)))
+
+;; Emacs shows no pictures in a terminal, and leaves their bytes on the page;
+;; the terminal's frame draws them itself: all it needs is to be told that it is one
+(defvar eemacs--tui-pictures nil "The frame is a terminal's, which draws a picture's file by itself.")
+(defun eemacs--picture-mode-in-terminal (f &rest args)
+  (if (not (and eemacs--tui-pictures buffer-file-name)) (apply f args)
+    (kill-all-local-variables)
+    (setq major-mode 'image-mode mode-name "Image" buffer-read-only t truncate-lines t)
+    (setq-local cursor-type nil)
+    (use-local-map (let ((map (make-sparse-keymap)))
+                     (set-keymap-parent map special-mode-map)
+                     (define-key map (kbd "C-c C-c") #'image-toggle-display)
+                     map))
+    (run-mode-hooks)))
+(defun eemacs--picture-toggle-in-terminal (f &rest args)
+  "A drawing's text and back: a photograph has no text."
+  (cond ((not eemacs--tui-pictures) (apply f args))
+        ((not (eq major-mode 'image-mode)) (image-mode))
+        ((string-match-p "\\.\\(?:svg\\|x[bp]m\\)\\'" (or buffer-file-name "")) (setq buffer-read-only nil) (image-mode-as-text))
+        (t (message "This picture has no text to show"))))
+(with-eval-after-load 'image-mode
+  (advice-add 'image-mode :around #'eemacs--picture-mode-in-terminal)
+  (advice-add 'image-toggle-display :around #'eemacs--picture-toggle-in-terminal))
 
 ;; a picture's own keys, as image viewers have them (the frame zooms it, drawn whole in its pane)
 (with-eval-after-load 'image-mode
@@ -239,21 +269,28 @@ that is INPUT, one that starts with it, one that has it."
     (define-key image-mode-map (kbd (car k))
                 `(menu-item "" ,(cdr k) :filter ,(lambda (c) (and (bound-and-true-p eemacs-beginner) c))))))
 
-;; Which version control a file is under is asked of git: a program started
-;; and waited for, at every file opened.  A beginner's window shows the branch
-;; itself and nothing reads the answer before the file is on screen, so it is
-;; asked for right after.  (Emacs Mode asks as Emacs does: its mode line and
-;; an init.el's hooks may read it at once.)
+;; Which version control a file is under is asked of git: programs started and
+;; waited for, 20 to 70 ms at every file opened, with the keys waiting too.  A
+;; beginner's window shows the branch itself and nothing needs the answer at
+;; once: git is asked, and tells when it knows.  (Emacs Mode asks as Emacs
+;; does: its mode line and an init.el's hooks may read it at once.)
+(defvar eemacs--vc-ask) (declare-function eemacs--vc-told "eemacs-remote-files")
 (defun eemacs--vc-refresh ()
-  (cond
-   ((let ((host (and buffer-file-name (eemacs-remote-host buffer-file-name)))) (and host (eq (eemacs--remote-state host) 'up)))
-    (eemacs-remote--vc-refresh))   ; (never waited for: it is far away)
-   ((not (bound-and-true-p eemacs-beginner)) (vc-refresh-state))
-   (t
-    (let ((b (current-buffer)))
-      (run-with-timer 0 nil (lambda ()
-                              (when (buffer-live-p b)
-                                (with-current-buffer b (ignore-errors (vc-refresh-state))))))))))
+  (let ((file buffer-file-name) (b (current-buffer)))
+    (cond
+     ((let ((host (and file (eemacs-remote-host file)))) (and host (eq (eemacs--remote-state host) 'up)))
+      (eemacs-remote--vc-refresh))
+     ((or (not (bound-and-true-p eemacs-beginner)) (null file) (file-remote-p file)) (vc-refresh-state))
+     ;; (git keeps this one, if anything does; what else keeps files is asked as Emacs asks, once the file is shown)
+     ((and (memq 'Git vc-handled-backends) (locate-dominating-file file ".git") (file-executable-p "/bin/sh") (executable-find "git"))
+      (require 'vc-hooks)
+      (let ((default-directory (file-name-directory file)) (process-environment (cons "GIT_OPTIONAL_LOCKS=0" process-environment)) (out ""))
+        (ignore-errors
+          (make-process :name "eemacs-git" :command (list "/bin/sh" "-c" (concat eemacs--vc-ask " 2>/dev/null") "sh" (file-name-nondirectory file)) :connection-type 'pipe :noquery t :coding 'utf-8-unix
+                        :filter (lambda (_p s) (setq out (concat out s)))
+                        :sentinel (lambda (p _e) (when (memq (process-status p) '(exit signal)) (eemacs--vc-told b file (eq (process-exit-status p) 0) out)))))))
+     ((seq-some (lambda (d) (locate-dominating-file file d)) '(".hg" ".svn" ".bzr" ".jj" "CVS" "RCS" "SCCS" "_MTN"))
+      (run-with-timer 0 nil (lambda () (when (buffer-live-p b) (with-current-buffer b (ignore-errors (vc-refresh-state))))))))))
 (when (memq 'vc-refresh-state (default-value 'find-file-hook))
   (let ((at (memq 'vc-refresh-state (default-value 'find-file-hook))))
     (setcar at 'eemacs--vc-refresh)))   ; in its place: hooks after it stay after it

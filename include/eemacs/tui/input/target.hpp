@@ -55,6 +55,7 @@ struct SidebarFilter   {};                         // the panel's header / filte
 // ── windows ───────────────────────────────────────────────────────────────
 struct BufferTab       { WindowId window; std::uint8_t index; };
 struct BufferTabClose  { WindowId window; std::uint8_t index; };
+struct PreviewButton   { WindowId window; };      // Preview, or Text in one
 struct HeaderCrumb     { WindowId window; std::uint8_t index; };
 struct PageAction      { WindowId window; std::uint8_t index; };   // a command row on a start page
 struct PageRecent      { WindowId window; std::uint8_t index; };   // a recent-file row
@@ -89,7 +90,7 @@ using Target = std::variant<
     target::Divider, target::Split, target::EchoArea, target::HostChip, target::Minibuffer, target::Candidate,
     target::PopupItem, target::WhichKeyEntry, target::TransientSuffix, target::Tooltip,
     target::SidebarRow, target::PageAction, target::PageRecent, target::PageSetting, target::ChooserOption,
-    target::Palette, target::SidebarFilter, target::PageTab, target::FormatLinePart>;
+    target::Palette, target::SidebarFilter, target::PageTab, target::FormatLinePart, target::PreviewButton>;
 
 // ── the isomorphism ───────────────────────────────────────────────────────
 

@@ -1,8 +1,9 @@
 ;;; web-net.el --- getting things off the web  -*- lexical-binding: t -*-
 
-;;; What is asked for in one go is handed to one curl, which gets it all side
-;;; by side over as few connections as the servers allow.  Redirects, cookies
-;;; and what may be kept are seen to here.
+;;; A process beside the tab's (src/gui/app/editor/web_net.hpp) keeps the
+;;; connections and gets things side by side over as few as the servers allow;
+;;; without its library, what is asked for in one go is handed to one curl.
+;;; Redirects, cookies and what may be kept are seen to here.
 
 (require 'cl-lib)
 (require 'seq)
@@ -132,10 +133,13 @@
 (defun wnet-header (r name) (cdr (assoc name (plist-get r :headers))))
 (defun wnet-type (r) (downcase (string-trim (car (split-string (or (wnet-header r "content-type") "") ";")))))
 
+(defvar wnet-instead nil "(ADDRESS . FILE): what is read for a file's address, a text that isn't saved yet.")
 (defun wnet-fetch (url options done)
   "Get URL; DONE is called with (:status N :headers ALIST :body BYTES :url URL), or (:error TEXT).
 OPTIONS: :method :headers :body :fresh :accept :referrer :sync; :for the address of the
-page that wants it, whose cookies and files it may then not have; :no-send no cookies go out."
+page that wants it, whose cookies and files it may then not have; :no-send no cookies go out;
+:owner who waits for it (`wnet-drop'); :stream called with what DONE gets but the body, and
+each new piece of that, as it comes (or never)."
   (let ((url (substring url 0 (string-search "#" url))) had)
     (cond
      ((string-prefix-p "data:" url) (wnet--reply done (wnet--data url)))
@@ -143,7 +147,7 @@ page that wants it, whose cookies and files it may then not have; :no-send no co
      ((and (string-prefix-p "file:" url) (plist-get options :for) (not (string-prefix-p "file:" (plist-get options :for)))) (wnet--reply done (list :error "Not allowed to load a local file" :url url)))
      ((string-prefix-p "file:" url)
       (wnet--reply done (let ((f (decode-coding-string (url-unhex-string (string-remove-prefix "file://" (substring url 0 (string-search "?" url)))) 'utf-8)))
-                          (condition-case err (list :status 200 :url url :headers (list (cons "content-type" (wnet--file-type f))) :body (with-temp-buffer (set-buffer-multibyte nil) (insert-file-contents-literally f) (buffer-string)))
+                          (condition-case err (list :status 200 :url url :headers (list (cons "content-type" (wnet--file-type f))) :body (with-temp-buffer (set-buffer-multibyte nil) (insert-file-contents-literally (or (cdr (assoc url wnet-instead)) f)) (buffer-string)))
                             (error (list :error (error-message-string err)))))))
      ((not (string-match-p "\\`https?://" url)) (wnet--reply done (list :error (format "Can't open %s" url))))
      ((and (equal (or (plist-get options :method) "GET") "GET") (not (plist-get options :fresh)) (not (assoc "range" (plist-get options :headers))) (setq had (wnet--kept url)) (> (car had) (float-time))) (wnet--reply done (cdr had)))
@@ -179,28 +183,117 @@ page that wants it, whose cookies and files it may then not have; :no-send no co
 (add-hook 'kill-emacs-hook #'wnet--clean)
 (defun wnet--quote (s) (concat "\"" (replace-regexp-in-string "[\\\\\"]" "\\\\\\&" (replace-regexp-in-string "[\n\r]" " " s)) "\""))
 
+;; ── the process that keeps the connections
+
+(defvar wnet--worker nil "It, or `none' when there can be none.")
+(defvar wnet--going (make-hash-table :test 'eql) "ID -> [REQUEST HEADERS PIECES STATUS] of what is on its way.")
+(defvar wnet--pieces nil "What it said that isn't whole yet, last first.")
+(defvar wnet--have 0 "How much that is.")
+(defvar wnet--need nil "How much there has to be before it is worth a look.")
+(defvar wnet--told nil "What it said, not yet acted on: (KIND ID BYTES)...")
+
+(defun wnet--worker ()
+  "The process, started if it isn't there; nil: do without."
+  (cond ((eq wnet--worker 'none) nil) ((and wnet--worker (process-live-p wnet--worker)) wnet--worker)
+        (t (let ((program (and (fboundp 'eemacs--web-net-program) (eemacs--web-net-program))) (process-connection-type nil) (default-directory temporary-file-directory))
+             (setq wnet--pieces nil wnet--have 0 wnet--need nil wnet--told nil
+                   wnet--worker (or (and program (condition-case nil (make-process :name "eemacs-web-net" :buffer nil :noquery t :command (list program "--web-net") :coding '(binary . binary) :filter #'wnet--heard :sentinel #'wnet--worker-gone) (error nil))) 'none))
+             (and (processp wnet--worker) wnet--worker)))))
+(defun wnet--worker-gone (p _event)
+  "It ended: with 2 there is no library for it.  What it was getting is asked for again."
+  (unless (process-live-p p)
+    (while wnet--told (apply #'wnet--said (pop wnet--told)))   ; (what it did say counts)
+    (when (eq p wnet--worker) (setq wnet--worker (if (eql (process-exit-status p) 2) 'none nil)))
+    (let (l) (maphash (lambda (_ g) (push g l)) wnet--going) (clrhash wnet--going)
+         (dolist (g (sort l (lambda (a b) (< (aref (aref a 0) 0) (aref (aref b 0) 0)))))
+           (let ((r (aref g 0)))
+             (if (or (aref g 2) (plist-get (aref r 2) :again) (not (member (or (plist-get (aref r 2) :method) "GET") '("GET" "HEAD")))) (wnet--answer r 0 1 "The connection was lost" nil "")
+               (aset r 2 (plist-put (copy-sequence (aref r 2)) :again t))
+               (push r wnet--waiting))))
+         (when wnet--waiting (wnet--go)))))
+(defun wnet--heard (_p s)
+  (push s wnet--pieces) (setq wnet--have (+ wnet--have (length s)))
+  (when (or (null wnet--need) (>= wnet--have wnet--need))
+    (let ((text (if (cdr wnet--pieces) (apply #'concat (nreverse wnet--pieces)) (car wnet--pieces))) (at 0) (more t) got)
+      (setq wnet--need nil)
+      (while more
+        (let ((nl (string-search "\n" text at)))
+          (if (null nl) (setq more nil)
+            (let* ((f (split-string (substring text at nl) " ")) (end (+ nl 1 (string-to-number (nth 2 f)))))
+              (if (> end (length text)) (setq more nil wnet--need (- end at))
+                (push (list (aref (car f) 0) (string-to-number (nth 1 f)) (substring text (1+ nl) end)) got)
+                (setq at end))))))
+      (setq wnet--pieces (and (< at (length text)) (list (substring text at))) wnet--have (- (length text) at) wnet--told (nconc wnet--told (nreverse got)))
+      (unless wnet--telling (wnet--tell-on)))))
+(defvar wnet--telling nil "The timer that goes on with what was said.")
+(defun wnet--tell-on ()
+  "Act on what was said, a little at a time: a page's scripts come all at once, and it is to be seen and used meanwhile."
+  (setq wnet--telling nil)
+  (let ((end (+ (float-time) 0.008)))
+    ;; (one at a time: what one sets off may wait for another)
+    (while (and wnet--told (< (float-time) end)) (apply #'wnet--said (pop wnet--told)))
+    (when (and wnet--told (not wnet--telling)) (setq wnet--telling (run-with-timer 0 nil #'wnet--tell-on)))))
+(defun wnet--said (kind id bytes)
+  (let ((g (gethash id wnet--going)))
+    (when g
+      (let ((r (aref g 0)))
+        (pcase kind
+          (?h (aset g 3 (if (string-match "\\`HTTP/[0-9.]+ \\([0-9]+\\)" bytes) (string-to-number (match-string 1 bytes)) 0)) (aset g 1 (wnet--head bytes)) (wnet--take-cookies r (aref g 1)))
+          (?d (aset g 2 (cons bytes (aref g 2)))
+              (let ((f (plist-get (aref r 2) :stream)))
+                (when (and f (not (memq (aref g 3) '(301 302 303 304 307 308)))) (funcall f (list :status (aref g 3) :url (aref r 1) :headers (aref g 1)) bytes))))
+          (?e (remhash id wnet--going)
+              (let ((gap (string-search " " bytes)))
+                (wnet--answer r (aref g 3) (string-to-number bytes) (decode-coding-string (substring bytes (1+ gap)) 'utf-8) (aref g 1) (if (cdr (aref g 2)) (apply #'concat (reverse (aref g 2))) (or (car (aref g 2)) ""))))))))))
+(defun wnet-drop (owner)
+  "Nobody waits any more for what was asked with OWNER."
+  (setq wnet--waiting (seq-remove (lambda (r) (eq (plist-get (aref r 2) :owner) owner)) wnet--waiting))
+  (let (l) (maphash (lambda (id g) (when (eq (plist-get (aref (aref g 0) 2) :owner) owner) (push id l))) wnet--going)
+       (dolist (id l) (remhash id wnet--going) (when (and (processp wnet--worker) (process-live-p wnet--worker)) (wnet--tell (format "cancel %d\n" id))))))
+(defun wnet--tell (message) (let ((m (if (multibyte-string-p message) (encode-coding-string message 'utf-8 t) message))) (process-send-string wnet--worker (concat (format "%d\n" (length m)) m))))
+
+(defun wnet--address (url) "URL with nothing in it that has to be written otherwise." (replace-regexp-in-string "[^!-~]" (lambda (m) (url-hexify-string m)) url t t))
+(defun wnet--headers (r)
+  "What request R says of itself: (NAME . VALUE)..."
+  (let* ((o (aref r 2)) (url (aref r 1)) (given (plist-get o :headers)) (cookies (and (not (plist-get o :no-send)) (wnet--cookies-p url o) (wnet-cookies-for url))) l)
+    (cl-flet ((head (k v) (unless (assoc k given) (push (cons k v) l))))
+      (head "user-agent" wnet-agent) (head "accept" (or (plist-get o :accept) "*/*")) (head "accept-language" "en-US,en;q=0.7")
+      (when cookies (head "cookie" cookies)) (when (plist-get o :referrer) (head "referer" (plist-get o :referrer)))
+      (when (plist-get o :document) (head "upgrade-insecure-requests" "1") (head "sec-fetch-dest" "document") (head "sec-fetch-mode" "navigate") (head "sec-fetch-site" "none") (head "sec-fetch-user" "?1")))
+    (mapcar (lambda (h) (cons (car h) (replace-regexp-in-string "[\n\r]" " " (or (cdr h) "")))) (append (nreverse l) given))))
+
 (defun wnet--go ()
-  "Hand what is waiting to a curl."
+  "Have what is waiting got."
   (when (timerp wnet--timer) (cancel-timer wnet--timer))
   (setq wnet--timer nil)
-  (let* ((all (prog1 (nreverse wnet--waiting) (setq wnet--waiting nil))) (dir (wnet--dir)) (config "") (default-directory temporary-file-directory)
-         (coding-system-for-write 'utf-8-unix) (coding-system-for-read 'utf-8-unix) (process-connection-type nil))
+  (let ((all (prog1 (nreverse wnet--waiting) (setq wnet--waiting nil))))
     (when all
+      (if (not (wnet--worker)) (wnet--go-curl all)
+        (dolist (r all)
+          (let* ((o (aref r 2)) (body (plist-get o :body)))
+            (puthash (aref r 0) (vector r nil nil 0) wnet--going)
+            (condition-case nil
+                (wnet--tell (concat (encode-coding-string (concat (format "id %d\nurl %s\nmethod %s\n" (aref r 0) (wnet--address (aref r 1)) (replace-regexp-in-string "[^A-Za-z]" "" (or (plist-get o :method) "GET"))) (if (plist-get o :stream) "stream 1\n" "")
+                                                                  (mapconcat (lambda (h) (concat "header " (car h) ": " (cdr h) "\n")) (wnet--headers r) "") "\n") 'utf-8 t)
+                                    (if body (if (multibyte-string-p body) (encode-coding-string body 'utf-8 t) body) "")))
+              (error nil))))))))   ; (it is gone: its sentinel sees to what it had)
+
+;; ── a curl for what is waiting
+
+(defun wnet--go-curl (all)
+  "Hand ALL to a curl."
+  (let* ((dir (wnet--dir)) (config "") (default-directory temporary-file-directory)
+         (coding-system-for-write 'utf-8-unix) (coding-system-for-read 'utf-8-unix) (process-connection-type nil))
       (dolist (r all)
-        (let* ((o (aref r 2)) (url (aref r 1)) (f (format "%s%d" dir (aref r 0))) (cookies (and (not (plist-get o :no-send)) (wnet--cookies-p url o) (wnet-cookies-for url))) (method (or (plist-get o :method) "GET")) (body (plist-get o :body)) (given (plist-get o :headers)) (n 0)
-               (lines (list (concat "url = " (wnet--quote (replace-regexp-in-string "[^!-~]" (lambda (m) (url-hexify-string m)) url t t))) (concat "output = " (wnet--quote f)) (concat "dump-header = " (wnet--quote (concat f ".h"))) "compressed" "globoff" "connect-timeout = 15" "max-time = 90"
-                            (concat "write-out = " (wnet--quote (format "%%{stderr}@%d %%{http_code} %%{exitcode} %%{errormsg}\\n" (aref r 0)))) (concat "user-agent = " (wnet--quote wnet-agent)))))
-          (cl-flet ((head (k v) (unless (assoc k given) (push (concat "header = " (wnet--quote (concat k ": " v))) lines))))
-            (setq n (length lines)) (ignore n)
-            (head "accept" (or (plist-get o :accept) "*/*")) (head "accept-language" "en-US,en;q=0.7")
-            (when cookies (head "cookie" cookies)) (when (plist-get o :referrer) (head "referer" (plist-get o :referrer)))
-            (when (plist-get o :document) (head "upgrade-insecure-requests" "1") (head "sec-fetch-dest" "document") (head "sec-fetch-mode" "navigate") (head "sec-fetch-site" "none") (head "sec-fetch-user" "?1"))
-            (dolist (h given) (push (concat "header = " (wnet--quote (concat (car h) ": " (cdr h)))) lines)))
+        (let* ((o (aref r 2)) (f (format "%s%d" dir (aref r 0))) (method (or (plist-get o :method) "GET")) (body (plist-get o :body)) (headers (wnet--headers r))
+               (lines (list (concat "url = " (wnet--quote (wnet--address (aref r 1)))) (concat "output = " (wnet--quote f)) (concat "dump-header = " (wnet--quote (concat f ".h"))) "compressed" "globoff" "connect-timeout = 15" "max-time = 90"
+                            (concat "write-out = " (wnet--quote (format "%%{stderr}@%d %%{http_code} %%{exitcode} %%{errormsg}\\n" (aref r 0)))))))
+          (dolist (h headers) (push (concat "header = " (wnet--quote (concat (car h) ": " (cdr h)))) lines))
           (cond ((equal method "HEAD") (push "head" lines)) ((and (equal method "GET") (null body))) (t (push (concat "request = " (wnet--quote method)) lines)))
           (when (or body (member method '("POST" "PUT" "PATCH")))
             (let ((coding-system-for-write 'binary)) (write-region (let ((b (or body ""))) (if (multibyte-string-p b) (encode-coding-string b 'utf-8) b)) nil (concat f ".b") nil 'quiet))
             (push (concat "data-binary = " (wnet--quote (concat "@" f ".b"))) lines)
-            (unless (assoc "content-type" given) (push "header = \"content-type: application/x-www-form-urlencoded\"" lines)))
+            (unless (assoc "content-type" headers) (push "header = \"content-type: application/x-www-form-urlencoded\"" lines)))
           (setq config (concat config (if (string-empty-p config) "" "next\n") (string-join (nreverse lines) "\n") "\n"))))
       (let ((left (mapcar (lambda (r) (cons (aref r 0) r)) all)) (rest "") p)
         (condition-case err
@@ -214,21 +307,30 @@ page that wants it, whose cookies and files it may then not have; :no-send no co
                                                   (when c (setq left (delq c left)) (wnet--arrived (cdr c) status code msg)))))
                                     :sentinel (lambda (p _e) (unless (process-live-p p) (dolist (c (prog1 left (setq left nil))) (wnet--arrived (cdr c) 0 1 "The connection was lost"))))))
               (process-send-string p config) (process-send-eof p))
-          (error (dolist (r all) (wnet--reply (aref r 3) (list :error (if (executable-find "curl") (error-message-string err) "The browser needs curl, which isn't installed"))))))))))
+          (error (dolist (r all) (wnet--reply (aref r 3) (list :error (if (executable-find "curl") (error-message-string err) "The browser needs curl, which isn't installed")))))))))
 
+(defun wnet--head (text)
+  "The headers in TEXT, an answer's before its body: (NAME . VALUE)..."
+  (let ((from (or (string-search "\n" text) (length text))) l)
+    (while (string-match "\n\\([^:\r\n]+\\):[ \t]*\\([^\r\n]*\\)" text from) (setq from (match-end 0)) (push (cons (downcase (match-string 1 text)) (string-trim (match-string 2 text))) l))
+    (nreverse l)))
+(defun wnet--take-cookies (r headers) (when (wnet--cookies-p (aref r 1) (aref r 2)) (dolist (h headers) (when (equal (car h) "set-cookie") (wnet-set-cookie (aref r 1) (cdr h))))))
 (defun wnet--arrived (r status code msg)
-  (let* ((f (format "%s%d" (wnet--dir) (aref r 0))) (url (aref r 1)) (o (aref r 2)) (done (aref r 3)) headers (body "") to)
+  "What a curl got for R is in its files."
+  (let* ((f (format "%s%d" (wnet--dir) (aref r 0))) headers (body ""))
     (when (file-exists-p (concat f ".h"))
       (with-temp-buffer
         (let ((coding-system-for-read 'latin-1)) (insert-file-contents (concat f ".h")))
         ;; the last answer's (a proxy or an early hint may have come before)
         (goto-char (point-max)) (skip-chars-backward "\r\n") (if (re-search-backward "\r?\n\r?\n" nil t) (goto-char (match-end 0)) (goto-char (point-min)))
-        (forward-line 1)
-        (while (re-search-forward "^\\([^:\r\n]+\\):[ \t]*\\([^\r\n]*\\)" nil t) (push (cons (downcase (match-string 1)) (string-trim (match-string 2))) headers))
-        (setq headers (nreverse headers))))
-    (when (file-exists-p f) (with-temp-buffer (set-buffer-multibyte nil) (insert-file-contents-literally f) (setq body (buffer-string))))
+        (setq headers (wnet--head (buffer-substring (point) (point-max))))))
+    (when (and (file-exists-p f) (not (equal (plist-get (aref r 2) :method) "HEAD"))) (with-temp-buffer (set-buffer-multibyte nil) (insert-file-contents-literally f) (setq body (buffer-string))))
     (dolist (x '("" ".h" ".b")) (ignore-errors (delete-file (concat f x))))
-    (when (wnet--cookies-p url o) (dolist (h headers) (when (equal (car h) "set-cookie") (wnet-set-cookie url (cdr h)))))
+    (wnet--take-cookies r headers)
+    (wnet--answer r status code msg headers body)))
+(defun wnet--answer (r status code msg headers body)
+  "R was answered: HEADERS and BODY, or CODE and MSG say what went wrong."
+  (let* ((url (aref r 1)) (o (aref r 2)) (done (aref r 3)) to)
     (cond
      ((and (= status 0) (/= code 0)) (funcall done (list :error (if (string-empty-p msg) "Nothing came back" msg) :url url)))
      ((and (= status 304) (plist-get o :had))
@@ -241,18 +343,20 @@ page that wants it, whose cookies and files it may then not have; :no-send no co
         ;; (nothing on the web sends anyone to a file, or anywhere but on the web)
         (if (string-match-p "\\`https?://" to) (wnet-fetch to o done) (funcall done (list :error "Sent on to an address that isn't on the web" :url url)))))
      (t (let ((res (list :status status :url url :headers headers :body body)))
-          (when (and (equal (or (plist-get o :method) "GET") "GET") (not (plist-get o :no-keep))) (wnet--keep url res))
+          (when (and (= code 0) (equal (or (plist-get o :method) "GET") "GET") (not (plist-get o :no-keep))) (wnet--keep url res))
           (funcall done res))))))
 (defvar wnet-join-function nil "(ADDRESS BASE): in full.")
 (defun wnet-join (to base) (if wnet-join-function (funcall wnet-join-function to base) (url-expand-file-name to base)))
 
-(defun wnet-text (r)
-  "Result R's body as text, in the character set it says."
-  (let* ((b (or (plist-get r :body) "")) (type (or (wnet-header r "content-type") ""))
-         (cs (cond ((string-prefix-p "\xef\xbb\xbf" b) "utf-8") ((string-match "charset=[\"']?\\([-_a-zA-Z0-9]+\\)" type) (match-string 1 type))
+(defun wnet-coding (b type)
+  "The coding system of text B, a Content-Type of TYPE."
+  (let* ((cs (cond ((string-prefix-p "\xef\xbb\xbf" b) "utf-8") ((string-match "charset=[\"']?\\([-_a-zA-Z0-9]+\\)" type) (match-string 1 type))
                    ((let ((case-fold-search t) (head (substring b 0 (min (length b) 2048)))) (and (string-match "<meta[^>]*charset=[\"' ]*\\([-_a-zA-Z0-9]+\\)" head) (match-string 1 head)))) (t "utf-8")))
          (sym (intern (pcase (downcase cs) ((or "iso-8859-1" "latin1" "us-ascii" "ascii") "windows-1252") ((or "gb2312" "gbk") "gb18030") ((or "shift_jis" "sjis" "x-sjis") "japanese-shift-jis") ("utf8" "utf-8") (x x)))))
-    (string-remove-prefix "\ufeff" (decode-coding-string b (if (coding-system-p sym) sym 'utf-8)))))
+    (if (coding-system-p sym) sym 'utf-8)))
+(defun wnet-text (r)
+  "Result R's body as text, in the character set it says."
+  (let ((b (or (plist-get r :body) ""))) (string-remove-prefix "\ufeff" (decode-coding-string b (wnet-coding b (or (wnet-header r "content-type") ""))))))
 
 (provide 'web-net)
 ;;; web-net.el ends here

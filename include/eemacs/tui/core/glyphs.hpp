@@ -56,6 +56,7 @@ inline constexpr G error      = "\uf057";      //
 inline constexpr G warning    = "\uf071";      // 
 inline constexpr G info       = "\uf05a";      // 
 inline constexpr G search     = "\uf002";      // 
+inline constexpr G eye        = "\uf06e";      // an eye
 inline constexpr G keyboard   = "\uf11c";      // 
 inline constexpr G mouse      = "\U000F037D";  // 󰍽
 

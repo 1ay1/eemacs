@@ -55,7 +55,7 @@ ROWS: (KIND DEPTH LABEL DETAIL LETTER CHECK CURRENT)."
                 ('file (let ((file (expand-file-name (car (nth 5 r)) (car eemacs--git))))
                          (if (not (file-exists-p file)) (message "%s was deleted" (nth 1 r))
                            (eemacs--visit-preview file)
-                           (eemacs--git-first-change (car (nth 5 r))))))))))))
+                           (if (bound-and-true-p eemacs--conflicts) (goto-char (aref (car eemacs--conflicts) 0)) (eemacs--git-first-change (car (nth 5 r)))))))))))))
 
 (defun eemacs--git-first-change (path)
   "Go to the first line of PATH that differs from the last commit."

@@ -23,7 +23,8 @@ Text and Markdown always do, for a beginner." :type 'boolean :group 'eemacs)
          nil)
         ((not (eq eemacs--wrap 'unset)) eemacs--wrap)
         (t (or eemacs-soft-wrap (derived-mode-p 'text-mode 'markdown-mode 'markdown-ts-mode)
-               (and (eq major-mode 'fundamental-mode) (< (buffer-size) 1000000))))))
+               (and (eq major-mode 'fundamental-mode) (< (buffer-size) 1000000)
+                    (not (string-match-p "\\.\\(?:csv\\|tsv\\|tab\\)\\'" (or buffer-file-name ""))))))))   ; (a row is a line)
 
 (defun eemacs-toggle-wrap ()
   "Wrap this file's long lines, or stop."

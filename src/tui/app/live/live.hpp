@@ -98,6 +98,7 @@ struct Model {
         bool dragged = false, down = false;
         bool bar = false;   // the scroll bar is held, not the text
     } press;
+    bool chord = false;   // the last key began a chord (C-x, C-k): the next is Lisp's, not a document's
     /// Lisp's open menu (context-menu-mode / a menu-bar menu).
     std::optional<int>    menu_sel;          // keyboard selection
     std::optional<Cell>   menu_at;           // a context menu: the click's cell
@@ -123,6 +124,25 @@ void rescan_project(Model& m);
 void frame_key(Model& m, const maya::KeyEvent& k);
 /// F10 with no menu open: the menu bar's first menu opens (true: the key was taken).
 [[nodiscard]] bool menu_bar_key(Model& m, const maya::KeyEvent& k);
+
+/// A key for the Markdown preview that has the keyboard: arrows and pages scroll it, Tab
+/// and Enter go through what can be clicked (true: the key was taken).
+[[nodiscard]] bool document_key(Model& m, const maya::KeyEvent& k);
+
+/// `w` shows `b` as a picture, if that is what its file is; a document's pictures are named from its file (pictures.cpp).
+void picture_open(const Model& m, Window& w, const eemacs::core::BufferView& b);
+
+/// `w` shows `b` as a table, if that is what it is; a key and a press on it (tables.cpp).
+void table_open(const Model& m, Window& w, const eemacs::core::BufferView& b, const Window* prev);
+[[nodiscard]] bool table_key(const Window& w, const maya::KeyEvent& k);
+/// `w` plays `b`, if it is a film or a song; its keys, a press on it; what the players and Lisp said since (players.cpp).
+void media_open(Window& w, const eemacs::core::BufferView& b);
+void media_settle(Model& m);
+[[nodiscard]] bool media_key(const Window& w, const maya::KeyEvent& k);
+void media_press(const Window& w, Cell local, bool right);
+void media_on_ready(std::function<void()> ring);
+void media_end();
+void table_press(Model& m, Window& w, int x, int y, Cell local, bool right, bool shift);
 
 /// The start-up Lisp of the terminal frame: a colour display, the theme
 /// catalogue on `custom-theme-load-path', and the themes' names for the picker.

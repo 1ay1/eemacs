@@ -31,6 +31,9 @@ set(EEMACS_LISP_MODULES
     code/eemacs-treesit.el
     code/eemacs-indent.el
     code/eemacs-languages.el
+    code/eemacs-marked-text.el
+    code/eemacs-pages.el
+    code/eemacs-tag-pairs.el
     code/eemacs-servers.el
     code/eemacs-hunks.el
     code/eemacs-signature.el
@@ -41,6 +44,9 @@ set(EEMACS_LISP_MODULES
     code/eemacs-navigate.el
     code/eemacs-text-xref.el
     keys/eemacs-keys-commands.el
+    code/eemacs-tools.el
+    code/eemacs-conflicts.el
+    code/eemacs-diff-colours.el
     keys/eemacs-keys-plain.el
     keys/eemacs-keys-maps.el
     keys/eemacs-keys-undo.el
@@ -55,7 +61,18 @@ set(EEMACS_LISP_MODULES
     editor/eemacs-history.el
     editor/eemacs-tabs.el
     editor/eemacs-wrap.el
+    editor/eemacs-preview.el
+    editor/eemacs-preview-kinds.el
+    editor/eemacs-media.el
+    editor/eemacs-preview-office.el
+    editor/eemacs-preview-archive.el
+    editor/eemacs-preview-bytes.el
+    editor/eemacs-preview-mail.el
+    editor/eemacs-preview-database.el
+    editor/eemacs-picture.el
     editor/eemacs-markdown.el
+    editor/eemacs-markdown-page.el
+    editor/eemacs-markdown-edit.el
     editor/eemacs-web.el
     editor/eemacs-apps.el
     editor/eemacs-app-bar.el
@@ -95,6 +112,9 @@ set(EEMACS_WEB_MODULES
     web/web-html.el
     web/web-css.el
     web/web-layout.el
+    web/web-flex.el
+    web/web-grid.el
+    web/web-table.el
     web/web-restyle.el
     web/web-dom.el
     web/web-canvas.el

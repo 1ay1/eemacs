@@ -158,7 +158,7 @@ struct Started {
         std::string list = "(list";
         for (const auto& a : args) list += " " + lisp_str(a);
         (void)e.eval("(eemacs--before-init " + list + "))");
-        (void)e.eval("(setq eemacs--installer " + installer_lisp() + ")");
+        (void)e.eval("(setq eemacs--installer " + installer_lisp() + " eemacs--self (car eemacs--installer))");
     }
     mark("keys, titles, faces, before-init");
     if (!o.config.empty()) {
@@ -202,7 +202,9 @@ struct Started {
     (void)e.eval("(setq default-directory " + lisp_str(root.string() + "/") + " eemacs--session-root default-directory)");
     for (const auto& f : files) {
         bool ok = true;
-        const std::string said = e.eval("(find-file " + lisp_str(std::filesystem::absolute(f).string()) + ")", &ok);
+        // (nothing can be asked before there is a window to answer in: a file with a question is opened once there is)
+        const std::string open = "(find-file " + lisp_str(std::filesystem::absolute(f).string()) + ")";
+        const std::string said = e.eval("(condition-case nil (let ((inhibit-interaction t)) " + open + ") (inhibited-interaction (run-with-timer 0.2 nil (lambda () " + open + "))))", &ok);
         if (!ok) std::fprintf(stderr, "eemacs: %s: %s\n", f.c_str(), said.c_str());   // (a file asked for and not shown: say why)
     }
     mark("files opened");

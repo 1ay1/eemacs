@@ -19,6 +19,9 @@
 #include "editor/commands.hpp"
 #include "editor/fonts.hpp"
 #include "editor/shell.hpp"
+#include "editor/players.hpp"
+#include "editor/previews.hpp"
+#include "editor/viewers.hpp"
 #include "editor/web.hpp"
 #include "editor/web_tab.hpp"
 
@@ -434,7 +437,13 @@ Cmd terminal_asked(Model& m) {
         else if (what == "clear") { shell::clear_selection(name); shell::clear(name); }   // (what was selected is gone with the rest)
         else if (what == "top") shell::scroll_to(name, true);
         else if (what == "bottom") shell::scroll_to(name, false);
+        else if (what == "media") {   // what is played: "media" PANE WHAT WITH
+            const std::string of(field());
+            cmds.push_back(media_asked(m, name, of, std::string(rest)));
+        }
+        else if (what == "picture") cmds.push_back(picture_asked(m, name, rest));
         else if (what.starts_with("web-")) web_asked(m, what, name, rest);   // the browser's tabs come the same way
+        else if (what.starts_with("pages-")) pages_asked(m, what, name, rest);
         else if (what == "find") m.term_find = Model::TermFind{.name = name};
     }
     return Cmd::batch(std::move(cmds));

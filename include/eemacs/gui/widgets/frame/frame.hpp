@@ -24,6 +24,7 @@
 #include <eemacs/gui/widgets/frame/sidebar/side_panel/side_panel.hpp>
 #include <eemacs/gui/widgets/frame/sidebar/sidebar.hpp>
 #include <eemacs/gui/widgets/frame/tab_bar/tab_bar.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/picture/picture.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window_tree.hpp>
 
 namespace eemacs::gui {
@@ -35,6 +36,9 @@ struct Frame {
     std::optional<SidePanel> panel;   // git or the outline, in the project panel's place
     std::optional<Sidebar> sidebar;   // project panel, left of the windows (hidden when narrow)
     WindowTree             windows{};
+    std::shared_ptr<MediaState> stage;     // a film that has the whole window: only it is shown, and a question asked
+    WindowId               stage_of{};
+    std::optional<Picture> picture_stage;  // a picture that has it
     EchoArea               echo{};
     std::vector<Float>     floats;
     /// Lisp's child frames (posframe, corfu ...): a bare window placed at a

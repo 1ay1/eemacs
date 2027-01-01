@@ -11,10 +11,15 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <set>
 #include <string>
 #include <thread>
 
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include "editor/images.hpp"
+#include "editor/pdf.hpp"
 #include "editor/program.hpp"
 
 #include <eemacs/gui/gui.hpp>
@@ -112,9 +117,9 @@ void test_wrapped_height() {
 }
 
 /// The completion list is one width whatever is in it, and as wide as it says:
-/// it stands still while the word is typed.
+/// it stands still while the word is typed: as wide as what is in it needs, and never narrower for the same word.
 void test_steady_popup() {
-    std::printf("completion: the list keeps its width as what is in it changes\n");
+    std::printf("completion: the list is as wide as it needs, and doesn't narrow under the typing\n");
     using namespace eemacs::gui;
     const auto stack = eemacs::app::fonts();
     mayag::typo::StackMeasurer measurer{*stack};
@@ -124,12 +129,76 @@ void test_steady_popup() {
     c.theme = theme;
     c.text_measurer = &measurer;
     const Look l = Look::of(c, themes::eemacs_mocha, {});
+    CompletionPopup::Columns fitted{0, false};
     const auto wide = [&](std::vector<CompletionItem> items) {
         CompletionPopup p{.look = l, .items = std::move(items), .rows = 10};
+        p.columns = fitted = p.fit(fitted);
+        const float w = p.width();
+        CHECK(std::abs(w - mayag::layout::measure(p.view(c), mayag::layout::Constraints{1440, 900}, measurer).x) < 12);
         return mayag::layout::measure(p.view(c), mayag::layout::Constraints{1440, 900}, measurer).x;
     };
     const float a = wide({{.label = "i"}}), b = wide({{.label = "std::ranges::transform_view<typename Range, typename Fn>", .annotation = "a type with a long name of its own"}, {.label = "x"}});
-    CHECK(a == b && std::abs(a - CompletionPopup::width(l)) < 24);
+    const float back = wide({{.label = "i"}});
+    CHECK(a < 300 && b > a + 200 && back == b);
+}
+
+/// Where a picture lies in its pane, and how large.
+void test_picture_zoom() {
+    using eemacs::gui::Picture;
+    eemacs::gui::DocState d;
+    d.natural = {4000, 2000};
+    const mayag::Vec2 pane{1000, 800};
+    CHECK(std::abs(Picture::fit(d, pane) - 936.0f / 4000) < 1e-4f);
+    CHECK(std::abs(Picture::fill(d, pane) - 0.4f) < 1e-4f);
+    const auto o = Picture::origin(d, pane);
+    CHECK(std::abs(o.x - 32) < 0.1f && std::abs(o.y - (32 + (800 - 64 - 36 - 468) / 2.0f)) < 0.1f);
+    d.zoom = 1;
+    CHECK((Picture::origin(d, pane) == mayag::Vec2{32, 32}));
+}
+
+/// A key held down over large pictures: few are read at once, and none that was gone past.
+void test_picture_turns() {
+    std::printf("pictures: whose turn it is to be read\n");
+    using eemacs::app::PictureTurns;
+    using Key = PictureTurns::Key;
+    PictureTurns t;
+    const auto key = [](std::uint64_t i) { return Key{i, 640, 427}; };
+    const auto ask = [&](std::uint64_t i) { t.ask({{.key = i}, 640, 427}); };
+    std::set<Key> read, dropped;
+    std::size_t most = 0;
+    // thirty keys, and only at every tenth is one of those being read done
+    std::vector<Key> reading;
+    for (std::uint64_t i = 1; i <= 30; ++i) {
+        ask(i);
+        for (const Key& k : t.look({key(i)}, {key(i + 1)})) dropped.insert(k);
+        while (const auto j = t.next()) read.insert(j->key()), reading.push_back(j->key());
+        most = std::max(most, t.reading());
+        CHECK(t.waiting() <= 1);
+        if (i % 10 == 0) {
+            CHECK(t.done(reading.front()));
+            reading.erase(reading.begin());
+        }
+    }
+    CHECK(most == PictureTurns::kAtOnce);
+    CHECK(dropped.size() > 20 && read.size() < 6);
+    for (const Key& k : dropped) CHECK(!read.contains(k));
+    // the last one is read as soon as there is a place
+    while (const auto j = t.next()) read.insert(j->key()), reading.push_back(j->key());
+    CHECK(read.contains(key(30)) && t.waiting() == 0);
+    for (const Key& k : reading) CHECK(t.done(k));
+    CHECK(t.reading() == 0 && !t.done(key(30)));
+
+    // the one looked at before those beside it, and these one at a time: a place is left for the next key
+    for (const std::uint64_t i : {42, 41, 40}) ask(i);
+    CHECK(t.look({key(40)}, {key(41), key(42)}).empty());
+    const auto first = t.next(), second = t.next();
+    CHECK(first && first->key() == key(40) && second && second->key() == key(41));
+    CHECK(t.done(key(40)) && !t.next());
+    CHECK(t.done(key(41)));
+    const auto third = t.next();
+    CHECK(third && third->key() == key(42));
+    // gone past while it was read: whoever gets it can tell
+    CHECK(t.look({key(50)}, {}).empty() && !t.wanted(key(42)) && t.wanted(key(50)));
 }
 
 /// The picture formats Emacs's own Lisp draws with: XPM (its icons, games),
@@ -813,7 +882,7 @@ void test_hover() {
         CHECK(app.model().hover.has_value());
         {
             const auto card = eemacs::app::hover_card(app.model(), *app.model().hover);
-            CHECK(card && card->kind == eemacs::gui::Tooltip::Kind::doc && card->title &&
+            CHECK(card && card->problems.empty() && card->title &&
                   card->title->find("first") != std::string::npos);
         }
         // a stale timer (the pointer moved on) does nothing
@@ -825,8 +894,8 @@ void test_hover() {
         CHECK(app.model().hover.has_value());
         {
             const auto card = eemacs::app::hover_card(app.model(), *app.model().hover);
-            CHECK(card && card->kind == eemacs::gui::Tooltip::Kind::warning && card->title &&
-                  card->title->find("offset") != std::string::npos);
+            CHECK(card && card->problems.size() == 1 && card->problems[0].kind == eemacs::gui::Tooltip::Kind::warning &&
+                  card->problems[0].text.find("offset") != std::string::npos);
         }
         // a key dismisses it; empty space past the end of a line shows nothing
         app.send(KeyMsg{key(mayag::Key::down)});
@@ -1698,6 +1767,7 @@ void test_keys_ahead() {
     using eemacs::core::SyntaxSpan;
     using eemacs::core::Syntax;
     CountingEngine eng;
+    std::vector<SyntaxSpan> own;   // the colours of line 1, if not the usual ones
     const auto frame = [&](std::string text, Pos point, std::uint64_t seq, std::string plain) {
         auto s = std::make_shared<eemacs::core::Snapshot>();
         s->selected = 1;
@@ -1711,6 +1781,7 @@ void test_keys_ahead() {
         runs.push_back({SyntaxSpan{2, 8, Syntax::keyword, 0}});
         if (const auto c = line.find("//"); c != std::string::npos)
             runs.back().push_back(SyntaxSpan{static_cast<std::uint32_t>(c), static_cast<std::uint32_t>(line.size()), Syntax::comment, 0});
+        if (!own.empty()) runs.back() = own;
         b.doc = b.doc.with_syntax(1, std::move(runs));
         const auto semi = static_cast<int>(line.find(';'));
         b.diagnostics.push_back({.beg = {1, semi}, .end = {1, semi + 1}, .message = "expected expression"});
@@ -1790,10 +1861,87 @@ void test_keys_ahead() {
         lisp("int main() {\n  returnx(a) 0;  // done\n}\n", {1, 11}, plain_keys);
         CHECK(line() == "  returnx(a) 0;  // done");
 
+        // a parser that reads the line another way with each key: a word behind the cursor has one change,
+        // and holds still after it until the typing pauses
+        {
+            const auto colour = [&](std::size_t byte) {
+                for (const auto& r : win()->vp.text->syntax(1)) if (r.beg <= byte && byte < r.end) return r.syntax;
+                return Syntax::text;
+            };
+            const auto typed = [&](const std::string& code, Syntax std_is) {
+                own = {SyntaxSpan{2, 5, std_is, 0}};
+                app.send(Typed{"("});   // (left to Lisp: only its frames are looked at)
+                lisp("int main() {\n  " + code + "\n}\n", {1, 2 + static_cast<int>(code.size())}, plain_keys);
+            };
+            own = {SyntaxSpan{2, 5, Syntax::type, 0}};
+            lisp("int main() {\n  \n}\n", {1, 2}, plain_keys);
+            typed("std", Syntax::type);
+            typed("std:", Syntax::type);
+            typed("std::", Syntax::keyword);
+            CHECK(colour(3) == Syntax::keyword && !app.model().calm.held);
+            typed("std::v", Syntax::type);
+            CHECK(colour(3) == Syntax::keyword && app.model().calm.held);
+            typed("std::ve", Syntax::keyword);
+            CHECK(colour(3) == Syntax::keyword && !app.model().calm.held);
+            typed("std::vec", Syntax::type);
+            CHECK(colour(3) == Syntax::keyword);
+            app.send(eemacs::app::ColoursSettle{});
+            CHECK(colour(3) == Syntax::type && !app.model().calm.held);
+            own.clear();
+        }
+
+        // a file the lexer colours, with a language server's colours over it: a key drawn ahead keeps those
+        {
+            auto snap = std::make_shared<eemacs::core::Snapshot>(*eng.snap);
+            snap->seq = eng.n;
+            auto& b = snap->buffers.front();
+            b = buffer_of(7, "a.kt", "fun f() {\n  names = 1\n}\n");
+            b.doc = b.doc.with_syntax_over(1, {{SyntaxSpan{2, 7, Syntax::text, 3}}});
+            auto& v = snap->windows.front();
+            v.point = {1, 11}, v.display = {};
+            snap->plain_chars = "abxy_0 .";
+            eng.snap = snap;
+            app.send(EngineFrame{});
+            for (int i = 0; i < 3 && app.model().snapshot->seq != eng.n; ++i) {   // (what the frame asked of it is done)
+                auto next = std::make_shared<eemacs::core::Snapshot>(*snap);
+                next->seq = eng.n;
+                eng.snap = next;
+                app.send(EngineFrame{});
+            }
+            const auto face = [&](std::size_t byte) {
+                for (const auto& r : win()->vp.text->syntax(1)) if (r.beg <= byte && byte < r.end) return static_cast<int>(r.face);
+                return 0;
+            };
+            CHECK(face(3) == 3);
+            app.send(Typed{"0"});
+            CHECK(line() == "  names = 10" && app.model().ahead.size() == 1 && face(3) == 3 && face(10) == 0);
+        }
+
         // at the end of a comment that runs to the end of the line, anything typed is more of it
         lisp(was, {1, 20}, plain_keys);
         app.send(Typed{"."});
         CHECK(line() == "  return 0;  // done." && win()->vp.text->syntax(1).back().end == 21);
+
+        // a name keeps the colour it has: that the same letters were plain once (before the language server
+        // was up) takes nothing away, or the word would blink with every letter
+        const auto type_x = [&](Syntax had, std::optional<Syntax> then) {
+            own = {{2, 7, had, 0}};
+            lisp("int main() {\n  color 0;  // done\n}\n", {1, 7}, plain_keys);
+            app.send(Typed{"x"});
+            const auto runs = win()->vp.text->syntax(1);
+            const auto shown = runs.empty() || runs[0].beg != 2 ? Syntax::text : runs[0].syntax;
+            own = {{14, 21, Syntax::comment, 0}};
+            if (then) own.insert(own.begin(), {2, 8, *then, 0});
+            lisp("int main() {\n  colorx 0;  // done\n}\n", {1, 8}, plain_keys);
+            return shown;
+        };
+        (void)type_x(Syntax::keyword, std::nullopt);   // (seen plain: `colorx' is no keyword)
+        CHECK(type_x(Syntax::keyword, std::nullopt) == Syntax::text);
+        CHECK(type_x(Syntax::property, std::nullopt) == Syntax::property);
+        CHECK(type_x(Syntax::type, std::nullopt) == Syntax::type);
+        (void)type_x(Syntax::property, Syntax::keyword);   // (and now it is one)
+        CHECK(type_x(Syntax::property, Syntax::keyword) == Syntax::keyword);
+        own.clear();
 
         // nothing is drawn ahead where Lisp names no plain key: a prompt is up, a chord waits, the file is read-only
         lisp(was, {1, 8}, "");
@@ -2038,14 +2186,102 @@ void test_prose() {
         // character references are meant, a picture's words stand for it, a footnote is at the end
         const std::string page = "> [!WARNING]\n> Mind the *gap*\n>\n> - in it\n> > deeper\n\n1. first\n\n   under it\n\n   ```c\n   int x;\n   ```\n\n"
                                  "| l | c | r |\n|:--|:-:|--:|\n| 1 | 2 | 3 |\n\nAT&amp;T [docs][d] ![logo](l.png)[^n] <kbd>Esc</kbd>\n\n[d]: http://d.x\n[^n]: the note\n";
-        const mayag::Node pn = eemacs::gui::Prose{.look = l, .source = page, .column = 600, .links = true}.view(c);
+        const mayag::Node pn = eemacs::gui::Prose{.look = l, .source = page, .column = 600}.view(c);
         all.clear();
         walk(walk, pn);
         CHECK(all.find("Warning|") != std::string::npos && all.find("[!") == std::string::npos && all.find("gap") != std::string::npos);
         CHECK(all.find("deeper|") != std::string::npos && all.find("under ") != std::string::npos && all.find("int") != std::string::npos);
-        CHECK(all.find("AT&T ") != std::string::npos && all.find("docs|") != std::string::npos && all.find("\u25a3 ") != std::string::npos);
-        CHECK(all.find("[1]|") != std::string::npos && all.find("Esc|") != std::string::npos && all.find("[d]:") == std::string::npos &&
+        CHECK(all.find("AT&T ") != std::string::npos && all.find("docs|") != std::string::npos && all.find("logo|") != std::string::npos);
+        CHECK(all.find("|1|") != std::string::npos && all.find("Esc|") != std::string::npos && all.find("[d]:") == std::string::npos &&
               all.find("the ") != std::string::npos && all.find("[^n]") == std::string::npos);
+    });
+}
+
+/// DocPage: where everything on a document's page is, and what is found there.
+void test_media() {
+    std::printf("player: where its picture, bar and moments are\n");
+    using eemacs::gui::Media;
+    using eemacs::gui::MediaState;
+    using eemacs::media::Now;
+    using eemacs::media::Track;
+    Now n;
+    n.is = Now::Is::open, n.w = 1920, n.h = 1080, n.length = 100, n.paused = false, n.seekable = true;
+    n.tracks.push_back({.kind = Track::Kind::film, .id = 1, .chosen = true});
+    // a film is as large as the pane, a song's cover never
+    CHECK((Media::fit(n, {960, 900}) == mayag::Vec2{960, 540}) && (Media::fit(n, {3840, 1080}) == mayag::Vec2{1920, 1080}));
+    CHECK(Media::fit(n, {0, 0}).x == 0);
+    Now song = n;
+    song.tracks[0].cover = true;
+    CHECK(Media::fit(song, {1400, 1000}).x <= 340 && Media::fit(song, {300, 200}).x == 0);
+    // the time line is in the bar, the bar in the pane; its ends are the film's
+    for (const mayag::Vec2 pane : {mayag::Vec2{260, 160}, mayag::Vec2{900, 700}, mayag::Vec2{2500, 1300}}) {
+        const bool whole = pane.x > 2000;
+        const auto b = Media::bar(pane, whole), l = Media::line(pane, whole);
+        CHECK(b.origin.x >= 0 && b.right() <= pane.x && b.bottom() <= pane.y && l.origin.x > b.origin.x && l.right() < b.right() && l.bottom() < b.bottom());
+        MediaState s;
+        s.whole = whole;
+        s.now = std::make_shared<const Now>(n);
+        s.over = mayag::Vec2{l.origin.x + l.size.x / 2, l.origin.y + 5};
+        CHECK(Media::moment(s, pane) && std::abs(*Media::moment(s, pane) - 50) < 1);
+        s.over = mayag::Vec2{l.origin.x + 5, l.origin.y - 30};
+        CHECK(!Media::moment(s, pane));
+        // it steps aside while a film plays and the pointer rests, and only then (on the whole screen as in a pane)
+        s.moved = 10;
+        CHECK(Media::bar_shown(s, pane, 11) && !Media::bar_shown(s, pane, 11 + Media::kRest));
+        s.over = mayag::Vec2{b.origin.x + 20, b.origin.y + 60};
+        CHECK(Media::bar_shown(s, pane, 100));
+        s.over.reset();
+        n.paused = true, s.now = std::make_shared<const Now>(n), n.paused = false;
+        CHECK(Media::bar_shown(s, pane, 100));
+        s.now = std::make_shared<const Now>(song);
+        CHECK(Media::bar_shown(s, pane, 100));
+    }
+}
+
+void test_doc_page() {
+    std::printf("document page: set for its width, and read back\n");
+    using eemacs::gui::DocPage;
+    namespace md = eemacs::core::markdown;
+    const std::string text = "# Title\n\nSome *words* that go on for long enough to need a second line in a narrow page, and `code` too, "
+                             "https://an.address/that/is/much/longer/than/any/line/of/a/narrow/page/can/be/without/being/cut/somewhere.\n\n"
+                             "- one\n- [x] two\n  1. three\n\n> [!TIP]\n> do it\n\n| a | b | c |\n|---|:-:|--:|\n| 1 | `2 MB` | a longer cell with several words in it |\n\n"
+                             "```py\ndef f(x):\n    return x\n```\n\n<details><summary>More</summary>\n\nhidden [link](#title)\n\n</details>\n\n\u65e5\u672c\u8a9e\u306e\u6587\u7ae0\u306f\u7a7a\u767d\u304c\u306a\u3044\u306e\u3067\u3069\u3053\u3067\u3082\u6298\u308a\u8fd4\u305b\u308b\u3002\n\nlast\n";
+    with_app([&](auto& app) {
+        const auto& c = mayag::ctx();
+        const auto& l = app.model().look;
+        const auto doc = md::parse(text);
+        for (const float w : {240.0f, 400.0f, 760.0f}) {
+            const std::set<int> folds{0};
+            const DocPage p = DocPage::of(c, doc, {.look = l, .column = w, .document = true});
+            const DocPage open = DocPage::of(c, doc, {.look = l, .column = w, .document = true, .folds = &folds});
+            CHECK(p.height > 100 && open.height > p.height && open.links.size() == p.links.size() + 1);
+            CHECK(!p.words.contains("hidden") && open.words.contains("hidden") && p.anchors.contains("title"));
+            bool inside = true, ordered = true, same = true;
+            for (const auto& r : open.runs) inside &= r.x >= -4 && r.x + r.w <= w + 12 && r.y >= -4 && r.y + r.h <= open.height + 8;
+            for (const auto& b : open.boxes) inside &= b.r.left() >= -5 && b.r.right() <= w + 6;
+            for (std::size_t i = 1; i < open.parts.size(); ++i) ordered &= open.parts[i].top >= open.parts[i - 1].bottom - 0.5f && open.parts[i].line >= open.parts[i - 1].line;
+            CHECK(inside);
+            CHECK(ordered);
+            for (std::size_t i = 0; i < open.runs.size(); i += 3) {   // the pointer on a run's first letter finds it
+                const auto& r = open.runs[i];
+                same &= r.len == 0 || open.letter(c, {r.x + 0.5f, r.y + r.h / 2}) == r.at;
+            }
+            CHECK(same);
+            const auto at = static_cast<std::uint32_t>(open.words.find("words"));
+            const auto word = open.word(at + 2);
+            CHECK(word.first == at && word.second == at + 5);
+            CHECK(open.behind(c, at, at + 5, 0, open.height).size() == 1 && open.behind(c, 0, static_cast<std::uint32_t>(open.words.size()), 0, open.height).size() > 8);
+            CHECK(open.y_of(0) == 0 && open.y_of(2) > 0 && open.y_of(1000) >= open.y_of(8));
+            const auto& last = open.parts[open.parts.size() - 2];
+            CHECK(static_cast<int>(open.line_of(last.top + 1)) == last.line && open.words.contains("1\t2 MB\ta longer"));
+            CHECK(std::ranges::count_if(open.parts, [](const auto& x) { return x.check.width() > 0 && x.done; }) == 1);
+            CHECK(std::ranges::count_if(open.parts, [](const auto& x) { return x.code.starts_with("def f"); }) == 1);
+        }
+        // a picture in a table is made smaller before the words beside it are cut
+        const eemacs::gui::DocPictures pics{{"p.png", {.file = "/p.png", .handle = 1, .w = 1600, .h = 1000}}};
+        const DocPage t = DocPage::of(c, md::parse("| Format | Picture |\n|---|---|\n| JPEG | ![x](p.png) |\n"), {.look = l, .column = 400, .document = true, .pictures = &pics});
+        CHECK(t.pics.size() == 1 && t.pics[0].r.width() > 200 && t.pics[0].r.right() <= 400);
+        CHECK(std::ranges::count_if(t.runs, [&](const auto& r) { return std::string_view(t.words).substr(r.at, r.len) == "Format"; }) == 1);
     });
 }
 
@@ -2168,15 +2404,175 @@ void test_drop_zones() {
           DropZone::side(W::below) == "below" && DropZone::side(W::centre).empty() && DropZone::side(W::strip).empty());
 }
 
+/// A table's and a PDF's places: what the pointer is on is what was drawn there.
+void test_previews() {
+    std::printf("previews: a table's cells and a PDF's pages are where they are drawn\n");
+    using K = Table::Hit::Kind;
+    Look l;
+    l.theme = &themes::eemacs_mocha;
+    const mayag::Vec2 pane{600, 400};
+    TableState s;
+    std::string text = "id,name\n";
+    for (int i = 0; i < 5000; ++i) text += std::to_string(i) + ",somebody\n";
+    s.view.show(eemacs::core::Document::from(text, eemacs::core::Lang::plain), "a.csv", nullptr);
+    CHECK(s.view.sheet() && s.view.sheet()->rows() == 5000);
+    const auto first = [&](K kind) {   // the first point of the pane that is `kind`
+        for (float y = 1; y < pane.y; y += 3)
+            for (float x = 1; x < pane.x; x += 3)
+                if (const auto h = Table::at(s, l, pane, {x, y}); h.kind == kind) return std::optional(h);
+        return std::optional<Table::Hit>();
+    };
+    CHECK(first(K::name) && first(K::name)->col == 0 && first(K::edge) && first(K::number) && first(K::down) && !first(K::across));
+    CHECK(first(K::cell) && first(K::cell)->row == 0 && first(K::cell)->col == 0);
+    for (const int row : {4999, 0, 2500}) {   // wherever the cell picked is, it comes into sight
+        s.view.pick(row, 1);
+        Table::reveal(s, l, pane);
+        bool seen = false;
+        for (float y = 1; y < pane.y; y += 3) seen |= Table::at(s, l, pane, {150, y}).kind == K::cell && Table::at(s, l, pane, {150, y}).row == row;
+        CHECK(seen);
+    }
+    Table::scroll_by(s, l, pane, {0, -1e9f});
+    const double end = s.top;
+    CHECK(end > 4900 && end < 5000);
+    Table::drag_thumb(s, l, pane, true, 0.0f, 1e6f);
+    CHECK(std::abs(s.top - end) < 0.01);
+    Table::scroll_by(s, l, pane, {0, 1e9f});
+    CHECK(s.top == 0 && s.left == 0);
+
+    PagesState p;
+    p.resize(std::vector<mayag::Vec2>(3000, {600, 800}));
+    p.sizes[7] = {900, 500};   // a wide one among them
+    p.resize(p.sizes);
+    for (const int i : {0, 6, 7, 8, 1500, 2999}) {
+        const auto r = Pages::place(p, pane, i);
+        const auto at = Pages::seen(p, pane, r.origin.y + 1);
+        CHECK(at.first == i && at.second >= i && r.origin.x >= Pages::kPad && r.origin.x + r.size.x <= pane.x);
+    }
+    CHECK(Pages::place(p, pane, 8).origin.y > Pages::place(p, pane, 7).origin.y + Pages::place(p, pane, 7).size.y);
+    auto w = std::make_shared<PageWords>();
+    w->text = "one two\nthree";
+    for (std::size_t i = 0; i < w->text.size(); ++i) {
+        w->starts.push_back(i);
+        const float x = i < 8 ? static_cast<float>(i) * 10 : static_cast<float>(i - 8) * 10;
+        w->boxes.push_back({{100 + x, i < 8 ? 100.0f : 130.0f}, {w->text[i] == '\n' ? 0.0f : 10.0f, 12}});
+    }
+    p.words[0] = w;
+    const float k = Pages::scale(p, pane);
+    const auto spot = [&](float x, float y) { const auto r = Pages::place(p, pane, 0); return Pages::letter(p, pane, {r.origin.x + x * k, r.origin.y + y * k}); };
+    CHECK(spot(152, 106) && spot(152, 106)->second == 5);
+    Pages::pick_word(p, *spot(152, 106));
+    CHECK(Pages::selected(p) == "two");
+    p.from = spot(101, 106), p.to = spot(400, 136);
+    CHECK(Pages::selected(p) == "one two\nthree");
+    Pages::pick_line(p, *spot(152, 106));
+    CHECK(Pages::selected(p) == "one two");
+
+    // two beside each other, and with the cover alone
+    using Side = PagesState::Side;
+    p.side = Side::cover, p.relay();
+    CHECK(p.row(0) == 0 && p.row(1) == 1 && p.row(2) == 1 && p.first(1) == 1 && p.last_of(0) == 0 && p.last_of(p.row(2999)) == 2999);
+    const auto left = Pages::place(p, pane, 1), right = Pages::place(p, pane, 2);
+    CHECK(left.origin.y == right.origin.y && right.origin.x == left.origin.x + left.size.x + Pages::kGap && Pages::place(p, pane, 3).origin.y > left.origin.y + left.size.y);
+    CHECK(Pages::page_at(p, pane, {right.origin.x + 5, right.origin.y + 5}) == 2 && Pages::page_at(p, pane, {left.origin.x + 5, left.origin.y + 5}) == 1);
+    p.side = Side::two, p.relay();
+    CHECK(p.row(1) == 0 && p.first(1) == 2);
+    p.side = Side::one, p.turns = 1, p.relay();
+    CHECK(p.shown(0) == (mayag::Vec2{800, 600}));
+    for (int t = 0; t < 4; ++t) {   // a point turned with its page, and back
+        const mayag::Vec2 size{600, 800}, at = Pages::turned({{100, 50}, {0, 0}}, size, t).origin, back = Pages::unturned(at, size, t);
+        CHECK(back == (mayag::Vec2{100, 50}));
+    }
+    CHECK(Pages::turned({{0, 0}, {10, 20}}, {600, 800}, 1) == (mayag::Rect{{780, 0}, {20, 10}}));
+    p.turns = 0, p.relay();
+
+    // zoomed, what is under the pointer stays there; back and forward
+    mayag::ScrollState sc;
+    sc.viewport = pane;
+    p.go = PagesState::Place{1500, 100, true};
+    Pages::arrive(p, sc);
+    CHECK(!p.go && Pages::here(p, sc).page == 1500 && std::abs(Pages::here(p, sc).y - 100) < 1);
+    const auto part = [&] { const auto q = Pages::place(p, pane, 1500); return (sc.offset.y + 90 - q.origin.y) / q.size.y; };
+    const float was = part();
+    Pages::rescale(p, sc, {200, 90}, [&] { p.zoom = 3; });
+    CHECK(std::abs(part() - was) < 0.002f);
+    Pages::jump(p, sc, {20});
+    Pages::arrive(p, sc);
+    Pages::travel(p, sc, true);
+    Pages::arrive(p, sc);
+    CHECK(Pages::here(p, sc).page == 1500 && p.back.empty() && p.ahead.size() == 1);
+    Pages::travel(p, sc, false);
+    CHECK(p.go && p.back.size() == 1 && p.ahead.empty());
+
+    // the outline: what is folded, and where a page is in it
+    p.outline = {{0, 0, 0, true, "a"}, {1, 2, 0, false, "b"}, {2, 3, 0, false, "c"}, {0, 9, 0, false, "d"}};
+    CHECK(PagesPanel::headings(p) == (std::vector<int>{0, 1, 3}));
+    CHECK(PagesPanel::section(p, 1) == 0 && PagesPanel::section(p, 5) == 2 && PagesPanel::section(p, 100) == 3);
+    CHECK(PagesPanel::chapter(p, {5}) == 0 && PagesPanel::chapter(p, {9, 1}) == 3);
+    CHECK(PagesPanel::chapter_by(p, {5}, 1) == 3 && PagesPanel::chapter_by(p, {12}, 1) == -1);
+    CHECK(PagesPanel::chapter_by(p, {12}, -1) == 3 && PagesPanel::chapter_by(p, {9, 1}, -1) == 0 && PagesPanel::chapter_by(p, {0, 1}, -1) == -1);
+    p.outline = {{0, 0, 0, true, "the book"}, {1, 2, 50, false, "a"}, {1, 2, 400, false, "b"}};   // (one title over all of it)
+    CHECK(PagesPanel::chapter(p, {2, 60}) == 1 && PagesPanel::chapter(p, {2, 500}) == 2 && PagesPanel::chapter_by(p, {2, 60}, 1) == 2);
+}
+
+/// A PDF's process, played by this program: a page, a word nobody knows, a form, and it is gone.
+int pdf_stand_in() {
+    const auto say = [](const std::string& head, const std::string& bytes) { std::printf("%s %zu\n", head.c_str(), bytes.size()); std::fwrite(bytes.data(), 1, bytes.size(), stdout); };
+    std::string b;
+    const auto put = [&](auto v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); };
+    const auto text = [&](std::string_view s) { put(static_cast<std::uint32_t>(s.size())); b += s; };
+    put(600.0f), put(800.0f);
+    say("sizes 1 0 0", b);
+    say("sparkle 1 2 3", "what\nis this");
+    b.clear();
+    put(0u), put(1u);                        // no marks, a field
+    put(7u), put(4u);
+    for (const float v : {10.0f, 20.0f, 30.0f, 40.0f}) put(v);
+    put(1u | 4u);
+    text("Red"), put(2u), text("Red"), text("Blue");
+    say("marks 0 1 0", b);
+    say("changed 0 0 0", "The file is read-only");
+    return 0;
+}
+void test_pdf_replies() {
+    std::printf("a PDF's process: what it says, and its end\n");
+    using What = eemacs::app::pdf::Said::What;
+    auto reader = std::make_unique<eemacs::app::pdf::Reader>("any.pdf", [] {});
+    std::vector<eemacs::app::pdf::Said> said;
+    for (int i = 0; i < 2000 && (said.empty() || said.back().what != What::ended); ++i) {
+        for (auto& s : reader->settle()) said.push_back(std::move(s));
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(said.size() == 4 && said[0].what == What::sizes && said[1].what == What::marks && said[2].what == What::changed && said[3].what == What::ended);
+    if (said.size() != 4) return;
+    CHECK(said[1].fields.size() == 1 && said[1].fields[0].size() == 1);
+    const auto f = said[1].fields.empty() || said[1].fields[0].empty() ? eemacs::gui::PageField{} : said[1].fields[0][0];
+    CHECK(f.id == 7 && f.kind == 4 && f.on && !f.fixed && f.lines && !f.secret && f.says == "Red" && f.choices == (std::vector<std::string>{"Red", "Blue"}));
+    CHECK(said[2].w == 0 && said[2].why == "The file is read-only");
+#if defined(__unix__) || defined(__APPLE__)
+    // what is opened after its end is not what closing it hangs up on
+    int pair[2] = {-1, -1};
+    CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    reader->ask("outline");
+    reader.reset();
+    char c = 0;
+    CHECK(::send(pair[0], "x", 1, MSG_NOSIGNAL | MSG_DONTWAIT) == 1 && ::recv(pair[1], &c, 1, MSG_DONTWAIT) == 1 && c == 'x');
+    CHECK(::send(pair[1], "y", 1, MSG_NOSIGNAL | MSG_DONTWAIT) == 1 && ::recv(pair[0], &c, 1, MSG_DONTWAIT) == 1 && c == 'y');
+    ::close(pair[0]), ::close(pair[1]);
+#endif
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--pdf-pages") return pdf_stand_in();
     test_target_codec();
     test_widgets();
     test_drop_zones();
     test_themes();
     test_wrapped_height();
     test_lisp_pictures();
+    test_picture_zoom();
+    test_picture_turns();
     test_steady_popup();
     test_lisp_faces();
     test_tree_algebra();
@@ -2202,6 +2598,10 @@ int main() {
     test_sticky_lines();
     test_minimap();
     test_prose();
+    test_doc_page();
+    test_media();
+    test_previews();
+    test_pdf_replies();
     std::printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

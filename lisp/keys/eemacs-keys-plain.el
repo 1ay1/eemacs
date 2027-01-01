@@ -76,16 +76,36 @@ header no open file has read)."
                     out)))))
       (nreverse out))))
 
+(defun eemacs--pick-place (items prompt &optional alist)
+  "Go to one of ITEMS (xref's), asked for with PROMPT: a file's together, in the order of its lines.
+A lone one isn't asked about.  ALIST is as xref gives it."
+  (let ((root (expand-file-name (eemacs-search--root))) (seen (make-hash-table :test 'equal)) (files nil) rows)
+    (dolist (x items)
+      (let* ((loc (xref-item-location x)) (group (or (xref-location-group loc) "")) (line (or (xref-location-line loc) 1))
+             (file (if (file-in-directory-p (expand-file-name group) root) (file-relative-name (expand-file-name group) root) (abbreviate-file-name group))))
+        (unless (gethash (cons file line) seen)   ; (twice on a line is one place to look at)
+          (puthash (cons file line) t seen)
+          (unless (member file files) (push file files))
+          (push (list (format "%s:%d:%s" file line (string-trim (substring-no-properties (xref-item-summary x)))) (length (member file files)) line x) rows))))
+    (setq rows (sort (nreverse rows) (lambda (a b) (or (< (nth 1 a) (nth 1 b)) (and (= (nth 1 a) (nth 1 b)) (< (nth 2 a) (nth 2 b)))))))
+    (when-let* ((pick (if (cdr rows)
+                          (let ((completion-styles '(basic substring)) (completion-ignore-case t))
+                            (assoc (completing-read prompt
+                                                    (lambda (text pred action)
+                                                      (if (eq action 'metadata) '(metadata (category . uses) (display-sort-function . identity))
+                                                        (complete-with-action action rows text pred)))
+                                                    nil t)
+                                   rows))
+                        (car rows))))
+      (xref-push-marker-stack)
+      (xref-pop-to-location (nth 3 pick) (alist-get 'display-action alist)))))
+
 (defun eemacs--show-uses (fetcher alist)
   "Pick one of the uses FETCHER finds.  When the language server knows of none
 but this very line, the project is searched for the name as a word."
   (let* ((uses (funcall fetcher)) (at (and uses (null (cdr uses)) (xref-location-marker (xref-item-location (car uses))))))
     (if (not (and at (eq (marker-buffer at) (current-buffer)) (= (line-number-at-pos at) (line-number-at-pos))))
-        ;; (xref's own prompt is "Choose definition", whatever is listed)
-        (cl-letf* ((read (symbol-function 'completing-read))
-                   ((symbol-function 'completing-read)
-                    (lambda (_prompt &rest args) (apply read (if eemacs-beginner "Where it is used: " "Choose reference: ") args))))
-          (xref-show-definitions-completing-read (lambda () uses) alist))
+        (eemacs--pick-place uses (if eemacs-beginner "Where it is used: " "Choose reference: ") alist)
       (let* ((name (thing-at-point 'symbol t)) (found (and eemacs-beginner (eemacs--text-uses name))))
         (if (not found) (message "No other uses found")
           (let ((r (assoc (apply #'eemacs--choose (format "%s, by searching the project: " name) (mapcar #'car found)) found)))
@@ -190,7 +210,12 @@ but this very line, the project is searched for the name as a word."
     ("LaTeX" latex-mode) ("Lua" lua-ts-mode lua-mode) ("Makefile" makefile-mode) ("Markdown" markdown-ts-mode markdown-mode)
     ("Org" org-mode) ("Perl" perl-mode) ("Python" python-ts-mode python-mode) ("Ruby" ruby-ts-mode ruby-mode)
     ("Rust" rust-ts-mode) ("SQL" sql-mode) ("TOML" toml-ts-mode conf-toml-mode) ("TSX" tsx-ts-mode)
-    ("TypeScript" typescript-ts-mode) ("XML" nxml-mode) ("YAML" yaml-ts-mode))
+    ("TypeScript" typescript-ts-mode) ("XML" nxml-mode) ("YAML" yaml-ts-mode)
+    ("Assembly" asm-mode) ("AWK" awk-mode) ("Batch" bat-mode) ("BibTeX" bibtex-mode) ("C#" csharp-ts-mode csharp-mode) ("Common Lisp" lisp-mode)
+    ("Diff" diff-mode) ("Less" less-css-mode) ("M4" m4-mode) ("MATLAB" octave-mode) ("Modula-2" m2-mode) ("Objective-C" objc-mode)
+    ("Pascal" pascal-mode) ("PHP" php-ts-mode eemacs-php-mode) ("PostScript" ps-mode) ("Prolog" prolog-mode) ("reStructuredText" rst-mode)
+    ("Scheme" scheme-mode) ("SCSS" scss-mode) ("Tcl" tcl-mode) ("Verilog" verilog-mode) ("VHDL" vhdl-mode)
+    ("Vue" eemacs-vue-mode) ("Svelte" eemacs-svelte-mode) ("Astro" eemacs-astro-mode))
   "(NAME MODE...): the languages to choose from, each with its modes, best first.")
 
 (defun eemacs--language-mode (modes)
@@ -205,15 +230,16 @@ but this very line, the project is searched for the name as a word."
 (defun eemacs-choose-language ()
   "Choose the language this file is highlighted and checked as."
   (interactive)
-  (let* ((offered (seq-filter (lambda (l) (eemacs--language-mode (cdr l)))
-                              (append eemacs--languages (eemacs--code-language-modes))))
+  (let* ((rest (and (fboundp 'eemacs--more-languages) (eemacs--more-languages)))   ; (NAME ID ...) each: their modes are made when wanted
+         (offered (append (seq-filter (lambda (l) (eemacs--language-mode (cdr l))) (append eemacs--languages (eemacs--code-language-modes)))
+                          rest))
          (completion-ignore-case t)
          (names (sort (delete-dups (mapcar #'car offered)) #'string-collate-lessp))
          (name (completing-read "Language: "
                                 (lambda (s p a) (if (eq a 'metadata) '(metadata (display-sort-function . identity))
                                                   (complete-with-action a names s p)))
                                 nil t))
-         (mode (eemacs--language-mode (cdr (assoc name offered)))))
+         (of (assoc name offered)) (mode (if (stringp (nth 1 of)) (eemacs--more-mode of) (eemacs--language-mode (cdr of)))))
     (when mode
       (funcall mode)
       (eemacs--maybe-eglot)

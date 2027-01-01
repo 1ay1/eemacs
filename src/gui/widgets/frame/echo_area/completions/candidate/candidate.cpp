@@ -80,7 +80,7 @@ Node CandidateCard::view(const Ctx& c) const {
     const KeyChord keys{.look = l, .keys = cand.keys.value_or(""), .lit = selected};
     if (cand.keys) room -= keys.width(c) + kGap;
     // a long name leaves its note some room, and has all it needs up to there
-    const float note_w = cand.annotation.empty() ? 0.0f : l.advance(c, cand.annotation, l.ui_small) + kGap + 2;
+    const float note_w = cand.annotation.empty() ? 0.0f : l.advance(c, cand.annotation, l.ui_small) + 2 * kGap + 2;   // (the spacer after it has a gap too)
     const float name_max = std::max(60.0f, room - std::min(note_w, room * 0.3f));
     cells.push_back((h(node(MatchedText{.text = cand.text, .matches = &cand.matches, .size = l.ui + 0.5f, .base = face::fg_default, .hit = face::fg_accent}.view(c))) |
                      max_size(name_max, 100) | min_size(0, 0) | clip).build());

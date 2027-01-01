@@ -6,6 +6,12 @@
 
 #include <cstdio>
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <random>
 #include <string>
 
 #include <maya/core/hit.hpp>
@@ -620,9 +626,295 @@ void test_typing() {
     CHECK(msg && msg->text.find("read-only") != std::string::npos);
 }
 
+constexpr std::string_view kDocument = R"(# A title that is long enough to be wrapped where it is narrow
+
+Words with **bold**, `code`, a [link](https://example.com) and [another](#tables) in a line that wraps. 日本語の文章は、どこで改行してもよいのです。🎉
+
+- [ ] to do
+- [x] done
+  - nested
+
+> [!NOTE]
+> Useful to know.
+
+```cpp
+int main() { return 0; }   // and a comment that makes the line longer than sixty cells
+```
+
+## Tables
+
+| Name | Amount | What it is for |
+|:-----|-------:|:--------------:|
+| `alpha` | 1 | The first of them, with rather a lot to say about itself |
+| 日本語 | 1,000 | short |
+
+$$\frac{a+b}{2}$$
+
+<details>
+<summary>More</summary>
+
+Hidden words.
+
+</details>
+)";
+
+[[nodiscard]] std::string row_text(const document::Row& r) {
+    std::string s;
+    for (const auto& g : r.segs) s += g.text;
+    return s;
+}
+/// The cells of `s` that hold one of `signs`.
+[[nodiscard]] std::vector<int> cells_of(std::string_view s, std::initializer_list<std::string_view> signs) {
+    std::vector<int> out;
+    for (std::size_t i = 0; i < s.size(); ++i)
+        for (const auto g : signs)
+            if (s.substr(i).starts_with(g)) out.push_back(width_of(s.substr(0, i)));
+    return out;
+}
+
+void test_document_layout() {
+    std::printf("document: rows fit, borders line up, links and boxes are there to click\n");
+    using Kind = document::Act::Kind;
+    const auto blocks = eemacs::core::markdown::parse(kDocument);
+    for (const int width : {30, 60, 120}) {
+        const auto l = document::lay_out(blocks, width);
+        int widest = 0, tables = 0;
+        std::vector<int> border;
+        bool straight = true, hidden = true;
+        for (const auto& r : l.rows) {
+            const std::string s = row_text(r);
+            widest = std::max(widest, document::width_of(r.segs));
+            hidden &= s.find("Hidden") == std::string::npos;
+            if (s.find("┌") != std::string::npos) border = cells_of(s, {"┌", "┬", "┐"}), ++tables;
+            else if (s.find("├") != std::string::npos) straight &= cells_of(s, {"├", "┼", "┤"}) == border;
+            else if (s.find("│") != std::string::npos) straight &= cells_of(s, {"│"}) == border;
+            else if (s.find("└") != std::string::npos) straight &= cells_of(s, {"└", "┴", "┘"}) == border;
+        }
+        CHECK(widest <= width);
+        CHECK(tables == 1 && border.size() == 4 && straight);
+        CHECK(hidden);
+        // each act is found again by the cells it is drawn on
+        std::vector<bool> found(l.acts.size());
+        for (int r = 0; r < static_cast<int>(l.rows.size()); ++r)
+            for (int x = 0; x < width; ++x)
+                if (const int a = l.act_at(r, x); a >= 0) found[static_cast<std::size_t>(a)] = true;
+        CHECK(std::ranges::all_of(found, [](bool b) { return b; }));
+        CHECK(std::ranges::count(l.acts, Kind::link, &document::Act::kind) == 2);
+        CHECK(std::ranges::count(l.acts, Kind::task, &document::Act::kind) == 2);
+        CHECK(std::ranges::count(l.acts, Kind::fold, &document::Act::kind) == 1);
+        const auto task = std::ranges::find(l.acts, Kind::task, &document::Act::kind);
+        CHECK(task != l.acts.end() && task->line == 4);
+        CHECK(l.anchors.contains("tables") && row_text(l.rows[static_cast<std::size_t>(l.anchors.at("tables"))]).find("Tables") != std::string::npos);
+        CHECK(std::ranges::is_sorted(l.marks));
+    }
+    // a fold turned shows what is in it
+    // a diagram is drawn, in the middle; one of a kind that can't be is its text
+    const auto drawn = [](std::string_view src) {
+        std::string all;
+        for (const auto& r : document::lay_out(eemacs::core::markdown::parse(src), 60).rows) all += row_text(r) + '\n';
+        return all;
+    };
+    CHECK(drawn("```mermaid\nflowchart LR\nA[One] --> B(Two)\n```\n").contains("│ One ├─────▶│ Two │"));
+    CHECK(drawn("```mermaid\ntimeline\n2001 : a\n```\n").contains("2001 : a"));
+    const auto open = document::lay_out(blocks, 60, {document::fold_keys(blocks).back().empty() ? "More#0" : document::fold_keys(blocks).back()});
+    CHECK(std::ranges::any_of(open.rows, [](const auto& r) { return row_text(r).find("Hidden words.") != std::string::npos; }));
+    CHECK(document::inline_math("\\frac{a+b}{2}") == "(a+b)/2" || document::inline_math("\\frac{a+b}{2}") == "(a + b)/2");
+    // what the typesetter doesn't know, or half a formula, is shown as it was written
+    for (const std::string_view bad : {"\\foo{x}", "\\frac{a"}) {
+        CHECK(document::inline_math(bad) == bad);
+        const auto rows = document::display_math(bad);
+        CHECK(rows.size() == 1 && rows[0].size() == 1 && rows[0][0].text == bad);
+    }
+    CHECK(document::display_math("\\frac{a}{b}").size() == 3);
+    // a picture has its rows from the start, words beside it stand at its foot, and it never outgrows its column
+    CHECK((fit_picture(1200, 800, 60, 12, {10, 20}) == PictureBox{36, 12, 360, 240}));
+    CHECK((fit_picture(30, 20, 60, 12, {10, 20}) == PictureBox{3, 1, 30, 20}));
+    const auto placing = [](const eemacs::core::markdown::Span& s, int most) -> std::optional<document::Place> {
+        if (s.link == "none.png") return std::nullopt;
+        return document::Place{s.link, fit_picture(1200, 800, most, 12, {10, 20})};
+    };
+    for (const int width : {20, 60}) {
+        const auto l = document::lay_out(eemacs::core::markdown::parse(
+            "[![Go](a.png)](https://example.com)\n\n- so ![b](b.png)\n\n| P |\n|:-|\n| ![c](c.png) |\n\n![Words for it](none.png)\n"), width, {}, placing);
+        CHECK(l.pictures.size() == 3);
+        std::vector<int> next(l.pictures.size(), 0);
+        bool in_order = true, fits = true, linked = true;
+        std::string all;
+        for (std::size_t r = 0; r < l.rows.size(); ++r) {
+            all += row_text(l.rows[r]) + '\n';
+            fits &= document::width_of(l.rows[r].segs) <= width;
+            int x = 0;
+            for (const auto& s : l.rows[r].segs) {
+                if (s.pic >= 0) {
+                    const auto p = static_cast<std::size_t>(s.pic);
+                    in_order &= s.slice == next[p]++ && width_of(s.text) == l.pictures[p].box.cols;
+                    const int a = l.act_at(static_cast<int>(r), x);
+                    if (p == 0) linked &= a >= 0 && l.acts[static_cast<std::size_t>(a)].to == "https://example.com";
+                }
+                x += width_of(s.text);
+            }
+        }
+        CHECK(in_order && fits && linked);
+        for (std::size_t p = 0; p < next.size(); ++p) CHECK(next[p] == l.pictures[p].box.rows);
+        CHECK(all.find("\u2022 so") != std::string::npos && all.find("Words for it") != std::string::npos);
+    }
+    // in blocks: two pixels a cell, what is clear shows the page
+    const auto p = maya::graphics::make({2, 4, {255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255,
+                                                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}, 2, 2, {1, 2}, 0x102030, maya::graphics::Support::blocks);
+    CHECK(p && p->blocks.size() == 4 && p->blocks[2].bg == 0x102030);
+    const auto cells = maya::render_to_string((maya::dsl::box()(maya::picture(p)) | maya::dsl::width(2) | maya::dsl::height(2)).build(), 2);
+    CHECK(cells.starts_with("\u2580\u2580") || cells.starts_with("\u2584\u2584"));
+}
+
+/// A GIF of two frames, red then green, 20 ms each, for ever.
+constexpr std::string_view kBlink(
+    "GIF89a\x02\0\x01\0\x80\0\0\xFF\0\0\0\xFF\0"
+    "!\xFF\x0BNETSCAPE2.0\x03\x01\0\0\0"
+    "!\xF9\x04\0\x02\0\0\0,\0\0\0\0\x02\0\x01\0\0\x02\x02\x04\x0A\0"
+    "!\xF9\x04\0\x02\0\0\0,\0\0\0\0\x02\0\x01\0\0\x02\x02\x4C\x0A\0;", 85);
+
+void test_places_under_strings() {
+    std::printf("text: a click where Lisp shows something else than the text\n");
+    using namespace eemacs::core;
+    auto text = std::make_shared<Text>();
+    text->doc = eemacs::core::Document::from("<<<<<<< HEAD\nint f(int x) {\n  a;\n  b;\n}\nend", Lang::plain);
+    const std::vector<DisplayEdit> edits{
+        {.beg = {0, 0}, .end = {0, 1}, .text = " Yours "}, {.beg = {0, 1}, .end = {0, 2}, .text = " "}, {.beg = {0, 2}, .end = {0, 3}, .text = " Theirs "},
+        {.beg = {1, 6}, .end = {1, 6}, .text = "x: "},   // a hint
+        {.beg = {1, 13}, .end = {4, 0}, .text = "..."},  // a fold: its lines take no row
+    };
+    Viewport vp;
+    vp.text = text;
+    vp.display = DisplayMap::build(edits, text->doc);
+    const auto at = [&](int x, int y) { return TextArea::pos_at(vp, Cell{x, y}); };
+    CHECK(at(0, 0) == (Pos{0, 0}) && at(6, 0) == (Pos{0, 0}) && at(7, 0) == (Pos{0, 1}) && at(8, 0) == (Pos{0, 2}) && at(15, 0) == (Pos{0, 2}) && at(16, 0) == (Pos{0, 3}));
+    CHECK(at(99, 0) == (Pos{0, 12}));
+    CHECK(at(5, 1) == (Pos{1, 5}) && at(6, 1) == (Pos{1, 6}) && at(8, 1) == (Pos{1, 6}) && at(9, 1) == (Pos{1, 6}) && at(10, 1) == (Pos{1, 7}));
+    CHECK(at(1, 2) == (Pos{5, 1}) && at(0, 9).line == 5);   // the row under the fold
+    vp.display = nullptr;
+    CHECK(at(1, 2) == (Pos{2, 1}));
+}
+
+void test_moving_pictures() {
+    std::printf("pictures: one that moves plays, and waits for who draws it\n");
+    namespace gfx = maya::graphics;
+    gfx::reset(gfx::Support::blocks);
+    const auto file = std::filesystem::temp_directory_path() / ("eemacs-blink-" + std::to_string(std::random_device{}()) + ".gif");
+    std::ofstream(file, std::ios::binary) << kBlink;
+    auto& all = pictures();
+    CHECK(all.info(file.string()).ok());
+    std::condition_variable rang;
+    std::mutex mu;
+    int rings = 0;
+    all.on_ready([&] { std::lock_guard lk(mu); ++rings; rang.notify_all(); });
+    const PictureBox box = fit_picture(2, 1, 10, 10, {2, 1});
+    const auto player = all.play(file.string());
+    CHECK(player != nullptr);
+    // what is drawn next, and the ring that said so
+    const auto next = [&] {
+        auto p = player->frame(box);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        std::unique_lock lk(mu);
+        while (!p && std::chrono::steady_clock::now() < until) {
+            rang.wait_for(lk, std::chrono::milliseconds(20));
+            lk.unlock();
+            p = player->frame(box);
+            lk.lock();
+        }
+        return p ? p->blocks.at(0).bg : 0u;
+    };
+    if (player) {
+        CHECK(next() == 0xFF0000 && next() == 0x00FF00 && next() == 0xFF0000);
+        CHECK(player->playing() == true);
+        player->toggle();
+        CHECK(player->playing() == false);
+        (void)player->frame(box);   // (one may have been made already)
+        std::unique_lock lk(mu);
+        const int before = rings;
+        CHECK(!rang.wait_for(lk, std::chrono::milliseconds(100), [&] { return rings > before + 1; }));
+        lk.unlock();
+        player->toggle();
+        CHECK(next() != 0);
+        // nobody comes for the next one: no more than one is made
+        lk.lock();
+        const int left = rings;
+        CHECK(!rang.wait_for(lk, std::chrono::milliseconds(200), [&] { return rings > left + 1; }));
+    }
+    all.on_ready({});
+    std::filesystem::remove(file);
+    gfx::reset();
+}
+
+void test_document_state() {
+    std::printf("document: scrolls, goes to headings, opens folds\n");
+    std::string src(kDocument);
+    for (int i = 0; i < 100; ++i) src += "\nParagraph " + std::to_string(i) + ".\n";
+    src += "\n## Last one\n";
+    const auto text = Text::make(src, eemacs::core::Lang::markdown);
+    DocState d;
+    d.show(*text, 80, 20);
+    CHECK(d.top() == 0);
+    d.scroll_by(-5);
+    CHECK(d.top() == 0);
+    d.go_to_end();
+    d.show(*text, 80, 20);
+    CHECK(d.top() == static_cast<int>(d.layout().rows.size()) - 20);
+    CHECK(d.go_to_anchor("tables") && !d.go_to_anchor("nowhere"));
+    d.show(*text, 80, 20);
+    CHECK(d.top() == d.layout().anchors.at("tables") - 1);
+    // another width: the same text stays at the top
+    const int line = d.line_under({0, 0});
+    d.show(*text, 40, 20);
+    CHECK(std::abs(d.line_under({0, 0}) - line) <= 2);
+    // Tab goes from what is on screen, and comes into view
+    d.scroll_to(0);
+    d.step(1);
+    CHECK(d.focused() && d.focused()->kind == document::Act::Kind::link && d.focused()->to == "https://example.com");
+    const auto before = d.layout().rows.size();
+    d.turn_fold("More#0");
+    CHECK(d.layout().rows.size() > before);
+}
+
 } // namespace
 
+void test_table() {
+    std::printf("table: rows and columns line up, a click finds its cell\n");
+    auto st = std::make_shared<TableState>();
+    st->view.show(eemacs::core::Document::from("name,n\nAda,\"1,200\"\n\xE6\x9D\x8E\xE5\xB0\x8F,7\nBob,30\n", eemacs::core::Lang::plain), "a.csv", nullptr);
+    CHECK(st->view.sheet() && st->view.sheet()->rows() == 3);
+    using namespace maya::dsl;
+    const auto drawn = [&] { return maya::render_to_string((box()(Table{.window = WindowId{1}, .state = st}.build()) | width(60) | height(8)).build(), 60); };
+    std::string s = drawn();
+    CHECK(s.find("name") < s.find("Ada") && s.find("Ada") < s.find("Bob") && s.find("1,200") != std::string::npos && s.find('"') == std::string::npos);
+    CHECK(s.find("Row 1 of 3") != std::string::npos);
+    using K = TableState::Hit::Kind;
+    CHECK(st->at({6, 0}).kind == K::name && st->at({6, 0}).col == 0 && st->at({6, 2}).kind == K::cell && st->at({6, 2}).row == 1 && st->at({1, 1}).kind == K::number);
+    CHECK(st->at({6, 6}).kind == K::nothing);
+    st->view.sort(1);
+    s = drawn();
+    CHECK(s.find("Bob") < s.find("Ada"));   // 7, 30, 1,200
+}
+
+void test_preview_button() {
+    std::printf("preview button: always in sight, however many tabs\n");
+    using namespace maya::dsl;
+    using Offer = eemacs::core::BufferView::Offer;
+    std::vector<TabLine::Tab> many;
+    for (int i = 0; i < 20; ++i) many.push_back({"file" + std::to_string(i) + ".md", false});
+    const auto drawn = [&](Offer o) { return maya::render_to_string((box()(TabLine{.window = WindowId{1}, .tabs = many, .preview = o}.build()) | width(60) | height(1)).build(), 60); };
+    CHECK(drawn(Offer::none).find("Preview") == std::string::npos);
+    CHECK(drawn(Offer::beside).find("file0.md") < drawn(Offer::beside).find("Preview") && drawn(Offer::beside).find("Preview") != std::string::npos);
+    CHECK(drawn(Offer::shown).find("Preview") != std::string::npos);
+    CHECK(drawn(Offer::text).find("Text") != std::string::npos);
+}
+
 int main() {
+    test_table();
+    test_preview_button();
+    test_document_layout();
+    test_places_under_strings();
+    test_moving_pictures();
+    test_document_state();
     test_click_and_multiclick();
     test_capture();
     test_hover_and_wheel();

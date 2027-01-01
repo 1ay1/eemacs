@@ -113,6 +113,9 @@ endif()
 
 # ── eemacs ─────────────────────────────────────────────────────────────────
 add_subdirectory(src/core)
+add_subdirectory(src/pictures)
+add_subdirectory(src/media)
+add_subdirectory(src/office)
 if(EEMACS_ELISP)
     add_subdirectory(src/elisp)
 endif()
@@ -127,7 +130,7 @@ endif()
 set(EEMACS_TEST_HOME ${PROJECT_BINARY_DIR}/test-home)
 file(MAKE_DIRECTORY ${EEMACS_TEST_HOME})
 file(WRITE ${EEMACS_TEST_HOME}/.gitconfig "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n")
-foreach(dir IN ITEMS core elisp gui tui)
+foreach(dir IN ITEMS core pictures media office elisp gui tui)
     if(NOT IS_DIRECTORY ${PROJECT_BINARY_DIR}/src/${dir})
         continue()   # a frontend switched off
     endif()

@@ -18,6 +18,9 @@
 #include <eemacs/gui/widgets/frame/window_tree/window/markdown/markdown.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/find_page/find_page.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/page/page.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/media/media.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/pages/pages.hpp>
+#include <eemacs/gui/widgets/frame/window_tree/window/table/table.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/web_bar/web_bar.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/web_view/web_view.hpp>
 #include <eemacs/gui/widgets/frame/window_tree/window/tab_line/tab_line.hpp>
@@ -75,6 +78,10 @@ struct Window {
     bool        panel = false;      // the terminal panel at the bottom, not a pane
     bool        markdown = false;   // its Markdown text shown as a document
     bool        picture = false;    // a picture's file, shown as one
+    std::shared_ptr<TableState> table;   // its text shown as rows and columns
+    std::shared_ptr<PagesState> pages;   // a PDF's
+    std::shared_ptr<MediaState> media;   // a film's or a song's
+    eemacs::core::BufferView::Offer preview_offer{};   // its file can be shown as something else: a button does
     /// A program's terminal drawn here instead of the buffer's text.
     std::optional<Terminal> terminal;
     /// A web page drawn here instead of the buffer's text.

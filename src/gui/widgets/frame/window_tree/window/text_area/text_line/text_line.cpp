@@ -152,7 +152,7 @@ Node TextLine::view(const Ctx&) const {
             auto rgb = [](std::uint32_t x) {
                 return mayag::rgb8(static_cast<std::uint8_t>(x >> 16), static_cast<std::uint8_t>(x >> 8), static_cast<std::uint8_t>(x));
             };
-            run = fs.has_fg ? std::move(run) | fg(rgb(fs.fg)) : std::move(run) | fg(face::fg_faint);
+            run = fs.has_fg ? std::move(run) | fg(rgb(fs.fg)) : std::move(run) | fg(fs.has_bg ? face::fg_default : face::fg_faint);   // (one on a ground of its own is to be read)
             if (fs.bold) run = std::move(run) | bold;
             if (fs.italic) run = std::move(run) | italic;
             if (fs.underline) run = std::move(run) | underline;
@@ -191,6 +191,48 @@ Node TextLine::view(const Ctx&) const {
         text_runs(at, hi);
         flush();
     };
+    // Indian scripts: a word is shaped as one, by a font whose letters are not a cell wide. It gets the cells it is
+    // counted in, so what comes after it, a click there and the cursor agree.
+    const auto indic = [&](std::size_t i) {
+        return i + 2 < s.size() && s[i] == '\xE0' && static_cast<unsigned char>(s[i + 1]) >= 0xA4 && static_cast<unsigned char>(s[i + 1]) <= 0xB5;
+    };
+    const auto emit_words = [&](std::size_t lo, std::size_t hi) {
+        std::size_t w = lo;
+        while (dm && w < hi && !indic(w)) ++w;
+        if (!dm || w >= hi) { emit(lo, hi); return; }   // (nearly every line)
+        const auto edits = dm->edits(li);
+        // the cell column `col` is shown at; asked from left to right
+        std::size_t next = 0;
+        int shift = 0;
+        const auto cell = [&](int col) {
+            for (; next < edits.size() && edits[next].end <= col && (edits[next].beg < col || edits[next].beg == edits[next].end); ++next)
+                shift += edits[next].width - (edits[next].end - edits[next].beg);
+            return col + shift;
+        };
+        std::size_t at = lo, counted = 0;
+        int col = 0;
+        const auto col_at = [&](std::size_t byte) {
+            for (; counted < byte; ++counted) col += (static_cast<unsigned char>(s[counted]) & 0xC0) != 0x80;
+            return col;
+        };
+        while (w < hi) {
+            std::size_t e = w;
+            while (e < hi && indic(e)) e += 3;
+            e = std::min(e, hi);
+            emit(at, w);
+            const int from_cell = cell(col_at(w)), cells = cell(col_at(e)) - from_cell;
+            std::vector<Node> before = std::move(runs);
+            runs.clear();
+            emit(w, e);
+            Node word = (h_list(std::move(runs)) | size(static_cast<float>(std::max(1, cells)) * l.cell_w, l.line_h) | align(mayag::Align::center) |
+                         justify(mayag::Justify::center)).build();
+            runs = std::move(before);
+            runs.push_back(std::move(word));
+            at = w = e;
+            while (w < hi && !indic(w)) ++w;
+        }
+        emit(at, hi);
+    };
     // Right-to-left text (DisplayMap::levels): the line is cut where its level
     // changes, the pieces put in the order they are read on screen (UAX #9's
     // L2), and within a right-to-left piece its words, and a word's runs. Each
@@ -219,7 +261,7 @@ Node TextLine::view(const Ctx&) const {
         for (std::size_t k = 0; k < pieces.size(); ++k) {
             runs.clear();
             if ((pieces[k].level & 1) == 0) {
-                emit(pieces[k].lo, pieces[k].hi);
+                emit_words(pieces[k].lo, pieces[k].hi);
                 drawn[k] = std::move(runs);
                 continue;
             }
@@ -260,7 +302,7 @@ Node TextLine::view(const Ctx&) const {
             for (auto& n : drawn[k]) runs.push_back(std::move(n));
         return (h_list(std::move(runs)) | align(mayag::Align::center)).build();
     }
-    emit(from, upto);
+    emit_words(from, upto);
     return (h_list(std::move(runs)) | align(mayag::Align::center)).build();
 }
 

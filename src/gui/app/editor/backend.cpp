@@ -18,10 +18,15 @@
 #include <eemacs/core/faces_setup.hpp>
 
 #include "editor/commands.hpp"
+#include "editor/documents.hpp"
+#include "editor/films.hpp"
+#include "editor/players.hpp"
+#include "editor/previews.hpp"
 #include "editor/images.hpp"
 #include "editor/reduce.hpp"
 #include "editor/terminal.hpp"
 #include "editor/vcs.hpp"
+#include "editor/viewers.hpp"
 
 namespace eemacs::app {
 
@@ -88,91 +93,62 @@ using mayag::Key;
 /// A window's display map with its images sized (measured from their
 /// headers) and their textures found; pictures not decoded yet are queued
 /// for update() to decode on a worker (drawn as an empty frame meanwhile).
-/// The file whose text a preview shows ("Preview: notes.md" is notes.md's).
-[[nodiscard]] std::string document_file(const Model& m, const Window& w) {
-    constexpr std::string_view kPreview = "Preview: ";
-    if (!m.snapshot || !w.buffer.name.starts_with(kPreview)) return {};
-    for (const auto& b : m.snapshot->all_buffers)
-        if (b.name == std::string_view(w.buffer.name).substr(kPreview.size())) return b.file;
-    return {};
-}
-/// A document's pictures: found beside its file, measured, and asked for (a
-/// worker decodes them, as an image Lisp shows).
-void document_pictures(Model& m, Window& w) {
-    auto& doc = *w.vp.doc;
-    if (doc.of != w.vp.text.get()) {
-        doc.of = w.vp.text.get();
-        const std::string file = document_file(m, w);
-        std::map<std::string, DocPicture> now;
-        for (const auto& name : Markdown::pictures(*w.vp.text)) {
-            if (name.contains("://") || file.empty()) continue;   // (one on the web stays a link: a document read here asks nobody)
-            const auto p = (std::filesystem::path(file).parent_path() / name).lexically_normal().string();
-            const auto had = doc.pictures.find(name);
-            now[name] = had != doc.pictures.end() && had->second.file == p && !had->second.failed ? had->second : DocPicture{.file = p};
-        }
-        doc.pictures = std::move(now);
-    }
-    for (auto& [name, p] : doc.pictures) {
-        if (p.handle || p.failed) continue;
-        const auto here = picture_here(p.file);
-        if (!here) continue;
-        std::error_code ec;
-        const auto when = std::filesystem::last_write_time(*here, ec).time_since_epoch().count();
-        eemacs::core::ImageSpec spec{.key = std::hash<std::string>{}(*here + "\n" + std::to_string(when)) | 1u, .file = *here};
-        const auto nat = ec ? std::nullopt : measure_image(spec);
-        if (!nat || nat->first < 1 || nat->second < 1) { p.failed = true; continue; }
-        const float k = std::min(1.0f, 1600.0f / std::max(nat->first, nat->second));   // (no more than a pane can show)
-        p.w = std::max(1.0f, std::floor(nat->first * k));
-        p.h = std::max(1.0f, std::floor(nat->second * k));
-        const auto key = std::tuple{spec.key, static_cast<int>(p.w), static_cast<int>(p.h)};
-        auto [it, fresh] = m.pictures.try_emplace(key);
-        if (fresh) m.pictures_wanted.emplace_back(spec, static_cast<int>(p.w), static_cast<int>(p.h));
-        p.handle = it->second.handle;
-        p.failed = it->second.failed;
-    }
-}
-
 /// A picture's file: its size, and its texture asked for (a drawing's again,
 /// sharper, once it is zoomed).
 void load_picture(Model& m, Window& w, const std::string& asked) {
     const auto here = picture_here(asked);
     if (!here) return;
     const std::string& file = *here;
-    std::error_code ec;
-    const auto written = static_cast<std::int64_t>(std::filesystem::last_write_time(file, ec).time_since_epoch().count());
-    const eemacs::core::ImageSpec spec{.key = std::hash<std::string>{}(file + "\n" + std::to_string(written)) | 1u, .file = file};
     if (w.vp.doc->file != file) {
-        w.vp.doc = std::make_shared<DocState>();   // (another pane may be showing the last one)
+        const auto was = std::exchange(w.vp.doc, std::make_shared<DocState>());   // (another pane may be showing the last one)
+        const auto pane = w.vp.scroll->viewport;
         w.vp.scroll = std::make_shared<mayag::ScrollState>();
+        w.vp.scroll->viewport = pane;
         w.vp.doc->file = file;
+        w.vp.doc->away = file != asked;
+        w.vp.doc->follow(*was);
     }
     auto& d = *w.vp.doc;
-    if (d.written != written || !d.pictures.contains("1")) {
-        d.written = written;
+    d.whole = m.picture_whole == w.id;
+    const PictureHeader* h = picture_header(file);
+    if (!h) return;   // (a worker reads it)
+    if (d.written != h->written) d.follow(d), d.way = 1;
+    const auto spec = picture_spec(file, h->written, d.way);
+    d.key = spec.key;
+    if (d.written != h->written || d.pictures.empty()) {
+        d.written = h->written;
         d.pictures.clear();
-        d.bytes = std::filesystem::file_size(file, ec);
-        if (ec) d.bytes = 0;
-        const auto size = measure_image(spec);
-        d.natural = size ? mayag::Vec2{std::max(1.0f, size->first), std::max(1.0f, size->second)} : mayag::Vec2{};
-        d.drawing = image_kind(spec) == ImageKind::svg;
+        d.bytes = h->bytes;
+        d.natural = h->size ? mayag::Vec2{std::max(1.0f, h->size->first), std::max(1.0f, h->size->second)} : mayag::Vec2{};
+        if (d.way >= 5) std::swap(d.natural.x, d.natural.y);
+        d.drawing = h->format == pictures::Format::svg;
+        d.format = h->format == pictures::Format::unknown ? std::string_view{} : pictures::name(h->format);
+        d.film = h->format == pictures::Format::gif || h->format == pictures::Format::webp || h->format == pictures::Format::png ? spec.key : 0;
+        d.playing.reset();
     }
     if (d.natural.x <= 0) {
         d.pictures["1"].failed = true;
         return;
     }
+    const auto ask = [&](const std::string& name, float wide, float tall) {
+        auto& p = d.pictures[name];
+        p.w = wide;
+        p.h = tall;
+        const auto key = std::tuple{spec.key, static_cast<int>(p.w), static_cast<int>(p.h)};
+        auto [it, fresh] = m.pictures.try_emplace(key);
+        if (fresh) m.picture_turns.ask({spec, static_cast<int>(p.w), static_cast<int>(p.h)});
+        picture_kept(key);
+        p.handle = it->second.handle;
+        p.failed = it->second.failed;
+    };
+    if (const auto q = picture_quick(h->format, d.natural)) ask("0", static_cast<float>(q->first), static_cast<float>(q->second));
     const float shown = Picture::scale(d, w.vp.scroll->viewport), longest = std::max(d.natural.x, d.natural.y);
     for (const int times : {1, 2, 4, 8, 16}) {   // (pixels are what they are; a drawing is drawn as large as it is looked at, for twice the density)
         if (times > 1 && (!d.drawing || static_cast<float>(times) >= shown * 4 || longest * static_cast<float>(times) > 4096)) break;
-        auto& p = d.pictures[std::to_string(times)];
-        if (p.handle || p.failed) continue;
-        const float k = std::min(static_cast<float>(times), 8192.0f / longest);
-        p.w = std::max(1.0f, std::floor(d.natural.x * k));
-        p.h = std::max(1.0f, std::floor(d.natural.y * k));
-        const auto key = std::tuple{spec.key, static_cast<int>(p.w), static_cast<int>(p.h)};
-        auto [it, fresh] = m.pictures.try_emplace(key);
-        if (fresh) m.pictures_wanted.emplace_back(spec, static_cast<int>(p.w), static_cast<int>(p.h));
-        p.handle = it->second.handle;
-        p.failed = it->second.failed;
+        const float k = std::min(static_cast<float>(times), 8192.0f / longest), wide = std::max(1.0f, std::floor(d.natural.x * k)), tall = std::max(1.0f, std::floor(d.natural.y * k));
+        // (gone past with a key held down: only its small one, if it has one)
+        if (!d.drawing && !d.full && picture_slow(d.natural) && !m.pictures.contains({spec.key, static_cast<int>(wide), static_cast<int>(tall)})) break;
+        ask(std::to_string(times), wide, tall);
     }
 }
 
@@ -318,12 +294,19 @@ struct Build {
         if (w.vp.display) w.vp.display = w.vp.display->with_cells();   // and tabs, at the buffer's width
         w.vp.wrap = b->wrap && !plan.page;
         w.markdown = b->preview;
-        if (w.markdown) document_pictures(m, w);
+        if (w.markdown) document_pictures(m, w), document_find(m, w);
         w.picture = b->picture && !b->file.empty();
         if (w.picture) {
-            load_picture(m, w, b->file);
+            load_picture(m, w, picture_ahead(m, w.id, b->file));
             w.app_bar.clear();
         }
+        w.preview_offer = b->offer;
+        w.table.reset();
+        w.pages.reset();
+        w.media.reset();
+        if (b->media && !b->file.empty()) media_open(m, w, *b);
+        if (b->table) table_open(m, w, *b, prev);
+        else if (b->pages && !b->file.empty()) pages_open(m, w, *b, prev);
         if (w.vp.wrap)   // the arrow keys go by the rows on screen: Lisp asks how wide they are
             if (const int cols = TextArea::wrap_columns(w.vp, m.look); std::exchange(w.vp.wrapped->told, cols) != cols && g_engine)
                 g_engine->post("(eemacs-wrap-columns " + std::to_string(v->id) + " " + std::to_string(cols) + ")");
@@ -358,7 +341,7 @@ struct Build {
             (sev == Severity::error ? n.errors : sev == Severity::warning ? n.warnings : n.notes)++;
         }
         if (b->lsp) w.buffer.minor_modes = {"Eglot"};
-        if (!same_buffer && !w.picture) {   // a new buffer here: start at Lisp's window-start
+        if (!same_buffer && !w.picture && !w.table && !w.pages) {   // a new buffer here: start at Lisp's window-start
             w.vp.scroll = std::make_shared<mayag::ScrollState>();
             w.vp.pos = {};
             w.vp.left = 0;
@@ -404,15 +387,11 @@ bool page_scroll_key(Model& m, const mayag::KeyEvent& k, bool act) noexcept {
         m.theme_browse.typing)
         return false;
     Window* w = find_window(m.tree, m.selected);
-    if (!w || !w->vp.scroll || (!w->markdown && !w->picture && w->buffer.name != "Settings" && w->buffer.name != "Welcome")) return false;
+    if (!w || !w->vp.scroll || (!w->markdown && w->buffer.name != "Settings" && w->buffer.name != "Welcome")) return false;
     auto& s = *w->vp.scroll;
     const float page = std::max(80.0f, s.viewport.y - 60.0f);
     float to = s.offset.y;
     switch (k.key) {
-    case mayag::Key::left: case mayag::Key::right:   // a picture larger than its pane
-        if (!w->picture) return false;
-        if (act) s.scroll_to({std::clamp(s.offset.x + (k.key == mayag::Key::right ? 56.0f : -56.0f), 0.0f, std::max(0.0f, s.max_offset.x)), to});
-        return true;
     case mayag::Key::down:      to += 56; break;
     case mayag::Key::up:        to -= 56; break;
     case mayag::Key::page_down: to += page; break;
@@ -651,6 +630,14 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
             if ((*w.tabs)[i].name == w.buffer.name) w.current_tab = static_cast<int>(i);
     });
     terminal_tabs(m);
+    // the completions' list widens for what is in it, and never narrows while the word is typed
+    if (const auto pop = engine_popup(m); !pop) m.popup_of.reset();
+    else if (const Window* w = selected_window(m)) {
+        const Pos word{w->vp.point.line, std::max(0, w->vp.point.col - col_count(m.snapshot->popup->typed))};
+        const auto id = std::to_underlying(m.selected);
+        if (!m.popup_of || m.popup_of->window != id || m.popup_of->word != word) m.popup_of = Model::PopupOf{id, word, pop->fit()};
+        else m.popup_of->columns = pop->columns;
+    }
     replay_ahead(m);
 }
 
@@ -802,7 +789,7 @@ std::optional<Palette> engine_palette(const Model& m) {
 std::optional<CompletionPopup> engine_popup(const Model& m) {
     if (!m.snapshot || !m.snapshot->popup || m.snapshot->minibuffer) return std::nullopt;
     const auto& p = *m.snapshot->popup;
-    CompletionPopup out{.selected = p.selected - p.offset, .offset = 0, .rows = static_cast<int>(p.rows.size()),
+    CompletionPopup out{.look = m.look, .selected = p.selected - p.offset, .offset = 0, .rows = static_cast<int>(p.rows.size()),
                         .total = p.total, .first = p.offset};
     // the letters typed, where the name has them (as the list was narrowed: in order, any case)
     const auto lower = [](unsigned char ch) { return static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch + 32 : ch); };
@@ -835,6 +822,7 @@ std::optional<CompletionPopup> engine_popup(const Model& m) {
     }
     if (!p.doc.empty() && out.selected >= 0 && out.selected < static_cast<int>(out.items.size()))
         out.items[static_cast<std::size_t>(out.selected)].doc = p.doc;
+    if (m.popup_of) out.columns = out.fit(m.popup_of->columns);
     return out;
 }
 
@@ -966,11 +954,7 @@ bool engine_press(Model& m, std::uint64_t node, mayag::Vec2 local, mayag::MouseB
             g_engine->post("(eemacs-tab-menu " + std::to_string(std::to_underlying(bt->window)) + " " + eemacs::core::mouse::lisp_str(*name) + ")");
         return true;
     }
-    if (const auto* dl = std::get_if<target::DocLine>(&*t)) {   // a block of a document: a press only selects its pane
-        g_engine->post("(eemacs-focus-pane " + std::to_string(std::to_underlying(dl->window)) + ")");
-        return true;
-    }
-    if (std::holds_alternative<target::DocCheck>(*t) || std::holds_alternative<target::DocCopy>(*t)) return true;   // (a click)
+    if (preview_press(m, *t, local, button, mods) || document_press(m, *t, local, button)) return true;
     if (const auto* ta = std::get_if<target::TextArea>(&*t)) {
         Window* w = window(m, ta->window);
         if (!w) return true;
@@ -1058,20 +1042,7 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
     if (!on_engine(m) || !g_engine) return false;
     const auto t = decode(node);
     if (!t) return false;
-    if (const auto* dl = std::get_if<target::DocLine>(&*t)) {   // twice on a block: to its text
-        if (count == 2 && button == mayag::MouseButton::left)
-            g_engine->post("(eemacs-preview-to-text " + std::to_string(std::to_underlying(dl->window)) + " " + std::to_string(dl->line + 1) + ")");
-        return true;
-    }
-    if (const auto* dc = std::get_if<target::DocCheck>(&*t)) {
-        g_engine->post("(eemacs-preview-tick " + std::to_string(std::to_underlying(dc->window)) + " " + std::to_string(dc->line + 1) + ")");
-        return true;
-    }
-    if (const auto* cp = std::get_if<target::DocCopy>(&*t)) {
-        if (const Window* w = window(m, cp->window); w && w->markdown)
-            g_engine->post("(progn (kill-new " + eemacs::core::mouse::lisp_str(Markdown::code(*w->vp.text, static_cast<int>(cp->line))) + ") (message \"Copied the code\"))");
-        return true;
-    }
+    if (preview_click(m, *t, local, count, button) || document_click(m, *t, local, count, button)) return true;
     if (const auto* ta = std::get_if<target::TextArea>(&*t)) {
         Window* w = window(m, ta->window);
         if (!w || button != mayag::MouseButton::left) return true;
@@ -1116,6 +1087,11 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
             g_engine->post("(with-selected-window (or (eemacs--window " + std::to_string(std::to_underlying(pa->window)) + ") (selected-window)) (image-toggle-display))");
             return true;
         }
+        if (pa->what == Do::page_go || pa->what == Do::preview) {
+            g_engine->post((pa->what == Do::page_go ? "(eemacs-pages-go " : "(eemacs-preview-pane ") + std::to_string(std::to_underlying(pa->window)) + ")");
+            return true;
+        }
+        if (pa->what == Do::pic_play) return film_toggle(m, pa->window), true;
         if (pa->what >= Do::pic_out && pa->what <= Do::pic_fit) {   // the bar over a picture
             zoom_picture(m, pa->window, pa->what == Do::pic_out ? PictureZoom::out : pa->what == Do::pic_in ? PictureZoom::in
                                         : pa->what == Do::pic_full ? PictureZoom::own : PictureZoom::whole);
@@ -1178,22 +1154,14 @@ bool engine_click(Model& m, std::uint64_t node, mayag::Vec2 local, int count, ma
             case Do::find_replace:
                 g_engine->post(act->arg == 0xFFFF ? "(eemacs-find-page-replace)" : "(eemacs-find-page-replace " + arg + ")");
                 break;
-            case Do::more_tabs: case Do::pic_out: case Do::pic_in: case Do::pic_full: case Do::pic_fit: case Do::pic_text:
+            case Do::more_tabs: case Do::pic_out: case Do::pic_in: case Do::pic_full: case Do::pic_fit: case Do::pic_text: case Do::pic_play:
+            case Do::pic_before: case Do::pic_after: case Do::pic_left: case Do::pic_right: case Do::pic_info: case Do::pic_save: case Do::pic_more: case Do::pic_whole: case Do::pic_grid: case Do::pic_slides:
             case Do::web_back: case Do::web_forward: case Do::web_reload: case Do::web_address:
-            case Do::web_reader: case Do::web_outside: case Do::web_more: break;   // (PaneActs)
-            case Do::link: {
-                std::string to;
-                const Window* in = nullptr;
-                for_each_window(m.tree, [&](const Window& w) {
-                    if (w.markdown && to.empty() && !(to = Markdown::link(*w.vp.text, act->arg)).empty()) in = &w;
-                });
-                if (in && to.starts_with('#')) {   // a heading of its own: the view goes there
-                    if (const auto line = Markdown::anchor(*in->vp.text, std::string_view(to).substr(1))) in->vp.doc->want = *line, in->vp.doc->goal = -1;
-                    else g_engine->post("(message \"No heading here is called %s\" " + eemacs::core::mouse::lisp_str(to.substr(1)) + ")");
-                } else if (in)
-                    g_engine->post("(eemacs-follow-link " + eemacs::core::mouse::lisp_str(to) + " " + std::to_string(std::to_underlying(in->id)) + ")");
-                break;
-            }
+            case Do::media_play: case Do::media_before: case Do::media_after: case Do::media_mute: case Do::media_left: case Do::media_chapters:
+            case Do::media_words: case Do::media_speed: case Do::media_more: case Do::media_whole: case Do::media_outside: case Do::page_go: case Do::preview:
+            case Do::web_reader: case Do::web_outside: case Do::web_more:
+            case Do::pages_panel: case Do::pages_outline: case Do::pages_thumbs: case Do::pages_marks: case Do::pages_finds:
+            case Do::pages_about: case Do::pages_back: case Do::pages_chapter: case Do::pages_view: break;   // (PaneActs)
         }
         return true;
     }
@@ -1376,17 +1344,18 @@ bool engine_command(Model& m, eemacs::core::Command c) {
     return true;
 }
 
-bool zoom_picture(Model& m, std::optional<WindowId> pane, PictureZoom how) {
+bool zoom_picture(Model& m, std::optional<WindowId> pane, PictureZoom how, std::optional<mayag::Vec2> at) {
     Window* w = window(m, pane.value_or(m.selected));
+    if (w && w->pages && on_engine(m)) return pages_zoom(m, *w, static_cast<int>(how));
     if (!w || !w->picture || !on_engine(m)) return false;
     auto& d = *w->vp.doc;
     auto& s = *w->vp.scroll;
     const float was = Picture::scale(d, s.viewport);
-    d.zoom = how == PictureZoom::whole ? 0.0f : how == PictureZoom::own ? 1.0f : Picture::step(was, how == PictureZoom::in ? 1 : -1);
-    // what is in the pane's middle stays there
+    const mayag::Vec2 from = Picture::origin(d, s.viewport), over = at.value_or(mayag::Vec2{s.viewport.x / 2, s.viewport.y / 2});
+    d.zoom = how == PictureZoom::whole ? 0.0f : how == PictureZoom::own ? 1.0f : how == PictureZoom::fill ? Picture::fill(d, s.viewport) : Picture::step(was, how == PictureZoom::in ? 1 : -1);
     const float k = Picture::scale(d, s.viewport) / was;
-    const mayag::Vec2 half{s.viewport.x / 2, s.viewport.y / 2};
-    s.offset = {std::max(0.0f, (s.offset.x + half.x) * k - half.x), std::max(0.0f, (s.offset.y + half.y) * k - half.y)};
+    const mayag::Vec2 to = Picture::origin(d, s.viewport);
+    s.offset = {std::max(0.0f, (s.offset.x + over.x - from.x) * k + to.x - over.x), std::max(0.0f, (s.offset.y + over.y - from.y) * k + to.y - over.y)};
     load_picture(m, *w, std::string(d.file));
     return true;
 }
@@ -1434,19 +1403,29 @@ bool engine_wheel(Model& m, std::uint64_t node, mayag::Vec2 delta) {
         for_each_window(m.tree, [&](Window& w) { if (w.buffer.name == page) w.vp.scroll->scroll_by(delta); });
         return true;
     }
+    if (pages_panel_wheel(m, *t, delta)) return true;
     // (the lines pinned at the top of the text scroll it as the text under them does)
     const auto* over = std::get_if<target::StickyLine>(&*t);
     const auto* map = std::get_if<target::Minimap>(&*t);
     const auto* ta = std::get_if<target::TextArea>(&*t);
-    if (!ta && !over && !map) return false;
-    const WindowId wid = ta ? ta->window : over ? over->window : map->window;
+    const auto* mark = std::get_if<target::PagesMark>(&*t);
+    const auto* field = std::get_if<target::PagesField>(&*t);
+    if (!ta && !over && !map && !mark && !field) return false;
+    const WindowId wid = ta ? ta->window : over ? over->window : map ? map->window : mark ? mark->window : field->window;
     Window* w = window(m, wid);
     if (!w) return true;
     const bool ctrl = std::exchange(m.zoom_wheel, false);
-    if (w->picture && ctrl) {
-        if (delta.y != 0) zoom_picture(m, wid, delta.y > 0 ? PictureZoom::in : PictureZoom::out);
+    if ((w->picture || w->pages) && ctrl) {
+        std::optional<mayag::Vec2> at;
+        if (const auto it = m.text_rects.find(std::to_underlying(wid)); m.pointer && it != m.text_rects.end() && it->second.ready()) {
+            const auto o = it->second.position.target();
+            at = mayag::Vec2{m.pointer->x - o.x, m.pointer->y - o.y};
+        }
+        if (w->pages) pages_wheel_zoom(m, *w, delta.y);
+        else if (delta.y != 0) zoom_picture(m, wid, delta.y > 0 ? PictureZoom::in : PictureZoom::out, at);
         return true;
     }
+    if (preview_wheel(m, *w, delta)) return true;
     if (w->page || w->find_page || w->markdown || w->picture || is_page(w->buffer.name)) {   // a rendered page scrolls in pixels; not buffer state
         w->vp.scroll->scroll_by(delta);
         return true;

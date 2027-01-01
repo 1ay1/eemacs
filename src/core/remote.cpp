@@ -180,6 +180,7 @@ struct Link : std::enable_shared_from_this<Link> {
     std::set<std::string>   reading;   // folders asked for and not here yet
     std::unordered_map<std::string, Ahead> ahead;
     std::set<std::string>   ahead_asked;
+    std::set<std::string>   ahead_changed;   // of those, the ones that changed while they were read: what comes is old
     std::set<std::string>   project;
 
     std::mutex  hub_m;                    // one at a time: the way to the terminals there
@@ -238,11 +239,12 @@ struct Link : std::enable_shared_from_this<Link> {
             }
             for (std::size_t i = 3; i + 1 < f.size(); i += 2) programs.insert_or_assign(std::move(f[i]), std::move(f[i + 1]));
         } else if (what == "forget" && f.size() >= 3) {
-            if (f[2].empty()) folders.clear(), ahead.clear();
+            if (f[2].empty()) folders.clear(), ahead.clear(), ahead_changed = ahead_asked;
             else {   // the folder went: with everything known under it
                 const std::string at = f[2] + "/";
                 std::erase_if(folders, [&](const auto& kv) { return kv.first == f[2] || kv.first.starts_with(at); });
                 std::erase_if(ahead, [&](const auto& kv) { return kv.first.starts_with(at); });
+                for (const auto& p : ahead_asked) if (p.starts_with(at)) ahead_changed.insert(p);
             }
             project_changed = project_changed || f[2].empty() || project.contains(f[2]);
         } else if (what == "changed" && f.size() >= 5) {
@@ -258,6 +260,7 @@ struct Link : std::enable_shared_from_this<Link> {
                     else it->second.names.erase(f[i]);
                 }
                 ahead.erase(under(dir, n));
+                if (const auto p = under(dir, n); ahead_asked.contains(p)) ahead_changed.insert(p);
                 // lock files and an editor's scratch: gone before anyone looks
                 real = real || !(n.ends_with(".lock") || n.starts_with(".#") || (n.starts_with("#") && n.ends_with("#")) || n.ends_with("~"));
             }
@@ -304,6 +307,7 @@ struct Link : std::enable_shared_from_this<Link> {
             waiting.clear();
             reading.clear();
             ahead_asked.clear();
+            ahead_changed.clear();
             ahead.clear();
             out.clear();
         }
@@ -874,8 +878,9 @@ void prefetch(std::string_view host, std::string_view path) {
         if (!me) return;
         std::lock_guard hold(me->m);
         me->ahead_asked.erase(p);
+        const bool old = me->ahead_changed.erase(p) != 0;
         std::erase_if(me->ahead, [](const auto& kv) { return Clock::now() - kv.second.read > 10s; });
-        if (!r.ok || r.fields.size() < 2) return;
+        if (old || !r.ok || r.fields.size() < 2) return;
         me->ahead.insert_or_assign(p, Ahead{std::move(r.fields[0]), std::make_shared<const std::string>(std::move(r.fields[1])), Clock::now()});
     };
     l->queue({"read", p, "0", std::to_string(kAhead), "small"}, std::move(w));

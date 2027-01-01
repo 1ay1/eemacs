@@ -294,6 +294,12 @@ void show_panel(Model& m, std::string_view which) {
 
 Cmd run_asked(Model& m, std::string_view what) {
     if (what == "panel files") { focus_files_panel(m); return {}; }
+    if (what.starts_with("web-pictures ")) {   // a preview's menu: as Settings would, and kept
+        change_setting(m, eemacs::core::Setting::web_pictures, what.ends_with('1') ? 1 : 0);
+        persist_settings(m);
+        if (m.snapshot) apply_snapshot(m, m.snapshot);
+        return {};
+    }
     if (what.starts_with("panel ")) { show_panel(m, what.substr(6)); return {}; }
     if (what.starts_with("project ")) {   // Open Folder: its top level now, the rest from a worker
         const std::string dir(what.substr(8));

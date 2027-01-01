@@ -18,7 +18,7 @@ Element Window::view() const {
     if (lisp_tab_line) lisp_row(*lisp_tab_line, Face::tab_line, 2);
     else if (tabs && !utility)
         rows.push_back(TabLine{
-            .window = id, .tabs = *tabs, .current = current_tab, .active = selected, .ix = ix,
+            .window = id, .tabs = *tabs, .current = current_tab, .active = selected, .ix = ix, .preview = preview_offer,
         });
     if (lisp_header_line) lisp_row(*lisp_header_line, Face::header_line, 1);
     else if (header_line && !page && !utility)
@@ -36,6 +36,14 @@ Element Window::view() const {
         p.active = selected;
         p.ix = ix;
         rows.push_back((v(Element(p)) | grow(1)).build());
+    } else if (picture) {
+        rows.push_back(PictureView{.window = id, .state = picture});
+    } else if (media) {
+        rows.push_back(MediaView{.window = id, .state = media});
+    } else if (document) {
+        rows.push_back(Document{.window = id, .text = vp.text, .state = document, .selected = selected, .ix = ix});
+    } else if (table) {
+        rows.push_back(Table{.window = id, .state = table, .selected = selected, .ix = ix});
     } else {
         // what the GUI applies (view.cpp): app buffers drop editing chrome,
         // a buffer's own numbers / trailing / cursor shape win

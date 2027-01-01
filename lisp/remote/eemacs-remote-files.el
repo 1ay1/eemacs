@@ -592,29 +592,31 @@ person may log in to passes it on as it is."
     (setq-local auto-revert-remote-files t auto-revert-use-notify nil)))
 (add-hook 'find-file-hook #'eemacs-remote--visited)
 ;; Where a file stands in git, asked without waiting: nothing on screen needs it at once
+(defconst eemacs--vc-ask "git rev-parse HEAD && git --no-optional-locks status --porcelain=v1 -b -z --ignored --untracked-files=all -- \"$1\"")
+(defun eemacs--vc-told (b file ok said)
+  "git SAID this of FILE, asked with `eemacs--vc-ask'; OK: it knew.  Buffer B shows FILE, unless it has gone."
+  (when (buffer-live-p b)
+    (with-current-buffer b
+      (when (equal buffer-file-name file)
+        (let* ((nl (or (string-search "\n" said) 0))
+               (parts (split-string (substring said (min (length said) (1+ nl))) "\0" t)) (branch (car parts)) (xy (and (cadr parts) (substring (cadr parts) 0 2))))
+          (vc-file-clearprops file)
+          (if (or (not ok) (member xy '("??" "!!"))) (progn (vc-file-setprop file 'vc-backend 'none) (setq vc-mode nil))
+            (vc-file-setprop file 'vc-backend 'Git)
+            (vc-file-setprop file 'vc-working-revision (substring said 0 nl))
+            (vc-file-setprop file 'vc-git-symbolic-ref
+                             (and (string-match "\\`## \\(?:No commits yet on \\)?\\(.+?\\)\\(?:\\.\\.\\.\\|\\'\\)" (or branch ""))
+                                  (not (string-prefix-p "HEAD (" (match-string 1 branch))) (match-string 1 branch)))
+            (vc-file-setprop file 'vc-state (cond ((not xy) 'up-to-date) ((string-prefix-p "A" xy) 'added) ((string-search "U" xy) 'conflict) (t 'edited)))
+            (vc-mode-line file 'Git))
+          (force-mode-line-update))))))
 (defun eemacs-remote--vc-refresh ()
   "`vc-refresh-state' for this buffer's file on a host."
   (when-let* ((file buffer-file-name) (host (eemacs-remote-host file)) (path (cddr (eemacs-remote--split file))) (b (current-buffer)))
     (require 'vc-hooks)
     (eemacs-remote--post
-     host (list "run" (or (file-name-directory path) "/") "" "0" "/bin/sh" "-c"
-                "git rev-parse HEAD && git --no-optional-locks status --porcelain=v1 -b -z --ignored --untracked-files=all -- \"$1\"" "sh" path)
-     (lambda (r)
-       (when (and r (buffer-live-p b))
-         (with-current-buffer b
-           (when (equal buffer-file-name file)
-             (let* ((ok (equal (car r) "0")) (said (decode-coding-string (nth 1 r) 'utf-8)) (nl (or (string-search "\n" said) 0))
-                    (parts (split-string (substring said (min (length said) (1+ nl))) "\0" t)) (branch (car parts)) (xy (and (cadr parts) (substring (cadr parts) 0 2))))
-               (vc-file-clearprops file)
-               (if (or (not ok) (member xy '("??" "!!"))) (progn (vc-file-setprop file 'vc-backend 'none) (setq vc-mode nil))
-                 (vc-file-setprop file 'vc-backend 'Git)
-                 (vc-file-setprop file 'vc-working-revision (substring said 0 nl))
-                 (vc-file-setprop file 'vc-git-symbolic-ref
-                                  (and (string-match "\\`## \\(?:No commits yet on \\)?\\(.+?\\)\\(?:\\.\\.\\.\\|\\'\\)" (or branch ""))
-                                       (not (string-prefix-p "HEAD (" (match-string 1 branch))) (match-string 1 branch)))
-                 (vc-file-setprop file 'vc-state (cond ((not xy) 'up-to-date) ((string-prefix-p "A" xy) 'added) ((string-search "U" xy) 'conflict) (t 'edited)))
-                 (vc-mode-line file 'Git))
-               (force-mode-line-update)))))))))
+     host (list "run" (or (file-name-directory path) "/") "" "0" "/bin/sh" "-c" eemacs--vc-ask "sh" path)
+     (lambda (r) (when r (eemacs--vc-told b file (equal (car r) "0") (decode-coding-string (nth 1 r) 'utf-8)))))))
 ;; After a save the file differs from the last commit: no need to go and ask git
 (declare-function vc-mode-line "vc-hooks") (declare-function vc-backend "vc-hooks") (declare-function vc-file-setprop "vc-hooks") (declare-function vc-file-getprop "vc-hooks")
 (advice-add 'vc-after-save :around

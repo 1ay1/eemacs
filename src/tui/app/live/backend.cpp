@@ -348,6 +348,7 @@ struct Build {
             txt->faces = s.faces;   // faces Lisp named in the runs
             w.vp.text = std::move(txt);
         }
+        w.preview_offer = b->offer;
         w.tabs.reset();
         // the files open in this pane, as tabs
         const auto strip = [&](const auto& tabs) {
@@ -369,8 +370,8 @@ struct Build {
             if (!v->tabs.empty()) strip(v->tabs);
             else strip(s.tabs);
         }
-        // (a terminal has no folder › file to show over it)
-        w.header_line = !plan.page && !plan.utility && !(s.beginner && b->name.starts_with("*Terminal"));
+        // (a terminal has no folder › file to show over it, and a preview's tab says what it is of)
+        w.header_line = !plan.page && !plan.utility && !(s.beginner && (b->name.starts_with("*Terminal") || b->name.starts_with("Preview: ")));
         w.mode_line = !plan.utility;
         w.app_buffer = plan.app;
         w.utility = plan.utility;
@@ -382,6 +383,12 @@ struct Build {
         }
         w.page.reset();
         if (b->name == "Welcome") w.page = welcome_page(s, w.id);
+        if (!b->preview) w.document.reset();
+        else if (!same_buffer || !w.document) {
+            w.document = std::make_shared<DocState>();
+            // in the place of its text: it opens where that was
+            if (prev && b->name == "Preview: " + prev->buffer.name) w.document->go_to_line(prev->vp.top);
+        }
         {
             using N = BufferView::Numbers;
             using C = BufferView::Cursor;
@@ -415,11 +422,20 @@ struct Build {
             const bool in_view = point.line >= ls.top && point.line < ls.top + rows;
             if (moved && !(scrolled && in_view)) ls.reveal(point.line, rows, w.vp.text->line_count());
             w.vp.top = ls.top;
+            // a document has no cursor to follow, but a search or a scrolling command moved the view
+            // (not when its text was written again: point went to the start of it then)
+            if (w.document && same_buffer && prev->vp.text->doc.same(w.vp.text->doc)) {
+                if (scrolled) w.document->go_to_line(v->start_line);
+                else w.document->reveal(point.line);
+            }
         }
         w.lisp_mode_line = v->mode_line;   // customized formats: Lisp's own lines
         w.lisp_header_line = v->header_line;
         w.lisp_tab_line = v->tab_line;
         w.faces = s.faces;
+        table_open(m, w, *b, prev);
+        picture_open(m, w, *b);
+        media_open(w, *b);
         w.vp.diagnostics.clear();
         w.buffer.diagnostics = {};
         for (const auto& d : b->diagnostics) {
@@ -542,8 +558,12 @@ std::optional<Palette> palette_of(const eemacs::core::Snapshot& s) {
         p.list.candidates.push_back(Candidate{.text = std::move(r.text), .annotation = std::move(r.annotation),
                                               .group = std::move(r.group), .matches = std::move(r.matches),
                                               .keys = std::move(r.keys)});
-    p.list.rows = std::max(1, std::min<int>(9, static_cast<int>(p.list.candidates.size()) +
-                                                  (p.list.candidates.empty() ? 1 : 0)));
+    int lines = 0;   // (a group's title takes one)
+    for (const Candidate* was = nullptr; const auto& c : p.list.candidates) {
+        lines += c.group && (!was || was->group != c.group) ? 2 : 1;
+        was = &c;
+    }
+    p.list.rows = std::clamp(lines, 1, 9);
     return p;
 }
 
@@ -667,7 +687,7 @@ void apply_snapshot(Model& m, std::shared_ptr<const eemacs::core::Snapshot> snap
 
 std::string faces_lisp() {
     const auto dir = eemacs::core::theme_dir() / "terminal";
-    std::string lisp = "(progn " +
+    std::string lisp = "(progn (setq eemacs--tui-pictures t eemacs-native-player t) " +
                        eemacs::core::faces_setup_lisp(eemacs::core::write_theme_files(dir) ? dir : std::filesystem::path{}) +
                        " (setq eemacs--tui-themes '(";
     for (const auto& e : themes::all())
@@ -706,6 +726,16 @@ Frame frame(const Model& m) {
         f.echo.host_up = lisp == 0 || eemacs::core::remote::state(at->host) == eemacs::core::remote::State::up;
     }
     f.child_frames = m.child_frames;
+    // a document beside its text goes where that is scrolled
+    for_each_window(f.windows.root, [&](const Window& w) {
+        constexpr std::string_view kPreview = "Preview: ";
+        if (!w.document || !w.buffer.name.starts_with(kPreview)) return;
+        for_each_window(f.windows.root, [&](const Window& o) {
+            if (o.document || o.buffer.name != std::string_view(w.buffer.name).substr(kPreview.size())) return;
+            const auto r = maya::hit_rect(encode(target::TextArea{o.id}));
+            w.document->follow(o.vp.top, r ? r->h : 20, o.vp.text->line_count());
+        });
+    });
     if (m.snapshot && m.snapshot->workspaces.size() > 1)
         f.tab_bar = TabBar{.tabs = m.snapshot->workspaces, .current = m.snapshot->workspace};
     if (m.sidebar.value_or(false) && g_project && m.tree_project == g_project) f.sidebar = sidebar_of(m);
@@ -909,6 +939,8 @@ void send_key(const maya::KeyEvent& k) {
         mods.ctrl = true;
         c = U'a' + (c - 1);
     }
+    // the kitty protocol sends the plain letter and says Shift apart; the engine reads it from the letter
+    if (mods.shift && c >= U'a' && c <= U'z') c = c - U'a' + U'A';
     if (const auto key = eemacs::core::make_key(std::nullopt, c, mods)) g_engine->send(*key);
     else if (c >= 0x20) g_engine->type(utf8(c));   // plain text
 }
@@ -939,6 +971,45 @@ void scroll_view(Window& w, int top) {
     g_engine->post(eemacs::core::mouse::scroll_to(std::to_underlying(w.id), ls.top));
 }
 
+/// What a click on a link, a task's box or a fold's line does, and Enter with Tab's mark on it.
+void follow(Window& w, const document::Act act) {   // (a copy: a fold turned lays the document out again)
+    const auto id = std::to_string(std::to_underlying(w.id));
+    using eemacs::core::mouse::lisp_str;
+    switch (act.kind) {
+        case document::Act::Kind::fold: w.document->turn_fold(act.to); break;
+        case document::Act::Kind::task:
+            g_engine->post("(eemacs-preview-tick " + id + " " + std::to_string(act.line + 1) + ")");
+            break;
+        case document::Act::Kind::link:
+            if (!act.to.starts_with('#')) g_engine->post("(eemacs-follow-link " + lisp_str(act.to) + " " + id + ")");
+            else if (!w.document->go_to_anchor(std::string_view(act.to).substr(1)))
+                g_engine->post("(message \"No heading here is called %s\" " + lisp_str(act.to.substr(1)) + ")");
+            break;
+    }
+}
+
+/// A left press on a document: what is under it, or (twice) to the text of the block there.
+void document_press(Model& m, Window& w, int x, int y, Cell local) {
+    const int id = std::to_underlying(w.id);
+    const auto now = std::chrono::steady_clock::now();
+    const bool again = m.press.window == id && m.press.x == x && m.press.y == y && now - m.press.at < std::chrono::milliseconds(400);
+    m.press = Model::Press{.window = id, .x = x, .y = y, .count = again ? 2 : 1, .at = now};
+    w.document->unfocus();
+    if (const auto* a = w.document->act_under(local)) {
+        g_engine->post("(eemacs-focus-pane " + std::to_string(id) + ")");
+        follow(w, *a);
+    } else if (again) {
+        g_engine->post("(eemacs-preview-to-text " + std::to_string(id) + " " + std::to_string(w.document->line_under(local) + 1) + ")");
+    } else g_engine->post("(eemacs-focus-pane " + std::to_string(id) + ")");
+}
+
+/// The scroll bar of `w` pressed or dragged at its row `y`, of `h`.
+void scroll_bar_to(Window& w, int y, int h) {
+    if (w.table && w.table->view.sheet()) w.table->scroll_to(ScrollBar::top_for(y, w.table->view.sheet()->rows(), h));
+    else if (w.document) w.document->scroll_to(ScrollBar::top_for(y, static_cast<int>(w.document->layout().rows.size()), h));
+    else scroll_view(w, ScrollBar::top_for(y, w.vp.text->line_count(), h));
+}
+
 [[nodiscard]] const char* segment_name(ModeSeg s) noexcept {
     switch (s) {
         case ModeSeg::badge:       return "badge";
@@ -957,6 +1028,47 @@ void scroll_view(Window& w, int top) {
 
 } // namespace
 
+bool document_key(Model& m, const maya::KeyEvent& k) {
+    // the key after one that begins a chord is Lisp's: C-x C-k, C-k v
+    const auto* ch = std::get_if<maya::CharKey>(&k.key);
+    const auto* sk = std::get_if<maya::SpecialKey>(&k.key);
+    const char32_t letter = !ch ? 0 : k.mods.ctrl ? ch->codepoint : ch->codepoint >= 1 && ch->codepoint <= 26 ? U'a' + ch->codepoint - 1 : 0;
+    const bool chord = std::exchange(m.chord, letter == U'x' || letter == U'c' || letter == U'k' || letter == U'h' ||
+                                                  (sk && *sk == maya::SpecialKey::Escape));
+    if (chord || !m.snapshot || !g_engine || m.snapshot->minibuffer || m.snapshot->find || m.snapshot->popup) return false;
+    Window* w = find_window(m.tree, wid(m.snapshot->selected));
+    if (w && w->table) return table_key(*w, k);
+    if (w && w->media) return media_key(*w, k);
+    if (w && w->picture && w->picture->player && w->picture->player->playing() && ch && ch->codepoint == U' ' && !k.mods.ctrl && !k.mods.alt && !k.mods.super_) {
+        w->picture->player->toggle();
+        return true;
+    }
+    if (!w || !w->document || k.mods.ctrl || k.mods.alt || k.mods.super_) return false;
+    DocState& d = *w->document;
+    const int page = std::max(1, d.height() - 2);
+    if (ch) {
+        if (ch->codepoint != U' ') return false;   // (q, g, ? are the buffer's own)
+        d.scroll_by(k.mods.shift ? -page : page);
+        return true;
+    }
+    using S = maya::SpecialKey;
+    switch (*sk) {
+        case S::Up:        d.scroll_by(-1); return true;
+        case S::Down:      d.scroll_by(1); return true;
+        case S::Backspace:
+        case S::PageUp:    d.scroll_by(-page); return true;
+        case S::PageDown:  d.scroll_by(page); return true;
+        case S::Home:      d.scroll_to(0); return true;
+        case S::End:       d.go_to_end(); return true;
+        case S::Tab:       d.step(k.mods.shift ? -1 : 1); return true;
+        case S::BackTab:   d.step(-1); return true;
+        case S::Enter:
+            if (const auto* a = d.focused()) follow(*w, *a);
+            return true;
+        default: return false;
+    }
+}
+
 void send_mouse(Model& m, const maya::MouseEvent& e) {
     namespace mouse = eemacs::core::mouse;
     if (!g_engine || !m.snapshot) return;
@@ -969,14 +1081,14 @@ void send_mouse(Model& m, const maya::MouseEvent& e) {
             Window* w = find_window(m.tree, wid(m.press.window));
             const auto bar = maya::hit_rect(encode(target::ScrollBar{wid(m.press.window)}));
             if (e.kind != maya::MouseEventKind::Move || !w || !bar) m.press.down = false;
-            else scroll_view(*w, ScrollBar::top_for(y - bar->y, w->vp.text->line_count(), bar->h));
+            else scroll_bar_to(*w, y - bar->y, bar->h);
             return;
         }
         const Window* w = find_window(m.tree, wid(m.press.window));
         const auto rect = maya::hit_rect(encode(target::TextArea{wid(m.press.window)}));
         if (!w || !rect) { m.press.down = false; return; }
         const Cell c{std::clamp(x - rect->x, 0, std::max(0, rect->w - 1)), std::clamp(y - rect->y, 0, std::max(0, rect->h - 1))};
-        const Pos p = TextArea::pos_at(*w->vp.text, w->vp.top, w->vp.hscroll, c);
+        const Pos p = TextArea::pos_at(w->vp, c);
         if (e.kind == maya::MouseEventKind::Move) {
             if (x != m.press.x || y != m.press.y) {
                 m.press.dragged = true;
@@ -1050,6 +1162,10 @@ void send_mouse(Model& m, const maya::MouseEvent& e) {
             g_engine->post(mouse::tab(std::to_underlying(bc->window), (*w->tabs)[bc->index].name, true));
         return;
     }
+    if (const auto* pb = std::get_if<target::PreviewButton>(&*t); pb && !wheel) {
+        g_engine->post("(eemacs-preview-pane " + std::to_string(std::to_underlying(pb->window)) + ")");
+        return;
+    }
     if (const auto* tb = std::get_if<target::Tab>(&*t); tb && !wheel) {
         g_engine->post(mouse::workspace(tb->index, e.button == maya::MouseButton::Middle));
         return;
@@ -1113,7 +1229,7 @@ void send_mouse(Model& m, const maya::MouseEvent& e) {
         const auto rect = maya::hit_rect(*hit);
         if (Window* w = find_window(m.tree, sb->window); w && rect) {
             m.press = Model::Press{.window = std::to_underlying(sb->window), .down = true, .bar = true};
-            scroll_view(*w, ScrollBar::top_for(y - rect->y, w->vp.text->line_count(), rect->h));
+            scroll_bar_to(*w, y - rect->y, rect->h);
         }
         return;
     }
@@ -1133,17 +1249,45 @@ void send_mouse(Model& m, const maya::MouseEvent& e) {
         return std::nullopt;
     }();
     if (wheel) {
-        if (Window* w = over ? find_window(m.tree, *over) : nullptr)
-            scroll_view(*w, w->vp.top + (e.button == maya::MouseButton::ScrollUp ? -mouse::kWheelLines : mouse::kWheelLines));
+        const int by = e.button == maya::MouseButton::ScrollUp ? -mouse::kWheelLines : mouse::kWheelLines;
+        if (Window* w = over ? find_window(m.tree, *over) : nullptr; w && w->document) w->document->scroll_by(by);
+        else if (w && w->table) e.mods.shift ? w->table->across(by > 0 ? 1 : -1) : w->table->scroll_by(by);
+        else if (w && w->media) w->media->player->volume(w->media->player->now()->volume + (by > 0 ? -5 : 5));
+        else if (w && !w->picture) scroll_view(*w, w->vp.top + by);
         return;
     }
     const auto* ta = std::get_if<target::TextArea>(&*t);
     if (!ta) return;
-    const Window* w = find_window(m.tree, ta->window);
+    Window* w = find_window(m.tree, ta->window);
     const auto rect = maya::hit_rect(*hit);
     if (!w || !rect) return;
+    if (w->media) {
+        if (e.button == maya::MouseButton::Left || e.button == maya::MouseButton::Right) media_press(*w, Cell{x - rect->x, y - rect->y}, e.button == maya::MouseButton::Right);
+        return;
+    }
+    if (w->picture) {   // no text to point at
+        g_engine->post("(eemacs-focus-pane " + std::to_string(std::to_underlying(w->id)) + ")");
+        return;
+    }
+    if (w->table) {
+        if (e.button == maya::MouseButton::Left || e.button == maya::MouseButton::Right)
+            table_press(m, *w, x, y, Cell{x - rect->x, y - rect->y}, e.button == maya::MouseButton::Right, e.mods.shift);
+        return;
+    }
+    if (w->document) {
+        const Cell local{x - rect->x, y - rect->y};
+        if (e.button == maya::MouseButton::Left) document_press(m, *w, x, y, local);
+        else if (e.button == maya::MouseButton::Right) {
+            const std::string on = std::to_string(std::to_underlying(w->id));
+            m.menu_at = Cell{x, y};
+            m.lisp_menu_title.reset();   // at the pointer
+            g_engine->post("(eemacs-focus-pane " + on + ")");
+            g_engine->post("(eemacs-preview-menu " + on + " " + std::to_string(w->document->line_under(local) + 1) + " \"\")");
+        }
+        return;
+    }
     const int id = std::to_underlying(ta->window);
-    const Pos p = TextArea::pos_at(*w->vp.text, w->vp.top, w->vp.hscroll, Cell{x - rect->x, y - rect->y});
+    const Pos p = TextArea::pos_at(w->vp, Cell{x - rect->x, y - rect->y});
     if (e.button == maya::MouseButton::Left) {
         // Ctrl+click goes to the definition, Alt+click puts another cursor there (as the window does)
         if (e.mods.ctrl) { g_engine->post(mouse::definition_at(id, p.line, p.col)); return; }
@@ -1190,10 +1334,9 @@ std::optional<std::uint32_t> hover_moved(Model& m, const maya::MouseEvent& e) {
         if (const auto hit = maya::hit_test(e.x.value - 1, e.y.value - 1))
             if (const auto t = decode(*hit))
                 if (const auto* ta = std::get_if<target::TextArea>(&*t))
-                    if (const Window* w = find_window(m.tree, ta->window); w && !w->page && !w->utility)
+                    if (const Window* w = find_window(m.tree, ta->window); w && !w->page && !w->utility && !w->document && !w->table && !w->picture && !w->media)
                         if (const auto rect = maya::hit_rect(*hit)) {
-                            const Pos p = TextArea::pos_at(*w->vp.text, w->vp.top, w->vp.hscroll,
-                                                           Cell{e.x.value - 1 - rect->x, e.y.value - 1 - rect->y});
+                            const Pos p = TextArea::pos_at(w->vp, Cell{e.x.value - 1 - rect->x, e.y.value - 1 - rect->y});
                             // the word there: letters, digits, _ and whatever is not ASCII
                             if (p.line >= 0 && p.line < w->vp.text->line_count()) {
                                 const std::string_view s = w->vp.text->line(p.line);

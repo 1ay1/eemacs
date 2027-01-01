@@ -146,7 +146,7 @@ MenuSpec menu_spec(const Model& m, MenuId id) {
          .add(Command::toggle_scroll_bar, "Scroll Bar", on(shown(m).scroll_bar))
          .add(Command::toggle_tab_line, easy ? "File Tabs" : "Tab Line", on(m.snapshot ? m.file_tabs : (w && w->tabs.has_value())))
          .add(Command::toggle_header_line, "Breadcrumbs", on(m.snapshot ? m.breadcrumbs : (w && w->header_line)));
-        if (easy) b.add(Command::toggle_wrap).sep().add(Command::zoom_in).add(Command::zoom_out).add(Command::zoom_reset);
+        if (easy) b.add(Command::toggle_wrap).add(Command::preview).sep().add(Command::zoom_in).add(Command::zoom_out).add(Command::zoom_reset);
         b.sep().header("APPEARANCE")
          .add(Command::load_theme, "Choose Theme\u2026").add(Command::next_theme, "Next Theme");
         if (easy) b.sep().header("PANES").add(Command::split_right).add(Command::split_below).add(Command::split_left)
@@ -222,6 +222,7 @@ MenuSpec context_spec(const Model& m) {
              .add(Command::search_project).add(Command::find_in_folder).add(Command::send_to_terminal).sep()
              .add(Command::copy_path).add(Command::reveal_file).add(Command::terminal_here).sep();
         }
+        if (w && w->preview_offer != eemacs::core::BufferView::Offer::none) b.add(Command::preview).sep();
         b.add(Command::split_right, "Split Right").add(Command::split_below, "Split Down");
         return std::move(b.s);
     }

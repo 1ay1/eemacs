@@ -55,7 +55,7 @@ KIND `item', `submenu' or `separator'; CHECK nil, `on', `off', `radio-on',
     (nreverse out)))
 
 (defun eemacs--menu-of (items)
-  "Open a menu of ITEMS at the pointer: (LABEL FUNCTION [KEYS]) each, nil a
+  "Open a menu of ITEMS at the pointer: (LABEL FUNCTION [KEYS [CHECKED]]) each, nil a
 line between groups (never two in a row, nor at an end)."
   (let ((m (make-sparse-keymap)) (n 0) (sep nil))
     (dolist (it items)
@@ -63,7 +63,8 @@ line between groups (never two in a row, nor at an end)."
         (when sep (define-key-after m (vector (intern (format "s%d" n))) '(menu-item "--")) (setq sep nil))
         (define-key-after m (vector (intern (format "i%d" (setq n (1+ n)))))
           (append (list 'menu-item (car it) (let ((f (nth 1 it))) (lambda () (interactive) (funcall f))))
-                  (and (nth 2 it) (list :keys (nth 2 it)))))))
+                  (and (nth 2 it) (list :keys (nth 2 it)))
+                  (and (nth 3 it) (list :button '(:toggle . t)))))))
     (setq eemacs--menu (list m nil (vconcat (eemacs--menu-items m))))))
 
 (defun eemacs--app-menu ()
@@ -73,6 +74,7 @@ line between groups (never two in a row, nor at an end)."
     (append
      (cond
       ((and (derived-mode-p 'eww-mode) (fboundp 'eemacs--web-menu)) (eemacs--web-menu))
+      ((bound-and-true-p eemacs--viewer-menu) (funcall eemacs--viewer-menu))
       (dir
        (let ((folder (if (file-directory-p dir) dir (file-name-directory dir))))
          `(("Open" ,(lambda () (find-file dir)) "RET")
@@ -210,6 +212,7 @@ Cached on the active keymaps: `menu-bar-keymap' is too dear per keystroke."
                 ("Toggle Comment" . eemacs-comment) ("Duplicate Line" . eemacs-duplicate-line-down))
     (plain-view ("Project Panel" . eemacs-toggle-panel) ("Terminal" . eemacs-terminal) ("New Terminal" . eemacs-terminal-new) nil
                 ("Line Numbers" . display-line-numbers-mode) ("Choose Theme…" . eemacs-choose-theme) nil
+                ("Preview" . eemacs-preview) ("Preview Beside" . eemacs-preview-beside) nil
                 ("Fold All" . eemacs-fold-all) ("Unfold All" . eemacs-unfold-all) nil
                 ("Split Right" . eemacs-split-right) ("Split Down" . eemacs-split-down)
                 ("Split Left" . eemacs-split-left) ("Split Up" . eemacs-split-up)
@@ -219,9 +222,10 @@ Cached on the active keymaps: `menu-bar-keymap' is too dear per keystroke."
               ("Go to Line…" . goto-line) ("Go to Symbol…" . eemacs-go-to-symbol)
               ("Go to Definition" . eemacs-go-to-definition) ("Find References" . eemacs-find-references) nil
               ("Next Problem" . eemacs-next-problem) ("Previous Problem" . eemacs-previous-problem)
-              ("Next Change" . eemacs-next-change) ("Previous Change" . eemacs-previous-change))
+              ("Next Change" . eemacs-next-change) ("Previous Change" . eemacs-previous-change)
+              ("Next Merge Conflict" . eemacs-next-conflict))
     (plain-tools ("All Commands…" . execute-extended-command) nil
-                 ("Git…" . eemacs-git) ("Show All Changes" . eemacs-all-changes) nil
+                 ("Git…" . eemacs-git) ("Show All Changes" . eemacs-all-changes) ("File History…" . eemacs-file-history) nil
                  ("Run Test at Cursor" . eemacs-run-test) ("Run Task…" . eemacs-run-task) ("Run Last Task Again" . eemacs-run-again) nil
                  ("Rename Symbol…" . eemacs-rename) ("Format Document" . eemacs-format))
     (help-menu ("Welcome Page" . eemacs-welcome) ("All Commands…" . execute-extended-command) nil

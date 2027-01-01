@@ -43,9 +43,22 @@ Element TabLine::view() const {
         kids.push_back(chip(std::move(close), target::BufferTabClose{window, i}));
     }
     kids.push_back(spacer());
-    return (h(std::move(kids)) | bgc(bg_of(Face::tab_line)) | height(1) |
-            overflow(maya::Overflow::Hidden))
-        .build();
+    using Offer = eemacs::core::BufferView::Offer;
+    if (preview == Offer::none)
+        return (h(std::move(kids)) | bgc(bg_of(Face::tab_line)) | height(1) | overflow(maya::Overflow::Hidden)).build();
+    // the tabs give way to the button: it is always in sight
+    const bool open = preview == Offer::shown;
+    const maya::Style s = style(ix.hot(target::PreviewButton{window}) ? Face::tab_line_tab_hot : Face::tab_line_tab);
+    Runs r(s);
+    r.pad(1).add(preview == Offer::text ? glyph::file : glyph::eye, s + Face::tab_line_accent);
+    r.pad(1).add(preview == Offer::text ? "Text" : "Preview", open ? s + Face::tab_line_accent : s).pad(1);
+    Element tabs_part = maya::detail::box().direction(maya::FlexDirection::Row).grow(1.f).shrink(1.f).basis(maya::Dimension::fixed(0))
+                            .min_width(maya::Dimension::fixed(0)).overflow(maya::Overflow::Hidden)(std::move(kids));
+    std::vector<Element> bar;
+    bar.push_back(std::move(tabs_part));
+    bar.push_back(chip(std::move(r), target::PreviewButton{window}));
+    return maya::detail::box().direction(maya::FlexDirection::Row).width(maya::Dimension::percent(100)).height(maya::Dimension::fixed(1))
+        .bg(bg_of(Face::tab_line)).overflow(maya::Overflow::Hidden)(std::move(bar));
 }
 
 } // namespace eemacs::tui

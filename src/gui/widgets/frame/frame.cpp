@@ -33,9 +33,17 @@ Node Frame::view(const Ctx& c) const {
     l.plain = plain;
 
     std::vector<Node> rows;
-    if (menu_bar) { MenuBar m = *menu_bar; m.look = l; rows.push_back(m.view(c)); }
-    if (tab_bar)  { TabBar t = *tab_bar;   t.look = l; rows.push_back(t.view(c)); }
-    {
+    const bool alone = stage || picture_stage;
+    if (picture_stage) {
+        Picture p = *picture_stage;
+        p.look = l;
+        rows.push_back((h(node(p.view(c))) | grow() | width(pct(100)) | min_size(0, 0)).build());
+    } else if (stage) {
+        rows.push_back((h(node(Media{.window = stage_of, .look = l, .scroll = nullptr, .state = stage}.view(c))) | grow() | width(pct(100)) | min_size(0, 0)).build());
+    }
+    if (menu_bar && !alone) { MenuBar m = *menu_bar; m.look = l; rows.push_back(m.view(c)); }
+    if (tab_bar && !alone)  { TabBar t = *tab_bar;   t.look = l; rows.push_back(t.view(c)); }
+    if (!alone) {
         WindowTree wt = windows;
         wt.look = l;
         for_each_window(wt.root, [&](Window& w) { w.look = l; });
@@ -64,7 +72,7 @@ Node Frame::view(const Ctx& c) const {
         rows.push_back((h_list(std::move(body)) | grow() | width(pct(100)) | min_size(0, 0) |
                         border(1, face::line_border)).build());
     }
-    {
+    if (!alone || std::holds_alternative<echo::Prompt>(echo.state)) {
         EchoArea ea = echo;
         ea.look = l;
         if (auto* p = std::get_if<echo::Prompt>(&ea.state)) {

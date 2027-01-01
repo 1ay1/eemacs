@@ -144,6 +144,9 @@ so it costs no search of its own; of very many, a sample."
           (setq eemacs--find-marks (cons key out))))
       (cdr eemacs--find-marks))))
 
+(defun eemacs--face-extends-p (face)
+  "Does FACE, as a `face' property has it, go on past the end of a line?"
+  (seq-some (lambda (f) (and f (symbolp f) (facep f) (eq (face-attribute f :extend nil t) t))) (if (and (consp face) (not (keywordp (car face)))) face (list face))))
 (defun eemacs--window-overlays (w)
   "(START END KIND) for overlays the frontends draw in window W's visible part,
 and the other cursors of multiple-cursor editing (and their selections)."
@@ -172,6 +175,13 @@ and the other cursors of multiple-cursor editing (and their selections)."
       (when (bound-and-true-p eemacs--typing)   ; what the server tagged when typing began
         (dolist (h (eemacs--held-problems))
           (when (nth 3 h) (push (list (overlay-start (car h)) (overlay-end (car h)) (nth 3 h)) out))))
+      ;; a line whose end has a face that extends (a diff's, a block's in Org): its colour goes on to the window's edge
+      (save-excursion
+        (goto-char start)
+        (while (and (< (point) end) (progn (end-of-line) (not (eobp))))
+          (when-let* ((f (get-text-property (point) 'face)) ((eemacs--face-extends-p f)))
+            (push (list (point) (1+ (point)) 'face f) out))
+          (forward-line 1)))
       (dolist (o (overlays-in start end))
         (let* ((f (overlay-get o 'face)) (k (eemacs--overlay-kind f)))
           ;; any other: the frontend draws the ones whose face has a background

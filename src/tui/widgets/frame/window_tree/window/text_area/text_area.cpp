@@ -1,6 +1,7 @@
 #include <eemacs/tui/widgets/frame/window_tree/window/text_area/text_area.hpp>
 
 #include <algorithm>
+#include <functional>
 
 #include <maya/dsl.hpp>
 #include <maya/element/text.hpp>
@@ -135,14 +136,27 @@ Element TextArea::line(int li, int width) const {
 
     std::vector<std::pair<ColSpan, Face>> decos;
     std::vector<int> carets;   // the other cursors' columns
+    struct Ground { ColSpan at; std::uint32_t bg; };
+    std::vector<Ground> grounds;   // what Lisp's overlays put behind the text; the widest first, so a mark in one shows
     {   // this line's overlays only: O(log n + k) in the index, whatever its size
         thread_local std::vector<eemacs::core::OverlayOnLine> on;
         vp.decorations.on(li, on);
         for (const auto& o : on) {
             if (o.kind == OverlayKind::cursor) carets.push_back(o.beg);   // no width: drawn as the caret is
-            else decos.emplace_back(ColSpan{o.beg, o.end >= kEol ? kEol : o.end}, overlay_face(o.kind));
+            else if (o.kind == OverlayKind::face) {
+                const auto* f = lisp_face(t.faces.get(), o.face);
+                if (f && f->has_bg) grounds.push_back({ColSpan{o.beg, o.end >= kEol ? kEol : o.end}, f->bg});
+            } else decos.emplace_back(ColSpan{o.beg, o.end >= kEol ? kEol : o.end}, overlay_face(o.kind));
         }
     }
+
+    std::ranges::stable_sort(grounds, std::greater{}, [](const Ground& g) { return static_cast<long long>(g.at.last) - g.at.first; });
+    const auto grounded = [&](int col) {
+        maya::Style st = base;
+        for (const Ground& g : grounds)
+            if (in(g.at, col)) st = base.merge(lisp_style({.bg = g.bg, .has_bg = true}));
+        return st;
+    };
 
     // problems: the word underlined; the worst one on the line goes at its end
     const Diagnostic* worst = nullptr;
@@ -178,7 +192,7 @@ Element TextArea::line(int li, int width) const {
     };
     const auto other_caret = [&](int col) { return std::ranges::find(carets, col) != carets.end(); };
     const auto cell_style = [&](int col, maya::Style syn) {
-        maya::Style st = base.merge(syn);
+        maya::Style st = grounds.empty() ? base.merge(syn) : grounded(col).merge(syn);
         if (col >= trail_from) st = st + Face::trailing_whitespace;
         for (const auto& [sp, f] : decos) if (in(sp, col)) st = st + f;
         if (in(region_span, col)) st = st + Face::region;
@@ -204,7 +218,7 @@ Element TextArea::line(int li, int width) const {
             if (e.beg < col) continue;
             if (!e.text.empty()) {
                 const auto* f = lisp_face(t.faces.get(), e.face);
-                const maya::Style st = f ? base.merge(lisp_style(*f)) : base + Face::shadow;
+                const maya::Style under = grounded(e.beg), st = f ? under.merge(lisp_style(*f)) : under + Face::shadow;
                 const std::string txt = ellipsize(e.text, std::max(0, width - used));
                 row.add(txt, st);
                 used += width_of(txt);
@@ -244,6 +258,7 @@ Element TextArea::line(int li, int width) const {
     }
 
     // past end of line: cursor cell, region-to-EOL extension, fill column
+    const maya::Style tail = grounded(kEol - 1);
     const int eol_col = col;
     if (cur_line && vp.point.col >= eol_col && used < width) {
         const int gap = std::min(vp.point.col - eol_col, width - used - 1);
@@ -263,19 +278,19 @@ Element TextArea::line(int li, int width) const {
         const int room = width - start;
         if (room >= 12) {
             const std::string text = ellipsize(std::string(glyph::bullet) + " " + worst->message, room);
-            row.pad_to(start, base);
-            row.add(text, base + sideline_face(worst->severity));
+            row.pad_to(start, tail);
+            row.add(text, tail + sideline_face(worst->severity));
             used = start + width_of(text);
         }
     }
     if (display.fill_column) {
         const int fc = *display.fill_column - vp.hscroll;
         if (fc >= used && fc < width) {
-            row.pad_to(fc, base);
-            row.add(glyph::vbar, base + Face::fill_column_indicator);
+            row.pad_to(fc, tail);
+            row.add(glyph::vbar, tail + Face::fill_column_indicator);
         }
     }
-    row.pad_to(width, base);
+    row.pad_to(width, tail);
     return std::move(row).element();
 }
 
@@ -285,6 +300,37 @@ Pos TextArea::pos_at(const Text& t, int top, int hscroll, Cell local) noexcept {
     const std::string_view s = t.line(li);
     const int col = std::min(col_at_display(s, hscroll, std::max(0, local.x)), col_count(s));
     return {li, col};
+}
+
+Pos TextArea::pos_at(const Viewport& vp, Cell local) noexcept {
+    const Text& t = *vp.text;
+    if (!vp.display || vp.display->empty() || t.line_count() == 0) return pos_at(t, vp.top, vp.hscroll, local);
+    // the lines folded away took no row (render() counts them the same)
+    int li = vp.top;
+    for (int r = 0; li < t.line_count(); ++r, ++li) {
+        li = vp.display->next_shown(li);
+        if (r >= local.y) break;
+    }
+    li = std::clamp(li, 0, t.line_count() - 1);
+    const auto edits = vp.display->edits(li);
+    if (edits.empty()) return {li, std::min(col_at_display(t.line(li), vp.hscroll, std::max(0, local.x)), col_count(t.line(li)))};
+    // the line as line() lays it out: Lisp's strings, and the text between them
+    const std::string_view s = t.line(li);
+    std::size_t pos = byte_of_col(s, vp.hscroll), ei = 0;
+    int col = vp.hscroll, used = 0, own = display_width_to(s, vp.hscroll);
+    while (true) {
+        while (ei < edits.size() && edits[ei].beg <= col) {
+            const auto& e = edits[ei++];
+            if (e.beg < col) continue;
+            used += width_of(e.text);
+            if (local.x < used) return {li, col};   // on the string: where it stands
+            if (e.end > col) pos = byte_of_col(s, e.end), col = e.end;
+        }
+        if (pos >= s.size()) return {li, col_count(s)};
+        const int cw = std::max(1, cells_at(maya::decode_utf8(s, pos), own));
+        if (local.x < used + cw) return {li, col};
+        used += cw, own += cw, ++col;
+    }
 }
 
 std::optional<Cell> TextArea::cursor_offset(const Viewport& vp, Extent area) noexcept {

@@ -72,9 +72,13 @@ It takes on every open buffer of its modes once it answers."
             (when (and long (<= (- (point-max) beg) eemacs--long-line)) (setq long nil) (goto-char (point-max)))
             (setq n (1+ n))))
         long))))
+(defvar eemacs-picture-files)   ; eemacs-files.el
 (advice-add 'set-auto-mode :around
             (lambda (f &rest args)
-              (if (and (bound-and-true-p eemacs-beginner) buffer-file-name (eemacs--long-lines-p))
+              (if (and (bound-and-true-p eemacs-beginner) buffer-file-name
+                       ;; (a picture's bytes have no lines)
+                       (not (let ((case-fold-search t)) (string-match-p eemacs-picture-files buffer-file-name)))
+                       (eemacs--long-lines-p))
                   (eemacs-plain-mode)
                 (apply f args)))
             '((name . eemacs-long-lines)))
@@ -114,7 +118,7 @@ language opens on a server already up."
   ;; file opened from the shell or a click showed no problems until a key
   (when (and eemacs-auto-eglot (or (not (file-remote-p default-directory)) (eemacs-remote-host))
              ;; (code, and what is written like it: a page, a config file)
-             (derived-mode-p 'prog-mode 'conf-mode 'sgml-mode 'yaml-ts-mode 'toml-ts-mode 'tex-mode))
+             (derived-mode-p 'prog-mode 'conf-mode 'sgml-mode 'yaml-ts-mode 'toml-ts-mode 'tex-mode 'bibtex-mode 'nxml-mode 'eemacs-markdown-mode))
     (let ((b (current-buffer)) (host (eemacs-remote-host)))
       ;; (a server that has just been reached says in a moment what programs it has)
       (run-at-time (if (and host (eq (eemacs--remote-program host "sh") 'unknown)) 0.5 0) nil

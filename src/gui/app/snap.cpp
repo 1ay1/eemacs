@@ -18,6 +18,7 @@
 #include <string_view>
 #include <thread>
 
+#include "editor/pdf.hpp"
 #include "editor/start.hpp"
 
 #include <eemacs/core/tree_menu.hpp>
@@ -207,6 +208,7 @@ void a11y_summary(const mayag::Node& root) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--pdf-pages") return eemacs::app::pdf::child(argv[2]);   // (as eemacs-gui does)
 #if EEMACS_HAVE_ELISP
     // Lisp stops before main returns: static destructors must never run under
     // the Lisp thread (statics it initialized are destroyed before atexit hooks)

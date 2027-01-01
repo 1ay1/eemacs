@@ -1,600 +1,646 @@
-// eemacs::core — markdown.hpp.
+// eemacs::core — markdown.hpp: the syntax tree as a flat run of blocks, with
+// the HTML among it understood. A tag holds whatever is between it and its
+// closing one, Markdown too (<div align="center">, a blank line, a heading),
+// so what is open is kept from block to block.
 
 #include <eemacs/core/markdown.hpp>
 
-#include <cctype>
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <optional>
 #include <utility>
+
+#include "markdown_tree.hpp"
+
+#include <maya/widget/xibe/markdown/engine/cm_util.hpp>
 
 namespace eemacs::core::markdown {
 
 namespace {
 
-[[nodiscard]] std::string_view trim(std::string_view s) noexcept {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
-    return s;
-}
-[[nodiscard]] bool alnum(char c) noexcept { return std::isalnum(static_cast<unsigned char>(c)) || static_cast<unsigned char>(c) >= 0x80; }
+namespace cm = maya::md_detail::engine;
+using tree::Inline;
+using tree::Node;
 
-struct Style { bool bold = false, italic = false, strike = false; std::string link; };
-
-[[nodiscard]] std::string lower(std::string_view s) {
-    std::string out;
-    bool space = false;
-    for (const char c : s) {   // (a name is the same however it is spaced and cased)
-        if (c == ' ' || c == '\t' || c == '\n') { space = !out.empty(); continue; }
-        if (space) out += ' ', space = false;
-        out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+/// <name attr="value" ...> or </name>, from the text of one.
+struct Tag {
+    std::string name;
+    bool        close = false, alone = false;
+    std::string_view text;
+    explicit Tag(std::string_view s) : text(s) {
+        std::size_t i = 1;
+        if (i < s.size() && s[i] == '/') close = true, ++i;
+        while (i < s.size() && (std::isalnum(static_cast<unsigned char>(s[i])) || s[i] == '-')) name += static_cast<char>(std::tolower(static_cast<unsigned char>(s[i++])));
+        alone = s.size() > 2 && s[s.size() - 2] == '/';
     }
-    return out;
-}
-/// What [name]: lines of the text being read gave (links by name), and its footnotes' names in order.
-struct Names { std::vector<std::pair<std::string, std::string>> links; std::vector<std::string> notes; };
-thread_local const Names* g_names = nullptr;
-[[nodiscard]] const std::string* named(std::string_view label) {
-    if (!g_names || label.empty()) return nullptr;
-    const std::string key = lower(label);
-    for (const auto& [name, to] : g_names->links)
-        if (name == key) return &to;
-    return nullptr;
-}
-
-void utf8(std::string& out, unsigned long c) {
-    if (c == 0 || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) c = 0xFFFD;
-    if (c < 0x80) out += static_cast<char>(c);
-    else if (c < 0x800) out += static_cast<char>(0xC0 | (c >> 6)), out += static_cast<char>(0x80 | (c & 0x3F));
-    else if (c < 0x10000) out += static_cast<char>(0xE0 | (c >> 12)), out += static_cast<char>(0x80 | ((c >> 6) & 0x3F)), out += static_cast<char>(0x80 | (c & 0x3F));
-    else out += static_cast<char>(0xF0 | (c >> 18)), out += static_cast<char>(0x80 | ((c >> 12) & 0x3F)), out += static_cast<char>(0x80 | ((c >> 6) & 0x3F)), out += static_cast<char>(0x80 | (c & 0x3F));
-}
-/// &amp; &#169; &#x2014; at the start of `s`: how long it is (0: none), its character onto `out`.
-[[nodiscard]] std::size_t reference(std::string_view s, std::string& out) {
-    static constexpr std::pair<std::string_view, unsigned long> kNamed[] = {
-        {"amp", '&'}, {"lt", '<'}, {"gt", '>'}, {"quot", '"'}, {"apos", '\''}, {"nbsp", 0xA0}, {"copy", 0xA9}, {"reg", 0xAE}, {"trade", 0x2122},
-        {"mdash", 0x2014}, {"ndash", 0x2013}, {"hellip", 0x2026}, {"laquo", 0xAB}, {"raquo", 0xBB}, {"lsquo", 0x2018}, {"rsquo", 0x2019},
-        {"ldquo", 0x201C}, {"rdquo", 0x201D}, {"bull", 0x2022}, {"middot", 0xB7}, {"times", 0xD7}, {"divide", 0xF7}, {"deg", 0xB0},
-        {"plusmn", 0xB1}, {"larr", 0x2190}, {"rarr", 0x2192}, {"uarr", 0x2191}, {"darr", 0x2193}, {"harr", 0x2194}, {"check", 0x2713},
-        {"le", 0x2264}, {"ge", 0x2265}, {"ne", 0x2260}, {"infin", 0x221E}, {"sect", 0xA7}, {"para", 0xB6}, {"euro", 0x20AC}, {"pound", 0xA3},
-        {"yen", 0xA5}, {"cent", 0xA2}, {"micro", 0xB5}, {"shy", 0xAD}, {"ensp", 0x2002}, {"emsp", 0x2003}, {"thinsp", 0x2009}};
-    const auto semi = s.find(';');
-    if (s.size() < 3 || s[0] != '&' || semi == std::string_view::npos || semi > 10) return 0;
-    const auto name = s.substr(1, semi - 1);
-    if (name.size() > 1 && name[0] == '#') {
-        const bool hex = name[1] == 'x' || name[1] == 'X';
-        unsigned long c = 0;
-        const auto digits = name.substr(hex ? 2 : 1);
-        if (digits.empty()) return 0;
-        for (const char d : digits) {
-            if (!(hex ? std::isxdigit(static_cast<unsigned char>(d)) : std::isdigit(static_cast<unsigned char>(d)))) return 0;
-            c = c * (hex ? 16 : 10) + static_cast<unsigned long>(std::isdigit(static_cast<unsigned char>(d)) ? d - '0' : (std::tolower(static_cast<unsigned char>(d)) - 'a' + 10));
-            if (c > 0x10FFFF) c = 0x110000;
+    [[nodiscard]] std::optional<std::string> get(std::string_view attr) const {
+        std::size_t i = 1 + name.size();
+        const auto spaces = [&] { while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i; };
+        while (i < text.size()) {
+            spaces();
+            const auto from = i;
+            while (i < text.size() && !std::isspace(static_cast<unsigned char>(text[i])) && !std::string_view("=/>").contains(text[i])) ++i;
+            if (i == from) { ++i; continue; }
+            const std::string is = cm::ascii_lower(text.substr(from, i - from));
+            spaces();
+            std::string value;
+            if (i < text.size() && text[i] == '=') {
+                ++i;
+                spaces();
+                if (i < text.size() && (text[i] == '"' || text[i] == '\'')) {
+                    const auto e = std::min(text.find(text[i], i + 1), text.size());
+                    value = std::string(text.substr(i + 1, e - i - 1));
+                    i = e + 1;
+                } else {
+                    const auto was = i;
+                    while (i < text.size() && !std::isspace(static_cast<unsigned char>(text[i])) && text[i] != '>') ++i;
+                    value = std::string(text.substr(was, i - was));
+                }
+            }
+            if (is == attr) return cm::decode_entities(value);
         }
-        utf8(out, c);
-        return semi + 1;
+        return std::nullopt;
     }
-    for (const auto& [n, c] : kNamed)
-        if (n == name) { utf8(out, c); return semi + 1; }
+    [[nodiscard]] std::string at(std::string_view attr) const { return get(attr).value_or(""); }
+    /// The side it puts what it holds on, or `was`.
+    [[nodiscard]] char side(char was) const {
+        std::string a = cm::ascii_lower(at("align"));
+        if (const std::string st = cm::ascii_lower(at("style")); a.empty() && st.contains("text-align"))
+            a = std::string(cm::strip(std::string_view(st).substr(std::min(st.find(':', st.find("text-align")) + 1, st.size()))));
+        if (name == "center" || a.starts_with("center") || a.starts_with("middle")) return 'c';
+        return a.starts_with("right") ? 'r' : a.starts_with("left") ? 'l' : was;
+    }
+};
+/// How long the tag (or comment) at the start of `s` is, its quoted values passed over; 0: none.
+[[nodiscard]] std::size_t tag_end(std::string_view s) {
+    if (s.starts_with("<!--")) { const auto e = s.find("-->"); return e == std::string_view::npos ? s.size() : e + 3; }
+    if (s.size() < 3 || (!std::isalpha(static_cast<unsigned char>(s[1])) && s[1] != '/' && s[1] != '!' && s[1] != '?')) return 0;
+    char quote = 0;
+    for (std::size_t i = 1; i < s.size(); ++i) {
+        if (quote) { if (s[i] == quote) quote = 0; }
+        else if (s[i] == '"' || s[i] == '\'') quote = s[i];
+        else if (s[i] == '>') return i + 1;
+    }
     return 0;
 }
-/// Where </tag> is in `s` from `from`, in letters of either case.
-[[nodiscard]] std::size_t closing(std::string_view s, std::string_view tag, std::size_t from) {
-    for (std::size_t at = s.find("</", from); at != std::string_view::npos; at = s.find("</", at + 1)) {
-        if (at + 2 + tag.size() >= s.size() || s[at + 2 + tag.size()] != '>') continue;
-        bool same = true;
-        for (std::size_t k = 0; k < tag.size() && same; ++k) same = std::tolower(static_cast<unsigned char>(s[at + 2 + k])) == tag[k];
-        if (same) return at;
-    }
-    return std::string::npos;
-}
-/// attr="value" (or 'value', or value) in an HTML tag's text.
-[[nodiscard]] std::string_view attribute(std::string_view tag, std::string_view name) {
-    for (std::size_t at = tag.find(name); at != std::string_view::npos; at = tag.find(name, at + 1)) {
-        std::size_t k = at + name.size();
-        if ((at > 0 && alnum(tag[at - 1])) || k >= tag.size() || tag[k] != '=') continue;
-        ++k;
-        if (k < tag.size() && (tag[k] == '"' || tag[k] == '\'')) {
-            const auto e = tag.find(tag[k], k + 1);
-            return e == std::string_view::npos ? std::string_view() : tag.substr(k + 1, e - k - 1);
-        }
-        const auto e = std::min(tag.find_first_of(" \t/>", k), tag.size());
-        return tag.substr(k, e - k);
-    }
-    return {};
-}
 
-void inlines(std::string_view s, const Style& st, std::vector<Span>& out, int depth) {
-    std::string plain;
-    const auto flush = [&] {
-        if (!plain.empty()) out.push_back({std::exchange(plain, {}), st.bold, st.italic, false, st.strike, st.link});
+struct Style {
+    int  bold = 0, italic = 0, strike = 0, mark = 0, under = 0, small = 0, code = 0, lift = 0;
+    std::string link;
+};
+
+/// A line of text being made: spans in the style of what is open around them.
+class Flow {
+public:
+    std::vector<Span>        out;
+    std::vector<std::string> names;     // what is in it can be linked to by
+    const std::vector<Node*>* notes = nullptr;
+
+    void words(std::string_view s, bool own = false) {   // own: a span by itself, not more of the last
+        if (s.empty()) return;
+        Span n = span(std::string(s));
+        if (!own && !out.empty() && !out.back().image && !out.back().math && !n.code && same(out.back(), n)) out.back().text += n.text;
+        else out.push_back(std::move(n));
+    }
+    /// HTML's: any run of space is one, and one at the start is none.
+    void loose(std::string_view s) {
+        std::string t;
+        const std::string is = cm::decode_entities(s);
+        bool gap = out.empty() || (!out.back().image && !out.back().math && !out.back().text.empty() && (out.back().text.back() == ' ' || out.back().text.back() == '\n'));
+        for (const char c : is) {
+            if (c == ' ' || c == '\n' || c == '\t' || c == '\r') { if (!gap) t += ' '; gap = true; }
+            else t += c, gap = false;
+        }
+        words(t);
+    }
+    void add(const std::list<Inline>& l) {
+        using K = Inline::Kind;
+        for (const auto& s : l) switch (s.kind) {
+            case K::text: words(s.text); break;
+            case K::soft: words(" "); break;
+            case K::hard: words("\n"); break;
+            case K::code: ++st_.code; words(s.text, true); --st_.code; break;
+            case K::math: { Span m = span(s.text); m.math = true; m.code = s.display; out.push_back(std::move(m)); break; }
+            case K::emph: ++st_.italic; add(s.kids); --st_.italic; break;
+            case K::strong: ++st_.bold; add(s.kids); --st_.bold; break;
+            case K::strike: ++st_.strike; add(s.kids); --st_.strike; break;
+            case K::mark: ++st_.mark; add(s.kids); --st_.mark; break;
+            case K::link: { const auto was = std::exchange(st_.link, s.dest); add(s.kids); st_.link = was; break; }
+            case K::image: {
+                Span p = span(tree::plain(s.kids));
+                if (p.text.empty()) p.text = s.dest;
+                picture(std::move(p), s.dest);
+                break;
+            }
+            case K::note: {
+                const auto id = cm::normalize_label(s.text);
+                std::size_t n = 0;
+                while (notes && n < notes->size() && cm::normalize_label((*notes)[n]->info) != id) ++n;
+                Span m = span(std::to_string(n + 1));
+                m.link = "#fn-" + id;
+                m.lift = 1;
+                out.push_back(std::move(m));
+                names.push_back("fnref-" + id);
+                break;
+            }
+            case K::html: tag(Tag(s.text)); break;
+        }
+    }
+    void picture(Span p, std::string file) {
+        p.image = true;
+        p.code = false;
+        p.to = std::move(p.link);
+        p.link = std::move(file);
+        p.dark = dark_;
+        out.push_back(std::move(p));
+    }
+    /// A tag among words; one that is not known is not shown (what it holds is).
+    void tag(const Tag& t) {
+        const std::string& n = t.name;
+        if (n.empty()) return;
+        if (!t.close)
+            for (const char* a : {"id", "name"})
+                if (auto is = t.at(a); !is.empty() && (n == "a" || a[0] == 'i')) names.push_back(std::move(is));
+        if (n == "br") { if (!out.empty()) words("\n"); return; }
+        if (n == "img") {
+            const std::string src = t.at("src"), alt = t.at("alt");
+            if (src.empty()) return;
+            Span p = span(alt.empty() ? src : alt);
+            const std::string w = t.at("width"), h = t.at("height"), css = t.at("style");
+            p.w = std::strtof(w.c_str(), nullptr);
+            p.percent = w.ends_with('%');
+            if (!h.ends_with('%')) p.h = std::strtof(h.c_str(), nullptr);
+            if (const auto at = css.find("width:"); p.w <= 0 && at != std::string::npos && (at == 0 || css[at - 1] != '-')) {
+                p.w = std::strtof(css.c_str() + at + 6, nullptr);
+                p.percent = css.substr(at, css.find(';', at) - at).ends_with('%');
+            }
+            picture(std::move(p), src);
+            return;
+        }
+        if (n == "source") {   // <picture>: the one for a dark page
+            if (cm::ascii_lower(t.at("media")).contains("dark")) {
+                const std::string set = t.at("srcset");
+                dark_ = set.substr(0, set.find_first_of(" ,"));
+            }
+            return;
+        }
+        if (n == "picture") { dark_.clear(); return; }
+        if (t.close) {
+            for (std::size_t i = open_.size(); i-- > 0;)
+                if (open_[i].first == n) { st_ = std::move(open_[i].second); open_.resize(i); return; }
+            return;
+        }
+        if (t.alone || open_.size() > 60) return;
+        const Style was = st_;
+        if (n == "b" || n == "strong") ++st_.bold;
+        else if (n == "i" || n == "em" || n == "cite" || n == "var" || n == "dfn") ++st_.italic;
+        else if (n == "s" || n == "del" || n == "strike") ++st_.strike;
+        else if (n == "u" || n == "ins") ++st_.under;
+        else if (n == "mark") ++st_.mark;
+        else if (n == "small") ++st_.small;
+        else if (n == "kbd" || n == "code" || n == "samp" || n == "tt") ++st_.code;
+        else if (n == "sup") st_.lift = 1;
+        else if (n == "sub") st_.lift = -1;
+        else if (n == "a") { if (auto to = t.at("href"); !to.empty()) st_.link = std::move(to); }
+        else return;
+        open_.emplace_back(n, was);
+    }
+    [[nodiscard]] bool empty() const {
+        return std::ranges::all_of(out, [](const Span& s) { return !s.image && !s.math && s.text.find_first_not_of(" \n") == std::string::npos; });
+    }
+    [[nodiscard]] std::vector<Span> take() {
+        while (!out.empty() && !out.back().image && !out.back().math && !out.back().code) {
+            auto& t = out.back().text;
+            while (!t.empty() && (t.back() == ' ' || t.back() == '\n')) t.pop_back();
+            if (!t.empty()) break;
+            out.pop_back();
+        }
+        return std::exchange(out, {});
+    }
+    void weigh(int by) { st_.bold += by; }
+
+private:
+    Style st_;
+    std::vector<std::pair<std::string, Style>> open_;
+    std::string dark_;
+
+    [[nodiscard]] Span span(std::string t) const {
+        Span s;
+        s.text = std::move(t);
+        s.bold = st_.bold > 0;
+        s.italic = st_.italic > 0;
+        s.code = st_.code > 0;
+        s.strike = st_.strike > 0;
+        s.mark = st_.mark > 0;
+        s.under = st_.under > 0;
+        s.small = st_.small > 0;
+        s.lift = st_.lift;
+        s.link = st_.link;
+        return s;
+    }
+    [[nodiscard]] static bool same(const Span& a, const Span& b) {
+        return a.bold == b.bold && a.italic == b.italic && a.code == b.code && a.strike == b.strike && a.link == b.link && a.mark == b.mark &&
+               a.under == b.under && a.small == b.small && a.lift == b.lift;
+    }
+};
+
+class Maker {
+public:
+    explicit Maker(const tree::Tree& t) : t_(t) { text_.notes = &t.notes; }
+
+    [[nodiscard]] std::vector<Block> all() {
+        kids(*t_.root);
+        settle();
+        open_.clear();
+        side_ = 'l';
+        fold_ = -1;
+        at_ = {};
+        cell_ = false;
+        if (!t_.notes.empty()) {
+            emit(Block::Kind::rule, t_.notes.front()->line);
+            int n = 0;
+            for (const Node* note : t_.notes) {
+                const std::string id = cm::normalize_label(note->info);
+                Block b;
+                b.kind = Block::Kind::item;
+                b.marker = std::to_string(++n) + ".";
+                b.line = note->line;
+                b.anchor = "fn-" + id;
+                std::size_t from = 0;
+                if (!note->kids.empty() && note->kids[0]->kind == Node::Kind::paragraph) text_.add(note->kids[0]->spans), from = 1;
+                b.spans = text_.take();
+                Span back;
+                back.text = " \u21a9";
+                back.link = "#fnref-" + id;
+                b.spans.push_back(std::move(back));
+                out_.push_back(std::move(b));
+                at_.indent = 1;
+                for (std::size_t i = from; i < note->kids.size(); ++i) block(*note->kids[i]);
+                at_.indent = 0;
+            }
+        }
+        return std::move(out_);
+    }
+
+private:
+    struct Place { int quote = 0, outer = 0, indent = 0; std::string alert; };
+    struct Open {
+        std::string name;
+        char  side;        // as it was before it
+        int   fold;
+        Place at;
+        bool  ordered = false;
+        int   n = 0;       // a list's items so far; a heading's level
     };
-    for (std::size_t i = 0; i < s.size();) {
-        const char c = s[i];
-        const auto rest = s.substr(i);
-        if (c == '\\' && i + 1 < s.size() && std::ispunct(static_cast<unsigned char>(s[i + 1]))) { plain += s[i + 1]; i += 2; continue; }
-        if (c == '&') {
-            if (const auto n = reference(rest, plain)) { i += n; continue; }
-        }
-        if (c == '`') {
-            std::size_t n = 0;
-            while (n < rest.size() && rest[n] == '`') ++n;
-            const auto end = rest.find(std::string(n, '`'), n);
-            if (end != std::string_view::npos) {
-                flush();
-                auto code = rest.substr(n, end - n);
-                if (code.size() > 2 && code.front() == ' ' && code.back() == ' ') code = code.substr(1, code.size() - 2);
-                out.push_back({std::string(code), st.bold, st.italic, true, st.strike, st.link});
-                i += end + n;
-                continue;
-            }
-        }
-        const bool image = rest.starts_with("![");
-        if ((c == '[' || image) && depth < 6) {
-            // [text](where "title"), brackets inside text balanced
-            std::size_t k = image ? 2 : 1;
-            for (int open = 1; k < rest.size(); ++k) {
-                if (rest[k] == '\\') { ++k; continue; }
-                if (rest[k] == '[') ++open;
-                else if (rest[k] == ']' && --open == 0) break;
-            }
-            const auto label = k < rest.size() ? rest.substr(image ? 2 : 1, k - (image ? 2 : 1)) : std::string_view();
-            const auto leads = [&](std::string_view to, std::size_t used) {
-                flush();
-                if (image) {
-                    std::vector<Span> alt;
-                    inlines(label, {}, alt, depth + 1);
-                    std::string say;
-                    for (const auto& a : alt) say += a.text;
-                    out.push_back({say.empty() ? std::string(to) : say, st.bold, st.italic, false, st.strike, std::string(to), true});
-                } else {
-                    Style in = st;
-                    in.link = std::string(to);
-                    inlines(label, in, out, depth + 1);
-                }
-                i += used;
-            };
-            if (k + 1 < rest.size() && rest[k + 1] == '(') {
-                // (where "title"): the brackets of where balanced, or all of it in <>
-                std::size_t close = k + 2;
-                for (int open = 1; close < rest.size(); ++close) {
-                    if (rest[close] == '\\') { ++close; continue; }
-                    if (rest[close] == '(') ++open;
-                    else if (rest[close] == ')' && --open == 0) break;
-                }
-                if (close < rest.size()) {
-                    auto to = trim(rest.substr(k + 2, close - k - 2));
-                    if (to.starts_with('<') && to.contains('>')) to = to.substr(1, to.find('>') - 1);
-                    else if (const auto sp = to.find_first_of(" \t\n"); sp != std::string_view::npos) to = to.substr(0, sp);
-                    leads(to, close + 1);
-                    continue;
-                }
-            }
-            if (!image && label.starts_with('^') && g_names && k < rest.size()) {   // a footnote's mark
-                const std::string id(label.substr(1));
-                const auto at = std::find(g_names->notes.begin(), g_names->notes.end(), id);
-                if (at != g_names->notes.end()) {
-                    flush();
-                    out.push_back({"[" + std::to_string(at - g_names->notes.begin() + 1) + "]", st.bold, st.italic, false, st.strike, "#fn-" + id});
-                    i += k + 1;
-                    continue;
-                }
-            }
-            if (k < rest.size()) {   // by name: [text][name], [name][], [name]
-                std::size_t used = k + 1;
-                std::string_view name = label;
-                if (k + 1 < rest.size() && rest[k + 1] == '[') {
-                    const auto e = rest.find(']', k + 2);
-                    if (e != std::string_view::npos) {
-                        if (e > k + 2) name = rest.substr(k + 2, e - k - 2);
-                        used = e + 1;
-                    }
-                }
-                if (const std::string* to = named(name)) {
-                    const std::string where = *to;
-                    leads(where, used);
-                    continue;
-                }
-            }
-        }
-        if (c == '<') {
-            const auto end = rest.find('>');
-            const auto in = end == std::string_view::npos ? std::string_view() : rest.substr(1, end - 1);
-            if (in.starts_with("http://") || in.starts_with("https://")) {
-                flush();
-                out.push_back({std::string(in), st.bold, st.italic, false, st.strike, std::string(in)});
-                i += end + 1;
-                continue;
-            }
-            if (!in.empty() && in.contains('@') && !in.contains(' ') && !in.contains('/') && in.find('.', in.find('@')) != std::string_view::npos) {
-                flush();
-                out.push_back({std::string(in), st.bold, st.italic, false, st.strike, "mailto:" + std::string(in)});
-                i += end + 1;
-                continue;
-            }
-            if (!in.empty() && (std::isalpha(static_cast<unsigned char>(in[0])) || in[0] == '/' || in[0] == '!')) {
-                // HTML: a line's end, a key, a picture; any other tag is not shown (what it holds is)
-                const auto tag = lower(in.substr(0, in.find_first_of(" \t/>")));
-                if (tag == "br") { plain += '\n'; i += end + 1; continue; }
-                if (tag == "img") {
-                    const auto src = attribute(in, "src"), alt = attribute(in, "alt");
-                    if (!src.empty()) { flush(); out.push_back({std::string(alt.empty() ? src : alt), st.bold, st.italic, false, st.strike, std::string(src), true}); }
-                    i += end + 1;
-                    continue;
-                }
-                if (tag == "kbd" || tag == "code" || tag == "samp") {
-                    const auto close = closing(rest, tag, end);
-                    if (close != std::string::npos) {
-                        flush();
-                        std::string inner;
-                        for (std::size_t k = end + 1; k < close;)
-                            if (const auto n = reference(rest.substr(k), inner)) k += n; else inner += rest[k++];
-                        out.push_back({std::move(inner), st.bold, st.italic, true, st.strike, st.link});
-                        i += close + tag.size() + 3;
-                        continue;
-                    }
-                }
-                if ((tag == "b" || tag == "strong" || tag == "i" || tag == "em" || tag == "del" || tag == "s") && depth < 6) {
-                    const auto close = closing(rest, tag, end);
-                    if (close != std::string::npos) {
-                        flush();
-                        Style in2 = st;
-                        if (tag[0] == 'b' || tag == "strong") in2.bold = true;
-                        else if (tag[0] == 'i' || tag == "em") in2.italic = true;
-                        else in2.strike = true;
-                        inlines(rest.substr(end + 1, close - end - 1), in2, out, depth + 1);
-                        i += close + tag.size() + 3;
-                        continue;
-                    }
-                }
-                if (tag == "a" && depth < 6) {
-                    const auto close = closing(rest, "a", end);
-                    const auto href = attribute(in, "href");
-                    if (close != std::string::npos && !href.empty()) {
-                        flush();
-                        Style in2 = st;
-                        in2.link = std::string(href);
-                        inlines(rest.substr(end + 1, close - end - 1), in2, out, depth + 1);
-                        i += close + 4;
-                        continue;
-                    }
-                }
-                i += end + 1;
-                continue;
-            }
-        }
-        if ((rest.starts_with("https://") || rest.starts_with("http://")) && (i == 0 || !alnum(s[i - 1])) && st.link.empty()) {
-            std::size_t n = 0;
-            while (n < rest.size() && !std::isspace(static_cast<unsigned char>(rest[n])) && rest[n] != ')' && rest[n] != '<' &&
-                   !rest.substr(n).starts_with("&gt;") && !rest.substr(n).starts_with("&lt;")) ++n;   // ("&lt;https://json.org&gt;": a server's escaped <...>)
-            while (n > 0 && (rest[n - 1] == '.' || rest[n - 1] == ',')) --n;
-            flush();
-            out.push_back({std::string(rest.substr(0, n)), st.bold, st.italic, false, st.strike, std::string(rest.substr(0, n))});
-            i += n;
-            continue;
-        }
-        if ((c == '*' || c == '_' || c == '~') && depth < 6) {
-            std::size_t n = 0;
-            while (n < rest.size() && rest[n] == c && n < 3) ++n;
-            const bool word = c == '_' && i > 0 && alnum(s[i - 1]);   // snake_case isn't emphasis
-            const bool opens = n < rest.size() && rest[n] != ' ' && !word && (c != '~' || n == 2);
-            const std::string mark(n, c);
-            std::size_t end = opens ? rest.find(mark, n) : std::string_view::npos;
-            while (end != std::string_view::npos &&
-                   (rest[end - 1] == ' ' || (c == '_' && end + n < rest.size() && alnum(rest[end + n])) ||
-                    (n < 3 && end + n < rest.size() && rest[end + n] == c && c != '~')))
-                end = rest.find(mark, end + (end + n < rest.size() && rest[end + n] == c ? n + 1 : 1));
-            if (end != std::string_view::npos && end > n) {
-                flush();
-                Style in = st;
-                if (c == '~') in.strike = true;
-                else in.italic = in.italic || n != 2, in.bold = in.bold || n >= 2;
-                inlines(rest.substr(n, end - n), in, out, depth + 1);
-                i += end + n;
-                continue;
-            }
-            plain.append(n, c);
-            i += n;
-            continue;
-        }
-        plain += c;
-        ++i;
-    }
-    flush();
-}
 
-[[nodiscard]] std::vector<Span> inline_spans_named(std::string_view s) {
-    std::vector<Span> out;
-    inlines(s, {}, out, 0);
-    return out;
-}
+    const tree::Tree&  t_;
+    std::vector<Block> out_;
+    Slugs              slugs_;
+    Flow               text_;
+    Place              at_;
+    char               side_ = 'l';
+    int                fold_ = -1;
+    std::vector<Open>  open_;          // the tags around this place
+    std::string        marker_;        // of the <li> whose first line is still to come
+    int                line_ = 0;
+    std::optional<Block> table_;       // a <table> being read
+    bool               cell_ = false;  // in one of its cells
 
-struct Item { int indent; std::string marker; std::string_view text; };
-/// "  - text", "3. text", "- [x] text"
-[[nodiscard]] std::optional<Item> item(std::string_view line) {
-    int in = 0;
-    while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) in += line.front() == '\t' ? 4 : 1, line.remove_prefix(1);
-    std::size_t n = 0;
-    std::string mark;
-    if (line.size() >= 2 && (line[0] == '-' || line[0] == '*' || line[0] == '+') && line[1] == ' ') n = 2, mark = "\u2022";
-    else {
-        while (n < line.size() && n < 9 && std::isdigit(static_cast<unsigned char>(line[n]))) ++n;
-        if (n == 0 || n + 1 >= line.size() || (line[n] != '.' && line[n] != ')') || line[n + 1] != ' ') return std::nullopt;
-        mark = std::string(line.substr(0, n)) + ".";
-        n += 2;
-    }
-    auto text = trim(line.substr(n));
-    if (text.starts_with("[ ] ")) mark = "\u2610", text.remove_prefix(4);
-    else if (text.starts_with("[x] ") || text.starts_with("[X] ")) mark = "\u2611", text.remove_prefix(4);
-    return Item{in, mark, text};
-}
-
-[[nodiscard]] bool rule(std::string_view s) noexcept {
-    s = trim(s);
-    if (s.size() < 3 || (s[0] != '-' && s[0] != '*' && s[0] != '_')) return false;
-    int n = 0;
-    for (const char c : s)
-        if (c == s[0]) ++n;
-        else if (c != ' ') return false;
-    return n >= 3;
-}
-
-[[nodiscard]] std::vector<std::string_view> cells(std::string_view s) {
-    s = trim(s);
-    if (s.starts_with('|')) s.remove_prefix(1);
-    if (s.ends_with('|')) s.remove_suffix(1);
-    std::vector<std::string_view> out;
-    std::size_t at = 0;
-    bool code = false;
-    for (std::size_t i = 0; i <= s.size(); ++i) {
-        if (i < s.size() && s[i] == '`') code = !code;
-        if (i == s.size() || (s[i] == '|' && !code && (i == 0 || s[i - 1] != '\\'))) out.push_back(trim(s.substr(at, i - at))), at = i + 1;
-    }
-    return out;
-}
-[[nodiscard]] bool table_rule(std::string_view s) noexcept {
-    s = trim(s);
-    return s.contains('-') && s.contains('|') && s.find_first_not_of("|-: ") == std::string_view::npos;
-}
-
-
-[[nodiscard]] int indent_of(std::string_view line) noexcept {
-    int in = 0;
-    for (const char c : line) {
-        if (c == ' ') ++in; else if (c == '\t') in += 4; else break;
-    }
-    return in;
-}
-[[nodiscard]] std::string slug(const std::vector<Span>& spans) {
-    std::string out;
-    for (const auto& sp : spans)
-        for (const char c : sp.text) {
-            if (alnum(c) || c == '-' || c == '_') out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            else if (c == ' ') out += '-';
-        }
-    return out;
-}
-
-using Lines = std::vector<std::pair<std::string_view, int>>;   // a line and which of the text's it is
-
-/// The blocks of `lines`, onto `out`; `quote`: how many quotes they are in.
-void blocks(const Lines& lines, int quote, std::vector<Block>& out) {
-    std::string para;   // the lines of the paragraph (or item) being read
-    std::optional<Block> open;
-    std::vector<int> indents;   // of the items around this one
-    const auto close = [&] {
-        if (open) {
-            open->spans = inline_spans_named(para);
-            if (open->kind == Block::Kind::heading) open->anchor = slug(open->spans);
-            if (!open->spans.empty() || open->kind == Block::Kind::item) out.push_back(std::move(*open));
-        }
-        open.reset();
-        para.clear();
-    };
-    const auto make = [&](Block::Kind kind, std::size_t i) {
+    Block& emit(Block::Kind k, int line) {
         Block b;
-        b.kind = kind;
-        b.line = lines[i].second;
-        b.quote = quote;
-        return b;
-    };
-    const auto start = [&](Block b, std::string_view s) { close(); open = std::move(b); para = std::string(trim(s)); };
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        const std::string_view line = lines[i].first, s = trim(line);
-        const int in = indent_of(line);
-        const int under = !indents.empty() && in >= 2 ? static_cast<int>(indents.size()) : 0;   // belongs to the item above
-        if (s.starts_with("```") || s.starts_with("~~~")) {
-            close();
-            Block b = make(Block::Kind::code, i);
-            const auto ticks = std::min(s.find_first_not_of(s[0]), s.size());
-            b.lang = std::string(trim(s.substr(ticks)));
-            b.indent = under;
-            const auto fence = s.substr(0, ticks);
-            const auto pad = static_cast<std::size_t>(s.data() - line.data());
-            for (++i; i < lines.size() && !(trim(lines[i].first).starts_with(fence) && trim(lines[i].first).find_first_not_of(fence[0]) == std::string_view::npos); ++i) {
-                auto l = lines[i].first;
-                for (std::size_t k = 0; k < pad && !l.empty() && l.front() == ' '; ++k) l.remove_prefix(1);
-                b.text += (b.text.empty() ? "" : "\n") + std::string(l);
+        b.kind = k == Block::Kind::paragraph && at_.quote > 0 && at_.indent == 0 ? Block::Kind::quote : k;
+        b.line = line;
+        b.quote = at_.quote;
+        b.outer = at_.outer;
+        b.indent = at_.indent;
+        b.alert = at_.alert;
+        b.side = side_;
+        b.fold = fold_;
+        b.names = std::exchange(text_.names, {});
+        out_.push_back(std::move(b));
+        return out_.back();
+    }
+    [[nodiscard]] Open* find(std::string_view name) {
+        for (auto i = open_.size(); i-- > 0;) if (open_[i].name == name) return &open_[i];
+        return nullptr;
+    }
+
+    void kids(const Node& n) { for (const auto& k : n.kids) block(*k); }
+
+    void block(const Node& n) {
+        using K = Node::Kind;
+        using B = Block::Kind;
+        line_ = n.line;
+        if (n.kind == K::html) { markup(n.text); return; }
+        if (cell_) { in_cell(n); return; }
+        switch (n.kind) {
+            case K::document: case K::item: kids(n); break;
+            case K::note: case K::html: break;
+            case K::paragraph: {
+                text_.add(n.spans);
+                if (find("summary")) break;
+                paragraph(n.line);
+                break;
             }
-            out.push_back(std::move(b));
-            continue;
-        }
-        if (s.empty()) { close(); continue; }
-        if (s.starts_with("<!--")) {
-            close();
-            while (i < lines.size() && !lines[i].first.contains("-->")) ++i;
-            continue;
-        }
-        if (s[0] == '#') {
-            const auto n = s.find_first_not_of('#');
-            if (n != std::string_view::npos && n <= 6 && s[n] == ' ') {
-                auto t = trim(s.substr(n));
-                while (t.ends_with('#')) t.remove_suffix(1);
-                Block b = make(Block::Kind::heading, i);
-                b.level = static_cast<int>(n);
-                start(std::move(b), t);
-                close();
-                indents.clear();
-                continue;
+            case K::heading: {
+                text_.add(n.spans);
+                auto spans = text_.take();
+                Block& b = emit(B::heading, n.line);
+                b.level = n.level;
+                b.spans = std::move(spans);
+                b.anchor = slugs_.next(tree::plain(n.spans));
+                break;
             }
-        }
-        // a title underlined with === or ---
-        if (open && open->kind == Block::Kind::paragraph && s.find_first_not_of(s[0]) == std::string_view::npos && (s[0] == '=' || (s[0] == '-' && s.size() > 1))) {
-            open->kind = Block::Kind::heading;
-            open->level = s[0] == '=' ? 1 : 2;
-            close();
-            continue;
-        }
-        if (rule(s)) {
-            close();
-            out.push_back(make(Block::Kind::rule, i));
-            continue;
-        }
-        if (s.contains('|') && i + 1 < lines.size() && table_rule(lines[i + 1].first)) {
-            close();
-            Block b = make(Block::Kind::table, i);
-            b.indent = under;
-            for (const auto cell : cells(lines[i + 1].first)) b.align += cell.starts_with(':') && cell.ends_with(':') ? 'c' : cell.ends_with(':') ? 'r' : 'l';
-            const std::size_t top = i;
-            for (std::size_t k = top; k < lines.size() && lines[k].first.contains('|'); ++k) {
-                if (k == top + 1) continue;   // the rule under the heading
-                b.rows.emplace_back();
-                for (const auto cell : cells(lines[k].first)) b.rows.back().push_back(inline_spans_named(cell));
-                i = std::max(i, k);
+            case K::quote: {
+                const Place was = at_;
+                at_.outer += at_.indent;
+                at_.indent = 0;
+                ++at_.quote;
+                at_.alert = n.info;
+                const auto from = out_.size();
+                kids(n);
+                if (!n.info.empty() && out_.size() == from) emit(B::paragraph, n.line);   // (an alert that says nothing more)
+                at_ = was;
+                break;
             }
-            out.push_back(std::move(b));
-            if (i + 1 < lines.size() && table_rule(lines[i + 1].first)) ++i;
-            continue;
-        }
-        if (s[0] == '>') {
-            // a quote holds blocks: its lines without their mark, read as a text of their own
-            close();
-            Lines inner;
-            for (; i < lines.size(); ++i) {
-                auto t = trim(lines[i].first);
-                if (!t.starts_with('>')) break;
-                t.remove_prefix(1);
-                if (t.starts_with(' ')) t.remove_prefix(1);
-                inner.emplace_back(t, lines[i].second);
+            case K::list: {
+                int k = n.start;
+                for (const auto& it : n.kids) {
+                    const bool first = !it->kids.empty() && it->kids[0]->kind == K::paragraph;
+                    if (first) text_.add(it->kids[0]->spans);
+                    auto spans = text_.take();
+                    Block& b = emit(B::item, it->line);
+                    b.level = std::exchange(b.indent, 0);
+                    b.marker = it->task ? (it->task == 'x' ? "\u2611" : "\u2610") : n.ordered ? std::to_string(k) + "." : "\u2022";
+                    ++k;
+                    b.spans = std::move(spans);
+                    b.loose = !n.tight;
+                    ++at_.indent;
+                    for (std::size_t i = first ? 1 : 0; i < it->kids.size(); ++i) block(*it->kids[i]);
+                    --at_.indent;
+                }
+                break;
             }
-            --i;
-            std::string alert;
-            if (!inner.empty()) {
-                const auto first = lower(trim(inner[0].first));
-                for (const char* a : {"note", "tip", "important", "warning", "caution"})
-                    if (first == std::string("[!") + a + "]") alert = a;
-                if (!alert.empty()) inner.erase(inner.begin());
+            case K::code: case K::math: {
+                std::string lang = cm::decode_entities(n.info);
+                const bool maths = n.kind == K::math || lang == "math";
+                Block& b = emit(maths ? B::math : B::code, n.line);
+                b.text = n.text;
+                while (!b.text.empty() && b.text.back() == '\n' && (maths || b.text.size() == n.text.size())) b.text.pop_back();
+                b.lang = maths ? "" : std::move(lang);
+                break;
             }
-            const std::size_t from = out.size();
-            blocks(inner, quote + 1, out);
-            for (std::size_t k = from; k < out.size(); ++k) {
-                if (out[k].kind == Block::Kind::paragraph && out[k].indent == 0) out[k].kind = Block::Kind::quote;
-                if (!alert.empty() && out[k].alert.empty() && out[k].quote == quote + 1) out[k].alert = alert;
+            case K::rule: emit(B::rule, n.line); break;
+            case K::table: {
+                std::vector<std::vector<std::vector<Span>>> rows;
+                for (const auto& r : n.rows) {
+                    rows.emplace_back();
+                    for (const auto& c : r) { text_.add(c); rows.back().push_back(text_.take()); }
+                }
+                // Markdown can't write a table without a heading: an empty one is meant as none
+                const bool none = rows.size() > 1 && std::ranges::all_of(rows[0], [](const auto& c) { return c.empty(); });
+                if (none) rows.erase(rows.begin());
+                Block& b = emit(B::table, n.line + (none ? 2 : 0));
+                b.rows = std::move(rows);
+                b.plain_head = none;
+                for (const char c : n.align) b.align += c == '-' ? 'l' : c;
+                break;
             }
-            continue;
-        }
-        if (const auto it = item(line)) {
-            while (!indents.empty() && it->indent < indents.back()) indents.pop_back();
-            if (indents.empty() || it->indent > indents.back() + 1) indents.push_back(it->indent);
-            Block b = make(Block::Kind::item, i);
-            b.level = static_cast<int>(indents.size()) - 1;
-            b.marker = it->marker;
-            start(std::move(b), it->text);
-            continue;
-        }
-        if (!open && line.starts_with("    ") && indents.empty()) {   // indented code
-            Block b = make(Block::Kind::code, i);
-            b.text = std::string(line.substr(4));
-            while (i + 1 < lines.size() && lines[i + 1].first.starts_with("    ")) b.text += "\n" + std::string(lines[++i].first.substr(4));
-            out.push_back(std::move(b));
-            continue;
-        }
-        if (open) para += (lines[i - 1].first.ends_with("  ") || lines[i - 1].first.ends_with('\\') ? "\n" : " ") + std::string(s);
-        else {
-            if (line[0] != ' ') indents.clear();
-            Block b = make(Block::Kind::paragraph, i);
-            b.indent = indents.empty() ? 0 : under;
-            start(std::move(b), s);
         }
     }
-    close();
-}
+    /// Markdown between <td> and </td>: a cell holds lines, not blocks.
+    void in_cell(const Node& n) {
+        using K = Node::Kind;
+        if (!text_.empty() && n.kind != K::list && n.kind != K::item) text_.words("\n");
+        if (n.kind == K::item) { if (!text_.empty()) text_.words("\n"); text_.words("\u2022 "); }
+        if (n.kind == K::heading) text_.weigh(1);
+        if (n.kind == K::code) { Span s; s.text = n.text; while (s.text.ends_with('\n')) s.text.pop_back(); s.code = true; text_.out.push_back(std::move(s)); }
+        text_.add(n.spans);
+        if (n.kind == K::heading) text_.weigh(-1);
+        for (const auto& k : n.kids) block(*k);
+    }
+
+    /// The words so far as a paragraph, or whatever the tags around them make them.
+    void paragraph(int line) {
+        if (cell_ || find("summary")) return;
+        if (text_.empty() && marker_.empty()) {
+            if (text_.names.empty() || text_.out.empty()) { text_.out.clear(); return; }   // (names wait for the next block)
+        }
+        auto spans = text_.take();
+        if (!marker_.empty()) {
+            Block& b = emit(Block::Kind::item, line);
+            b.level = std::max(0, b.indent - 1);
+            b.indent = 0;
+            b.marker = std::exchange(marker_, {});
+            b.spans = std::move(spans);
+            return;
+        }
+        for (const char* h : {"h1", "h2", "h3", "h4", "h5", "h6"})
+            if (find(h)) {
+                std::string words;
+                for (const auto& s : spans) if (!s.image) words += s.text;
+                Block& b = emit(Block::Kind::heading, line);
+                b.level = h[1] - '0';
+                b.anchor = slugs_.next(words);
+                b.spans = std::move(spans);
+                return;
+            }
+        emit(Block::Kind::paragraph, line).spans = std::move(spans);
+    }
+    void settle() { paragraph(line_); }
+
+    void markup(std::string_view s) {
+        std::size_t counted = 0;
+        for (std::size_t i = 0; i < s.size();) {
+            if (s[i] != '<') {
+                const auto e = std::min(s.find('<', i), s.size());
+                text_.loose(s.substr(i, e - i));
+                i = e;
+                continue;
+            }
+            const auto n = tag_end(s.substr(i));
+            if (n == 0) { text_.loose(s.substr(i, 1)); ++i; continue; }
+            const Tag t(s.substr(i, n));
+            i += n;
+            if (!t.close && (t.name == "script" || t.name == "style" || t.name == "svg" || t.name == "head" || t.name == "template")) {
+                const auto e = cm::ascii_lower(s.substr(i)).find("</" + t.name);
+                i = e == std::string::npos ? s.size() : std::min(s.find('>', i + e), s.size() - 1) + 1;
+                continue;
+            }
+            line_ += static_cast<int>(std::ranges::count(s.substr(counted, i - n - counted), '\n'));
+            counted = i - n;
+            if (!t.close && t.name == "pre") {
+                const auto e = std::min(cm::ascii_lower(s.substr(i)).find("</pre"), s.size() - i);
+                pre(t, s.substr(i, e));
+                i = std::min(s.find('>', i + e), s.size() - 1) + 1;
+                continue;
+            }
+            if (!block_tag(t)) text_.tag(t);
+        }
+        if (!cell_) settle();
+    }
+    void pre(const Tag& t, std::string_view in) {
+        if (!cell_) settle();
+        std::string lang = t.at("lang"), text;
+        for (std::size_t i = 0; i < in.size();) {
+            if (in[i] == '<')
+                if (const auto n = tag_end(in.substr(i))) {
+                    const Tag inner(in.substr(i, n));
+                    for (const std::string& c = inner.at("class"); lang.empty() && c.starts_with("language-");) lang = c.substr(9, c.find(' ') == std::string::npos ? c.npos : c.find(' ') - 9);
+                    i += n;
+                    continue;
+                }
+            if (const auto n = cm::decode_entity(in, i, text)) { i += n; continue; }
+            text += in[i++];
+        }
+        if (text.starts_with('\n')) text.erase(0, 1);
+        while (text.ends_with('\n') || text.ends_with(' ')) text.pop_back();
+        if (cell_) { Span s; s.text = std::move(text); s.code = true; text_.out.push_back(std::move(s)); return; }
+        Block& b = emit(Block::Kind::code, line_);
+        b.lang = std::move(lang);
+        b.text = std::move(text);
+    }
+
+    /// A tag that makes or ends a block; false: it is one among words.
+    bool block_tag(const Tag& t) {
+        static constexpr std::string_view kPlain[] = {"address", "article", "aside", "body", "caption", "center", "dd", "div", "dl", "dt", "figcaption", "figure",
+                                                      "footer", "header", "html", "main", "nav", "p", "section"};
+        const std::string& n = t.name;
+        const bool heading = n.size() == 2 && n[0] == 'h' && n[1] >= '1' && n[1] <= '6';
+        const bool plain = std::ranges::binary_search(kPlain, std::string_view(n));
+        const bool table = n == "table" || n == "thead" || n == "tbody" || n == "tfoot" || n == "tr" || n == "td" || n == "th" || n == "colgroup" || n == "col";
+        if (!heading && !plain && !table && n != "details" && n != "summary" && n != "ul" && n != "ol" && n != "li" && n != "hr" && n != "blockquote") return false;
+        if (table) { in_table(t); return true; }
+        if (cell_) {   // its lines, one under the other
+            if (!text_.empty() && !text_.out.back().text.ends_with('\n')) text_.words("\n");
+            if (n == "li" && !t.close) text_.words("\u2022 ");
+            if (heading || n == "summary") text_.weigh(t.close ? -1 : 1);
+            return true;
+        }
+        if (find("summary") && n != "summary" && n != "details") { return true; }   // (<summary><h2>: still one line)
+        if (n == "hr") { settle(); emit(Block::Kind::rule, line_); return true; }
+        if (t.close) { end(n); return true; }
+        settle();
+        if (n == "p" || heading) end("p");
+        if (n == "li" && open_.size() && open_.back().name == "li") end("li");
+        if (n == "dd" || n == "dt") { end("dd"); end("dt"); }
+        if (open_.size() > 200) return true;
+        for (const char* a : {"id", "name"}) if (auto is = t.at(a); !is.empty()) text_.names.push_back(std::move(is));
+        Open o{n, side_, fold_, at_};
+        side_ = t.side(side_);
+        if (n == "details") {
+            Block& b = emit(Block::Kind::fold, line_);
+            b.open = t.get("open").has_value();
+            fold_ = static_cast<int>(out_.size()) - 1;
+        } else if (n == "ul" || n == "ol") {
+            o.ordered = n == "ol";
+            o.n = std::max(1, std::atoi(t.at("start").c_str())) - 1;
+        } else if (n == "li") {
+            Open* list = nullptr;
+            for (auto i = open_.size(); i-- > 0 && !list;) if (open_[i].name == "ul" || open_[i].name == "ol") list = &open_[i];
+            marker_ = list && list->ordered ? std::to_string(++list->n) + "." : "\u2022";
+            ++at_.indent;
+        } else if (n == "blockquote") {
+            at_.outer += at_.indent;
+            at_.indent = 0;
+            ++at_.quote;
+            at_.alert.clear();
+        } else if (n == "dd") ++at_.indent;
+        else if (n == "dt") text_.weigh(1);
+        open_.push_back(std::move(o));
+        return true;
+    }
+    void end(std::string_view name) {
+        std::size_t i = open_.size();
+        while (i-- > 0) {
+            if (open_[i].name == name) break;
+            if (name == "li" && (open_[i].name == "ul" || open_[i].name == "ol")) return;
+            if ((name == "p" || name == "dd" || name == "dt") && open_[i].name != name) return;
+        }
+        if (i >= open_.size()) return;
+        if (name == "summary") {
+            auto spans = text_.take();
+            if (fold_ >= 0) out_[static_cast<std::size_t>(fold_)].spans = std::move(spans);
+        } else settle();
+        if (name == "dt") text_.weigh(-1);
+        if (name == "li") marker_.clear();
+        side_ = open_[i].side;
+        fold_ = open_[i].fold;
+        at_ = open_[i].at;
+        open_.resize(i);
+    }
+
+    void in_table(const Tag& t) {
+        const std::string& n = t.name;
+        const auto cell_ends = [&] {
+            if (!cell_) return;
+            cell_ = false;
+            if (table_ && !table_->rows.empty()) table_->rows.back().push_back(text_.take()); else text_.out.clear();
+        };
+        if (n == "table") {
+            if (!t.close) {
+                if (table_) return;   // (a table in a table: its cells are more of this one's)
+                settle();
+                table_.emplace();
+                table_->line = line_;
+                table_->plain_head = true;
+                return;
+            }
+            cell_ends();
+            if (!table_) return;
+            Block made = std::move(*table_);
+            table_.reset();
+            text_.out.clear();
+            std::erase_if(made.rows, [](const auto& r) { return r.empty(); });
+            if (made.rows.empty()) return;
+            Block& b = emit(Block::Kind::table, made.line);
+            b.rows = std::move(made.rows);
+            b.align = std::move(made.align);
+            b.plain_head = made.plain_head;
+            return;
+        }
+        if (!table_) return;
+        if (n == "tr") { cell_ends(); if (!t.close) table_->rows.emplace_back(); }
+        else if (n == "td" || n == "th") {
+            cell_ends();
+            if (t.close) return;
+            if (table_->rows.empty()) table_->rows.emplace_back();
+            text_.out.clear();
+            cell_ = true;
+            const auto k = table_->rows.back().size();
+            if (n == "th" && table_->rows.size() == 1) table_->plain_head = false;
+            if (table_->align.size() <= k) table_->align += t.side(n == "th" ? 'c' : 'l');
+            else if (n == "td" && table_->rows.size() == 2) table_->align[k] = t.side('l');
+        } else cell_ends();
+    }
+};
 
 } // namespace
 
+std::string Slugs::next(std::string_view heading) {
+    std::string out;
+    for (std::size_t i = 0, n = 0; i < heading.size(); i += n) {
+        const char32_t c = cm::decode_cp_at(heading, i, n);
+        if (n == 0) break;
+        if (c == ' ') out += '-';
+        else if (c < 0x80) { if (std::isalnum(static_cast<int>(c)) || c == '-' || c == '_') out += static_cast<char>(std::tolower(static_cast<int>(c))); }
+        else if (!cm::is_unicode_punct_cp(c) && !cm::is_unicode_whitespace_cp(c) && c != 0xFE0F && c != 0x200D) { const auto low = cm::lookup_case_fold(c); out += low.empty() || low.size() > n + 1 || c == U'\u00df' ? heading.substr(i, n) : low; }
+    }
+    const int again = seen_[out]++;
+    return again == 0 ? out : out + "-" + std::to_string(again);
+}
+
 std::vector<Span> inline_spans(std::string_view s) {
-    std::vector<Span> out;
-    const Names* const was = std::exchange(g_names, nullptr);
-    inlines(s, {}, out, 0);
-    g_names = was;
-    return out;
+    const tree::Tree none;
+    Flow f;
+    f.add(tree::inlines(s, none, {}, {}));
+    return f.take();
 }
 
 std::vector<Block> parse(std::string_view text) {
-    Lines lines;
-    Names names;
-    std::vector<std::pair<std::string, std::pair<std::string, int>>> notes;   // a footnote: its name, its text, its line
-    bool fenced = false;
-    std::string_view fence;
-    int n = 0, skip = 0;
-    if (trim(text.substr(0, std::min(text.find('\n'), text.size()))) == "---") {   // front matter, if it is closed
-        int k = 1;
-        for (std::size_t at = std::min(text.find('\n'), text.size()) + 1; at <= text.size() && k < 200; ++k) {
-            const auto nl = std::min(text.find('\n', at), text.size());
-            if (trim(text.substr(at, nl - at)) == "---") { skip = k + 1; break; }
-            at = nl + 1;
-        }
-    }
-    for (std::size_t at = 0; at <= text.size(); ++n) {
-        const auto nl = std::min(text.find('\n', at), text.size());
-        const auto line = text.substr(at, nl - at), s = trim(line);
-        at = nl + 1;
-        if (n < skip) continue;
-        if (s.starts_with("```") || s.starts_with("~~~")) {
-            if (!fenced) fenced = true, fence = s.substr(0, 3);
-            else if (s.starts_with(fence)) fenced = false;
-        }
-        // [name]: where "title"   and   [^name]: a footnote
-        if (!fenced && s.starts_with('[') && indent_of(line) < 4) {
-            const auto e = s.find("]:");
-            if (e != std::string_view::npos && e > 1 && !s.substr(1, e - 1).contains('[')) {
-                const auto name = s.substr(1, e - 1);
-                auto to = trim(s.substr(e + 2));
-                if (name.starts_with('^')) {
-                    names.notes.emplace_back(name.substr(1));
-                    notes.push_back({std::string(name.substr(1)), {std::string(to), n}});
-                    continue;
-                }
-                if (to.starts_with('<') && to.contains('>')) to = to.substr(1, to.find('>') - 1);
-                else if (const auto sp = to.find_first_of(" \t"); sp != std::string_view::npos) to = to.substr(0, sp);
-                if (!to.empty()) {
-                    names.links.emplace_back(lower(name), std::string(to));
-                    continue;
-                }
-            }
-        }
-        lines.emplace_back(line, n);
-    }
-    std::vector<Block> out;
-    g_names = &names;
-    blocks(lines, 0, out);
-    if (!notes.empty()) {
-        Block r;
-        r.kind = Block::Kind::rule;
-        r.line = notes.front().second.second;
-        out.push_back(std::move(r));
-        int k = 0;
-        for (const auto& [name, what] : notes) {
-            Block b;
-            b.kind = Block::Kind::item;
-            b.marker = std::to_string(++k) + ".";
-            b.line = what.second;
-            b.anchor = "fn-" + name;
-            b.spans = inline_spans_named(what.first);
-            out.push_back(std::move(b));
-        }
-    }
-    g_names = nullptr;
-    return out;
+    const auto t = tree::read(text);
+    return Maker(t).all();
 }
 
 } // namespace eemacs::core::markdown

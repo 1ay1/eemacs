@@ -292,10 +292,11 @@ void take_scrolls(Tab& t) {
 } // namespace
 
 bool start(const std::string& name) {
-    (void)end(name);
+    web::end(name);   // (not std's)
     std::error_code ec;
-    const auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
+    auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
     if (ec) return false;
+    if (!std::filesystem::exists(self, ec)) self = "/proc/self/exe";   // (a new version took its place: this one still runs)
     auto s = std::make_shared<Session>();
     s->name = name;
     static int count = 0;

@@ -86,7 +86,10 @@ try:
     expect(bool(where), "and the cursor moves with it")
     os.write(fd, b"\x1b[I\x1b[O")   # the terminal gained, then lost, the keyboard: nothing to see
     pump(0.6)
-    expect(len(pump(1.0)) == 0, "quiet again afterwards")
+    for _ in range(5):   # (late colours, as above)
+        idle = pump(1.0)
+        if not idle: break
+    expect(len(idle) == 0, "quiet again afterwards")
 finally:
     try: os.kill(pid, signal.SIGKILL)
     except OSError: pass

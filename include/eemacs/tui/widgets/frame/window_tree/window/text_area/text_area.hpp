@@ -96,6 +96,8 @@ struct TextArea : widget {
 
     /// Buffer position under a cell local to the text column (clamped to text).
     [[nodiscard]] static Pos pos_at(const Text& t, int top, int hscroll, Cell local) noexcept;
+    /// The same in a window that shows some of its text as something else (folds, hints, Lisp's strings).
+    [[nodiscard]] static Pos pos_at(const Viewport& vp, Cell local) noexcept;
     /// Cell of `p` local to the text column; nullopt if scrolled out of view.
     [[nodiscard]] static std::optional<Cell> cursor_offset(const Viewport& vp, Extent area) noexcept;
 

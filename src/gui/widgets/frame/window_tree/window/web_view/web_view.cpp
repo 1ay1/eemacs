@@ -489,6 +489,8 @@ Node WebView::view(const Ctx& c) const {
             drawn->glow = look.caret_glow(c, look.typed);
         layers.push_back(Node::make_canvas(paint, std::shared_ptr<const void>(std::move(drawn)), std::move(st)));
     }
+    // (nothing has come yet: a pane that is only empty would look broken)
+    if (!scene) layers.push_back((mayag::dsl::h(text<"Opening\u2026"> | font(look.ui) | fg(face::fg_dim)) | center | mayag::dsl::size(w, h) | starting(opacity(0.0f)) | transition()).build());
     Node page = (h_list(std::move(layers)) | mayag::dsl::size(w, h)).build();
     std::vector<Node> stack;
     stack.push_back(std::move(page));

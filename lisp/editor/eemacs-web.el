@@ -91,6 +91,7 @@ the picture SPEC at the size the page gives it, never wider than the text."
 (defvar-local eemacs--web-page nil "(URL TITLE BACK FORWARD) of the page, as its tab last said.")
 (defvar eemacs--web-count 0)
 (declare-function eemacs--shell-ask "eemacs-terminal")
+(defvar eemacs--document-of) (defvar eemacs--preview-page-file) (declare-function eemacs--preview-url "eemacs-preview")
 (define-derived-mode eemacs-browser-mode fundamental-mode "Web"
   "A web page, drawn by the browser's own engine."
   (setq buffer-read-only t cursor-type nil) (setq buffer-undo-list t))
@@ -129,7 +130,7 @@ the picture SPEC at the size the page gives it, never wider than the text."
   (when-let* ((b (eemacs--web-buffer tab)))
     (with-current-buffer b
       (setq eemacs--web-page (list url title back forward) eemacs--web-loading loading)
-      (when-let* ((name (eemacs--web-name))) (unless (equal name (buffer-name)) (rename-buffer (generate-new-buffer-name name (buffer-name))))))))
+      (when-let* (((not (bound-and-true-p eemacs--preview-how))) (name (eemacs--web-name))) (unless (equal name (buffer-name)) (rename-buffer (generate-new-buffer-name name (buffer-name))))))))
 (defun eemacs--web-ended (tab)
   "TAB's process is gone, though its buffer isn't."
   (when-let* ((b (eemacs--web-buffer tab)))
@@ -197,12 +198,18 @@ the picture SPEC at the size the page gives it, never wider than the text."
   (and (bound-and-true-p eemacs-has-panels)
        (or (derived-mode-p 'eemacs-browser-mode) (and eemacs-beginner (derived-mode-p 'eww-mode)))))
 
+(defun eemacs--web-bar-page ()
+  "(URL TITLE BACK FORWARD) as the bar says it: a page made to show a file goes by the file's address, not its own."
+  (let ((file (or buffer-file-name (and (bound-and-true-p eemacs--document-of) (buffer-file-name eemacs--document-of)))) (url (car eemacs--web-page)))
+    (if (and file (or (equal url "about:blank") (and eemacs--preview-page-file (equal url (eemacs--preview-url eemacs--preview-page-file)))))
+        (cons (eemacs--preview-url file) (cdr eemacs--web-page))
+      eemacs--web-page)))
 (defun eemacs--web-state (ws)
   "(ID URL TITLE BACK FORWARD LOADING TAB) for each of the windows WS that shows a page."
   (delq nil
         (mapcar (lambda (w)
                   (with-current-buffer (window-buffer w)
-                    (if eemacs--web-tab (and (eemacs--web-bar-p) `(,(eemacs--window-id w) ,@eemacs--web-page ,(and eemacs--web-loading t) ,eemacs--web-tab))
+                    (if eemacs--web-tab (and (eemacs--web-bar-p) `(,(eemacs--window-id w) ,@(eemacs--web-bar-page) ,(and eemacs--web-loading t) ,eemacs--web-tab))
                       (and (eemacs--web-bar-p)
                          (list (eemacs--window-id w) (or (plist-get eww-data :url) "")
                                (string-trim (replace-regexp-in-string "[ \t\n]+" " " (or (plist-get eww-data :title) "")))
@@ -282,7 +289,7 @@ the picture SPEC at the size the page gives it, never wider than the text."
 (defun eemacs-web-find-next () (interactive) (when eemacs--web-find (eemacs--web-find-ask 'next)))
 (defun eemacs-web-find-previous () (interactive) (when eemacs--web-find (eemacs--web-find-ask 'previous)))
 (defun eemacs-web-find-case () (when eemacs--web-find (setf (nth 3 eemacs--web-find) (not (nth 3 eemacs--web-find))) (eemacs--web-find-ask 'here)))
-(defun eemacs-web-find-close () "The bar goes; what was found stays selected." (interactive) (setq eemacs--web-find nil))
+(defun eemacs-web-find-close () "The bar goes; what was found stays selected." (interactive) (setq eemacs--web-find nil) (eemacs--web-tell '(find-end)))
 (defvar eemacs-web-find-map
   (let ((m (make-sparse-keymap)))
     (define-key m [remap self-insert-command] #'eemacs-web-find-type)

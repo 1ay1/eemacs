@@ -42,13 +42,13 @@ namespace eemacs::core {
 /// writes a comment (`//`, `#`, `--`, `;`, `%`): strings, numbers, comments
 /// and the words most languages share are coloured from the first frame,
 /// before (or without) a grammar of its own.
-enum class Lang : std::uint8_t {
+enum class Lang : std::uint16_t {
     plain, cpp, c, elisp, python, rust, shell, json, cmake, markdown, go, typescript, toml, yaml,
     dockerfile, makefile, config, code_slash, code_hash, code_dash, code_semi, code_percent,
     java, csharp, kotlin, swift, php, zig, scala, dart, groovy, proto, glsl, wgsl, solidity, fsharp, d, odin, objc,
     css, scss, html, xml, ruby, crystal, perl, raku, r, julia, elixir, nim, powershell, fish, nix, hcl, graphql, gdscript,
     haskell, lean, lua, sql, ada, clojure, lisp, erlang, ocaml, llvm, wat, gleam, tex, typst, tsx,
-    ignore,   // (the last: languages.cpp sizes its tables by it)
+    ignore,   // (the last: languages.cpp sizes its tables by it; the numbers after are more_languages.inc's rows)
 };
 
 /// What a run of a line is (font-lock's faces, frontend-neutral). Each
@@ -176,8 +176,19 @@ class Document {
 /// The language called NAME: a mode's id ("kotlin", "typescriptreact"), what
 /// follows ``` in Markdown ("python", "c++", "sh"), or a file ending.
 [[nodiscard]] Lang lang_named(std::string_view name) noexcept;
+/// The colours of one line on its own, as if nothing was open above it.
+[[nodiscard]] std::vector<SyntaxSpan> colours_of(Lang l, std::string_view line);
 /// What `l` is called ("kotlin", "cpp"; "code-slash" for a language with no
 /// table of its own); empty for plain text.
 [[nodiscard]] std::string_view lang_id(Lang l) noexcept;
+
+/// What a language of the rest (more_languages.inc) is called, and how it writes a comment.
+struct LanguageFacts { std::string_view name, id, line, open, close; };
+[[nodiscard]] std::optional<LanguageFacts> facts_of(Lang l);
+[[nodiscard]] std::vector<LanguageFacts> more_languages();
+/// The same of any language the lexer knows (its `name` and `id` too), as `lang_named` finds it by NAME.
+[[nodiscard]] std::optional<LanguageFacts> facts_named(std::string_view name);
+/// The Emacs mode for a file by a name that mode isn't told of ("bashrc": "sh-mode"); empty: none is known.
+[[nodiscard]] std::string_view mode_of_file(std::string_view name);
 
 }  // namespace eemacs::core

@@ -55,6 +55,8 @@ mayag::dsl::Icon command_icon(core::Command c) noexcept {
 
         case C::switch_branch: return I::git_branch;
         case C::vc_next_action: return I::git_commit;
+        case C::next_conflict: case C::previous_conflict: case C::keep_yours: case C::keep_theirs: case C::keep_both: return I::git_diff;
+        case C::file_history: return I::git_commit;
 
         case C::load_theme: case C::next_theme: return I::palette;
         case C::extensions: return I::plug;

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -213,6 +214,23 @@ void put_watched(Value o, Value k, Value v) {
     add(o, k, v);
     return v;
 }
+/// Number `v` as an array of class `cls` keeps it (wjs--coerce); nothing when Lisp has to say.
+[[nodiscard]] std::optional<Value> typed(Value cls, Value v) {
+    static const struct { Value i8 = el::intern("Int8Array"), u8 = el::intern("Uint8Array"), i16 = el::intern("Int16Array"), u16 = el::intern("Uint16Array"), i32 = el::intern("Int32Array"),
+                                u32 = el::intern("Uint32Array"), f64 = el::intern("Float64Array"); } n;
+    if (cls == n.f64) return v;
+    std::int64_t i = 0;
+    if (el::fixnump(v)) i = el::xfixnum(v);
+    else if (const double d = el::xfloat(v); d > -9e15 && d < 9e15) i = static_cast<std::int64_t>(d);
+    else return std::nullopt;
+    if (cls == n.u8) return el::make_fixnum(static_cast<std::uint8_t>(i));
+    if (cls == n.i8) return el::make_fixnum(static_cast<std::int8_t>(i));
+    if (cls == n.u16) return el::make_fixnum(static_cast<std::uint16_t>(i));
+    if (cls == n.i16) return el::make_fixnum(static_cast<std::int16_t>(i));
+    if (cls == n.u32) return el::make_fixnum(static_cast<std::uint32_t>(i));
+    if (cls == n.i32) return el::make_fixnum(static_cast<std::int32_t>(i));
+    return std::nullopt;
+}
 [[nodiscard]] Value put_el(Value o, Value k, Value v) {
     if (el::fixnump(k)) {
         const std::int64_t i = el::xfixnum(k);
@@ -221,6 +239,11 @@ void put_watched(Value o, Value k, Value v) {
             if (i < len || (i == len && static_cast<std::uint64_t>(i) < size_of(items(o)[4]))) {
                 items(items(o)[4])[i] = v;
                 if (i == len) items(o)[7] = el::make_fixnum(len + 1);
+                return v;
+            }
+        } else if (array_p(o) && el::nilp(items(o)[5]) && el::consp(items(o)[6]) && plain_number(v)) {   // a typed array that has its numbers itself
+            if (const std::optional<Value> as = typed(items(o)[3], v)) {
+                if (i >= 0 && i < el::xfixnum(items(o)[7])) items(items(o)[4])[i] = *as;
                 return v;
             }
         }

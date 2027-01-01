@@ -30,6 +30,7 @@ PaletteText palette_text_for(std::string_view category) noexcept {
     if (category == "theme") return palette_text(PaletteFor::theme);
     if (category == "file") return {"Open a file \u2014 type a path", "", "open"};
     if (category == "search") return {"Search every file in the project", "", "go to"};
+    if (category == "uses") return {"", "", "go to"};
     if (category == "task") return {"", "Pick one, or type any command", "run"};
     if (category == "symbol") return {"", "", "go to"};
     return {"", "", "choose"};
@@ -122,7 +123,7 @@ std::vector<PaletteRow> palette_rows(const MinibufferView& mb, const Naming& n) 
     bool plain_seen = mb.offset > 0;
     for (const auto& r : mb.rows) {
         PaletteRow row{.text = r.text, .annotation = r.annotation, .keys = {}, .group = {}, .matches = r.matches, .command = {}};
-        if (mb.category == "search") {
+        if (mb.category == "search" || mb.category == "uses") {
             // "file:line:col:text" -> under a FILE heading: the line's text, "line N" beside it
             const auto c1 = r.text.find(':'), c2 = c1 == std::string::npos ? c1 : r.text.find(':', c1 + 1);
             if (c2 != std::string::npos) {

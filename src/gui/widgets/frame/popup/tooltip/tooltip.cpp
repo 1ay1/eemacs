@@ -23,19 +23,17 @@ Node Tooltip::view(const Ctx& c) const {
     }
     std::vector<Node> rows;
 
-    if (kind != Kind::doc) {
-        // a problem: badge (icon + severity), then the message as the title
-        const auto tok = kind == Kind::error ? face::fg_error : kind == Kind::warning ? face::fg_warning : face::fg_info;
-        const auto ic = kind == Kind::error ? Icon::circle_x : kind == Kind::warning ? Icon::triangle_alert : Icon::info;
-        const char* word = kind == Kind::error ? "Error" : kind == Kind::warning ? "Warning" : "Note";
-        rows.push_back((h(node(icon(c, ic, 13, Rgb_(tok))),
-                          text_owned(word) | font(l.ui_small) | semibold | tracking(0.3f) | fg(tok))
-                        | gap(6) | align(mayag::Align::center))
+    const auto ink = [](Kind k) { return k == Kind::error ? face::fg_error : k == Kind::warning ? face::fg_warning : face::fg_info; };
+    for (const auto& p : problems) {
+        const auto ic = p.kind == Kind::error ? Icon::circle_x : p.kind == Kind::warning ? Icon::triangle_alert : Icon::info;
+        rows.push_back((h((v(node(icon(c, ic, 14, Rgb_(ink(p.kind))))) | pad(3, 0, 0, 0) | shrink(0)),
+                          (text_owned(p.text) | font(l.ui) | fg(face::fg_default) | wrap_text | line_height(1.4f) | shrink(1)))
+                        | gap(8))
                            .build());
-        if (title)
-            rows.push_back((text_owned(*title) | font(l.ui) | fg(face::fg_default) | wrap_text | line_height(1.4f))
-                               .build());
-    } else if (!markdown.empty()) {
+    }
+    const bool documented = !markdown.empty() || title;
+    if (!problems.empty() && documented) rows.push_back(Hairline{.ink = face::fade(face::fg_default, 0.09f)}.view(c));
+    if (!markdown.empty()) {
         const float w = std::max(160.0f, Prose::natural_width(c, l, markdown, max_width - 24));
         rows.push_back(mayag::memo(mayag::MemoKey{}.add(markdown).add(w).add(l.ui).add(l.code).add(std::uint64_t{0x70c5'd0c1}), [&] {
             return Prose{.look = l, .source = markdown, .column = w, .compact = true}.view(c);
@@ -63,9 +61,8 @@ Node Tooltip::view(const Ctx& c) const {
         layers.push_back((box() | mayag::dsl::width(mayag::pct(100)) | height(44) | absolute(0, kTallest - 44) |
                           linear_gradient(Rgb_(face::fade(face::bg_popup, 0.01f)), Rgb_(face::bg_popup))).build());
     auto card = h_list(std::move(layers)) | max_size(max_width, kTallest) | clip | radius(l.radius) | sheet::popup |
-                role(mayag::a11y::Role::dialog) | label(title.value_or("tooltip"));
-    if (kind == Kind::error) return (std::move(card) | border(1, face::fade(face::fg_error, 0.45f))).build();
-    if (kind == Kind::warning) return (std::move(card) | border(1, face::fade(face::fg_warning, 0.45f))).build();
+                role(mayag::a11y::Role::dialog) | label(title ? *title : problems.empty() ? std::string("tooltip") : problems.front().text);
+    if (!problems.empty() && problems.front().kind != Kind::note) return (std::move(card) | border(1, face::fade(ink(problems.front().kind), 0.45f))).build();
     return std::move(card).build();
 }
 

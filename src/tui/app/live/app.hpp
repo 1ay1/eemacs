@@ -1,6 +1,7 @@
 #pragma once
 // live — the maya program: the engine behind the terminal frame.
 
+#include <eemacs/core/mouse.hpp>
 #include <memory>
 #include <optional>
 
@@ -35,14 +36,19 @@ struct App {
         return Sub::stream("engine", [](maya::Sink<Msg> out, std::stop_token st) {
             auto bell = std::make_shared<eemacs::core::Bell>();
             g_engine->set_on_publish([bell] { bell->ring(); });
+            pictures().on_ready([bell] { bell->ring(); });
+            media_on_ready([bell] { bell->ring(); });
             while (!st.stop_requested())
                 if (bell->wait(st)) out.send(EngineFrame{});
             g_engine->set_on_publish({});
+            pictures().on_ready({});
+            media_on_ready({});
         });
     }
 
     static Cmd update(Model& m, EngineFrame) {
         if (g_engine) apply_snapshot(m, g_engine->snapshot());
+        media_settle(m);
         if (m.snapshot && !m.snapshot->alive) return Cmd::quit(0);   // kill-emacs
         sync_frame_size(m, m.cols, m.lines);   // last frame's text rects
         return outside(m);
@@ -86,7 +92,7 @@ struct App {
         m.hover.reset();           // typing puts a hover card away
         m.hover_pending.reset();
         if (frame_owns_keys(m)) frame_key(m, k.ev);
-        else if (!menu_bar_key(m, k.ev)) send_key(k.ev);
+        else if (!menu_bar_key(m, k.ev) && !document_key(m, k.ev)) send_key(k.ev);
         return {};
     }
     static Cmd update(Model& m, const Mouse& e) {
@@ -97,7 +103,10 @@ struct App {
     }
     static Cmd update(Model& m, HoverFire h) { hover_fire(m, h.seq); return {}; }
     static Cmd update(Model&, const Paste& p) {
-        if (g_engine && !p.text.empty()) g_engine->type(p.text);
+        if (!g_engine || p.text.empty()) return {};
+        // lines go in as text: as keys, each Enter would go on with a list and indent
+        if (p.text.contains('\n') || p.text.contains('\r')) g_engine->post("(eemacs--pasted " + eemacs::core::mouse::lisp_str(p.text) + ")");
+        else g_engine->type(p.text);
         return {};
     }
 

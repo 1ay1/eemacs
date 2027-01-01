@@ -38,7 +38,13 @@ Node TabLine::view(const Ctx& c) const {
     const bool term = buttons && buttons->terminal;
     const bool nav = buttons && !term && avail >= 300;
     const bool acts = buttons && avail >= (term ? 120.0f : 200.0f);
-    const float budget = avail - kMore - (nav ? 2 * 24 + 8 : 0) - (acts ? (term ? 24 : 2 * 24) + 8 : 0);
+    // the preview's button says its name where there is room to
+    using Offer = eemacs::core::BufferView::Offer;
+    const Offer offer = acts && !term ? buttons->preview : Offer::none;
+    const bool to_text = offer == Offer::text, worded = avail >= 380;
+    const std::string_view word = to_text ? "Text" : "Preview";
+    const float preview_w = offer == Offer::none ? 0 : worded ? l.advance(c, word, l.ui_small) + 14 + 5 + 2 * 8 + 6 : 24;
+    const float budget = avail - kMore - (nav ? 2 * 24 + 8 : 0) - (acts ? (term ? 24 : 2 * 24 + preview_w) + 8 : 0);
     // the current tab is always shown; on a narrow pane it shrinks (its label ellipsizes)
     if (n > 0) w[static_cast<std::size_t>(cur)] = std::max(44.0f, std::min(w[static_cast<std::size_t>(cur)], budget));
     int lo = cur, hi = cur + 1;
@@ -71,6 +77,19 @@ Node TabLine::view(const Ctx& c) const {
         return IconButton{.icon = i, .target = target::PaneAct{window, what}, .tip = std::string(tip), .keys = std::string(keys),
                           .enabled = enabled}.view(c);
     };
+    const auto preview = [&]() -> Node {
+        if (offer == Offer::none) return box().build();
+        const Icon i = to_text ? Icon::file_code : Icon::eye;
+        const bool open = offer == Offer::shown;
+        const std::string_view tip = to_text ? "Back to the Text" : open ? "Close the Preview" : "Preview Beside", keys = to_text ? "Ctrl+Shift+V" : open ? "" : "Ctrl+K V";
+        const auto ink = open ? face::fg_accent : face::fg_default;
+        auto b = h(node(mayag::dsl::icon(c, i, 14, mayag::Color<mayag::Srgb>(ink))),
+                   node(worded ? (text_owned(std::string(word)) | font(l.ui_small) | semibold | fg(ink)).build() : box().build())) |
+                 gap(worded ? 5.0f : 0.0f) | height(22) | pad(0, worded ? 8.0f : 5.0f) | margin(0, worded ? 6.0f : 0.0f, 0, 0) | center | sheet::button |
+                 when(open, bg(face::fade(face::fg_accent, 0.16f))) | tooltip(std::string(tip), std::string(keys)) |
+                 role(mayag::a11y::Role::button) | label(std::string(tip)) | on(Target{target::PaneAct{window, Do::preview}});
+        return std::move(b).build();
+    };
     Node before = nav ? (h(node(button(Icon::chevron_left, Do::back, buttons->back, "Go Back", "Ctrl+Alt+-")),
                                node(button(Icon::chevron_right, Do::forward, buttons->forward, "Go Forward", "Ctrl+Alt+_")))
                              | pad(0, 4) | align(mayag::Align::center)).build()
@@ -78,7 +97,8 @@ Node TabLine::view(const Ctx& c) const {
     Node after = acts && term
                      ? (h(node(button(Icon::plus, Do::new_terminal, true, "New Terminal", "Ctrl+Shift+`"))) | pad(0, 4) |
                         align(mayag::Align::center)).build()
-                 : acts ? (h(node(button(Icon::plus, Do::new_file, true, "New File", "Ctrl+N")),
+                 : acts ? (h(node(preview()),
+                              node(button(Icon::plus, Do::new_file, true, "New File", "Ctrl+N")),
                               node(button(Icon::split_h, Do::split, true, "Split Pane", "Ctrl+\\")))
                             | pad(0, 4) | align(mayag::Align::center)).build()
                          : box().build();

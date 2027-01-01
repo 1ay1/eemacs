@@ -144,6 +144,27 @@ using S = maya::ThemeSlot;
     X(page_choice,           on(S::Muted, S::Surface))                                \
     X(page_choice_on,        on(S::InverseText, S::Accent).with_bold())               \
     X(page_lisp,             fg(S::Primary))                                          \
+    /* ── a document (a Markdown preview) ───────────────────────────────── */       \
+    X(doc_title,             fg(S::Accent).with_bold())                               \
+    X(doc_title_rule,        fg(S::Accent))                                           \
+    X(doc_heading,           fg(S::Text).with_bold())                                 \
+    X(doc_heading_minor,     fg(S::Muted).with_bold())                                \
+    X(doc_rule,              fg(S::Border))                                           \
+    X(doc_dim,               fg(S::Muted))                                            \
+    X(doc_marker,            fg(S::Accent))                                           \
+    X(doc_done,              fg(S::Success).with_bold())                              \
+    X(doc_code,              on(S::Text, S::Raised))                                  \
+    X(doc_code_label,        on(S::Muted, S::Raised))                                 \
+    X(doc_diagram,           on(S::Accent, S::Raised).with_bold())                    \
+    X(doc_mark,              on(S::InverseText, S::Warning))                          \
+    X(doc_math,              fg(S::Text).with_italic())                               \
+    X(doc_math_operator,     fg(S::Accent))                                           \
+    X(doc_note,              fg(S::Info))                                             \
+    X(doc_tip,               fg(S::Success))                                          \
+    X(doc_important,         fg(S::Accent))                                           \
+    X(doc_warning,           fg(S::Warning))                                          \
+    X(doc_caution,           fg(S::Error))                                            \
+    X(doc_focus,             on(S::InverseText, S::Accent))                           \
     /* ── tab line (per window) ─────────────────────────────────────────── */       \
     X(tab_line,              on(S::Muted, S::Shadow))                                 \
     X(tab_line_tab,          on(S::Text, S::Background))                              \
