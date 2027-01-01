@@ -355,6 +355,11 @@ eemacs starts (the list is kept beside the servers).")
          (setq eemacs--server-queue (append eemacs--server-queue (list (cons (or (file-remote-p default-directory) "") recipe))))
          (eemacs--server-next))))))
 
+(defun eemacs--server-outgrown-p (program)
+  "Is PROGRAM one eemacs fetched itself, and would fetch no more?  (Another is got beside it, for the next time.)"
+  (and program (equal (file-name-nondirectory program) "pyright-langserver") (not (eemacs-remote-host))
+       (string-prefix-p (file-name-as-directory (eemacs--server-dir)) (or (executable-find program) ""))))
+
 (defun eemacs--server-next ()
   "Install the next server asked for, one at a time (they share a folder)."
   (when (and eemacs--server-queue (not (process-live-p eemacs--server-process)))
@@ -401,7 +406,9 @@ window (`eemacs-program'), so nothing was fetched for them: now it is."
   (cond ((bound-and-true-p eemacs-program)
          (dolist (b (buffer-list))
            (with-current-buffer b
-             (when (and buffer-file-name (not (bound-and-true-p eglot--managed-mode))) (eemacs--maybe-eglot)))))
+             (cond ((null buffer-file-name))
+                   ((not (bound-and-true-p eglot--managed-mode)) (eemacs--maybe-eglot))
+                   ((eemacs--server-outgrown-p (eemacs--eglot-program)) (eemacs--server-wanted))))))
         ((< (or tries 0) 6) (run-with-timer 1 nil #'eemacs--servers-at-start (1+ (or tries 0))))))
 (add-hook 'eemacs--at-start-hook (lambda () (run-with-timer 1 nil #'eemacs--servers-at-start)))
 

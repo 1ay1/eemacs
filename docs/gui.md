@@ -538,9 +538,10 @@ Nothing waits that doesn't have to (`src/gui/app/main.cpp`, `launch.cpp`):
 - **Shortcuts of one's own.** Keyboard Shortcuts (Ctrl+K Ctrl+S): click a
   command, press the keys. It says what they ran before; the menus follow.
 - **Renaming a file renames its imports**, where the language server can
-  (`workspace/willRenameFiles`), and says so when it didn't answer. What no
-  server knows of, an `#include` or a CMake list, is looked for by name:
-  "3 files still say shape.h".
+  (`workspace/willRenameFiles`), and says so when it didn't answer. C's servers
+  can't: its `#include`s are rewritten by eemacs, but for one that could mean
+  either of two files. What is left, a CMake list or a link, is looked for by
+  name: "3 files still say shape.h".
 - **Breakpoints that wait**: Conditional Breakpoint… stops only when `i == 10`.
 
 ## Design rules

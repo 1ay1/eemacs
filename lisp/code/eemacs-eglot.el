@@ -127,8 +127,10 @@ language opens on a server already up."
                      (when (and (buffer-live-p b) (not (and (boundp 'eglot--managed-mode) (buffer-local-value 'eglot--managed-mode b))))
                        (with-current-buffer b
                          ;; asked here: loading eglot is time the file isn't on screen yet
-                         (if (not (eemacs--eglot-program))
-                             (when (fboundp 'eemacs--server-wanted) (eemacs--server-wanted))   ; fetched, when it can be
+                         (let ((program (eemacs--eglot-program)))
+                         (when (and (fboundp 'eemacs--server-wanted) (or (not program) (eemacs--server-outgrown-p program)))
+                           (eemacs--server-wanted))   ; fetched, when it can be
+                         (when program
                          (condition-case err
                              (let ((inhibit-message t)
                                    ;; in the background: waiting for the server's
@@ -141,7 +143,7 @@ language opens on a server already up."
                                      (push (list (nth 1 guess) (car guess) (float-time)) eemacs--eglot-starting)
                                      (apply #'eglot guess)))))
                            (error (message "Couldn't start the language server: %s"
-                                           (error-message-string err))))))))))))
+                                           (error-message-string err)))))))))))))
 
 (eemacs--hook-safely 'find-file-hook #'eemacs--maybe-eglot)
 

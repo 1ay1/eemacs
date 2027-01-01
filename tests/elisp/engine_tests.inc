@@ -1621,6 +1621,10 @@ void test_engine() {
                      "   (delete-directory root t)))") == "(t (\"gopls\") t)");
         CHECK(e.eval("(with-temp-buffer (setq buffer-file-name \"/tmp/a.py\") (python-mode) (eemacs--server-wanted)"
                      " (prog1 (list eemacs--server-queue (process-live-p eemacs--server-process)) (setq buffer-file-name nil)))") == "(nil nil)");
+        // the pyright eemacs fetched once gives way to what renames imports; one's own stays
+        CHECK(e.eval("(mapcar (lambda (at) (cl-letf (((symbol-function 'executable-find) (lambda (p &rest _) p)))"
+                     "                    (and (eemacs--server-outgrown-p (and at (expand-file-name \"pyright-langserver\" at))) t)))"
+                     " (list (expand-file-name \"node_modules/.bin\" (eemacs--server-dir)) \"/usr/bin\" nil))") == "(t nil nil)");
         // a click in a no-focus child frame runs the binding there, and the
         // selected window stays the parent's (corfu's candidate clicks)
         CHECK(e.eval("(let* ((p (selected-frame)) (before (selected-window)) (picked nil)"
