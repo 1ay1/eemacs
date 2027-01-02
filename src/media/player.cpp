@@ -209,7 +209,12 @@ struct Player::Session {
             const auto f = split(lines.substr(0, e), '\t');
             lines.remove_prefix(e + 1);
             if (f[0] == "p" && f.size() == 3) said.emplace_back(f[1], unpacked(f[2]));
-            else if (f[0] == "t" && f.size() == 4) at = {static_cast<unsigned>(number(f[1])), number(f[2])}, landed = f[3] == "1";
+            else if (f[0] == "t" && f.size() == 4) {
+                // (where it is a moment after it landed, read at once with the landing: it has landed all the same)
+                const auto jump = static_cast<unsigned>(number(f[1]));
+                landed = f[3] == "1" || (landed && at && at->first == jump);
+                at = {jump, number(f[2])};
+            }
             else if (f[0] == "ask" && f.size() == 2) wants = f[1] == "next" ? 1 : -1;
             else if (f[0] == "open") is = Now::Is::open, changed = true;
             else if (f[0] == "missing") is = Now::Is::missing, changed = true;

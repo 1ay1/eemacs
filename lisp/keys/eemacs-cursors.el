@@ -15,8 +15,8 @@
     backward-delete-char-untabify delete-forward-char forward-char backward-char right-char left-char
     next-line previous-line forward-word backward-word right-word left-word
     move-beginning-of-line move-end-of-line beginning-of-line end-of-line
-    kill-word backward-kill-word kill-line transpose-chars upcase-word downcase-word capitalize-word
-    yank eemacs-paste eemacs-cut eemacs-tab eemacs-backtab indent-for-tab-command
+    kill-word backward-kill-word eemacs-delete-word-left eemacs-delete-word-right kill-line transpose-chars upcase-word downcase-word capitalize-word
+    yank eemacs-tab eemacs-backtab indent-for-tab-command
     eemacs-delete-line eemacs-comment eemacs-duplicate-line-down eemacs-duplicate-line-up
     eemacs-newline-below eemacs-newline-above eemacs-selection-start eemacs-selection-end)
   "Commands that run at every cursor (the rest run once, at point).")
@@ -143,6 +143,10 @@ cursor at its end."
 (defun eemacs-mc--run (cmd shifted)
   "Run CMD at this cursor (point and mark already set up)."
   (cond
+   ;; (a bracket goes around what is selected)
+   ((and mark-active (eq cmd 'self-insert-command) (bound-and-true-p eemacs-beginner)
+         (run-hook-with-args-until-success 'self-insert-uses-region-functions))
+    (call-interactively cmd))
    ((and mark-active (or (memq cmd eemacs-mc--replaces-region) (eq (get cmd 'delete-selection) t)))
     (delete-region (region-beginning) (region-end))
     (setq mark-active nil)
@@ -159,7 +163,47 @@ cursor at its end."
   "Does CMD run at every cursor? The list above, and anything that types:
 modes' electric keys carry `delete-selection', as self-insert does."
   (or (memq cmd eemacs-mc--each) (memq cmd eemacs-mc--each-more)
-      (and (symbolp cmd) (get cmd 'delete-selection) t)))
+      (and (symbolp cmd) (not (eq cmd 'eemacs-paste)) (get cmd 'delete-selection) t)))
+
+;; Copied at many cursors: each one's own, and pasted so at as many
+(defvar eemacs-mc--pieces nil "(TEXT . PIECES): what was last copied at many cursors, whole and apart.")
+(defun eemacs-mc--spots ()
+  "(POINT MARK CURSOR) of every cursor in the order of the text; CURSOR is nil for point; MARK nil when it selects nothing."
+  (sort (cons (list (point) (and (use-region-p) (mark)) nil)
+              (mapcar (lambda (c) (list (marker-position (car c)) (and (cadr c) (/= (car c) (cadr c)) (marker-position (cadr c))) c)) eemacs-mc--cursors))
+        (lambda (a b) (< (car a) (car b)))))
+(defun eemacs-mc--copy (cut)
+  "Copy (or CUT) what every cursor selects; the lines they are on when none selects anything."
+  (let* ((spots (eemacs-mc--spots)) (some (seq-some #'cadr spots))
+         (ranges (delete-dups
+                  (delq nil (mapcar (lambda (s) (if some (and (cadr s) (cons (min (car s) (cadr s)) (max (car s) (cadr s))))
+                                                  (save-excursion (goto-char (car s)) (cons (pos-bol) (min (point-max) (pos-bol 2))))))
+                                    spots))))
+         (pieces (mapcar (lambda (r) (let ((p (buffer-substring-no-properties (car r) (cdr r)))) (if (or some (string-suffix-p "\n" p)) p (concat p "\n")))) ranges))
+         (text (string-join pieces (if some "\n" ""))))
+    (setq eemacs--line-kill nil eemacs-mc--pieces (cons text pieces))
+    (kill-new text)
+    (if (not cut) (setq deactivate-mark nil)
+      (dolist (r (reverse ranges)) (delete-region (car r) (cdr r)))
+      (dolist (c eemacs-mc--cursors) (when (cadr c) (set-marker (cadr c) nil) (setcar (cdr c) nil)))
+      (deactivate-mark))))
+(defun eemacs-mc--paste (text)
+  "TEXT at every cursor; as many lines or pieces as there are cursors: one at each."
+  (let* ((spots (eemacs-mc--spots))
+         (pieces (if (equal text (car eemacs-mc--pieces)) (cdr eemacs-mc--pieces) (split-string (string-remove-suffix "\n" text) "\n")))
+         (apart (and (= (length pieces) (length spots)) pieces)) here)
+    (dolist (s (reverse (cl-mapcar #'cons spots (or apart (make-list (length spots) text)))))
+      (pcase-let ((`((,p ,m ,c) . ,piece) s))
+        (when m (delete-region (min p m) (max p m)))
+        (goto-char (if m (min p m) p))
+        ;; (a line goes in as one, above the cursor's)
+        (if (and apart (null m) (string-suffix-p "\n" piece) (string-search "\n" piece)) (save-excursion (forward-line 0) (insert-before-markers piece))
+          (insert piece))
+        (if (null c) (setq here (copy-marker (point)))
+          (set-marker (car c) (point))
+          (when (cadr c) (set-marker (cadr c) nil) (setcar (cdr c) nil)))))
+    (goto-char here) (set-marker here nil)
+    (deactivate-mark)))
 
 (defun eemacs-mc--post ()
   "After a command: replay it at the other cursors; merge cursors that met."
@@ -215,6 +259,14 @@ modes' electric keys carry `delete-selection', as self-insert does."
   (when (use-region-p) (goto-char (region-end))) (deactivate-mark))
 (defun eemacs-selection-start () "To the start of the selection, with nothing selected." (interactive)
   (when (use-region-p) (goto-char (region-beginning))) (deactivate-mark))
+
+;; (and so does any other command that moves when Shift isn't held: Emacs's go on
+;; selecting when it was not Shift that began it, as after Select All or Select Line)
+(advice-add 'handle-shift-selection :before
+            (lambda (&rest _)
+              (when (and (bound-and-true-p eemacs-beginner) (not (bound-and-true-p eemacs-vim)) mark-active (not this-command-keys-shift-translated))
+                (deactivate-mark)))
+            '((name . eemacs)))
 
 (provide 'eemacs-cursors)
 ;;; eemacs-cursors.el ends here

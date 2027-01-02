@@ -142,7 +142,7 @@
        ("C-S-h" eemacs-replace-in-project) ("C-S-v" eemacs-preview) ("C-S-r" eemacs-run-again)
        ("C-u" eemacs-undo-selection) ("C-M-S-<down>" eemacs-duplicate-line-down) ("C-M-S-<up>" eemacs-duplicate-line-up)
        ("C-M-<left>" eemacs-subword-left) ("C-M-<right>" eemacs-subword-right)
-       ("C-'" eemacs-show-changes) ("C-\"" eemacs-all-changes) ("C-S-<f10>" eemacs-definition-beside) ("C-M-S-w" eemacs-close-others)
+       ("<menu>" eemacs-menu-here) ("S-<f10>" eemacs-menu-here) ("C-'" eemacs-show-changes) ("C-\"" eemacs-all-changes) ("C-S-<f10>" eemacs-definition-beside) ("C-M-S-w" eemacs-close-others)
        ;; Emacs had these for something else (a paragraph jump, deleting a line or an expression)
        ("C->" eemacs-send-to-terminal)
        ("C-<up>" eemacs-scroll-line-up) ("C-<down>" eemacs-scroll-line-down)
@@ -188,7 +188,7 @@
 (dolist (k (append (mapcan (lambda (c) (list (format "M-%c" c) (format "C-M-%c" c))) (number-sequence ?a ?z))
                    (mapcar (lambda (n) (format "C-M-%d" n)) (number-sequence 0 9))
                    '("M--" "C-M--" "M-SPC" "C-M-SPC" "M-\\" "M-^" "M-!" "M-&" "M-:" "M-%" "M-$" "M-@" "M-~" "M-'" "M-=" "M-|"
-                     "M-{" "M-}" "M-(" "M-)" "M-;" "M-?" "C-M-%" "C-M-\\" "C-M-/" "C-M-.")))
+                     "M-`" "M-{" "M-}" "M-(" "M-)" "M-;" "M-?" "C-M-%" "C-M-\\" "C-M-/" "C-M-.")))
   (let ((v (kbd k)))
     (unless (or (member k '("M-x" "C-M-m" "C-M-i"))   ; the last two are Alt+Enter and Alt+Tab
                 (seq-some (lambda (m) (let ((b (lookup-key m v))) (and b (not (numberp b)))))

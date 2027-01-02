@@ -554,6 +554,16 @@ inline void scenario_zed(Run& r) {
         check("a third quote brings three", "python-mode", "x = ^\n", "\" \" \" a", "x = \\\"\\\"\\\"a^\\\"\\\"\\\"/");
         check("a shell's fi goes under its if", "sh-mode", "if a; then\n    b\n    ^\n", "f i", "if a; then/    b/fi^/");
         check("and back when it was a find", "sh-mode", "if a; then\n    b\n    ^\n", "f i n d", "if a; then/    b/    find^/");
+        check("Ctrl+Backspace leaves what was copied", "text-mode", "^abc def\n", "C-S-<right> C-c <end> C-<backspace> C-v", "abc abc^/");
+        check("and stops at a line's start", "text-mode", "a\n^b\n", "C-<backspace>", "a^b/");
+        check("two cuts are two", "text-mode", "^a\nb\nc\n", "C-x C-x C-v", "b/^c/");
+        check("every cursor copies its own", "text-mode", "^one\ntwo\n", "C-M-<down> C-S-<right> C-c <end> C-v", "oneone/twotwo^/");
+        check("or cuts its line", "text-mode", "^one\ntwo\nthree\n", "C-M-<down> C-x", "^three/");
+        check("a bracket goes around every selection", "js-mode", "^foo foo\n", "C-d C-d ( x", "(x) (x^)/");
+        check("Ctrl+End ends a selection", "text-mode", "a^b\nc", "C-a C-<end> x", "ab/cx^");
+        r.keys("S-<f10>");
+        r.expect(r.is("(and eemacs--menu t)"), "Shift+F10 opens the right click's menu");
+        (void)r.lisp("(eemacs-menu-close)");
         r.sound("typing");
     }
     r.title("folding, back and forward, preview tabs, find options");

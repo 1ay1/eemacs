@@ -332,7 +332,7 @@ named for them, and the rest of Emacs under names that read as words."
       (,(funcall any "-find-" "copy" "cut" "delete-forward" "end" "enter" "home" "leave" "left" "right" "other-field" "replace-one" "replace-all"
                  "select-all" "select-end" "select-home" "select-left" "select-right") . nil)
       (,(funcall any "-markdown-" "wrap" "tab" "backtab" "enter" "follow-link" "preview" "beside") . nil)   ; (the last two are others' second names)
-      (,(funcall any "-" "tab" "backtab" "escape" "no-shortcut" "load-theme" "install-queued" "show-page" "page-up" "page-down" "mc-clear" "selection-start" "selection-end"
+      (,(funcall any "-" "tab" "backtab" "escape" "no-shortcut" "load-theme" "install-queued" "show-page" "page-up" "page-down" "mc-clear" "selection-start" "selection-end" "menu-here"
                  "about" "choose-theme" "files-open") . nil)   ; (these three: others' second names)
       ;; what only one kind of file or program has
       ("-archive-" . (derived-mode-p 'eemacs-archive-mode))
@@ -390,6 +390,8 @@ The first that finds one decides; one that none finds is offered everywhere.")
     (eemacs-definition-beside "Go to Definition Beside" . "Open where the thing under the cursor is defined in a pane beside this one")
     (eemacs-subword-left "Part of Word Left" . "Back to the start of a word's part, as in camelCase")
     (eemacs-subword-right "Part of Word Right" . "To the end of a word's part, as in camelCase")
+    (eemacs-delete-word-left "Delete Word Left" . "Back to the start of the word")
+    (eemacs-delete-word-right "Delete Word Right" . "To the end of the word")
     (eemacs-delete-subword-left "Delete Part of Word Left" . "Back to the start of a word's part, as in camelCase")
     (eemacs-delete-subword-right "Delete Part of Word Right" . "To the end of a word's part, as in camelCase")
     (eemacs-switch-recent "Recent Tabs" . "Go to the file used before this one")

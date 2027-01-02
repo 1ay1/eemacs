@@ -125,6 +125,25 @@ Copy are for it)."
         (when (keymapp map)
           (setq eemacs--menu (list map ev (vconcat (eemacs--menu-items map)))))))))
 
+(defun eemacs-menu-here ()
+  "The menu a right click at the cursor opens: for the Menu key, and Shift+F10."
+  (interactive)
+  (let ((w (selected-window)))
+    (cond
+     ((eemacs--app-p) (eemacs--menu-of (eemacs--app-menu)))
+     ;; (what the frame's own has for the mouse: `context_spec')
+     ((not (bound-and-true-p context-menu-mode))
+      (let ((on (lambda (title cmd &optional keys) (list title (lambda () (call-interactively cmd)) keys))) (some (use-region-p)))
+        (eemacs--menu-of
+         `(,(funcall on "Go to Definition" #'eemacs-go-to-definition "<f12>") ,(funcall on "Find All References" #'eemacs-find-references "S-<f12>") nil
+           ,(funcall on "Rename Symbol…" #'eemacs-rename "<f2>") ,(funcall on "Format Document" #'eemacs-format "C-S-i") ,(funcall on "Quick Fix…" #'eemacs-quick-fix "C-.") nil
+           ,@(and some (list (funcall on "Cut" #'eemacs-cut "C-x") (funcall on "Copy" #'eemacs-copy "C-c")))
+           ,(funcall on "Paste" #'eemacs-paste "C-v") ,(funcall on "Select All" #'eemacs-select-all "C-a") nil
+           ,(funcall on "Copy Path" #'eemacs-copy-path) ,(funcall on "Show in File Manager" #'eemacs-reveal-file) nil
+           ,(funcall on "Split Right" #'eemacs-split-right "C-\\") ,(funcall on "Split Down" #'eemacs-split-down)))))
+     (t (let* ((ev (list 'mouse-3 (eemacs--posn w (point) (1- (line-number-at-pos)) (current-column)))) (map (context-menu-map ev)))
+        (when (keymapp map) (setq eemacs--menu (list map ev (vconcat (eemacs--menu-items map))))))))))
+
 (defun eemacs--menu-state ()
   "(CONTEXT-MENU-MODE ITEMS EXTRAS): ITEMS of the open menu (KIND LABEL KEYS
 ENABLED CHECK), or nil; EXTRAS the menu-bar menus Lisp adds beyond Emacs's

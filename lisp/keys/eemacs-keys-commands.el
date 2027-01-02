@@ -42,29 +42,33 @@
           (save-excursion (goto-char z)
                           (if (and rg (bolp) (> z a)) (point) (min (point-max) (line-beginning-position 2)))))))
 
+(defvar eemacs-mc--cursors) (declare-function eemacs-mc--copy "eemacs-cursors") (declare-function eemacs-mc--paste "eemacs-cursors")
 (defvar eemacs--line-kill nil "The text last copied or cut as whole lines with nothing selected: it is pasted as lines.")
 
 (defun eemacs-copy ()
   "Copy the selection, or the whole line when nothing is selected."
   (interactive)
-  (if (use-region-p)
-      (progn (kill-ring-save (region-beginning) (region-end))
-             (setq eemacs--line-kill nil)
-             (setq deactivate-mark nil))   ; the selection stays, as in every editor
-    (let ((r (eemacs--line-range)))
-      (setq eemacs--line-kill (buffer-substring-no-properties (car r) (cdr r)))
-      (kill-ring-save (car r) (cdr r))
-      (message "Copied line"))))
+  (let ((last-command nil))   ; (after a cut Emacs adds to what was cut)
+    (cond (eemacs-mc--cursors (eemacs-mc--copy nil))
+          ((use-region-p)
+           (kill-ring-save (region-beginning) (region-end))
+           (setq eemacs--line-kill nil)
+           (setq deactivate-mark nil))   ; the selection stays, as in every editor
+          (t (let ((r (eemacs--line-range)))
+               (setq eemacs--line-kill (buffer-substring-no-properties (car r) (cdr r)))
+               (kill-ring-save (car r) (cdr r))
+               (message "Copied line"))))))
 
 (defun eemacs-cut ()
   "Cut the selection, or the whole line when nothing is selected."
   (interactive)
-  (if (use-region-p)
-      (progn (setq eemacs--line-kill nil) (kill-region (region-beginning) (region-end)))
-    (let ((r (eemacs--line-range)) (col (current-column)))
-      (setq eemacs--line-kill (buffer-substring-no-properties (car r) (cdr r)))
-      (kill-region (car r) (cdr r))
-      (move-to-column col))))
+  (let ((last-command nil))
+    (cond (eemacs-mc--cursors (eemacs-mc--copy t))
+          ((use-region-p) (setq eemacs--line-kill nil) (kill-region (region-beginning) (region-end)))
+          (t (let ((r (eemacs--line-range)) (col (current-column)))
+               (setq eemacs--line-kill (buffer-substring-no-properties (car r) (cdr r)))
+               (kill-region (car r) (cdr r))
+               (move-to-column col))))))
 
 (defun eemacs-paste ()
   "Paste (over the selection, if any).  A line copied or cut with nothing
@@ -72,13 +76,16 @@ selected goes in as a line, above the cursor's."
   (interactive)
   (let ((line (and eemacs--line-kill (not (use-region-p)) (not (minibufferp))
                    (equal eemacs--line-kill (ignore-errors (substring-no-properties (current-kill 0 t)))))))
-    (when (use-region-p) (delete-region (region-beginning) (region-end)))
-    (if (not line) (yank)
+    (when (and (use-region-p) (not eemacs-mc--cursors)) (delete-region (region-beginning) (region-end)))
+    (cond
+     (eemacs-mc--cursors (eemacs-mc--paste (substring-no-properties (current-kill 0))))
+     ((not line) (yank))
+     (t
       (let ((col (current-column)))
         (beginning-of-line)
         (yank)
         (unless (bolp) (insert "\n"))   ; (the file's last line, copied without an end)
-        (move-to-column col)))))
+        (move-to-column col))))))
 
 (defun eemacs--pasted (text)
   "TEXT of several lines, pasted into the terminal eemacs runs in: put in the file as it is.
@@ -110,6 +117,19 @@ Where something else has the keyboard (a prompt, a shell), it is typed."
   (let ((r (eemacs--line-range)) (col (current-column)))
     (delete-region (car r) (cdr r))
     (move-to-column col)))
+
+;; (Emacs's own keep what they delete, and the next Ctrl+V pasted that, not what was copied)
+(defun eemacs--delete-word (way)
+  (if (use-region-p) (delete-region (region-beginning) (region-end))
+    (let* ((at (point)) (edge (if (< way 0) (pos-bol) (pos-eol)))
+           (to (progn (forward-word way) (point))))
+      (goto-char at)
+      (delete-region at
+                     (cond ((= at edge) (max (point-min) (min (point-max) (+ at way))))   ; a line's start or end: that it is one line with the next
+                           ((< way 0) (max to edge))
+                           (t (min to edge)))))))
+(defun eemacs-delete-word-left () "Delete back to the start of the word." (interactive "*") (eemacs--delete-word -1))
+(defun eemacs-delete-word-right () "Delete to the end of the word." (interactive "*") (eemacs--delete-word 1))
 
 (defun eemacs--toggle-line-comments (beg end)
   "Comment the lines of BEG..END, or uncomment them when every one of them is

@@ -264,7 +264,9 @@ class Playing {
         if (mpv_.command(h_, seek) < 0) land();
     }
     /// The frame of the last jump is there. (The end of one that another overtook is no landing.)
-    void restarted() { if (moving_ && get("seeking") != "yes") land(); }
+    /// Said again at each: the start of the file, heard only after a jump was asked for, looks like
+    /// that jump's landing, and the place would stay the old one.
+    void restarted() { if (jump_ != "0" && get("seeking") != "yes") land(); }
     [[nodiscard]] bool moving() const noexcept { return moving_; }
     /// Where it is: not while it jumps, when that would still be the old place.
     void time() {
