@@ -52,7 +52,10 @@ INSTALLED are the packages made loadable; nil, package.el's own list."
 
 (unless (getenv "EEMACS_NOT_AT_HAND")
   (let ((before features) (files load-history) (inhibit-message t))
-    (dolist (f '(project vc vc-git vc-dir jsonrpc flymake eglot treesit c-ts-mode cc-mode python typescript-ts-mode js json-ts-mode))
+    (dolist (f '(project vc vc-git vc-dir jsonrpc flymake eglot treesit c-ts-mode cc-mode python typescript-ts-mode js json-ts-mode
+                 ;; what every start with a custom.el of ours reads
+                 cl-extra cus-load cus-start display-fill-column-indicator hl-line tab-line which-key delsel elec-pair
+                 recentf autorevert time-date))
       (condition-case err (require f nil t)
         (error (message "eemacs: %s isn't at hand: %s" f (error-message-string err)))))
     (setq eemacs--at-hand (seq-difference features before #'eq))

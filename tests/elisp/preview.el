@@ -139,9 +139,15 @@
          '(nil t nil t nil))
   (with-temp-buffer
     (insert-file-contents f)
-    (let ((major-mode-remap-alist '((a . json-ts-mode) (b . c-mode))) seen)
-      (dolist (free '(1000 2000)) (cl-letf (((symbol-function 'eemacs--bytes-free) (lambda () (* free 1000000)))) (eemacs--ts-within-memory (lambda () (push (length major-mode-remap-alist) seen)))))
-      (pv-is "a tree for a large file" seen '(2 1))))
+    (let ((major-mode-remap-alist '((a . json-ts-mode) (b . c-mode) (c . c-ts-mode))) seen)
+      (dolist (free '(1000 2000)) (cl-letf (((symbol-function 'eemacs--bytes-free) (lambda () (* free 1000000)))) (eemacs--ts-within-memory (lambda () (push (mapcar #'car major-mode-remap-alist) seen)))))
+      (pv-is "a tree for a large file: code, with the memory for it; never JSON" seen '((b c) (b)))))
   (delete-file f) (delete-file g))
+(with-temp-buffer
+  (insert "{\"k\": [1.5, \"v: 2\"]}")
+  (js-json-mode)
+  (font-lock-ensure)
+  (pv-is "JSON's colours without a tree" (mapcar (lambda (p) (get-text-property p 'face)) '(1 3 5 8 14 18))
+         '(font-lock-bracket-face font-lock-property-name-face font-lock-delimiter-face font-lock-number-face font-lock-string-face font-lock-string-face)))
 
 (mapconcat #'identity (nreverse pv-bad) "\n")

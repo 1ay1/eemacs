@@ -91,6 +91,7 @@ int main(int argc, char** argv) {
     mayag::AppConfig cfg;
     cfg.title = "eemacs";
     cfg.size  = {1440, 900};
+    cfg.cpu_first = true;
     cfg.theme = eemacs::gui::themes::eemacs_mocha.chrome;
     cfg.font_loader = &eemacs::app::fonts;
     // Settings › Window opacity below Solid: the window is opened able to be seen

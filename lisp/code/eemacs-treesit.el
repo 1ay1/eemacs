@@ -55,14 +55,31 @@
       (when (and (fboundp ts) (eemacs--ts-ready lang))
         (add-to-list 'auto-mode-alist (cons re ts))))))
 
+(defvar eemacs--ts-data-most 20000000
+  "The largest JSON to have a syntax tree: past it the tree is a gigabyte and
+takes seconds to make, for colours that need none.  (Code keeps its tree: to
+know where a string ends its other modes read all there is above.)")
+
 (defun eemacs--ts-within-memory (setup &rest args)
-  "The tree of a file is some forty times its size: with less memory free than that, a large one gets the mode that needs none."
-  (let ((major-mode-remap-alist
-         (if (and (> (buffer-size) 20000000) (when-let* ((free (eemacs--bytes-free))) (> (* 40 (buffer-size)) free)))
-             (cl-remove-if (lambda (e) (string-suffix-p "-ts-mode" (format "%s" (cdr e)))) major-mode-remap-alist)
-           major-mode-remap-alist)))
+  "The tree of a file is some forty times its size: large data, and with less memory free than that any large file, gets the mode that needs none."
+  (let* ((size (buffer-size))
+         (none (cond ((and (> size 20000000) (when-let* ((free (eemacs--bytes-free))) (> (* 40 size) free))) "-ts-mode")
+                     ((> size eemacs--ts-data-most) "json-ts-mode")))
+         (major-mode-remap-alist
+          (if none (cl-remove-if (lambda (e) (string-suffix-p none (format "%s" (cdr e)))) major-mode-remap-alist)
+            major-mode-remap-alist)))
     (apply setup args)))
 (advice-add 'set-auto-mode :around #'eemacs--ts-within-memory)
+
+(defun eemacs--json-colours ()
+  "The colours a tree gives JSON, where there is none: keys, numbers and brackets."
+  (when eemacs-tree-sitter
+    (font-lock-add-keywords
+     nil '(("\\(\"\\(?:[^\"\\\n]\\|\\\\.\\)*\"\\)[ \t]*:" 1 'font-lock-property-name-face t)
+           ("-?\\_<[0-9][0-9.eE+-]*" . 'font-lock-number-face)
+           ("[][{}]" . 'font-lock-bracket-face)
+           ("[,:]" . 'font-lock-delimiter-face)))))
+(add-hook 'js-json-mode-hook #'eemacs--json-colours)
 
 (defvar eemacs--ts-installing nil "Languages whose grammar is being built.")
 (defvar eemacs--ts-failed nil "Grammars that could not be built: not tried again before a restart.")
