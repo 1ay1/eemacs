@@ -134,7 +134,7 @@ text with what the language's mode and its server know of it."
 SELECTED: the id of the selected ordinary window (the one the minibuffer
 was entered from, while it's active).
 WINDOWS: (ID BUFFER POINT START MARK-OR-NIL OVERLAYS DISPLAY FORMAT-LINES
-HOVER MARGINS SCROLLED BRACKET-DEPTH) per window, in window order.
+HOVER MARGINS SCROLLED BRACKET-DEPTH MORE-CURSORS) per window, in window order.
 BUFFERS: (BUFFER NAME FILE MODIFIED READ-ONLY MODE DIAGNOSTICS LSP FONT-LOCK NUMBERS SPECIAL NO-TRAILING CURSOR) per displayed buffer.
 MINIBUFFER: nil, or (PROMPT CONTENTS CURSOR COMPLETIONS) while it's active,
 COMPLETIONS being `eemacs-complete--state'.
@@ -172,7 +172,8 @@ FIND: `eemacs--find-state' in the selected window."
                           (eemacs--part hover (eemacs--window-hover w))
                           (window-margins w)
                           (or (window-parameter w 'eemacs--scrolled) 0)
-                          (eemacs--part brackets (eemacs--bracket-depth w)))))
+                          (eemacs--part brackets (eemacs--bracket-depth w))
+                          (with-current-buffer b (length (bound-and-true-p eemacs-mc--cursors))))))
                 ;; child frames' windows are drawn like any window, over the frame
                 (append ws (mapcar (lambda (c) (nth 5 c)) children)))))
     (list (eemacs--window-id sel)

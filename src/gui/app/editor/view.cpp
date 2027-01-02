@@ -208,8 +208,7 @@ Frame frame(const Model& m) {
                     }
                     if (r.end.col == 0 && status->sel_lines > 1) --status->sel_lines;   // whole lines: the last one's start is not a line of it
                 }
-                if (w.vp.decorations.size() < 20000)
-                    for (const auto& o : w.vp.decorations.all()) status->more_cursors += o.kind == eemacs::core::OverlayKind::cursor;
+                status->more_cursors = w.more_cursors;
             }
         }
     });

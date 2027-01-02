@@ -323,6 +323,7 @@ struct Build {
         w.vp.completing = w.selected && s.popup.has_value();
         w.vp.brackets.reset();
         if (v->bracket_depth >= 0 && !plan.page) w.vp.brackets = Viewport::BracketBase{v->start_line, v->bracket_depth};
+        w.more_cursors = v->more_cursors;
         w.vp.left_margin = v->left_margin;
         w.vp.right_margin = v->right_margin;
         w.lisp_mode_line = v->mode_line;       // customized formats: Lisp's own lines

@@ -69,6 +69,7 @@ struct Window {
     std::optional<LispLines> lisp_lines;
     std::shared_ptr<const eemacs::core::FaceSet> faces;
     std::optional<std::string> recording;
+    int more_cursors = 0;   // besides the one at point
     /// A rendered page (the start page) shown instead of the text; it
     /// scrolls with `vp.scroll`, and the header line is skipped.
     std::optional<Page> page;

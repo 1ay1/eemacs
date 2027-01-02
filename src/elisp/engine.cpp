@@ -1458,6 +1458,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 }
                 v.scrolled = static_cast<int>(num(nth(r, 10)));
                 if (el::fixnump(nth(r, 11))) v.bracket_depth = static_cast<int>(std::clamp<std::int64_t>(num(nth(r, 11)), 0, 60000));
+                v.more_cursors = static_cast<int>(num(nth(r, 12)));
                 if (const el::Value mg = nth(r, 9); el::consp(mg)) {   // (LEFT . RIGHT) columns
                     v.left_margin = static_cast<int>(std::max<std::int64_t>(0, num(el::XCAR(mg))));
                     v.right_margin = static_cast<int>(std::max<std::int64_t>(0, num(el::XCDR(mg))));

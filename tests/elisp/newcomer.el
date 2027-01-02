@@ -370,6 +370,63 @@
       (self-insert-command 1) (eemacs-mc--post)
       (nc-is "a key at each of them" (list (count-matches "^xab$" (point-min) (point-max)) (length eemacs-mc--cursors) (< (- (float-time) t0) 2)) (list n (1- n) t)))))
 
+;; ... made in one pass, which leaves what the command run at each of them does: text, colours, cursors, and the undo of it
+(let* ((seed 1) (rnd (lambda (n) (setq seed (% (+ (* seed 1103515245) 12345) 2147483648)) (% (/ seed 64) n))) (off 0) (plain 0) first
+       (run (lambda (s cmd key once)
+              (setq seed (+ 7 (* 41 s)))
+              (with-temp-buffer
+                (when (= 0 (% s 3)) (prog-mode))
+                (dotimes (_ 60) (insert (propertize (aref ["foo" "é" "x" "日本 " "\n" " " "(a)" "a_b"] (funcall rnd 8)) 'face (aref [nil bold italic] (funcall rnd 3)))))
+                (buffer-enable-undo) (setq buffer-undo-list nil)
+                (let* (was (at 1) (selects (= 0 (funcall rnd 2))) spots)
+                  (while (<= (setq at (+ at 1 (funcall rnd 9))) (- (point-max) 4))
+                    (let ((m (and selects (+ at (funcall rnd 4))))) (push (if (= 0 (% s 2)) (cons at m) (cons (or m at) (and m at))) spots) (setq at (or m at))))
+                  (let ((p (nth (funcall rnd (length spots)) spots)))
+                    (eemacs-mc--add-all (delq p spots)) (goto-char (car p))
+                    (when (and (cdr p) (/= (car p) (cdr p))) (delete-region (car p) (cdr p))))
+                  (undo-boundary) (setq was (buffer-string))
+                  (let ((last-command-event key) (this-command cmd) (current-prefix-arg nil))
+                    (if once (when (eemacs-mc--at-once cmd) (setq plain (1+ plain)))
+                      (eemacs-mc--replay cmd)))
+                  (let ((left (list (point) (mapcar (lambda (c) (list (marker-position (car c)) (cadr c))) eemacs-mc--cursors) (buffer-string))))
+                    (undo-boundary) (primitive-undo 1 (if (car buffer-undo-list) buffer-undo-list (cdr buffer-undo-list)))
+                    (cons (equal-including-properties (buffer-string) was) left)))))))
+  (pcase-dolist (`(,cmd . ,key) '((self-insert-command . ?x) (self-insert-command . ?é) (self-insert-command . ?\s) (delete-backward-char . 127) (delete-forward-char . delete)))
+    (dotimes (s 40)
+      (let ((a (funcall run s cmd key nil)) (b (funcall run s cmd key t)))
+        (unless (and (car a) (car b) (equal (take 3 a) (take 3 b)) (equal-including-properties (nth 3 a) (nth 3 b)))
+          (setq off (1+ off) first (or first (list cmd key s a b)))))))
+  (nc-is "in one pass as one by one" (list off first plain) (list 0 nil 200)))
+
+;; ... and the keys each of them has to run itself: told of once, they leave what they leave one by one
+(let* ((seed 1) (rnd (lambda (n) (setq seed (% (+ (* seed 1103515245) 12345) 2147483648)) (% (/ seed 64) n))) (off 0) first
+       (run (lambda (s mode cmd key many)
+              (setq seed (+ 5 (* 37 s)))
+              (with-temp-buffer
+                (funcall mode)
+                (dotimes (i 40) (insert (aref ["let a = [1, 2];\n" "  f(\"x y\", 'it');\n" "// a note (here\n" "if (b) {\n" "}\n" "\n" "  const r = /a\"b/g; /* one */\n" "  /* more\n   * of it */\n" "\tg();\n"] (funcall rnd 9))))
+                (buffer-enable-undo) (setq buffer-undo-list nil)
+                (let ((at 0) spots was)
+                  (while (< (setq at (+ at 1 (funcall rnd 25))) (point-max)) (push (cons at nil) spots))
+                  (goto-char (caar spots)) (eemacs-mc--add-all (if (= 0 (% s 2)) (cdr spots) (reverse (cdr spots))))
+                  (undo-boundary) (setq was (buffer-string))
+                  (let ((last-command-event key) (this-command cmd) (current-prefix-arg nil) (this-command-keys-shift-translated nil) (eemacs--many-changes many) (inhibit-message t))
+                    (eemacs-mc--replay cmd))
+                  (let ((left (list (mapcar (lambda (c) (marker-position (car c))) (sort eemacs-mc--cursors #'car-less-than-car)) (point) (buffer-string))))
+                    (undo-boundary) (primitive-undo 1 (if (car buffer-undo-list) buffer-undo-list (cdr buffer-undo-list)))
+                    (cons (equal was (buffer-string)) left)))))))
+  (dolist (mode '(prog-mode js-mode emacs-lisp-mode))
+    (electric-pair-mode 1)
+    (pcase-dolist (`(,cmd . ,key) '((self-insert-command . ?\() (self-insert-command . ?\") (self-insert-command . ?\}) (newline . 13) (newline-and-indent . 13) (eemacs-delete-word-left . 127) (eemacs-delete-word-right . delete)
+                                    (eemacs-delete-line . 11) (eemacs-duplicate-line-down . 4) (eemacs-comment . ?/) (eemacs-newline-below . 13) (move-end-of-line . end) (forward-word . right)))
+      (dotimes (s 3)
+        (let ((a (funcall run s mode cmd key 100000)) (b (funcall run s mode cmd key 1)))
+          (unless (and (car a) (equal a b)) (setq off (1+ off))
+            (let* ((x (nth 3 a)) (y (nth 3 b)) (d (compare-strings x nil nil y nil nil)) (d (if (numberp d) (max 0 (- (abs d) 30)) 0)))
+              (push (list mode cmd s (car a) (car b) (equal (take 3 a) (take 3 b)) (substring-no-properties x d (min (length x) (+ d 60))) (substring-no-properties y d (min (length y) (+ d 60)))) first))))))
+    (electric-pair-mode -1))
+  (nc-is "told of once as one by one" (list off first) '(0 nil)))
+
 ;;; ── A hundred thousand changes undone ────────────────────────────────────
 (with-temp-buffer
   (let ((n 60000)) (dotimes (i n) (insert (propertize "ab" 'face (if (cl-evenp i) 'bold 'italic)) "\n"))

@@ -1053,6 +1053,7 @@ void test_engine() {
         if (const auto* w = s->selected_window())
             for (const auto& o : w->overlays) cursors += o.kind == eemacs::core::OverlayKind::cursor;
         CHECK(cursors == 3);   // the other three are drawn
+        CHECK(s->selected_window() && s->selected_window()->more_cursors == 3);
         CHECK(e.wait_for(e.send(ctrl('z'))));   // one undo, every cursor
         CHECK(text() == "int foo = 1;\nfoo += foo;\nreturn foo;\n");
         CHECK(e.wait_for(esc()));

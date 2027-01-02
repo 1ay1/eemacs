@@ -154,6 +154,7 @@ struct WindowView {
     /// How deep in brackets start_line begins, as the buffer's syntax tables
     /// count it (-1: brackets are not coloured by level here).
     int                    bracket_depth = -1;
+    int                    more_cursors = 0;   // besides point, in the whole text (the overlays have those in view)
     std::optional<TextPos> mark;             // the region's other end, while active
     std::vector<std::pair<int, bool>> folds;   // visible lines (0-based) with a fold arrow, and whether folded
     std::vector<PaneTab>              tabs;    // this pane's own, when there are several panes (else Snapshot::tabs)
