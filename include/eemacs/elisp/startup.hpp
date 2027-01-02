@@ -19,6 +19,7 @@
 #include <future>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -59,6 +60,14 @@ struct LispScope {
 
 using core::faces_setup_lisp;
 using core::theme_dir;
+
+/// What a frontend's commands are called in Lisp, and the ⌘ keys: the same at
+/// every start, so in the snapshot, if this is said before anything asks for
+/// the engine (main's first lines: a --batch-eval is to share the snapshot).
+/// OWN is what the frontend itself runs (StartOptions::frontend_commands).
+inline void preload_commands(std::span<const core::Command> own) {
+    g_preload_lisp = core::cmd_keys_lisp() + core::command_titles_lisp(own);
+}
 
 /// `PROGRAM --batch-eval FORM`: this program as a headless Lisp process — no
 /// window, no config — that evaluates FORM and exits 0, or prints the error
@@ -150,8 +159,8 @@ struct Started {
     if (!e.ok()) return std::nullopt;
     mark("engine ok");
     Started out;
-    (void)e.eval(core::cmd_keys_lisp());
-    (void)e.eval(core::command_titles_lisp(o.frontend_commands));
+    if (const auto commands = core::cmd_keys_lisp() + core::command_titles_lisp(o.frontend_commands); commands != g_preload_lisp)
+        (void)e.eval("(progn " + commands + ")");
     if (!o.faces_lisp.empty()) (void)e.eval(o.faces_lisp);
     {
         std::string list = "(list";

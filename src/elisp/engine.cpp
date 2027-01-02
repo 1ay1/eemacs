@@ -264,6 +264,17 @@ void raise_lisp_thread() noexcept {
 #endif
 }
 
+/// glibc opens a thread's heap a page at a time, each time with a system call
+/// that every other thread's memory waits for: a thousand of them in a start.
+/// What one needs is opened here at once (and not touched: it takes no memory).
+void open_heap() {
+#ifdef __GLIBC__
+    void* volatile p[48];   // (each under what malloc maps by itself)
+    for (auto& x : p) x = std::malloc(120 << 10);
+    for (auto& x : p) std::free(x);
+#endif
+}
+
 } // namespace
 
 // ── Impl ────────────────────────────────────────────────────────────────
@@ -1824,8 +1835,10 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             }
         }
         rt->eval("(provide 'eemacs-preloaded)");
+        if (!g_preload_lisp.empty()) rt->eval(g_preload_lisp);
     }
     int body() {
+        open_heap();
         stall::watch();
         try {
             // MAYAG_STARTUP=1: where the engine's own start goes
@@ -1905,7 +1918,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             elispp::Options o;
             o.noninteractive = false;
             o.preload = [this] { preload(); };
-            o.preload_key = "eemacs";   // (the Lisp is in the program, which the snapshot is of)
+            o.preload_key = "eemacs" + g_preload_lisp;   // (its own Lisp is in the program, which the snapshot is of)
             elispp::Runtime runtime(o, this);
             rt = &runtime;
             runtime.run([this] {

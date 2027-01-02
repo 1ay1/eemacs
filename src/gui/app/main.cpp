@@ -54,6 +54,7 @@ int main(int argc, char** argv) {
     eemacs::elisp::g_unpack_font = &eemacs::app::web_unpack_font;
     eemacs::elisp::g_web_net = eemacs::app::web_net::program();
     eemacs::elisp::g_text_width = &eemacs::app::web_text_width;   // (a browser tab is this program, run with --batch-eval)
+    eemacs::app::preload();
     if (const auto rc = eemacs::app::run_batch(argc, argv)) return *rc;
     // A first launch asks "new to Emacs / know Emacs"; the answer and every
     // setting are kept in ~/.config/eemacs/custom.el (Customize's format),
@@ -66,8 +67,9 @@ int main(int argc, char** argv) {
     // has no init.el of its own and the profile is Emacs
     eemacs::app::g_emacs_init = eemacs::core::emacs_init_file();
     // the GPU needs nothing from Lisp: ready by the time it is (and the fonts,
-    // which mayag loads while it opens the window)
-    mayag::gpu_prestart();
+    // which mayag loads while it opens the window), unless the first picture is
+    // shown without it
+    mayag::gpu_prestart(/*cpu_first=*/true);
     bool bench = false;
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {

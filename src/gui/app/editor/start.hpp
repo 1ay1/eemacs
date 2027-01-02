@@ -27,8 +27,10 @@ inline std::filesystem::path g_emacs_init;
 #if EEMACS_HAVE_ELISP
 using eemacs::elisp::installer_lisp;
 using eemacs::elisp::run_batch;
+inline void preload() { eemacs::elisp::preload_commands(kOwnCommands); }
 [[nodiscard]] inline std::string lisp_path(const std::string& p) { return eemacs::elisp::lisp_str(p); }
 #else
+inline void preload() {}
 [[nodiscard]] inline std::optional<int> run_batch(int, char**) { return std::nullopt; }
 #endif
 

@@ -38,6 +38,31 @@
 (defun eemacs--ts-ready (lang)
   (and (treesit-available-p) (treesit-language-available-p lang)))
 
+(defconst eemacs--ts-system-dirs
+  (append '("/usr/lib" "/usr/lib64" "/usr/local/lib" "/usr/local/lib64" "/opt/homebrew/lib")
+          (file-expand-wildcards "/usr/lib/*-linux-gnu"))
+  "Where the system's own grammars are.")
+
+(defun eemacs--ts-there (lang)
+  "Is there a grammar of LANG to load?
+Only looked for: loading each of them, at every start, took longer than all else
+there is to do (`eemacs--ts-proven' loads the one a file wants)."
+  (if (memq system-type '(gnu/linux darwin))
+      (locate-file (format "libtree-sitter-%s" lang)
+                   (append (bound-and-true-p treesit-extra-load-path)
+                           (list (locate-user-emacs-file "tree-sitter")) eemacs--ts-system-dirs)
+                   (if (eq system-type 'darwin) '(".dylib" ".so") '(".so" ".so.0")))
+    (eemacs--ts-ready lang)))
+
+(defun eemacs--ts-proven (mode)
+  "MODE, chosen for a file; what it stands in for, if it is a ts-mode whose grammar doesn't load after all."
+  (let ((e (seq-find (lambda (e) (eq (cadr e) mode)) (append eemacs--ts-modes eemacs--ts-files))))
+    (if (or (null e) (eemacs--ts-ready (nth 2 e))) mode
+      (setq major-mode-remap-alist (rassq-delete-all mode major-mode-remap-alist)
+            auto-mode-alist (rassq-delete-all mode auto-mode-alist))
+      (if (symbolp (car e)) (car e) 'fundamental-mode))))
+(advice-add 'major-mode-remap :filter-return #'eemacs--ts-proven)
+
 (defun eemacs--ts-setup ()
   "Use the ts-mode of every language whose grammar is installed."
   (when (and eemacs-tree-sitter (fboundp 'treesit-available-p) (treesit-available-p))
@@ -49,10 +74,10 @@
     (add-to-list 'treesit-extra-load-path (eemacs--ts-grammar-dir))
     (setq treesit-font-lock-level 4)
     (pcase-dolist (`(,classic ,ts ,lang) eemacs--ts-modes)
-      (when (and (fboundp ts) (eemacs--ts-ready lang))
+      (when (and (fboundp ts) (eemacs--ts-there lang))
         (add-to-list 'major-mode-remap-alist (cons classic ts))))
     (pcase-dolist (`(,re ,ts ,lang) eemacs--ts-files)
-      (when (and (fboundp ts) (eemacs--ts-ready lang))
+      (when (and (fboundp ts) (eemacs--ts-there lang))
         (add-to-list 'auto-mode-alist (cons re ts))))))
 
 (defvar eemacs--ts-data-most 20000000

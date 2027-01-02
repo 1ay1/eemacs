@@ -81,6 +81,7 @@ int main(int argc, char** argv) {
     eemacs::elisp::LispScope lisp;   // Lisp stops before statics die
     // the package installer's child: Lisp only, no terminal
     if (auto rc = eemacs::elisp::run_gnu_batch(argc, argv)) return *rc;   // `eemacs --batch`: a package's child process
+    eemacs::elisp::preload_commands({});
     if (auto rc = eemacs::elisp::run_batch(argc, argv)) return *rc;
 #endif
     // a saved setup answers the first-run question; --emacs / --beginner pick

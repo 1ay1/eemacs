@@ -44,6 +44,11 @@ struct EngineOptions {
     std::function<void()> on_publish;
 };
 
+/// Lisp that is the same at every start of this program, evaluated after
+/// eemacs's own as the startup snapshot is made and kept in it. Set before the
+/// engine is made: another text is another snapshot.
+inline std::string g_preload_lisp;
+
 /// How wide the frontend draws `text` in a CSS font-family, in pixels: what
 /// the browser lays pages out with (eemacs--web-measure). Set before Lisp runs.
 inline double (*g_text_width)(const std::string& text, const std::string& family, double size, int weight, bool italic) = nullptr;
