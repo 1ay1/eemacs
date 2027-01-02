@@ -962,7 +962,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
     [[nodiscard]] static std::string utf8_text(const el::BufferObj* b) {
         std::vector<std::u32string_view> runs;
         b->text.each(0, b->text.size(), [&](const char32_t* p, std::size_t n) { runs.emplace_back(p, n); });
-        return utf8_of(std::move(runs));
+        return utf8_of(runs);
     }
     /// The mirror of `buffer`, made when there is none (`external`: of one Lisp colours).
     Mirror& mirror_of(el::Value buffer, bool external = false) {

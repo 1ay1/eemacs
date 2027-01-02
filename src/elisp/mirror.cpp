@@ -3,7 +3,6 @@
 #include "mirror.hpp"
 
 #include <algorithm>
-#include <cstring>
 
 #include <eemacs/core/edit.hpp>
 #include <eemacs/core/parallel.hpp>
@@ -125,64 +124,78 @@ void LineIndex::replace(int first, int n, const std::vector<std::int32_t>& lengt
 
 // ── UTF-8 ───────────────────────────────────────────────────────────────
 
-void append_utf8(std::string& out, const char32_t* s, std::size_t n) {
-    out.reserve(out.size() + n);
-    // nearly all text is ASCII, nearly all of the time: a block of it at once
-    // (a loop without a branch, which the compiler makes a vector one)
-    constexpr std::size_t kBlock = 64;
-    std::size_t slow = 0;   // up to here one by one: this block had something else in it
-    for (std::size_t i = 0; i < n; ++i) {
-        while (i >= slow && n - i >= kBlock) {
-            char     block[kBlock];
-            char32_t all = 0;
-            for (std::size_t k = 0; k < kBlock; ++k) {
-                all |= s[i + k];
-                block[k] = static_cast<char>(s[i + k]);
-            }
-            if (all >= 0x80) { slow = i + kBlock; break; }
-            out.append(block, kBlock);
-            i += kBlock;
-        }
-        if (i == n) break;
-        char32_t c = s[i];
-        if (c < 0x80) {
-            out.push_back(static_cast<char>(c));
-            continue;
-        }
-        if (c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) c = 0xFFFD;   // raw bytes, invalid
-        if (c < 0x800) {
-            out.push_back(static_cast<char>(0xC0 | (c >> 6)));
-        } else if (c < 0x10000) {
-            out.push_back(static_cast<char>(0xE0 | (c >> 12)));
-            out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
-        } else {
-            out.push_back(static_cast<char>(0xF0 | (c >> 18)));
-            out.push_back(static_cast<char>(0x80 | ((c >> 12) & 0x3F)));
-            out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
-        }
-        out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+namespace {
+constexpr std::size_t kStep = 32;   // nearly all text is ASCII, nearly all of the time: this much of it at once, with no branch
+
+[[nodiscard]] bool plain(const char32_t* s) noexcept {
+    char32_t all = 0;
+    for (std::size_t k = 0; k < kStep; ++k) all |= s[k];
+    return all < 0x80;
+}
+/// (raw bytes and what isn't a character: U+FFFD)
+[[nodiscard]] char32_t shown(char32_t c) noexcept { return c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) ? U'\uFFFD' : c; }
+
+[[nodiscard]] std::size_t utf8_size(const char32_t* s, std::size_t n) noexcept {
+    std::size_t size = n, i = 0;
+    while (i < n) {
+        if (n - i >= kStep && plain(s + i)) { i += kStep; continue; }
+        for (const std::size_t end = std::min(n, i + kStep); i < end; ++i)
+            if (const char32_t c = shown(s[i]); c >= 0x80) size += c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
     }
+    return size;
 }
 
-std::string utf8_of(std::vector<std::u32string_view> runs) {
-    std::size_t size = 0;
-    for (const auto& r : runs) size += r.size();
-    std::string out;
-    if (const std::size_t n = core::pieces_of(size, 1 << 18); n > 1) {
-        std::vector<std::u32string_view> cut;
-        for (auto r : runs)
-            for (const std::size_t most = size / n + 1; !r.empty(); r.remove_prefix(std::min(most, r.size()))) cut.push_back(r.substr(0, most));
-        std::vector<std::string> parts(cut.size());
-        core::at_once(cut.size(), [&](std::size_t k) { append_utf8(parts[k], cut[k].data(), cut[k].size()); });
-        std::vector<std::size_t> at(cut.size() + 1, 0);
-        for (std::size_t k = 0; k < cut.size(); ++k) at[k + 1] = at[k] + parts[k].size();
-        out.resize_and_overwrite(at.back(), [&](char* o, std::size_t all) {
-            core::at_once(cut.size(), [&](std::size_t k) { std::memcpy(o + at[k], parts[k].data(), parts[k].size()); });
-            return all;
-        });
-        return out;
+void put_utf8(char* o, const char32_t* s, std::size_t n) noexcept {
+    std::size_t i = 0;
+    while (i < n) {
+        if (n - i >= kStep && plain(s + i)) {
+            for (std::size_t k = 0; k < kStep; ++k) o[k] = static_cast<char>(s[i + k]);
+            o += kStep, i += kStep;
+            continue;
+        }
+        for (const std::size_t end = std::min(n, i + kStep); i < end; ++i) {
+            const char32_t c = shown(s[i]);
+            if (c < 0x80) { *o++ = static_cast<char>(c); continue; }
+            if (c < 0x800) *o++ = static_cast<char>(0xC0 | (c >> 6));
+            else {
+                if (c < 0x10000) *o++ = static_cast<char>(0xE0 | (c >> 12));
+                else {
+                    *o++ = static_cast<char>(0xF0 | (c >> 18));
+                    *o++ = static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+                }
+                *o++ = static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            }
+            *o++ = static_cast<char>(0x80 | (c & 0x3F));
+        }
     }
-    for (const auto& r : runs) append_utf8(out, r.data(), r.size());
+}
+}  // namespace
+
+void append_utf8(std::string& out, const char32_t* s, std::size_t n) {
+    const std::size_t had = out.size();
+    if (had + n > out.capacity()) out.reserve(std::max(had + n, 2 * out.capacity()));   // (asked for a few characters at a time)
+    out.resize_and_overwrite(had + utf8_size(s, n), [&](char* o, std::size_t all) {
+        put_utf8(o + had, s, n);
+        return all;
+    });
+}
+
+std::string utf8_of(const std::vector<std::u32string_view>& runs) {
+    std::size_t chars = 0;
+    for (const auto& r : runs) chars += r.size();
+    const std::size_t n = core::pieces_of(chars, 1 << 18), most = chars / n + 1;
+    std::vector<std::u32string_view> cut;
+    for (auto r : runs)
+        for (; !r.empty(); r.remove_prefix(std::min(most, r.size()))) cut.push_back(r.substr(0, most));
+    std::vector<std::size_t> at(cut.size() + 1, 0);
+    std::string out;
+    if (cut.empty()) return out;
+    core::at_once(cut.size(), [&](std::size_t k) { at[k + 1] = utf8_size(cut[k].data(), cut[k].size()); });
+    for (std::size_t k = 0; k < cut.size(); ++k) at[k + 1] += at[k];
+    out.resize_and_overwrite(at.back(), [&](char* o, std::size_t all) {
+        core::at_once(cut.size(), [&](std::size_t k) { put_utf8(o + at[k], cut[k].data(), cut[k].size()); });
+        return all;
+    });
     return out;
 }
 

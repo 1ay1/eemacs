@@ -155,6 +155,7 @@ class Document {
   private:
     void walk_lines(void (*f)(void*, std::string_view), void* g) const;
     struct Line;
+    struct Block;
     void read(std::string_view text, const Document& had);
     void read_new(std::string_view text);
     struct Chunk;
@@ -167,6 +168,7 @@ class Document {
     /// Where line i lives: its group, chunk within the group, index within the chunk.
     struct Where { std::size_t group = 0, chunk = 0, index = 0; int group_start = 0, chunk_start = 0; };
     [[nodiscard]] Where find(int i) const noexcept;
+    [[nodiscard]] const std::shared_ptr<const Line>& held(int i) const noexcept;
     [[nodiscard]] const Line& at(int i) const noexcept;
     void set_groups(std::vector<GroupPtr> groups);
     void set_chunks(const std::vector<ChunkPtr>& chunks);

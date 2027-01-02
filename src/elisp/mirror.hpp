@@ -50,7 +50,7 @@ class LineIndex {
 /// become U+FFFD: one character each, so columns still line up).
 void append_utf8(std::string& out, const char32_t* s, std::size_t n);
 /// ... and for a whole buffer's text, in the runs it lies in: a big one in pieces side by side.
-[[nodiscard]] std::string utf8_of(std::vector<std::u32string_view> runs);
+[[nodiscard]] std::string utf8_of(const std::vector<std::u32string_view>& runs);
 
 struct Mirror {
     core::Document doc;
