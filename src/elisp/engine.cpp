@@ -939,9 +939,9 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         const auto& text = c.buffer->text;
         Mirror& mi = it->second;
         if (mi.stale) return;
-        // each change costs tens of microseconds here, reading the text again
-        // nanoseconds a character: past this many it's cheaper to start over
-        if (++mi.burst > 32 + text.size() / 2000) { mi.stale = true; return; }
+        // each change costs tens of microseconds here, reading the text again a
+        // few nanoseconds a character: past this many it's cheaper to start over
+        if (++mi.burst > 32 + text.size() / 20000) { mi.stale = true; return; }
         std::string inserted;
         const auto from = static_cast<std::size_t>(c.start - 1);
         const auto n = static_cast<std::size_t>(c.new_end - c.start);
@@ -965,11 +965,10 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             if (mi.stale) {   // what it missed: the text as it is now
                 std::string now;
                 b->text.each(0, b->text.size(), [&](const char32_t* p, std::size_t n) { append_utf8(now, p, n); });
-                Mirror fresh(now, mi.doc.lang());
+                Mirror fresh(mi.doc.reread(now));
                 fresh.font_lock = mi.font_lock;
                 fresh.over = mi.over;
                 fresh.gen = mi.gen;
-                if (mi.doc.external_syntax()) fresh.doc = fresh.doc.with_external_syntax();
                 mi = std::move(fresh);
             }
             return mi;

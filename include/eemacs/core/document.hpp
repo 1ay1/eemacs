@@ -87,6 +87,10 @@ class Document {
     /// Split `text` into lines and lex it (lexing the whole file once, at
     /// load, in one tight pass: no per-line allocation).
     [[nodiscard]] static Document from(std::string_view text, Lang lang);
+    /// `text` read anew in this one's place.  Where its colours are Lisp's, only
+    /// the lines that had some are coloured till it answers: as they were, or as
+    /// the lexer has them where they changed (lexing it all took most of the time).
+    [[nodiscard]] Document reread(std::string_view text) const;
 
     [[nodiscard]] int line_count() const noexcept { return count_; }
     /// Which document this is (every version of it shares the id; another
@@ -146,6 +150,7 @@ class Document {
   private:
     void walk_lines(void (*f)(void*, std::string_view), void* g) const;
     struct Line;
+    [[nodiscard]] static Document read(std::string_view text, Lang lang, const Document* had);
     struct Chunk;
     struct Group;
     static constexpr int kChunk = 64;   // lines per chunk

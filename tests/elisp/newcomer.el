@@ -429,4 +429,33 @@
     (insert text) (goto-char from) (when to (push-mark to t t))
     (eemacs-join-lines) (nc-is (format "%S joined" text) (list (buffer-string) (point)) (list want at))))
 
+;;; ── Thousands of changes, told of as one ─────────────────────────────────
+(dolist (n '(20 2000))
+  (with-temp-buffer
+    (let* ((many (> n eemacs--many-changes)) (told nil) (copy nil) (undo-outer-limit nil) (inhibit-message t)
+           (say (lambda (what) (nc-is (format "%d changes, %s: what is told is what happened" n what) (list copy (and many (length told))) (list (buffer-string) (and many 1)))
+                  (setq told nil))))
+      (buffer-enable-undo) (insert "head\n") (dotimes (_ n) (insert "a cät;\n")) (insert "tail\n") (undo-boundary)
+      (setq copy (buffer-string))
+      ;; (a listener that keeps a copy by what it is told alone, as a language server does)
+      (add-hook 'after-change-functions
+                (lambda (b e len) (push (list b e len) told)
+                  (setq copy (concat (substring copy 0 (1- b)) (buffer-substring b e) (substring copy (+ (1- b) len)))))
+                nil t)
+      (let ((was (buffer-string)))
+        (goto-char 1) (eemacs--at-once 1 (point-max) (lambda () (while (search-forward "cät" nil t) (replace-match "horse" t t))))
+        (undo-boundary) (setq many t) (funcall say "at once") (setq many (> n eemacs--many-changes))
+        (let ((new (buffer-string)) (last-command 'ignore))
+          (undo-only) (undo-boundary) (nc-is "undone" (buffer-string) was) (funcall say "undone")
+          (undo-redo) (undo-boundary) (nc-is "redone" (buffer-string) new) (funcall say "redone")
+          (setq last-command 'ignore) (undo-only) (nc-is "undone again" (buffer-string) was) (funcall say "undone again"))))))
+(with-temp-buffer
+  (buffer-enable-undo) (dotimes (_ 900) (insert "x\n")) (undo-boundary) (let ((was (buffer-string)))
+    (goto-char 1) (while (not (eobp)) (delete-char 1) (insert "long") (forward-line 1)) (undo-boundary)
+    (narrow-to-region 5 50)
+    (nc-is "in a narrowed buffer it is as it was: outside it nothing is undone at once" (eemacs--undo-span 1 (cdr buffer-undo-list)) nil)
+    (widen) (setq buffer-read-only t)
+    (nc-is "a read-only text stays" (condition-case nil (eemacs--at-once 1 5 (lambda () (delete-region 1 5))) (buffer-read-only 'said)) 'said)
+    (setq buffer-read-only nil) (let ((last-command 'ignore)) (undo-only)) (nc-is "and the undo after" (buffer-string) was)))
+
 (mapconcat #'identity (nreverse nc-bad) "")

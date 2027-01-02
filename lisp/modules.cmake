@@ -50,6 +50,7 @@ set(EEMACS_LISP_MODULES
     code/eemacs-diff-colours.el
     keys/eemacs-keys-plain.el
     keys/eemacs-keys-maps.el
+    keys/eemacs-at-once.el
     keys/eemacs-keys-undo.el
     keys/eemacs-cursors.el
     keys/eemacs-keys-typing.el

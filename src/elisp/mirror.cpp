@@ -153,6 +153,7 @@ void append_utf8(std::string& out, const char32_t* s, std::size_t n) {
 // ── Mirror ──────────────────────────────────────────────────────────────
 
 Mirror::Mirror(std::string_view utf8, core::Lang lang) : doc(core::Document::from(utf8, lang)), index(doc) {}
+Mirror::Mirror(core::Document text) : doc(std::move(text)), index(doc) {}
 
 void Mirror::change(std::int64_t start, std::int64_t old_end, std::string_view inserted) {
     const core::TextPos beg = pos(start), end = pos(old_end);

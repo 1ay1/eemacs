@@ -273,9 +273,14 @@ void Document::walk_lines(void (*f)(void*, std::string_view), void* g) const {
 
 bool Document::same(const Document& o) const noexcept { return groups_ == o.groups_; }
 
-Document Document::from(std::string_view text, Lang lang) {
+Document Document::from(std::string_view text, Lang lang) { return read(text, lang, nullptr); }
+Document Document::reread(std::string_view text) const { return read(text, lang_, external_ ? this : nullptr); }
+
+Document Document::read(std::string_view text, Lang lang, const Document* had) {
     Document d;
     d.lang_ = lang;
+    d.external_ = had != nullptr;
+    int i = 0;
     std::vector<ChunkPtr> chunks;
     auto chunk = std::make_shared<Chunk>();
     chunk->lines.reserve(kChunk);
@@ -286,7 +291,11 @@ Document Document::from(std::string_view text, Lang lang) {
         auto line = std::make_shared<Line>();
         line->text = text.substr(at, nl == std::string_view::npos ? std::string_view::npos : nl - at);
         line->in = carry;
-        carry = lex(lang, line->text, carry, line->spans, scratch);
+        if (!had) carry = lex(lang, line->text, carry, line->spans, scratch);
+        else if (i < had->count_) {
+            const Line& was = had->at(i++);
+            if (!was.spans.empty()) line->spans = was.text == line->text ? was.spans : colours_of(lang, line->text);
+        }
         line->out = carry;
         line->stamp = {d.next_id_++, 1};
         chunk->lines.push_back(std::move(line));

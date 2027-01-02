@@ -69,6 +69,7 @@ struct Mirror {
     bool             pinned_done = false;
 
     Mirror(std::string_view utf8, core::Lang lang);
+    explicit Mirror(core::Document text);
 
     /// The buffer's characters [start, old_end) (1-based, as Emacs reports
     /// them) were replaced by `inserted` (UTF-8). A same-length change whose
