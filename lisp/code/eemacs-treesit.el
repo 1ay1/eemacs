@@ -117,7 +117,10 @@ background; the file (and later ones) switch to tree-sitter when it's done."
                              (let ((inhibit-message t) (eglot-autoshutdown nil)) (normal-mode))
                              (eemacs--maybe-eglot)))))))))))
 
-(eemacs--ts-setup)   ; the remaps are ready before the first file opens
+;; The remaps are ready before the first file opens.  At each start: the snapshot
+;; starts are restored from was made at the first, when no grammar was there yet,
+;; and in every later one code was in its classic mode, its grammar installed.
+(add-hook 'eemacs--at-start-hook #'eemacs--ts-setup)
 
 ;; Whether a grammar knows a keyword is asked by compiling a query for it:
 ;; c-ts-mode asks seven such at every file it opens, 5 ms of them.  The

@@ -429,6 +429,14 @@
     (insert text) (goto-char from) (when to (push-mark to t t))
     (eemacs-join-lines) (nc-is (format "%S joined" text) (list (buffer-string) (point)) (list want at))))
 
+;;; ── A grammar installed in one session is used in the next ───────────────
+(let ((major-mode-remap-alist nil) (auto-mode-alist nil) (treesit-extra-load-path nil))
+  (cl-letf (((symbol-function 'eemacs--ts-ready) (lambda (l) (memq l '(javascript go)))) ((symbol-function 'js-ts-mode) #'ignore) ((symbol-function 'go-ts-mode) #'ignore))
+    (nc-is "the startup snapshot doesn't say which grammars there are: each start asks" (and (memq 'eemacs--ts-setup eemacs--at-start-hook) t) t)
+    (eemacs--ts-setup)
+    (nc-is "those there are used" (list (cdr (assq 'js-mode major-mode-remap-alist)) (cdr (assq 'python-mode major-mode-remap-alist)) (assoc-default "a.go" auto-mode-alist #'string-match-p)) '(js-ts-mode nil go-ts-mode))
+    (nc-is "from where eemacs puts them" (and (member (eemacs--ts-grammar-dir) treesit-extra-load-path) t) t)))
+
 ;;; ── Thousands of changes, told of as one ─────────────────────────────────
 (dolist (n '(20 2000))
   (with-temp-buffer
