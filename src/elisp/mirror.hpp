@@ -19,8 +19,8 @@ namespace eemacs::elisp {
 
 class LineIndex {
   public:
-    /// From a document's lines.
-    explicit LineIndex(const core::Document& doc);
+    /// Of the lines of `text`.
+    explicit LineIndex(std::string_view text);
     LineIndex() = default;
 
     [[nodiscard]] int lines() const noexcept { return count_; }
@@ -49,11 +49,14 @@ class LineIndex {
 /// UTF-8 for a run of Emacs characters (raw bytes and invalid code points
 /// become U+FFFD: one character each, so columns still line up).
 void append_utf8(std::string& out, const char32_t* s, std::size_t n);
+/// ... and for a whole buffer's text, in the runs it lies in: a big one in pieces side by side.
+[[nodiscard]] std::string utf8_of(std::vector<std::u32string_view> runs);
 
 struct Mirror {
     core::Document doc;
     LineIndex      index;
     bool           font_lock = false;   // coloured by Lisp's faces, not core's lexer
+    bool           parsing = false;     // ... which come when its parser is done: till then, the lexer's are shown
     bool           over = false;        // coloured by core's lexer, with Lisp's faces over it (semantic tokens)
     std::int64_t   gen = -1;            // the buffer's text_gen this equals
     /// Changes since it was last asked for. A flood of them (a terminal
@@ -68,8 +71,9 @@ struct Mirror {
     std::int64_t     pinned_gen = -1;
     bool             pinned_done = false;
 
-    Mirror(std::string_view utf8, core::Lang lang);
-    explicit Mirror(core::Document text);
+    Mirror(std::string_view utf8, core::Lang lang, bool external);
+    /// The next one of `was`, whose text is now `utf8`.
+    Mirror(const Mirror& was, std::string_view utf8);
 
     /// The buffer's characters [start, old_end) (1-based, as Emacs reports
     /// them) were replaced by `inserted` (UTF-8). A same-length change whose

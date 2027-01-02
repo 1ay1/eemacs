@@ -42,7 +42,29 @@ void test_line_index() {
     std::mt19937 rng(7);
     std::string cur;
     for (int i = 0; i < 3000; ++i) cur += "line " + std::to_string(i) + (i % 7 ? "" : " \u00e9\u4e2d") + "\n";
-    Mirror mi(cur, eemacs::core::Lang::plain);
+    Mirror mi(cur, eemacs::core::Lang::plain, false);
+    {   // a big one is counted, and written, in pieces
+        std::string big;
+        std::u32string chars;
+        for (int i = 0; big.size() < 2'000'000; ++i) {
+            const std::string l = "l\u00e9ne " + std::to_string(i * 7919) + (i % 5 ? "" : " \u4e2d\U0001f600") + (i % 11 ? "\n" : "");
+            big += l;
+            chars += U"l\u00e9ne ";
+            for (const char c : std::to_string(i * 7919)) chars += static_cast<char32_t>(c);
+            if (i % 5 == 0) chars += U" \u4e2d\U0001f600";
+            if (i % 11) chars += U'\n';
+        }
+        big += std::string(300'000, 'x'), chars += std::u32string(300'000, U'x');
+        CHECK(eemacs::elisp::utf8_of({std::u32string_view(chars).substr(0, 777'777), std::u32string_view(chars).substr(777'777)}) == big);
+        const eemacs::elisp::LineIndex all(big);
+        bool same = all.chars() == static_cast<std::int64_t>(chars.size()) && all.lines() == std::count(big.begin(), big.end(), '\n') + 1;
+        std::int64_t at = 0;
+        for (int line = 0; same && line < all.lines(); line += 1) {
+            if (line % 97 == 0) same = all.start_of(line) == at && all.locate(at).line == line;
+            at = static_cast<std::int64_t>(chars.find(U'\n', static_cast<std::size_t>(at))) + 1;
+        }
+        CHECK(same);
+    }
     const auto byte = [&](std::int64_t cp) {
         std::size_t i = 0;
         for (std::int64_t k = 0; k < cp && i < cur.size(); ++k) {

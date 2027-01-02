@@ -361,6 +361,18 @@ void test_table() {
                     const Document was = Document::from(from, Lang::cpp);
                     CHECK(as_fresh(was.reread(to), to) && as_fresh(was.reread(to).reread(from), from));
                 }
+            {   // a big one is read in pieces, side by side: comments and strings that go from one into the next, a last line with and without its end
+                std::string big;
+                while (big.size() < 1'500'000) (big += src) += big.size() / 300'000 % 2 ? "*/ int g;\n" : "/* open \u00e9\n";
+                for (const auto& text : {big, big + "\n", big + "R\"(x", std::string(700'000, 'a') + "\n/*\n" + std::string(700'000, '\n')})
+                    CHECK(as_fresh(Document::from("", Lang::cpp).reread(text), text));
+                const Document plain = Document::from(big, Lang::cpp, true), whole = Document::from(big, Lang::cpp);
+                CHECK(plain.external_syntax() && plain.text() == big && plain.syntax(0).empty() && plain.stamp(9000) == whole.stamp(9000));
+                const auto some = plain.lexed(120, 30);   // what is asked of it meanwhile
+                bool right = some.size() == 30;
+                for (int i = 0; right && i < 30; ++i) right = std::ranges::equal(some[static_cast<std::size_t>(i)], whole.syntax(120 + i));
+                CHECK(right && plain.lexed(plain.line_count() - 1, 9).size() == 1);
+            }
             const Document down = d0.reread("// first\n" + src), off = d0.reread(src.substr(src.find('\n') + 1));
             CHECK(down.stamp(1) == d0.stamp(0) && down.stamp(302) == d0.stamp(301) && off.stamp(0) == d0.stamp(1) && off.stamp(301) == d0.stamp(302));
             // where the colours are Lisp's: they stay around what changed

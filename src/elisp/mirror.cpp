@@ -3,8 +3,10 @@
 #include "mirror.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 #include <eemacs/core/edit.hpp>
+#include <eemacs/core/parallel.hpp>
 
 namespace eemacs::elisp {
 
@@ -20,12 +22,24 @@ namespace {
 
 // ── LineIndex ───────────────────────────────────────────────────────────
 
-LineIndex::LineIndex(const core::Document& doc) {
-    std::vector<std::int32_t> all;
-    all.reserve(static_cast<std::size_t>(doc.line_count()));
-    doc.each_line([&](std::string_view s) { all.push_back(code_points(s) + 1); });
-    if (!all.empty()) --all.back();   // (the last has no newline)
-    replace(0, 0, all);
+LineIndex::LineIndex(std::string_view text) {
+    const std::size_t n = core::pieces_of(text.size(), 1 << 18);
+    std::vector<std::vector<std::int32_t>> parts(n);   // (a line over the edge of two pieces: some of it in each)
+    core::at_once(n, [&](std::size_t k) {
+        auto& all = parts[k];
+        const std::size_t end = k + 1 == n ? text.size() : text.size() / n * (k + 1);
+        for (std::size_t at = text.size() / n * k;;) {
+            const std::size_t nl = std::min(text.find('\n', at), end);
+            all.push_back(code_points(text.substr(at, nl - at)) + (nl < end));
+            if (nl == end) break;
+            at = nl + 1;
+        }
+    });
+    for (std::size_t k = 1; k < n; ++k) {
+        parts[0].back() += parts[k].front();
+        parts[0].insert(parts[0].end(), parts[k].begin() + 1, parts[k].end());
+    }
+    replace(0, 0, parts[0]);
 }
 
 void LineIndex::rebuild_sums(Block& b) noexcept {
@@ -150,10 +164,33 @@ void append_utf8(std::string& out, const char32_t* s, std::size_t n) {
     }
 }
 
+std::string utf8_of(std::vector<std::u32string_view> runs) {
+    std::size_t size = 0;
+    for (const auto& r : runs) size += r.size();
+    std::string out;
+    if (const std::size_t n = core::pieces_of(size, 1 << 18); n > 1) {
+        std::vector<std::u32string_view> cut;
+        for (auto r : runs)
+            for (const std::size_t most = size / n + 1; !r.empty(); r.remove_prefix(std::min(most, r.size()))) cut.push_back(r.substr(0, most));
+        std::vector<std::string> parts(cut.size());
+        core::at_once(cut.size(), [&](std::size_t k) { append_utf8(parts[k], cut[k].data(), cut[k].size()); });
+        std::vector<std::size_t> at(cut.size() + 1, 0);
+        for (std::size_t k = 0; k < cut.size(); ++k) at[k + 1] = at[k] + parts[k].size();
+        out.resize_and_overwrite(at.back(), [&](char* o, std::size_t all) {
+            core::at_once(cut.size(), [&](std::size_t k) { std::memcpy(o + at[k], parts[k].data(), parts[k].size()); });
+            return all;
+        });
+        return out;
+    }
+    for (const auto& r : runs) append_utf8(out, r.data(), r.size());
+    return out;
+}
+
 // ── Mirror ──────────────────────────────────────────────────────────────
 
-Mirror::Mirror(std::string_view utf8, core::Lang lang) : doc(core::Document::from(utf8, lang)), index(doc) {}
-Mirror::Mirror(core::Document text) : doc(std::move(text)), index(doc) {}
+Mirror::Mirror(std::string_view utf8, core::Lang lang, bool external) : doc(core::Document::from(utf8, lang, external)), index(utf8) {}
+Mirror::Mirror(const Mirror& was, std::string_view utf8)
+    : doc(was.doc.reread(utf8)), index(utf8), font_lock(was.font_lock), parsing(was.parsing), over(was.over), gen(was.gen) {}
 
 void Mirror::change(std::int64_t start, std::int64_t old_end, std::string_view inserted) {
     const core::TextPos beg = pos(start), end = pos(old_end);

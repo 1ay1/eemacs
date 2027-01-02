@@ -84,9 +84,10 @@ struct LineStamp {
 class Document {
   public:
     Document();
-    /// Split `text` into lines and lex it (lexing the whole file once, at
-    /// load, in one tight pass: no per-line allocation).
-    [[nodiscard]] static Document from(std::string_view text, Lang lang);
+    /// Split `text` into lines and lex it (the whole file once, at load, a big
+    /// one in pieces side by side). `external`: as with_external_syntax, and
+    /// nothing is lexed.
+    [[nodiscard]] static Document from(std::string_view text, Lang lang, bool external = false);
     /// The next version of this one, read from `text` whole: after thousands of
     /// changes, cheaper than each of them. A line that is as it was is the same
     /// line; one that changed keeps its id and, where the colours are Lisp's, its
@@ -139,6 +140,9 @@ class Document {
     /// Lines [first, first + spans.size()) get these runs (sorted, byte
     /// offsets); lines whose runs differ get a new version.
     [[nodiscard]] Document with_syntax(int first, std::vector<std::vector<SyntaxSpan>> spans) const;
+    /// What the lexer makes of lines [first, first + n), read from a little above
+    /// them: colours to show until those from outside come.
+    [[nodiscard]] std::vector<std::vector<SyntaxSpan>> lexed(int first, int n) const;
     /// The same lines, lexed here, with `over` drawn over what the lexer made of them (a language
     /// server's semantic tokens over a language with no mode of its own): where a run of `over`
     /// names no kind, the lexer's kind shows through its style.
@@ -151,7 +155,8 @@ class Document {
   private:
     void walk_lines(void (*f)(void*, std::string_view), void* g) const;
     struct Line;
-    void read(std::string_view text, const Document* had);
+    void read(std::string_view text, const Document& had);
+    void read_new(std::string_view text);
     struct Chunk;
     struct Group;
     static constexpr int kChunk = 64;   // lines per chunk
@@ -164,6 +169,7 @@ class Document {
     [[nodiscard]] Where find(int i) const noexcept;
     [[nodiscard]] const Line& at(int i) const noexcept;
     void set_groups(std::vector<GroupPtr> groups);
+    void set_chunks(const std::vector<ChunkPtr>& chunks);
 
     // root: groups and the first line of each (both small: ~n/4096 entries)
     std::shared_ptr<const std::vector<GroupPtr>> groups_;

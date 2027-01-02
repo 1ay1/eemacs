@@ -959,27 +959,25 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         dirty = true;
     }
 
-    Mirror& mirror_of(el::Value buffer) {
+    [[nodiscard]] static std::string utf8_text(const el::BufferObj* b) {
+        std::vector<std::u32string_view> runs;
+        b->text.each(0, b->text.size(), [&](const char32_t* p, std::size_t n) { runs.emplace_back(p, n); });
+        return utf8_of(std::move(runs));
+    }
+    /// The mirror of `buffer`, made when there is none (`external`: of one Lisp colours).
+    Mirror& mirror_of(el::Value buffer, bool external = false) {
         auto* b = el::native_of<el::BufferObj>(buffer);
         if (const auto it = mirrors.find(b); it != mirrors.end()) {
             Mirror& mi = it->second;
             mi.burst = 0;
             if (mi.stale) {   // what it missed: the text as it is now
-                std::string now;
-                b->text.each(0, b->text.size(), [&](const char32_t* p, std::size_t n) { append_utf8(now, p, n); });
-                Mirror fresh(mi.doc.reread(now));
-                fresh.font_lock = mi.font_lock;
-                fresh.over = mi.over;
-                fresh.gen = mi.gen;
-                mi = std::move(fresh);
+                mi = Mirror(mi, utf8_text(b));
             }
             return mi;
         }
-        std::string utf8;
-        b->text.each(0, b->text.size(), [&](const char32_t* p, std::size_t n) { append_utf8(utf8, p, n); });
         const std::string file = str(el::funcall_lisp(el::intern("buffer-file-name"), {buffer}));
         const std::string name = str(el::funcall_lisp(el::intern("buffer-name"), {buffer}));
-        auto [it, _] = mirrors.try_emplace(b, utf8, core::lang_for(file.empty() ? name : file));
+        auto [it, _] = mirrors.try_emplace(b, utf8_text(b), core::lang_for(file.empty() ? name : file), external);
         it->second.gen = (b->base ? b->base : b)->text_gen;
         rt->watch_buffer(buffer);
         return it->second;
@@ -1184,7 +1182,8 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         const int last = std::min(mi.doc.line_count(), first + n);
         if (first >= last) return;
         const auto& runs = b->props.runs;
-        std::vector<std::vector<core::SyntaxSpan>> spans(static_cast<std::size_t>(last - first));
+        std::vector<std::vector<core::SyntaxSpan>> spans(static_cast<std::size_t>(last - first)), meanwhile;
+        if (mi.parsing) meanwhile = mi.doc.lexed(first, last - first);
         for (int l = first; l < last; ++l) {
             if (runs.empty()) break;
             const std::int64_t ls = mi.index.start_of(l);                 // 0-based char offset
@@ -1209,6 +1208,8 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 else out.push_back({static_cast<std::uint32_t>(ba), static_cast<std::uint32_t>(byte), sy, fid});
             }
         }
+        for (std::size_t k = 0; k < meanwhile.size(); ++k)
+            if (spans[k].empty()) spans[k] = std::move(meanwhile[k]);
         mi.doc = mi.over ? mi.doc.with_syntax_over(first, std::move(spans)) : mi.doc.with_syntax(first, std::move(spans));
     }
 
@@ -1251,7 +1252,10 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             if (faces_dirty) reset_styles();
             for (el::Value b = nth(st, 3); el::consp(b); b = el::XCDR(b)) {
                 const el::Value r = el::XCAR(b);
-                Mirror& mi = mirror_of(nth(r, 0));
+                static const el::Value q_lexer = el::intern("lexer"), q_parsing = el::intern("parsing");
+                const bool lexer = nth(r, 8) == q_lexer;
+                Mirror& mi = mirror_of(nth(r, 0), !lexer && !el::nilp(nth(r, 8)));
+                mi.parsing = nth(r, 8) == q_parsing;
                 // The language is the mode's where a small mode names it (Change
                 // Language, a file with no ending), else the file's name's: as
                 // it is now, not as it was when the buffer was first shown
@@ -1261,13 +1265,10 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     core::Lang want = hint.empty() ? core::Lang::plain : core::lang_named(hint);
                     if (want == core::Lang::plain) want = core::lang_for(file.empty() ? str(nth(r, 1)) : file);
                     if (want != mi.doc.lang()) {
-                        auto* bo = el::native_of<el::BufferObj>(nth(r, 0));
-                        std::string now;
-                        bo->text.each(0, bo->text.size(), [&](const char32_t* p, std::size_t n) { append_utf8(now, p, n); });
-                        Mirror fresh(now, want);
+                        Mirror fresh(utf8_text(el::native_of<el::BufferObj>(nth(r, 0))), want, mi.doc.external_syntax());
                         fresh.font_lock = mi.font_lock;
+                        fresh.parsing = mi.parsing;
                         fresh.gen = mi.gen;
-                        if (mi.doc.external_syntax()) fresh.doc = fresh.doc.with_external_syntax();
                         mi = std::move(fresh);
                     }
                 }
@@ -1276,14 +1277,9 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                 // its strings, numbers, comments and words until Lisp does. What Lisp
                 // does colour there (a language server's semantic tokens) is drawn
                 // over the lexer's colours, not instead of them.
-                static const el::Value q_lexer = el::intern("lexer");
-                const bool lexer = nth(r, 8) == q_lexer;
                 if ((lexer || el::nilp(nth(r, 8))) && mi.doc.lang() != core::Lang::plain) {
                     if (lexer && mi.doc.external_syntax()) {   // (it had a mode of Emacs's before this one)
-                        auto* bo = el::native_of<el::BufferObj>(nth(r, 0));
-                        std::string now;
-                        bo->text.each(0, bo->text.size(), [&](const char32_t* p, std::size_t n) { append_utf8(now, p, n); });
-                        Mirror fresh(now, mi.doc.lang());
+                        Mirror fresh(utf8_text(el::native_of<el::BufferObj>(nth(r, 0))), mi.doc.lang(), false);
                         fresh.gen = mi.gen;
                         mi = std::move(fresh);
                     }

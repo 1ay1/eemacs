@@ -200,6 +200,8 @@ FIND: `eemacs--find-state' in the selected window."
                                         (or (and buffer-file-name (eq major-mode 'fundamental-mode))
                                             (derived-mode-p 'eemacs-code-mode)))
                                    'lexer)
+                                  ;; (Lisp's come when its parser has read the file: till then, the frontend's own)
+                                  ((and font-lock-mode (not eemacs--parsed-once) (assq b eemacs--parses)) 'parsing)
                                   (font-lock-mode t))
                             ;; the buffer's own line numbers, when its Lisp chose
                             (and (local-variable-p 'display-line-numbers)

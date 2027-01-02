@@ -7,6 +7,7 @@
 // spans are never copied). Line N is a binary search over chunk starts.
 
 #include <eemacs/core/document.hpp>
+#include <eemacs/core/parallel.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -298,50 +299,111 @@ namespace {
 }
 }  // namespace
 
-Document Document::from(std::string_view text, Lang lang) {
+Document Document::from(std::string_view text, Lang lang, bool external) {
     Document d;
     d.lang_ = lang;
-    d.read(text, nullptr);
+    d.external_ = external;
+    d.read_new(text);
     return d;
+}
+
+void Document::read_new(std::string_view text) {
+    // Pieces of whole lines: [from[k], from[k + 1]) is where the lines of piece k begin
+    // (one may begin at the text's end: the last, when it ends with a newline).
+    const std::size_t n = pieces_of(text.size(), 1 << 18), end = text.size() + 1;
+    std::vector<std::size_t> from(n + 1, 0);
+    from[n] = end;
+    for (std::size_t k = 1; k < n; ++k) {
+        const std::size_t nl = text.find('\n', std::max(from[k - 1], text.size() / n * k));
+        from[k] = nl == std::string_view::npos ? end : nl + 1;
+    }
+    std::vector<std::uint32_t> id(n + 1, 0);
+    at_once(n, [&](std::size_t k) {
+        const auto till = std::min(from[k + 1], text.size());
+        if (from[k] < end) id[k + 1] = static_cast<std::uint32_t>(std::count(text.begin() + static_cast<std::ptrdiff_t>(from[k]), text.begin() + static_cast<std::ptrdiff_t>(till), '\n')) + (from[k + 1] == end);
+    });
+    id[0] = next_id_;
+    for (std::size_t k = 0; k < n; ++k) id[k + 1] += id[k];
+    next_id_ = id[n];
+
+    struct Piece { std::vector<std::shared_ptr<Chunk>> chunks; Carry out; };
+    std::vector<Piece> pieces(n);
+    at_once(n, [&](std::size_t k) {
+        Piece& p = pieces[k];
+        std::vector<ed::Span> scratch;
+        std::uint32_t next = id[k];
+        for (std::size_t at = from[k]; at < from[k + 1];) {
+            const std::size_t nl = std::min(text.find('\n', at), text.size());
+            auto line = std::make_shared<Line>();
+            line->text = text.substr(at, nl - at);
+            line->in = p.out;
+            if (!external_) p.out = lex(lang_, line->text, p.out, line->spans, scratch);
+            line->out = p.out;
+            line->stamp = {next++, 1};
+            if (p.chunks.empty() || static_cast<int>(p.chunks.back()->lines.size()) == kChunk) {
+                p.chunks.push_back(std::make_shared<Chunk>());
+                p.chunks.back()->lines.reserve(static_cast<std::size_t>(std::min<std::uint32_t>(kChunk, id[k + 1] - next + 1)));
+            }
+            p.chunks.back()->lines.push_back(std::move(line));
+            at = nl + 1;
+        }
+    });
+    // each was lexed as if nothing was open above it: where something is, until it closes
+    std::vector<ChunkPtr> chunks;
+    std::vector<ed::Span> scratch;
+    Carry carry{};
+    for (Piece& p : pieces) {
+        bool open = true;
+        for (auto& c : p.chunks) {
+            for (std::size_t i = 0; open && i < c->lines.size(); ++i) {
+                if (c->lines[i]->in == carry) { open = false; break; }
+                auto line = std::make_shared<Line>(*c->lines[i]);
+                line->spans.clear();
+                line->in = carry;
+                line->out = carry = lex(lang_, line->text, carry, line->spans, scratch);
+                c->lines[i] = std::move(line);
+            }
+            chunks.push_back(std::move(c));
+        }
+        if (!open) carry = p.out;
+    }
+    set_chunks(chunks);
 }
 
 Document Document::reread(std::string_view text) const {
     Document d = *this;
     d.stale_from_.reset();
-    d.read(text, this);
+    d.read(text, *this);
     return d;
 }
 
-void Document::read(std::string_view text, const Document* had) {
+void Document::read(std::string_view text, const Document& had) {
     // what it had: lines that are as they were are shared, not made again
     std::vector<const std::shared_ptr<const Line>*> old;
     int ahead = 0;   // lines more than it had, from the first after `same_to`
     std::size_t same_to = 0, tail_from = static_cast<std::size_t>(-1);   // (old lines before, and from there on, are the text's first and last)
-    if (had) {
-        old.reserve(static_cast<std::size_t>(had->count_));
-        for (const auto& g : *had->groups_)
-            for (const auto& c : g->chunks)
-                for (const auto& l : c->lines) old.push_back(&l);
-        ahead = static_cast<int>(std::ranges::count(text, '\n')) + 1 - had->count_;
-        if (ahead != 0) {
-            for (std::size_t at = 0; same_to < old.size(); ++same_to) {
-                const std::string& l = (*old[same_to])->text;
-                if (text.substr(at, l.size()) != l || (at + l.size() < text.size() && text[at + l.size()] != '\n')) break;
-                at += l.size() + 1;
-                if (at > text.size()) break;
-            }
-            tail_from = old.size();
-            const std::size_t least = std::max(same_to, static_cast<std::size_t>(std::max(0, static_cast<int>(same_to) - ahead)));
-            for (std::size_t end = text.size(); tail_from > least; --tail_from) {
-                const std::string& l = (*old[tail_from - 1])->text;
-                if (end < l.size() || text.substr(end - l.size(), l.size()) != l || (end > l.size() && text[end - l.size() - 1] != '\n')) break;
-                if (end == l.size()) { --tail_from; break; }
-                end -= l.size() + 1;
-            }
+    old.reserve(static_cast<std::size_t>(had.count_));
+    for (const auto& g : *had.groups_)
+        for (const auto& c : g->chunks)
+            for (const auto& l : c->lines) old.push_back(&l);
+    ahead = static_cast<int>(std::ranges::count(text, '\n')) + 1 - had.count_;
+    if (ahead != 0) {
+        for (std::size_t at = 0; same_to < old.size(); ++same_to) {
+            const std::string& l = (*old[same_to])->text;
+            if (text.substr(at, l.size()) != l || (at + l.size() < text.size() && text[at + l.size()] != '\n')) break;
+            at += l.size() + 1;
+            if (at > text.size()) break;
+        }
+        tail_from = old.size();
+        const std::size_t least = std::max(same_to, static_cast<std::size_t>(std::max(0, static_cast<int>(same_to) - ahead)));
+        for (std::size_t end = text.size(); tail_from > least; --tail_from) {
+            const std::string& l = (*old[tail_from - 1])->text;
+            if (end < l.size() || text.substr(end - l.size(), l.size()) != l || (end > l.size() && text[end - l.size() - 1] != '\n')) break;
+            if (end == l.size()) { --tail_from; break; }
+            end -= l.size() + 1;
         }
     }
     const auto was_at = [&](std::size_t i) -> const std::shared_ptr<const Line>* {
-        if (!had) return nullptr;
         if (ahead == 0) return old[i];
         const auto from_tail = static_cast<std::ptrdiff_t>(i) - ahead;
         if (from_tail >= static_cast<std::ptrdiff_t>(tail_from)) return old[static_cast<std::size_t>(from_tail)];
@@ -382,6 +444,10 @@ void Document::read(std::string_view text, const Document* had) {
         at = nl + 1;
     }
     if (!chunk->lines.empty()) chunks.push_back(std::move(chunk));
+    set_chunks(chunks);
+}
+
+void Document::set_chunks(const std::vector<ChunkPtr>& chunks) {
     std::vector<GroupPtr> groups;
     for (std::size_t i = 0; i < chunks.size(); i += kGroup) {
         const std::size_t end = std::min(chunks.size(), i + kGroup);
@@ -476,6 +542,20 @@ Document Document::lex_more(int budget) const {
     const bool settled = next >= count_ || at(next).in == carry;
     d.stale_from_ = settled ? std::nullopt : std::optional<int>(next);
     return d;
+}
+
+std::vector<std::vector<SyntaxSpan>> Document::lexed(int first, int n) const {
+    constexpr int kAbove = 400;
+    std::vector<std::vector<SyntaxSpan>> out;
+    std::vector<ed::Span> scratch;
+    std::vector<SyntaxSpan> spans;
+    Carry carry{};
+    for (int i = std::max(0, first - kAbove); i < std::min(count_, first + n); ++i) {
+        spans.clear();
+        carry = lex(lang_, at(i).text, carry, spans, scratch);
+        if (i >= first) out.push_back(std::move(spans));
+    }
+    return out;
 }
 
 Document Document::with_external_syntax() const {
