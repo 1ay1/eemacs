@@ -358,8 +358,9 @@ none left closes."
          (lines (and s (string-match-p "\n" s) (cons (region-beginning) (region-end)))))
     (when s (goto-char (region-beginning)) (deactivate-mark))
     (isearch-mode t)
+    (when (bound-and-true-p eemacs-zed-mode) (eemacs--find-restore))
     (cond ((and lines isearch-mode (fboundp 'eemacs--find-keep-to)) (eemacs--find-keep-to (car lines) (cdr lines)))
-          (s (isearch-yank-string s))))))
+          (s (isearch-yank-string (if (and (eemacs--find-pattern-p) (not isearch-regexp)) (eemacs-pattern-quote s) s)))))))
 
 (defun eemacs-split-right ()
   "Split the pane; the cursor goes to the new one."

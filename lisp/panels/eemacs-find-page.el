@@ -377,8 +377,8 @@ ROWS (`same' when they are what was last sent) (KIND TEXT DETAIL CLOSED SPANS)."
 
 (defun eemacs-find-page--replacement ()
   "What replaces a match, as ripgrep reads it.  With a pattern, \\1 (and $1)
-is its first group, as in the find bar, and \\& all of the match; else every
-letter is itself."
+is its first group, \\& all of the match, \\n a new line and \\t a tab, as in
+the find bar; else every letter is itself."
   (let ((to (eemacs-find-page--get 'replace)))
     (if (not eemacs-find-page--regexp) (string-replace "$" "$$" to)
       (let ((out "") (i 0) (n (length to)))
@@ -388,6 +388,7 @@ letter is itself."
                    (let ((j (1+ i))) (while (and (< j n) (<= ?0 (aref to j) ?9)) (setq j (1+ j)))
                         (setq out (concat out "${" (substring to (1+ i) j) "}") i j)))
                   ((and (eq c ?\\) (eq next ?&)) (setq out (concat out "${0}") i (+ i 2)))
+                  ((and (eq c ?\\) (memq next '(?n ?t))) (setq out (concat out (if (eq next ?n) "\n" "\t")) i (+ i 2)))
                   ((and (eq c ?\\) (eq next ?\\)) (setq out (concat out "\\") i (+ i 2)))
                   ((and (eq c ?$) (eq next ?{)) (let ((e (or (string-search "}" to i) (1- n)))) (setq out (concat out (substring to i (1+ e))) i (1+ e))))
                   ((eq c ?$) (setq out (concat out "$$") i (1+ i)))

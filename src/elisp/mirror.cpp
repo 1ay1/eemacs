@@ -23,8 +23,8 @@ namespace {
 LineIndex::LineIndex(const core::Document& doc) {
     std::vector<std::int32_t> all;
     all.reserve(static_cast<std::size_t>(doc.line_count()));
-    for (int i = 0; i < doc.line_count(); ++i)
-        all.push_back(code_points(doc.line(i)) + (i + 1 < doc.line_count() ? 1 : 0));
+    doc.each_line([&](std::string_view s) { all.push_back(code_points(s) + 1); });
+    if (!all.empty()) --all.back();   // (the last has no newline)
     replace(0, 0, all);
 }
 
@@ -113,7 +113,23 @@ void LineIndex::replace(int first, int n, const std::vector<std::int32_t>& lengt
 
 void append_utf8(std::string& out, const char32_t* s, std::size_t n) {
     out.reserve(out.size() + n);
+    // nearly all text is ASCII, nearly all of the time: a block of it at once
+    // (a loop without a branch, which the compiler makes a vector one)
+    constexpr std::size_t kBlock = 64;
+    std::size_t slow = 0;   // up to here one by one: this block had something else in it
     for (std::size_t i = 0; i < n; ++i) {
+        while (i >= slow && n - i >= kBlock) {
+            char     block[kBlock];
+            char32_t all = 0;
+            for (std::size_t k = 0; k < kBlock; ++k) {
+                all |= s[i + k];
+                block[k] = static_cast<char>(s[i + k]);
+            }
+            if (all >= 0x80) { slow = i + kBlock; break; }
+            out.append(block, kBlock);
+            i += kBlock;
+        }
+        if (i == n) break;
         char32_t c = s[i];
         if (c < 0x80) {
             out.push_back(static_cast<char>(c));

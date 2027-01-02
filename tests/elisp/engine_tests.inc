@@ -76,6 +76,26 @@ void test_line_index() {
     CHECK(ok);
 }
 
+void test_append_utf8() {
+    std::printf("UTF-8 from a buffer's characters: plain blocks, and a letter of another kind at any place in one\n");
+    std::u32string plain;
+    for (int i = 0; i < 300; ++i) plain += static_cast<char32_t>('a' + i % 26);
+    bool ok = true;
+    for (std::size_t n = 0; n <= plain.size() && ok; ++n) {
+        std::u32string in = plain.substr(0, n);
+        std::string want(in.begin(), in.end()), got = "x";
+        eemacs::elisp::append_utf8(got, in.data(), in.size());
+        ok = got == "x" + want;
+        if (n == 0) continue;
+        in[n / 2] = U'\u4e2d';
+        want.replace(n / 2, 1, "\u4e2d");
+        got.clear();
+        eemacs::elisp::append_utf8(got, in.data(), in.size());
+        ok = ok && got == want;
+    }
+    CHECK(ok);
+}
+
 void test_engine() {
     using eemacs::elisp::engine;
     auto& e = engine();
@@ -1131,9 +1151,14 @@ void test_engine() {
         CHECK(e.wait_for(e.send(ctrl('h'))));
         CHECK(e.snapshot()->find && e.snapshot()->find->in_selection);
         (void)e.eval("(eemacs-find-option 'regexp)");
-        CHECK(e.wait_for(e.type("a\\([0-9]\\)")));
+        CHECK(e.wait_for(e.type("a(")));
+        {
+            const auto f = e.snapshot()->find;
+            CHECK(f && f->note == "Unterminated group");
+        }
+        CHECK(e.wait_for(e.type("[0-9])")));
         e.send(named("tab"));
-        CHECK(e.wait_for(e.type("b\\1")));
+        CHECK(e.wait_for(e.type("b$1")));
         CHECK(e.wait_for(e.send(named("return", true, true))));
         CHECK(text() == "a1 a2\nb3 b4\na5 a6\n");
         CHECK(e.wait_for(esc()));

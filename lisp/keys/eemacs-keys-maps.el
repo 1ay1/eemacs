@@ -226,6 +226,8 @@ is `save-buffers-kill-terminal', which asks file by file."
                ("S-<f3>" . eemacs-find-previous) ("C-f" . eemacs-find-next)
                ("C-v" . isearch-yank-kill) ("s-v" . isearch-yank-kill) ("s-f" . isearch-repeat-forward)))
     (define-key isearch-mode-map (kbd (car b)) `(menu-item "" ,(cdr b) :filter eemacs--in-zed)))
+  (define-key isearch-mode-map (kbd "RET")
+              `(menu-item "" eemacs-find-enter :filter ,(lambda (cmd) (if (bound-and-true-p eemacs-zed-mode) cmd 'isearch-exit))))
   ;; the bar's fields are text fields: the arrows, Home and End move in them
   ;; (not in the file, with the bar gone), Shift selects, Ctrl+A is all of it
   (dolist (b '(("<left>" . eemacs-find-left) ("<right>" . eemacs-find-right) ("<home>" . eemacs-find-home) ("<end>" . eemacs-find-end)
@@ -260,6 +262,10 @@ is `save-buffers-kill-terminal', which asks file by file."
         (isearch-regexp isearch-string) (t (regexp-quote isearch-string))))
 (defun eemacs--find-fold ()
   (and isearch-case-fold-search (isearch-no-upper-case-p isearch-string isearch-regexp)))
+
+(defun eemacs--find-replacement ()
+  "What replaces a match, as `replace-match' has it."
+  (if (and (eemacs--find-pattern-p) (not isearch-regexp)) (eemacs-pattern-replacement eemacs--find-replace) eemacs--find-replace))
 
 (defun eemacs--find-in-p (beg end)
   (and (or (null eemacs--find-in) (and (>= beg (nth 0 eemacs--find-in)) (<= end (nth 1 eemacs--find-in))))
@@ -337,7 +343,7 @@ is `save-buffers-kill-terminal', which asks file by file."
             (progn
               (goto-char beg)
               (if (and (looking-at re) (= (match-end 0) end))
-                  (replace-match eemacs--find-replace t (not isearch-regexp))
+                  (replace-match (eemacs--find-replacement) t (not (eemacs--find-pattern-p)))
                 (delete-region beg end)
                 (insert eemacs--find-replace))
               (eemacs--find-changed)
@@ -349,7 +355,7 @@ is `save-buffers-kill-terminal', which asks file by file."
   (interactive)
   (when (and isearch-mode eemacs--find-replace (not (string-empty-p isearch-string)))
     (let ((re (eemacs--find-regexp)) (case-fold-search (eemacs--find-fold))
-          (to eemacs--find-replace) (literal (not isearch-regexp)) (n 0)
+          (to (eemacs--find-replacement)) (literal (not (eemacs--find-pattern-p))) (n 0)
           (end (copy-marker (if eemacs--find-in (nth 1 eemacs--find-in) (point-max)) t)))
       (condition-case nil
           (save-excursion
@@ -477,19 +483,18 @@ is `save-buffers-kill-terminal', which asks file by file."
 ;; Zed's find wraps: a search typed below its last match finds it above
 (defun eemacs--isearch-wrap ()
   (when (and (bound-and-true-p eemacs-zed-mode) (not isearch-success) (> (length isearch-string) 0)
-             (not isearch-regexp))
+             (not isearch-error))
     (let ((found (save-excursion
                    (let ((lo (if eemacs--find-in (marker-position (nth 0 eemacs--find-in)) (point-min)))
                          (hi (if eemacs--find-in (marker-position (nth 1 eemacs--find-in)) (point-max)))
-                         (case-fold-search isearch-case-fold-search))
+                         (case-fold-search isearch-case-fold-search) (re (eemacs--find-regexp)))
                      (goto-char (if isearch-forward lo hi))
-                     (if isearch-forward (search-forward isearch-string hi t)
-                       (search-backward isearch-string lo t))))))
+                     (and (if isearch-forward (re-search-forward re hi t) (re-search-backward re lo t))
+                          (cons (match-beginning 0) (match-end 0)))))))
       (when found
-        (goto-char found)
+        (goto-char (if isearch-forward (cdr found) (car found)))
         (setq isearch-success t isearch-wrapped t
-              isearch-other-end (if isearch-forward (- found (length isearch-string))
-                                  (+ found (length isearch-string))))))))
+              isearch-other-end (if isearch-forward (car found) (cdr found)))))))
 (add-hook 'isearch-update-post-hook #'eemacs--isearch-wrap)
 
 (provide 'eemacs-keys-maps)

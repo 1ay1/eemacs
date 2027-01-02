@@ -81,6 +81,8 @@ set(EEMACS_LISP_MODULES
     editor/eemacs-mail.el
     editor/eemacs-replace-project.el
     editor/eemacs-tasks.el
+    web/web-regexp-read.el
+    editor/eemacs-find-pattern.el
     editor/eemacs-find-options.el
     editor/eemacs-inline-hints.el
     editor/eemacs-selecting.el
@@ -111,6 +113,7 @@ set(EEMACS_LISP_MODULES
 
 # The browser's own engine, in the order it is loaded: JavaScript, HTML, CSS.
 set(EEMACS_WEB_MODULES
+    web/web-regexp-read.el
     web/web-js-parse.el
     web/web-js-compile.el
     web/web-js.el

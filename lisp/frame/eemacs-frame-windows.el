@@ -152,7 +152,7 @@ so it costs no search of its own; of very many, a sample."
            (key (list isearch-string n start end (current-buffer) (buffer-chars-modified-tick))))
       (unless (equal key (car eemacs--find-marks))
         (let ((fwd (bound-and-true-p isearch-lazy-highlight-forward))
-              (len (if isearch-regexp 1 (max 1 (length isearch-string))))
+              (len (if (eemacs--find-pattern-p) 1 (max 1 (length isearch-string))))
               (step (max 1 (/ n 3000))) (i 0) (lo (point-min)) (hi (point-max)) out)
           (maphash (lambda (p _)
                      (when (and (= 0 (% (setq i (1+ i)) step)) (or (< p start) (> p end)))

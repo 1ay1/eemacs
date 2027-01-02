@@ -40,6 +40,15 @@
   (unless (eemacs-mc--cursor-at pt)
     (push (list (copy-marker pt) (and mk (copy-marker mk))) eemacs-mc--cursors)))
 
+(defun eemacs-mc--add-all (spans)
+  "A cursor at each of SPANS, (PT . MK), that hasn't one: looked up, not looked for, as there may be thousands."
+  (let ((there (make-hash-table)))
+    (dolist (c eemacs-mc--cursors) (puthash (marker-position (car c)) t there))
+    (dolist (s spans)
+      (unless (gethash (car s) there)
+        (puthash (car s) t there)
+        (push (list (copy-marker (car s)) (and (cdr s) (copy-marker (cdr s)))) eemacs-mc--cursors)))))
+
 (defun eemacs-mc--keep-point ()
   "Leave a cursor where point is (point is about to move to a new one)."
   (eemacs-mc--add (point) (and (region-active-p) (mark t))))
@@ -81,11 +90,12 @@
     (let* ((text (buffer-substring-no-properties (region-beginning) (region-end)))
            (here (region-end))
            (name (eemacs--whole-name-p (region-beginning) (region-end)))
-           (case-fold-search nil))
+           (case-fold-search nil) spans)
       (save-excursion
         (goto-char (point-min))
         (while (eemacs--search-occurrence text nil name)
-          (unless (= (point) here) (eemacs-mc--add (point) (- (point) (length text))))))
+          (unless (= (point) here) (push (cons (point) (- (point) (length text))) spans))))
+      (eemacs-mc--add-all (nreverse spans))
       (message "%d cursors" (1+ (length eemacs-mc--cursors))))))
 
 (defun eemacs-mc--add-line (n)
@@ -143,8 +153,9 @@ cursor at its end."
 (defun eemacs-mc--run (cmd shifted)
   "Run CMD at this cursor (point and mark already set up)."
   (cond
-   ;; (a bracket goes around what is selected)
+   ;; (a bracket goes around what is selected; a letter never does, and asking means reading the text from its start)
    ((and mark-active (eq cmd 'self-insert-command) (bound-and-true-p eemacs-beginner)
+         (not (and (characterp last-command-event) (memq (char-syntax last-command-event) '(?w ?\s))))
          (run-hook-with-args-until-success 'self-insert-uses-region-functions))
     (call-interactively cmd))
    ((and mark-active (or (memq cmd eemacs-mc--replaces-region) (eq (get cmd 'delete-selection) t)))
@@ -236,11 +247,12 @@ modes' electric keys carry `delete-selection', as self-insert does."
         (set-marker real-pt nil)
         (when real-mk (set-marker real-mk nil)))
       ;; cursors that ran into each other (or into point) become one
-      (let ((seen (list (point))) keep)
+      (let ((seen (make-hash-table)) keep)
+        (puthash (point) t seen)
         (dolist (c (reverse eemacs-mc--cursors))
           (let ((p (marker-position (car c))))
-            (if (memql p seen) (set-marker (car c) nil)
-              (push p seen) (push c keep))))
+            (if (gethash p seen) (set-marker (car c) nil)
+              (puthash p t seen) (push c keep))))
         (setq eemacs-mc--cursors keep))))))
 
 (defun eemacs--collapse-on-move ()

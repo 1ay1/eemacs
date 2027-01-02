@@ -76,6 +76,7 @@ int main() {
             std::printf("  skipped: no Emacs Lisp tree for elispp\n");
             std::filesystem::remove_all(dir);
             test_line_index();
+            test_append_utf8();
             return failures ? 1 : 0;
         }
         const auto at = [&](Setting s) { return init_override(r.sets, s, Frontend::gui); };
@@ -125,6 +126,7 @@ int main() {
         std::filesystem::remove_all(dir);
     }
     test_line_index();
+    test_append_utf8();
     test_engine();
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;

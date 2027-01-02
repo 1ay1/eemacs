@@ -335,4 +335,50 @@
     (nc-is "at the end, before a line's end, a space, a word" (list (funcall del "ab" 3) (funcall del "a\nb" 2) (funcall del "( )" 2) (funcall del "(b)" 2) parsed) '(nil nil nil nil 0))
     (nc-is "in a pair" (list (funcall del "()" 2) parsed) '(electric-pair-delete-pair 1))))
 
+;;; ── The find bar's patterns are written as everywhere else ───────────────
+(let* ((swap (lambda (how text pattern to &optional fold)
+               (let ((isearch-regexp nil) (isearch-regexp-function how) (case-fold-search fold) (out (eemacs-pattern-replacement to)))
+                 (with-temp-buffer (insert text) (goto-char (point-min))
+                                   (let ((re (funcall how pattern))) (while (re-search-forward re nil t) (if (= (match-beginning 0) (match-end 0)) (forward-char 1) (replace-match out t))))
+                                   (buffer-string)))))
+       (pat (lambda (text pattern to) (funcall swap #'eemacs-find-pattern text pattern to))))
+  (pcase-dolist (`(,text ,pattern ,to ,want)
+                 '(("ab ab" "(a)(b)" "$2$1" "ba ba") ("a12 b3" "\\d+" "#" "a# b#") ("cat dog cow" "cat|dog" "x" "x x cow") ("aa ab" "(\\w)\\1" "x" "x ab")
+                   ("foo foo_x foobar" "\\bfoo\\b" "x" "x foo_x foobar") ("naïve x" "\\w+" "w" "w w") ("<a><b>" "<.+?>" "x" "xx") ("a aa aaa aaaa" "\\ba{2,3}\\b" "x" "a x x aaaa")
+                   ("ab ac" "a(?=c)" "x" "ab xc") ("ab ac" "a(?!c)" "x" "xb ac") ("$5 €5" "(?<=\\$)\\d" "x" "$x €5") ("xb ab" "(?<!a)b" "-" "x- ab")
+                   ;; a line's end is gone over only when it is asked for
+                   ("a  \n\nb \n" "\\s+$" "" "a\n\nb\n") ("a b\nc" "[^\\s]+" "x" "x x\nx") ("a\nb\n" "a\\nb" "c" "c\n") ("x\ny" "\\W" "-" "x\ny")
+                   ("a_b-c" "[\\w-]+" "x" "x") ("a.b_c" "[^\\W_]" "x" "x.x_x") ("a1B" "[\\D]" "x" "x1x") ("A\x41" "\\u0041\\x41" "x" "x")
+                   ("a,b" "," "\\n" "a\nb") ("ab" "a." "[$0|$&]" "[ab|ab]") ("ab" "a" "$$1" "$1b") ("ab" "a" "c:\\\\d" "c:\\db") ("ab" "(a)" "${1}1" "a1b")))
+    (nc-is (format "%s in %S" pattern text) (funcall pat text pattern to) want))
+  (nc-is "a whole word" (funcall swap #'eemacs-find-word "cat category cat_ .cat" "cat" "x") "x category cat_ .x")
+  (nc-is "what isn't a word, as one" (funcall swap #'eemacs-find-word "a++ a+b" "a++" "x") "x a+b")
+  (nc-is "a pattern of whole words" (funcall swap #'eemacs-find-word-pattern "cat cats dog" "cat|dog" "x") "x cats x")
+  (nc-is "the same text, as a pattern" (funcall pat "a.b acb (x)[1]" (eemacs-pattern-quote "a.b") "y") "y acb (x)[1]")
+  (dolist (bad '("(" "a)" "[a" "*" "\\" "(?<x"))
+    (nc-is (format "%S isn't a pattern" bad) (condition-case nil (progn (eemacs-find-pattern bad) 'read) (invalid-regexp 'said)) 'said))
+  (let ((isearch-regexp nil) (isearch-regexp-function 'eemacs-find-pattern))
+    (nc-is "\\S is no capital typed" (list (isearch-no-upper-case-p "\\S+a" nil) (isearch-no-upper-case-p "\\S+A" nil)) '(t nil))))
+
+;;; ── Thousands of cursors ─────────────────────────────────────────────────
+(let ((n 3000))
+  (with-temp-buffer
+    (dotimes (_ n) (insert "ab\n")) (goto-char (point-min))
+    (eemacs-mc--add-all (append (mapcar (lambda (i) (cons (+ 1 (* 3 i)) nil)) (number-sequence 1 (1- n))) '((4) (7))))
+    (nc-is "one at each place" (length eemacs-mc--cursors) (1- n))
+    (let ((last-command-event ?x) (this-command 'self-insert-command) (t0 (float-time)))
+      (self-insert-command 1) (eemacs-mc--post)
+      (nc-is "a key at each of them" (list (count-matches "^xab$" (point-min) (point-max)) (length eemacs-mc--cursors) (< (- (float-time) t0) 2)) (list n (1- n) t)))))
+
+;;; ── A hundred thousand changes undone ────────────────────────────────────
+(with-temp-buffer
+  (let ((n 60000)) (dotimes (i n) (insert (propertize "ab" 'face (if (cl-evenp i) 'bold 'italic)) "\n"))
+    (buffer-enable-undo) (goto-char (point-min))
+    (while (not (eobp)) (insert "// ") (forward-line 1))
+    (let ((t0 (float-time)) (inhibit-message t))
+      (primitive-undo 1 buffer-undo-list)
+      (nc-is "the text and its faces are as they were, at once"
+             (list (buffer-size) (get-text-property 1 'face) (get-text-property 4 'face) (get-text-property (- (point-max) 3) 'face) (get-text-property (- (point-max) 1) 'face) (< (- (float-time) t0) 3))
+             (list (* 3 n) 'bold 'italic 'italic nil t)))))
+
 (mapconcat #'identity (nreverse nc-bad) "")

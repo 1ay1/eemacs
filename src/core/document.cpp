@@ -251,10 +251,8 @@ std::span<const SyntaxSpan> Document::syntax(int i) const noexcept {
 
 std::string Document::text() const {
     std::string out;
-    for (int i = 0; i < count_; ++i) {
-        if (i) out += '\n';
-        out += line(i);
-    }
+    each_line([&](std::string_view l) { out.append(l) += '\n'; });
+    if (!out.empty()) out.pop_back();   // (the last has none)
     return out;
 }
 
@@ -265,6 +263,12 @@ std::vector<std::string> Document::lines() const {
         for (const auto& c : g->chunks)
             for (const auto& l : c->lines) out.push_back(l->text);
     return out;
+}
+
+void Document::walk_lines(void (*f)(void*, std::string_view), void* g) const {
+    for (const auto& group : *groups_)
+        for (const auto& c : group->chunks)
+            for (const auto& l : c->lines) f(g, l->text);
 }
 
 bool Document::same(const Document& o) const noexcept { return groups_ == o.groups_; }

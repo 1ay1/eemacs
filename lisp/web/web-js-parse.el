@@ -12,7 +12,7 @@
 (require 'seq)
 (when (fboundp 'eemacs--seq-install) (eemacs--seq-install))   ; seq.el's searches without a throw each
 
-(define-error 'web-js-syntax "SyntaxError")
+(require 'web-regexp-read)
 
 (defvar wjs--s "" "The text.")
 (defvar wjs--n 0 "Its length.")
@@ -100,16 +100,6 @@
     (when (and (= i wjs--pos)) (wjs--error "A name was expected"))
     (setq wjs--pos i)
     (intern (if parts (apply #'concat (nreverse (cons (substring s from i) parts))) (substring s from i)))))
-
-(defun wjs--escape-u (s i)
-  "The character of \\u at I (past the u): (CHAR . END).  A pair of surrogates is one."
-  (if (and (< i (length s)) (eq (aref s i) ?{))
-      (let ((e (or (string-search "}" s i) (wjs--error "Invalid Unicode escape")))) (cons (string-to-number (substring s (1+ i) e) 16) (1+ e)))
-    (unless (eq (string-match "[0-9a-fA-F]\\{4\\}" s i) i) (wjs--error "Invalid Unicode escape"))
-    (let ((c (string-to-number (substring s i (+ i 4)) 16)))
-      (if (and (<= #xd800 c #xdbff) (eq (string-match "\\\\u\\([dD][c-fC-F][0-9a-fA-F]\\{2\\}\\)" s (+ i 4)) (+ i 4)))
-          (cons (+ #x10000 (ash (- c #xd800) 10) (- (string-to-number (match-string 1 s) 16) #xdc00)) (+ i 10))
-        (cons c (+ i 4))))))
 
 (defun wjs-integral (x)
   "Number X as JavaScript's numbers are kept: whole ones as integers (but -0.0)."

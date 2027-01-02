@@ -29,6 +29,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include <eemacs/core/edit.hpp>
@@ -103,6 +104,11 @@ class Document {
     [[nodiscard]] std::string text() const;
     /// The lines as strings: the shape core/edit's TextEdit works on.
     [[nodiscard]] std::vector<std::string> lines() const;
+    /// f(text) for every line, in order: asking for each by its number looks for it each time.
+    template <class F>
+    void each_line(F&& f) const {
+        walk_lines([](void* g, std::string_view s) { (*static_cast<std::remove_reference_t<F>*>(g))(s); }, &f);
+    }
 
     /// Apply `e` (from replace_range / delete_*): lines [e.first, e.first +
     /// e.removed] are replaced by e.lines (added + 1 of them). Relexes from e.first until
@@ -138,6 +144,7 @@ class Document {
     [[nodiscard]] bool same(const Document& o) const noexcept;
 
   private:
+    void walk_lines(void (*f)(void*, std::string_view), void* g) const;
     struct Line;
     struct Chunk;
     struct Group;

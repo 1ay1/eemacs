@@ -25,7 +25,8 @@ While isearch runs in W's buffer: REPLACE is what replaces a match (nil:
 finding only), ACTIVE whether typing goes to it.  ASKING: query-replace is
 asking at each match instead (`eemacs--replacing'), REPLACE is its
 replacement.  IN-SELECTION: the search is kept to the lines selected.
-NOTE: said in place of \"No results\" (\"12 replaced\")."
+NOTE: said in place of \"No results\" (\"12 replaced\", or what is wrong with
+a pattern)."
   (with-current-buffer (window-buffer w)
     (cond
      ;; a web page's tab does the finding (eemacs-web.el): (QUERY K N CASE)
@@ -39,9 +40,10 @@ NOTE: said in place of \"No results\" (\"12 replaced\")."
             (let ((n (or isearch-lazy-count-current 0)) (all (or isearch-lazy-count-total 0)))
               (if (or (bound-and-true-p isearch-lazy-highlight-forward) (= n 0)) n (- all n -1)))
             (or isearch-lazy-count-total 0)
-            (and (not isearch-success) t) eemacs--find-replace
+            (and (or (not isearch-success) isearch-error) t) eemacs--find-replace
             (and eemacs--find-replace eemacs--find-replace-focus t) nil (and eemacs--find-in t)
-            (and (not isearch-success) (equal (car eemacs--find-note) isearch-string) (cdr eemacs--find-note))
+            (if isearch-error (if (equal isearch-error "incomplete input") "Unfinished pattern" isearch-error)
+             (and (not isearch-success) (equal (car eemacs--find-note) isearch-string) (cdr eemacs--find-note)))
             eemacs--find-caret eemacs--find-mark))
      (eemacs--replacing
       (list (car eemacs--replacing) 0 (or (bound-and-true-p eemacs--replace-total) 0) nil (cdr eemacs--replacing)
