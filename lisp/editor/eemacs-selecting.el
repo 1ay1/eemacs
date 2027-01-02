@@ -42,7 +42,11 @@
 last Expand Selection, or the selection itself."
   (interactive)
   (cond ((and (boundp 'eemacs-mc--cursors) eemacs-mc--cursors)
-         (let ((o (car (last eemacs-mc--cursors)))) (eemacs-mc-clear-at (overlay-start o))))
+         ;; point is the one added last: back to the one before it
+         (pcase-let ((`(,pt ,mk) (pop eemacs-mc--cursors)))
+           (goto-char pt)
+           (if mk (push-mark (marker-position mk) t t) (deactivate-mark))
+           (set-marker pt nil) (when mk (set-marker mk nil))))
         (eemacs--grown (eemacs-shrink-selection))
         ((use-region-p) (deactivate-mark))
         (t (eemacs-go-back))))

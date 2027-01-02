@@ -329,6 +329,12 @@ const DisplayMap::Bidi* DisplayMap::bidi(int l) const {
         i += std::max<std::size_t>(1, len);
     }
     const int n = static_cast<int>(text.size());
+    // a mark that is drawn as its number (eemacs-hidden.el) turns nothing around: the line reads as the program does
+    for (const auto& e : edits(l))
+        if (e.width > 0)
+            for (int c = std::max(0, e.beg); c < std::min(e.end, n); ++c)
+                if (auto& ch = text[static_cast<std::size_t>(c)]; (ch >= 0x202A && ch <= 0x202E) || (ch >= 0x2066 && ch <= 0x2069) || ch == 0x200E || ch == 0x200F)
+                    ch = 0x200B;
     namespace bd = mayag::typo::bidi;
     const bd::Paragraph para = bd::resolve(text, bd::Direction::ltr);
     std::vector<std::uint8_t> lv = bd::line_levels(text, para, 0, text.size());

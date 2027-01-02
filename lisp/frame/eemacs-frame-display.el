@@ -36,7 +36,7 @@ leave the text as it is for now."
            ;; text properties change only with the modified tick; overlays
            ;; don't touch it, so the ones that could matter are keyed too
            (key (list (current-buffer) (buffer-modified-tick) start lines buffer-invisibility-spec
-                      (and (boundp 'line-prefix) line-prefix) (point-min) (point-max) (default-value 'eemacs--image-ink)))
+                      (and (boundp 'line-prefix) line-prefix) (point-min) (point-max) (default-value 'eemacs--image-ink) (default-value 'eemacs-show-hidden) major-mode))
            (ovs (eemacs--display-overlays start end))
            (cached (window-parameter w 'eemacs--display)))
       (if (and (equal (car cached) key) (eemacs--display-overlays-same (cadr cached) ovs))
@@ -272,6 +272,8 @@ and a face with :extend at the end fills to the edge."
               (let ((pf (eemacs--prefix-text (or (get-char-property p 'line-prefix) dflt) p)))
                 (when pf (push (list p p (car pf) (cadr pf)) out))))
             (setq p (save-excursion (goto-char p) (forward-line 1) (if (eobp) end (point))))))
+        ;; what can't be seen, or looks like something else (eemacs-hidden.el)
+        (setq out (nconc (eemacs--hidden-shown start end) out))
         ;; display strings
         (let ((p start))
           (while (and p (< p end))

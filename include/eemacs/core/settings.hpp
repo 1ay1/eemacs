@@ -25,7 +25,7 @@ enum class Setting : std::uint8_t {
     // the GUI's look (a terminal's font and cursor are the terminal's)
     ui_font_size, code_font_size, line_spacing, corners, shadows, animations, cursor_style, cursor_blink, soft_wrap, restore_session, typing_boost,
     // Lisp's alone (SettingInfo::lisp): the frontends keep the choice and tell it
-    format_on_save, tidy_on_save, autosave, preview_tabs, native_dialogs, inline_hints, auto_complete, inline_blame,
+    format_on_save, tidy_on_save, show_hidden, autosave, preview_tabs, native_dialogs, inline_hints, auto_complete, inline_blame,
     web_pictures,
     term_scrollback, term_height, term_copy_on_select, term_close_on_exit, term_notify,
     // more of the look, and how code is typed

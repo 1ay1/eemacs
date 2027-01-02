@@ -381,4 +381,27 @@
              (list (buffer-size) (get-text-property 1 'face) (get-text-property 4 'face) (get-text-property (- (point-max) 3) 'face) (get-text-property (- (point-max) 1) 'face) (< (- (float-time) t0) 3))
              (list (* 3 n) 'bold 'italic 'italic nil t)))))
 
+;;; ── Characters that aren't what they look like ───────────────────────────
+(let ((shown (lambda (mode text) (with-temp-buffer (funcall mode) (insert text) (mapcar (lambda (e) (list (nth 0 e) (nth 2 e))) (nreverse (eemacs--hidden-shown (point-min) (point-max)))))))
+      (eemacs-beginner t) (prog-mode-hook nil) (text-mode-hook nil))
+  (pcase-dolist (`(,what ,mode ,text ,want)
+                 '(("a space of no width" prog-mode "a\u200bb" ((2 "U+200B"))) ("a run of them" text-mode "a\u200b\u200b\u200bb" ((2 "U+200B×3")))
+                   ("what turns text around" text-mode "x\u202e y\u2066" ((2 "U+202E") (5 "U+2066"))) ("another alphabet's letter in a name" prog-mode "\u0430dmin = 1" ((1 "\u0430")))
+                   ("a word of that alphabet" prog-mode "\"сорока\" a" nil) ("a no-break space in code" prog-mode "a\u00a0b" ((2 " "))) ("and in prose" text-mode "5\u00a0km" nil)
+                   ("an emoji's joiner" prog-mode "\U0001f468\u200d\U0001f469" nil) ("a control character" prog-mode "\"\e[0m\"" ((2 "^["))) ("plain code" prog-mode "int a = 1;\t// é\n" nil)))
+    (nc-is what (funcall shown mode text) want))
+  (let ((eemacs-show-hidden nil)) (nc-is "nor when it is turned off" (funcall shown 'prog-mode "a\u200bb") nil))
+  (with-temp-buffer
+    (prog-mode) (insert "a\u200bb\u00a0= \u0430x;\u202e\n\U0001f468\u200d\U0001f469")
+    (let ((inhibit-message t)) (eemacs-remove-hidden))
+    (nc-is "taken out" (buffer-string) "ab = \u0430x;\n\U0001f468\u200d\U0001f469")))
+
+;;; ── Undo Selection takes the last cursor back ────────────────────────────
+(with-temp-buffer
+  (insert "ab cd ab") (goto-char 9) (push-mark 7 t t) (setq eemacs-mc--cursors (list (list (copy-marker 3) (copy-marker 1))))
+  (eemacs-undo-selection)
+  (nc-is "the one before it is left, with what it selected" (list (point) (mark t) mark-active eemacs-mc--cursors) '(3 1 t nil))
+  (eemacs-undo-selection)
+  (nc-is "and then nothing selected" mark-active nil))
+
 (mapconcat #'identity (nreverse nc-bad) "")

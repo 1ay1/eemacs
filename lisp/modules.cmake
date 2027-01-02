@@ -87,6 +87,7 @@ set(EEMACS_LISP_MODULES
     editor/eemacs-inline-hints.el
     editor/eemacs-selecting.el
     editor/eemacs-tidy-save.el
+    editor/eemacs-hidden.el
     editor/eemacs-encoding.el
     editor/eemacs-comment-newline.el
     editor/eemacs-session.el
