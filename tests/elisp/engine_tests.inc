@@ -42,7 +42,7 @@ void test_line_index() {
     std::mt19937 rng(7);
     std::string cur;
     for (int i = 0; i < 3000; ++i) cur += "line " + std::to_string(i) + (i % 7 ? "" : " \u00e9\u4e2d") + "\n";
-    Mirror mi(cur, eemacs::core::Lang::plain, false);
+    Mirror mi(std::make_shared<const std::string>(cur), eemacs::core::Lang::plain, false);
     {   // a big one is counted, and written, in pieces
         std::string big;
         std::u32string chars;

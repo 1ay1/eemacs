@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <mutex>
 
 #include "languages.hpp"
 
@@ -179,15 +180,55 @@ struct Document::Line {
     }
 };
 
-/// The lines of a file just read, a chunk of them in one piece: three
+/// The lines of a file just read, a chunk of them in one piece: two
 /// allocations and not two for each line.
 struct Document::Block {
-    std::string       text;
-    std::vector<Line> lines;
+    std::shared_ptr<const std::string> text;   // all of the file's
+    std::vector<Line>                  lines;
 };
 
 struct Document::Chunk {
-    std::vector<std::shared_ptr<const Line>> lines;
+    mutable std::vector<std::shared_ptr<const Line>> lines;   // (by all(), where they are only read)
+
+    // The lines of a file that nothing colours here are not made till one of them is looked at: of a log of
+    // three million, a few hundred ever are.
+    std::shared_ptr<const std::string> whole;   // (null: they are made)
+    std::string_view                   text;    // these lines of it, without the last one's end
+    int                                count = 0;
+    std::uint32_t                      first_id = 0;
+    mutable std::atomic<bool>          made = false;
+
+    [[nodiscard]] int size() const noexcept { return whole ? count : static_cast<int>(lines.size()); }
+    [[nodiscard]] const std::vector<std::shared_ptr<const Line>>& all() const {
+        if (whole && !made.load(std::memory_order_acquire)) make();
+        return lines;
+    }
+    /// f(text) for each line, none of them made for it.
+    template <class F> void each_text(F&& f) const {
+        if (!whole) { for (const auto& l : lines) f(l->text); return; }
+        std::size_t at = 0;
+        for (int i = 0; i < count; ++i) {
+            const std::size_t nl = std::min(text.find('\n', at), text.size());
+            f(text.substr(at, nl - at));
+            at = nl + 1;
+        }
+    }
+    void make() const {
+        static std::mutex one;   // (a picture is drawn on another thread than the one that edits)
+        const std::scoped_lock hold(one);
+        if (made.load(std::memory_order_relaxed)) return;
+        auto block = std::make_shared<Block>();
+        block->text = whole;
+        block->lines.reserve(static_cast<std::size_t>(count));
+        lines.reserve(static_cast<std::size_t>(count));
+        each_text([&](std::string_view s) {
+            Line& line = block->lines.emplace_back();
+            line.text = s;
+            line.stamp = {first_id + static_cast<std::uint32_t>(lines.size()), 1};
+            lines.emplace_back(block, &line);
+        });
+        made.store(true, std::memory_order_release);
+    }
 };
 
 struct Document::Group {
@@ -213,7 +254,7 @@ template <class G, class C>
 [[nodiscard]] std::shared_ptr<G> make_group(std::vector<C> chunks) {
     auto g = std::make_shared<G>();
     g->starts.reserve(chunks.size());
-    for (const auto& c : chunks) { g->starts.push_back(g->lines); g->lines += static_cast<int>(c->lines.size()); }
+    for (const auto& c : chunks) { g->starts.push_back(g->lines); g->lines += c->size(); }
     g->chunks = std::move(chunks);
     return g;
 }
@@ -253,7 +294,7 @@ Document::Where Document::find(int i) const noexcept {
 
 const std::shared_ptr<const Document::Line>& Document::held(int i) const noexcept {
     const Where w = find(i);
-    return (*groups_)[w.group]->chunks[w.chunk]->lines[w.index];
+    return (*groups_)[w.group]->chunks[w.chunk]->all()[w.index];
 }
 
 const Document::Line& Document::at(int i) const noexcept { return *held(i); }
@@ -283,16 +324,13 @@ std::string Document::text() const {
 std::vector<std::string> Document::lines() const {
     std::vector<std::string> out;
     out.reserve(static_cast<std::size_t>(count_));
-    for (const auto& g : *groups_)
-        for (const auto& c : g->chunks)
-            for (const auto& l : c->lines) out.emplace_back(l->text);
+    each_line([&](std::string_view l) { out.emplace_back(l); });
     return out;
 }
 
 void Document::walk_lines(void (*f)(void*, std::string_view), void* g) const {
     for (const auto& group : *groups_)
-        for (const auto& c : group->chunks)
-            for (const auto& l : c->lines) f(g, l->text);
+        for (const auto& c : group->chunks) c->each_text([&](std::string_view l) { f(g, l); });
 }
 
 bool Document::same(const Document& o) const noexcept { return groups_ == o.groups_; }
@@ -323,14 +361,20 @@ namespace {
 }  // namespace
 
 Document Document::from(std::string_view text, Lang lang, bool external) {
+    return from(std::make_shared<const std::string>(text), lang, external);
+}
+
+Document Document::from(std::shared_ptr<const std::string> text, Lang lang, bool external) {
     Document d;
     d.lang_ = lang;
     d.external_ = external;
-    d.read_new(text);
+    d.read_new(std::move(text));
     return d;
 }
 
-void Document::read_new(std::string_view text) {
+void Document::read_new(std::shared_ptr<const std::string> whole) {
+    const std::string_view text = *whole;
+    const bool plain = external_ || (lang_ != Lang::elisp && !language_of(lang_));   // (nothing to lex)
     // Pieces of whole lines: [from[k], from[k + 1]) is where the lines of piece k begin
     // (one may begin at the text's end: the last, when it ends with a newline).
     const std::size_t n = pieces_of(text.size(), 1 << 18), end = text.size() + 1;
@@ -359,16 +403,25 @@ void Document::read_new(std::string_view text) {
             std::array<std::size_t, kChunk + 1> starts;   // of the chunk's lines, and past its last
             std::size_t n = 0;
             for (starts[0] = at; n < kChunk && at < from[k + 1]; starts[++n] = at) at = std::min(text.find('\n', at), text.size()) + 1;
-            auto block = std::make_shared<Block>();
-            block->text = text.substr(starts[0], at - 1 - starts[0]);
-            block->lines.resize(n);
             auto chunk = std::make_shared<Chunk>();
+            if (plain) {
+                chunk->whole = whole;
+                chunk->text = text.substr(starts[0], at - 1 - starts[0]);
+                chunk->count = static_cast<int>(n);
+                chunk->first_id = next;
+                next += static_cast<std::uint32_t>(n);
+                p.chunks.push_back(std::move(chunk));
+                continue;
+            }
+            auto block = std::make_shared<Block>();
+            block->text = whole;
+            block->lines.resize(n);
             chunk->lines.reserve(n);
             for (std::size_t i = 0; i < n; ++i) {
                 Line& line = block->lines[i];
-                line.text = std::string_view(block->text).substr(starts[i] - starts[0], starts[i + 1] - 1 - starts[i]);
+                line.text = text.substr(starts[i], starts[i + 1] - 1 - starts[i]);
                 line.in = p.out;
-                if (!external_) p.out = lex(lang_, line.text, p.out, line.spans, scratch);
+                p.out = lex(lang_, line.text, p.out, line.spans, scratch);
                 line.out = p.out;
                 line.stamp = {next++, 1};
                 chunk->lines.emplace_back(block, &line);
@@ -381,7 +434,7 @@ void Document::read_new(std::string_view text) {
     std::vector<ed::Span> scratch;
     Carry carry{};
     for (Piece& p : pieces) {
-        bool open = true;
+        bool open = !plain;
         for (auto& c : p.chunks) {
             for (std::size_t i = 0; open && i < c->lines.size(); ++i) {
                 if (c->lines[i]->in == carry) { open = false; break; }
@@ -413,7 +466,7 @@ void Document::read(std::string_view text, const Document& had) {
     old.reserve(static_cast<std::size_t>(had.count_));
     for (const auto& g : *had.groups_)
         for (const auto& c : g->chunks)
-            for (const auto& l : c->lines) old.push_back(&l);
+            for (const auto& l : c->all()) old.push_back(&l);
     ahead = static_cast<int>(std::ranges::count(text, '\n')) + 1 - had.count_;
     if (ahead != 0) {
         for (std::size_t at = 0; same_to < old.size(); ++same_to) {
@@ -675,12 +728,12 @@ Document Document::splice(int first, int next, std::vector<std::shared_ptr<const
     std::vector<std::shared_ptr<const Line>> middle;
     {
         const Chunk& c0 = *groups[w0.group]->chunks[w0.chunk];
-        middle.insert(middle.end(), c0.lines.begin(), c0.lines.begin() + static_cast<std::ptrdiff_t>(w0.index));
+        middle.insert(middle.end(), c0.all().begin(), c0.all().begin() + static_cast<std::ptrdiff_t>(w0.index));
     }
     for (auto& l : lines) middle.push_back(std::move(l));
     if (w1.group < groups.size()) {
         const Chunk& c1 = *groups[w1.group]->chunks[w1.chunk];
-        middle.insert(middle.end(), c1.lines.begin() + static_cast<std::ptrdiff_t>(w1.index), c1.lines.end());
+        middle.insert(middle.end(), c1.all().begin() + static_cast<std::ptrdiff_t>(w1.index), c1.all().end());
     }
     std::vector<ChunkPtr> rechunked;
     for (std::size_t i = 0; i < middle.size(); i += kChunk) {

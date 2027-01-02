@@ -49,6 +49,8 @@ the text shows at once, its colours a moment later, and nobody waits."
 (defvar treesit-range-settings)
 (defun eemacs--parse-taken (parser)
   (let ((changed (treesit-take-background parser)))
+    ;; (what strings and comments were taken for by `eemacs--fontify-head', too)
+    (unless eemacs--parsed-once (syntax-ppss-flush-cache (point-min)))
     (when changed   ; what to colour again
       ;; The languages in its comments and strings are looked for in a stretch when
       ;; that is coloured, too: looking in all of a file just opened, or changed from
@@ -87,36 +89,59 @@ the text shows at once, its colours a moment later, and nobody waits."
     (when (timerp eemacs--parse-timer) (cancel-timer eemacs--parse-timer))
     (setq eemacs--parse-timer nil)))
 
+(defun eemacs--fontify-stretch (p end)
+  "Colour what has no colours yet from P to END; how many characters that were."
+  (let ((did 0))
+    (save-excursion
+      (save-restriction
+        (widen)
+        (with-demoted-errors "eemacs fontification: %S"
+          (while (and p (< p end))
+            (setq p (text-property-any p end 'fontified nil))
+            (when p
+              (setq did (+ did (- (or (text-property-not-all p end 'fontified nil) end) p)))
+              (run-hook-with-args 'fontification-functions p)
+              (let ((n (next-single-property-change p 'fontified nil end)))
+                (setq p (if (and n (> n p)) n (1+ p)))))))))
+    did))
+
+(defvar treesit-defer-slow-parses) (defvar treesit--font-lock-fast-mode) (defvar treesit-font-lock-settings)
+(defun eemacs--fontify-head (w)
+  "Colour what window W shows of a file whose parser is still at work, when that is its
+opening: parsed by itself that takes a few ms, and the first picture has its colours."
+  (when-let* (((not eemacs--parsed-once))
+              ((fboundp 'treesit-background-head))
+              (head (treesit-background-head treesit-primary-parser))
+              (start (window-start w))
+              (end (eemacs--visible-lines-end start (+ 2 (window-body-height w))))
+              ((<= end head))
+              ((text-property-any start end 'fontified nil)))
+    (let ((treesit-defer-slow-parses 'all) (fast (bound-and-true-p treesit--font-lock-fast-mode))
+          ;; (what is open where the opening was cut is no mistake)
+          (treesit-font-lock-settings (seq-remove (lambda (s) (eq (nth 2 s) 'error)) (bound-and-true-p treesit-font-lock-settings))))
+      (eemacs--fontify-stretch start end)
+      (when (eq fast 'unspecified) (setq treesit--font-lock-fast-mode fast)))))   ; (to be told of all of it)
+
 (defun eemacs--fontify-window (w &optional now)
   "Run `fontification-functions' on window W's unfontified visible text,
 as Emacs's redisplay does (jit-lock fontifies on demand).  When all of it
 is fontified this is one property scan.  Unless NOW, slow work for a few
 characters waits for a pause (`eemacs--fontify-later-p')."
   (with-current-buffer (window-buffer w)
-    (when (and fontification-functions (not (eemacs--parsing-elsewhere-p)))
-     (if (and (not now)
+    (when fontification-functions
+     (cond
+      ((eemacs--parsing-elsewhere-p) (eemacs--fontify-head w))
+      ((and (not now)
               (eemacs--fontify-later-p (window-start w)
                                        (eemacs--visible-lines-end (window-start w) (+ 2 (window-body-height w)))))
-         (progn
-           (when (timerp eemacs--fontify-timer) (cancel-timer eemacs--fontify-timer))
-           (setq eemacs--fontify-timer
-                 (run-with-idle-timer 0.08 nil (lambda () (when (window-live-p w) (eemacs--fontify-window w t))))))
-      (let* ((start (window-start w))
-             (end (eemacs--visible-lines-end start (+ 2 (window-body-height w))))
-             (p start) (t0 (float-time)) (did 0))
-        (save-excursion
-          (save-restriction
-            (widen)
-            (with-demoted-errors "eemacs fontification: %S"
-              (while (and p (< p end))
-                (setq p (text-property-any p end 'fontified nil))
-                (when p
-                  (setq did (+ did (- (or (text-property-not-all p end 'fontified nil) end) p)))
-                  (run-hook-with-args 'fontification-functions p)
-                  (let ((n (next-single-property-change p 'fontified nil end)))
-                    (setq p (if (and n (> n p)) n (1+ p)))))))))
-        (when (< 0 did 1000)
-          (setq eemacs--fontify-cost (cons (- (float-time) t0) (car eemacs--fontify-cost)))))))))
+       (when (timerp eemacs--fontify-timer) (cancel-timer eemacs--fontify-timer))
+       (setq eemacs--fontify-timer
+             (run-with-idle-timer 0.08 nil (lambda () (when (window-live-p w) (eemacs--fontify-window w t))))))
+      (t
+       (let* ((start (window-start w)) (t0 (float-time))
+              (did (eemacs--fontify-stretch start (eemacs--visible-lines-end start (+ 2 (window-body-height w))))))
+         (when (< 0 did 1000)
+           (setq eemacs--fontify-cost (cons (- (float-time) t0) (car eemacs--fontify-cost))))))))))
 
 ;; a change among lines that have no colours yet takes none from them: a hundred
 ;; thousand replacements marked as many lines uncoloured that were, each in 2 µs

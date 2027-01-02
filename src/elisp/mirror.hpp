@@ -9,6 +9,7 @@
 // cost O(blocks + block size) — microseconds on a 100k-line file.
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,6 +52,8 @@ class LineIndex {
 void append_utf8(std::string& out, const char32_t* s, std::size_t n);
 /// ... and for a whole buffer's text, in the runs it lies in: a big one in pieces side by side.
 [[nodiscard]] std::string utf8_of(const std::vector<std::u32string_view>& runs);
+/// (of ASCII: as it lies there)
+[[nodiscard]] std::string utf8_of(const std::vector<std::string_view>& runs);
 
 struct Mirror {
     core::Document doc;
@@ -71,9 +74,9 @@ struct Mirror {
     std::int64_t     pinned_gen = -1;
     bool             pinned_done = false;
 
-    Mirror(std::string_view utf8, core::Lang lang, bool external);
+    Mirror(const std::shared_ptr<const std::string>& utf8, core::Lang lang, bool external);
     /// The next one of `was`, whose text is now `utf8`.
-    Mirror(const Mirror& was, std::string_view utf8);
+    Mirror(const Mirror& was, const std::shared_ptr<const std::string>& utf8);
 
     /// The buffer's characters [start, old_end) (1-based, as Emacs reports
     /// them) were replaced by `inserted` (UTF-8). A same-length change whose

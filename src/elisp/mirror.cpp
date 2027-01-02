@@ -3,6 +3,7 @@
 #include "mirror.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 #include <eemacs/core/edit.hpp>
 #include <eemacs/core/parallel.hpp>
@@ -180,11 +181,16 @@ void append_utf8(std::string& out, const char32_t* s, std::size_t n) {
     });
 }
 
-std::string utf8_of(const std::vector<std::u32string_view>& runs) {
+namespace {
+// (ASCII is as long as it was, and needs no changing)
+[[nodiscard]] std::size_t utf8_size(const char*, std::size_t n) noexcept { return n; }
+void put_utf8(char* o, const char* s, std::size_t n) noexcept { std::memcpy(o, s, n); }
+
+template <class Run> [[nodiscard]] std::string in_pieces(const std::vector<Run>& runs) {
     std::size_t chars = 0;
     for (const auto& r : runs) chars += r.size();
     const std::size_t n = core::pieces_of(chars, 1 << 18), most = chars / n + 1;
-    std::vector<std::u32string_view> cut;
+    std::vector<Run> cut;
     for (auto r : runs)
         for (; !r.empty(); r.remove_prefix(std::min(most, r.size()))) cut.push_back(r.substr(0, most));
     std::vector<std::size_t> at(cut.size() + 1, 0);
@@ -198,12 +204,16 @@ std::string utf8_of(const std::vector<std::u32string_view>& runs) {
     });
     return out;
 }
+}  // namespace
+
+std::string utf8_of(const std::vector<std::u32string_view>& runs) { return in_pieces(runs); }
+std::string utf8_of(const std::vector<std::string_view>& runs) { return in_pieces(runs); }
 
 // ── Mirror ──────────────────────────────────────────────────────────────
 
-Mirror::Mirror(std::string_view utf8, core::Lang lang, bool external) : doc(core::Document::from(utf8, lang, external)), index(utf8) {}
-Mirror::Mirror(const Mirror& was, std::string_view utf8)
-    : doc(was.doc.reread(utf8)), index(utf8), font_lock(was.font_lock), parsing(was.parsing), over(was.over), gen(was.gen) {}
+Mirror::Mirror(const std::shared_ptr<const std::string>& utf8, core::Lang lang, bool external) : doc(core::Document::from(utf8, lang, external)), index(*utf8) {}
+Mirror::Mirror(const Mirror& was, const std::shared_ptr<const std::string>& utf8)
+    : doc(was.doc.reread(*utf8)), index(*utf8), font_lock(was.font_lock), parsing(was.parsing), over(was.over), gen(was.gen) {}
 
 void Mirror::change(std::int64_t start, std::int64_t old_end, std::string_view inserted) {
     const core::TextPos beg = pos(start), end = pos(old_end);

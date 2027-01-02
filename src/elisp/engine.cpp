@@ -959,10 +959,15 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         dirty = true;
     }
 
-    [[nodiscard]] static std::string utf8_text(const el::BufferObj* b) {
-        std::vector<std::u32string_view> runs;
-        b->text.each(0, b->text.size(), [&](const char32_t* p, std::size_t n) { runs.emplace_back(p, n); });
-        return utf8_of(runs);
+    [[nodiscard]] static std::shared_ptr<const std::string> utf8_text(el::BufferObj* b) {
+        if (auto same = b->text.shared()) return same;   // (ASCII, and not edited yet)
+        std::vector<std::u32string_view> wide;
+        std::vector<std::string_view> ascii;
+        b->text.each(0, b->text.size(), [&]<class C>(const C* p, std::size_t n) {
+            if constexpr (sizeof(C) == 1) ascii.emplace_back(p, n);
+            else wide.emplace_back(p, n);
+        });
+        return std::make_shared<const std::string>(wide.empty() ? utf8_of(ascii) : utf8_of(wide));
     }
     /// The mirror of `buffer`, made when there is none (`external`: of one Lisp colours).
     Mirror& mirror_of(el::Value buffer, bool external = false) {
@@ -1178,7 +1183,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
     }
 
     void sync_faces(el::BufferObj* b, Mirror& mi, int first, int n) {
-        static const el::Value q_face = el::intern("face");
+        static const el::Value q_face = el::intern("face"), q_fontified = el::intern("fontified");
         const int last = std::min(mi.doc.line_count(), first + n);
         if (first >= last) return;
         const auto& runs = b->props.runs;
@@ -1191,6 +1196,9 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             const std::int64_t le = ls + utf8_chars(text);
             auto& out = spans[static_cast<std::size_t>(l - first)];
             auto it = std::upper_bound(runs.begin(), runs.end(), ls, [](std::int64_t p, const el::PropRun& r) { return p < r.end; });
+            // (Lisp coloured it, plain as it may be: the file's opening)
+            if (!meanwhile.empty() && it != runs.end() && it->start <= ls && !el::nilp(el::textget(it->plist, q_fontified)))
+                meanwhile[static_cast<std::size_t>(l - first)].clear();
             // walk runs over the line, converting char columns to bytes
             std::size_t byte = 0;
             std::int64_t col = ls;

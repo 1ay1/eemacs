@@ -88,6 +88,8 @@ class Document {
     /// one in pieces side by side). `external`: as with_external_syntax, and
     /// nothing is lexed.
     [[nodiscard]] static Document from(std::string_view text, Lang lang, bool external = false);
+    /// ... of a text it then holds on to, and doesn't copy.
+    [[nodiscard]] static Document from(std::shared_ptr<const std::string> text, Lang lang, bool external = false);
     /// The next version of this one, read from `text` whole: after thousands of
     /// changes, cheaper than each of them. A line that is as it was is the same
     /// line; one that changed keeps its id and, where the colours are Lisp's, its
@@ -157,7 +159,7 @@ class Document {
     struct Line;
     struct Block;
     void read(std::string_view text, const Document& had);
-    void read_new(std::string_view text);
+    void read_new(std::shared_ptr<const std::string> whole);
     struct Chunk;
     struct Group;
     static constexpr int kChunk = 64;   // lines per chunk

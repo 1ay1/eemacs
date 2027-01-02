@@ -373,6 +373,22 @@ void test_table() {
                 for (int i = 0; right && i < 30; ++i) right = std::ranges::equal(some[static_cast<std::size_t>(i)], whole.syntax(120 + i));
                 CHECK(right && plain.lexed(plain.line_count() - 1, 9).size() == 1);
             }
+            {   // one that nothing colours: its lines are made where they are looked at, and are the same lines however it is come by
+                std::string text;
+                for (int i = 0; i < 1000; ++i) text += i % 9 ? "line " + std::to_string(i) + "\n" : "\n";
+                Document d = Document::from(text, Lang::plain);
+                CHECK(d.line_count() == 1001 && d.line(64) == "line 64" && d.line(63).empty() && as_fresh(d, text));
+                const Document was = d;
+                for (const int at : {999, 128, 127, 64, 0, 500}) {
+                    d = d.apply(replace_range(d, {at, 0}, {at, 0}, "new\n"));
+                    std::size_t from = 0;
+                    for (int i = 0; i < at; ++i) from = text.find('\n', from) + 1;
+                    text.insert(from, "new\n");
+                    CHECK(as_fresh(d, text));
+                }
+                d = d.apply(replace_range(d, {10, 2}, {900, 1}, ""));
+                CHECK(d.line_count() == 117 && as_fresh(d, d.text()) && was.line(999).empty() && was.line_count() == 1001);
+            }
             const Document down = d0.reread("// first\n" + src), off = d0.reread(src.substr(src.find('\n') + 1));
             CHECK(down.stamp(1) == d0.stamp(0) && down.stamp(302) == d0.stamp(301) && off.stamp(0) == d0.stamp(1) && off.stamp(301) == d0.stamp(302));
             // where the colours are Lisp's: they stay around what changed
