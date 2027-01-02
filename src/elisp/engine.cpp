@@ -1931,7 +1931,16 @@ Engine::~Engine() {
         });
     }
     if (impl_->dead()) impl_->thread.join();
-    else impl_->thread.detach();
+    else {
+        // it still runs, over statics exit() is about to destroy: leave without that
+        impl_->thread.detach();
+        (void)impl_.release();
+#ifdef __GLIBC__
+        ::on_exit([](int rc, void*) { std::fflush(nullptr); std::_Exit(rc); }, nullptr);
+#else
+        std::atexit([] { std::fflush(nullptr); std::_Exit(0); });
+#endif
+    }
 }
 
 bool Engine::ok() { return impl_->wait_started(); }

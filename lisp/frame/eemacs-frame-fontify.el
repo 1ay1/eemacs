@@ -112,7 +112,8 @@ characters waits for a pause (`eemacs--fontify-later-p')."
 (defun eemacs--uncolour-p (start end _len)
   "Has the text changed between START and END, or its lines, colours to lose?"
   (save-excursion
-    (let ((b (progn (goto-char start) (line-beginning-position))) (e (progn (goto-char end) (min (point-max) (1+ (line-end-position))))))
+    ;; (of a line of a million characters, what is near)
+    (let ((b (progn (goto-char start) (max (- start 2000) (pos-bol)))) (e (progn (goto-char end) (min (point-max) (+ end 2000) (1+ (pos-eol))))))
       (or (not jit-lock-mode) (text-property-not-all b e 'fontified nil)
           (progn (when jit-lock-context-unfontify-pos (setq jit-lock-context-unfontify-pos (min jit-lock-context-unfontify-pos b)))
                  nil)))))

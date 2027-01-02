@@ -49,13 +49,16 @@
 
 ;;; Ctrl+Y puts the cursor after what it brings back: typing goes on from
 ;;; there.  (Emacs leaves it before, so the next word went in front.)
+;;; (A number, not markers: one a change made redoing a big replace take minutes.)
 (defun eemacs--redo-after (f &rest args)
   (if (not (bound-and-true-p eemacs-beginner)) (apply f args)
-    (let* ((at nil) (note (lambda (beg end _len) (setq at (and (> end beg) (copy-marker end))))))
+    (let* ((at nil) (note (lambda (beg end len)
+                            (cond ((< beg end) (setq at end))
+                                  ((and at (< beg at)) (setq at (max beg (- at len))))))))
       (add-hook 'after-change-functions note nil t)
       (unwind-protect (apply f args)
         (remove-hook 'after-change-functions note t))
-      (when at (goto-char at) (set-marker at nil)))))
+      (when at (goto-char at)))))
 (advice-add 'undo-redo :around #'eemacs--redo-after '((name . eemacs-after)))
 
 (provide 'eemacs-keys-undo)

@@ -52,7 +52,7 @@
 
 (defun eemacs--tag-changing (beg end)
   "Before a change of BEG..END: if somebody types in a tag's name, know the other."
-  (unless eemacs--tag-following
+  (unless (or eemacs--tag-following (and undo-in-progress (null eemacs--tag-pair)))
     (unless (and eemacs--tag-pair (<= (car eemacs--tag-pair) beg) (<= end (cadr eemacs--tag-pair)))
       (eemacs--tag-pair-drop)
       (when (and eemacs-rename-tags (bound-and-true-p eemacs-beginner) (not undo-in-progress) (not (bound-and-true-p eemacs-mc--cursors))

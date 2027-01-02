@@ -142,7 +142,8 @@ BASE-END: where what both started from does; THEIRS-START and THEIRS-END; END: a
 (defun eemacs--conflicts-look (&optional quiet)
   "A file was opened, or read again: has it conflicts?  QUIET: nothing is said, and the cursor stays."
   (when (and (bound-and-true-p eemacs-beginner) buffer-file-name (not (bound-and-true-p smerge-mode)))
-    (when (or eemacs--conflicts (save-excursion (save-restriction (widen) (goto-char (point-min)) (let ((case-fold-search nil)) (re-search-forward "^<<<<<<<\\(?: \\|$\\)" nil t)))))
+    ;; (not through a log of hundreds of megabytes: nobody merges one, and it is a quarter of the time it takes to open)
+    (when (or eemacs--conflicts (and (< (buffer-size) 30000000) (save-excursion (save-restriction (widen) (goto-char (point-min)) (let ((case-fold-search nil)) (re-search-forward "^<<<<<<<\\(?: \\|$\\)" nil t))))))
       (eemacs--conflicts-draw)
       (when (and eemacs--conflicts (not eemacs--conflicts-on))
         (setq eemacs--conflicts-on t)

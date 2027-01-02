@@ -57,9 +57,17 @@ last Expand Selection, or the selection itself."
 (defun eemacs-join-lines ()
   "Join the next line to this one (or the selected lines into one)."
   (interactive)
-  (let ((n (if (use-region-p) (max 1 (1- (count-lines (region-beginning) (region-end)))) 1)))
-    (when (use-region-p) (goto-char (region-beginning)) (deactivate-mark))
-    (dotimes (_ n) (delete-indentation t))))
+  (let* ((beg (and (use-region-p) (region-beginning)))
+         (end (and beg (save-excursion (goto-char (region-end)) (if (and (bolp) (< beg (point))) (1- (point)) (point))))))
+    (when beg (goto-char beg) (deactivate-mark))
+    (if (not (and beg (< (pos-eol) end))) (delete-indentation t)
+      ;; (the last to the one above it, and up: down from the first, each is at the
+      ;; end of a longer line, and ten thousand took a quarter of a minute)
+      (let ((last (copy-marker (save-excursion (goto-char end) (back-to-indentation) (point))))
+            (parse-sexp-lookup-properties nil))   ; (or the file is parsed again for each, to know a bracket)
+        (delete-indentation nil beg end)
+        (goto-char last) (skip-chars-backward " \t")
+        (set-marker last nil)))))
 ;;; What one does to lines and words: to the ones selected, else to the whole
 ;;; file (lines) or the word at the cursor (letters).
 

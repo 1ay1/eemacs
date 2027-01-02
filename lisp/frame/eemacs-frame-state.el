@@ -121,7 +121,9 @@ text with what the language's mode and its server know of it."
                                 eemacs--plain-cache)))
           (unless hit
             (setq hit (list key (eemacs--plain-chars)
-                            (and (memq (key-binding (kbd "DEL") t) eemacs--plain-erasers)
+                            ;; (without the pairs' own Backspace: it reads the text here, which has the whole
+                            ;; file parsed, and says nothing of the next place this is asked for)
+                            (and (memq (let ((electric-pair-mode nil)) (key-binding (kbd "DEL") t)) eemacs--plain-erasers)
                                  (not (bound-and-true-p c-hungry-delete-key))
                                  t)))
             (setq eemacs--plain-cache (cons hit (seq-take eemacs--plain-cache 7))))

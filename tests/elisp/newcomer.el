@@ -412,4 +412,21 @@
     (put-text-property (point-min) (point-max) 'fontified nil) (setq jit-lock-context-unfontify-pos 20) (jit-lock-after-change 6 7 0)
     (nc-is "and with no colours yet, what follows still is" (list (text-property-any (point-min) (point-max) 'fontified t) jit-lock-context-unfontify-pos) '(nil 5))))
 
+;;; ── Redo and Join Lines, in ten thousand places ─────────────────────────
+(with-temp-buffer
+  (let ((n 20000) (eemacs-beginner t) (inhibit-message t) (undo-outer-limit nil))
+    (buffer-enable-undo) (dotimes (_ n) (insert "  ab;\n")) (goto-char (point-min)) (undo-boundary)
+    (while (search-forward "ab" nil t) (replace-match "c" t t)) (undo-boundary)
+    (let ((t0 (float-time)) (last-command 'ignore))
+      (undo-only) (undo-boundary) (let ((back (buffer-substring 1 12))) (undo-redo)
+        (nc-is "all brought back at once, the cursor after the last" (list back (buffer-size) (point) (< (- (float-time) t0) 4)) (list "  ab;\n  ab;" (* 5 n) (1- (* 5 n)) t))))
+    (undo-boundary) (push-mark (point-min) t t) (goto-char (point-max))
+    (let ((t0 (float-time)))
+      (eemacs-join-lines)
+      (nc-is "many lines into one" (list (count-lines (point-min) (point-max)) (buffer-substring 1 10) (- (point-max) (point)) (< (- (float-time) t0) 4)) '(1 "  c; c; c" 4 t)))))
+(pcase-dolist (`(,text ,from ,to ,want ,at) '(("a\n  b\nc\n" 1 nil "a b\nc\n" 2) ("a\n  b\nc\nd\n" 1 8 "a b c\nd\n" 4) ("a\n  b\nc\n" 1 2 "a b\nc\n" 2) ("a\n  b\nc\n" 2 7 "a b\nc\n" 2)))
+  (with-temp-buffer
+    (insert text) (goto-char from) (when to (push-mark to t t))
+    (eemacs-join-lines) (nc-is (format "%S joined" text) (list (buffer-string) (point)) (list want at))))
+
 (mapconcat #'identity (nreverse nc-bad) "")

@@ -1683,8 +1683,9 @@ void test_engine() {
         const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / n;
         std::printf("  %.0f us per keystroke, round trip\n", us);
         CHECK(us < 1000);   // budget: a keystroke, end to end, under 1 ms on a 100k-line file (today ~65 us)
-        // the Lisp that describes the frame runs once per keystroke: budget 100 us
-        const double fs = std::strtod(e.eval("(let ((best 1.0)) (dotimes (_ 5) (setq best (min best (/ (car (benchmark-run 200 (eemacs--frame-state))) 200)))) best)").c_str(), nullptr);
+        // the Lisp that describes the frame runs once per keystroke: budget 100 us (the best of many short runs:
+        // on a busy machine every run longer than the scheduler's slice was interrupted, and timed somebody else)
+        const double fs = std::strtod(e.eval("(let ((best 1.0)) (dotimes (_ 60) (setq best (min best (/ (car (benchmark-run 16 (eemacs--frame-state))) 16)))) best)").c_str(), nullptr);
         std::printf("  %.1f us per frame-state\n", fs * 1e6);
         CHECK(fs < 100e-6);
         const auto s = e.snapshot();
