@@ -208,11 +208,18 @@ is `save-buffers-kill-terminal', which asks file by file."
   (add-to-list 'emulation-mode-map-alists `((eemacs-popup-mode . ,eemacs-popup-map))))
 
 ;; Find (Ctrl+F) the way a find bar works: Enter next, Shift+Enter previous,
-;; Escape done (staying at the match), Ctrl+V pastes into the search
+;; Escape done (the match selected), Ctrl+V pastes into the search
+(defun eemacs-find-leave ()
+  "Close the find bar; the match it was at is selected."
+  (interactive)
+  (let ((beg (and isearch-success (not (string-empty-p isearch-string)) isearch-other-end)))
+    (isearch-exit)
+    (when (and beg (/= beg (point)) eemacs-beginner (not (bound-and-true-p eemacs-vim)))
+      (push-mark beg t t))))
 (defun eemacs--in-zed (cmd) (and (bound-and-true-p eemacs-zed-mode) cmd))
 (defun eemacs--in-replace (cmd) (and (bound-and-true-p eemacs-zed-mode) eemacs--find-replace cmd))
 (with-eval-after-load 'isearch
-  (dolist (b '(("<escape>" . isearch-exit) ("<return>" . eemacs-find-enter)
+  (dolist (b '(("<escape>" . eemacs-find-leave) ("<return>" . eemacs-find-enter)
                ("S-<return>" . eemacs-find-previous) ("<f3>" . eemacs-find-next)
                ("S-<f3>" . eemacs-find-previous) ("C-f" . eemacs-find-next)
                ("C-v" . isearch-yank-kill) ("s-v" . isearch-yank-kill) ("s-f" . isearch-repeat-forward)))
@@ -463,7 +470,7 @@ is `save-buffers-kill-terminal', which asks file by file."
     (pcase step ('next (eemacs-web-find-next)) ('previous (eemacs-web-find-previous)) (_ (eemacs-web-find-close))))
   (when isearch-mode
     (pcase step
-      ('next (eemacs-find-next)) ('previous (eemacs-find-previous)) (_ (isearch-exit)))))
+      ('next (eemacs-find-next)) ('previous (eemacs-find-previous)) (_ (eemacs-find-leave)))))
 
 ;; Zed's find wraps: a search typed below its last match finds it above
 (defun eemacs--isearch-wrap ()

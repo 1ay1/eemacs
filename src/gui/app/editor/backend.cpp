@@ -243,6 +243,8 @@ struct Build {
         w.buffer.modified = b->modified;
         w.buffer.readonly = b->read_only;
         w.buffer.major_mode = b->mode;
+        w.buffer.encoding = b->encoding;
+        w.buffer.eol = static_cast<Eol>(b->eol);
         w.buffer.dirs = plan.dirs;
         if (plan.in_project) w.buffer.vc_branch = m.branch;
         {

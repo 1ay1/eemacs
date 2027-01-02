@@ -1359,6 +1359,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                               .doc = mi.doc,
                               .lsp = !el::nilp(nth(r, 7))};
                 bv.special = !el::nilp(nth(r, 10));
+                if (const el::Value c = nth(r, 17); el::consp(c)) bv.encoding = str(el::XCAR(c)), bv.eol = static_cast<int>(num(el::XCDR(c)));
                 bv.no_trailing = !el::nilp(nth(r, 11));
                 bv.wrap = !el::nilp(nth(r, 13));
                 if (el::symbolp(nth(r, 14)) && !el::nilp(nth(r, 14))) {

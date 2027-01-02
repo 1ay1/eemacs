@@ -38,6 +38,12 @@ struct Seg {
 
 } // namespace
 
+std::string plain_encoding(const BufferInfo& b) {
+    std::string out = b.encoding == "UTF-8" ? std::string() : b.encoding;
+    if (b.eol != Eol::lf) out += (out.empty() ? "" : " ") + std::string(eol_name(b.eol));
+    return out;
+}
+
 Node ModeLine::view(const Ctx& c) const {
     const Look& l = look;
     const auto dim = active ? face::fg_dim : face::fg_faint;

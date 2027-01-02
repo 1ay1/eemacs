@@ -224,12 +224,12 @@ int main(int argc, char** argv) {
     const std::string_view which = argc > 4 ? argv[4] : "all";
     std::filesystem::create_directories(out);
 #if EEMACS_HAVE_ELISP
-    // startup [--config DIR] [--keys KEYS] [--type TEXT] [--wait MS] [ARGS...]: exactly what
+    // startup [--config DIR] [--before FORM] [--keys KEYS] [--type TEXT] [--wait MS] [ARGS...]: exactly what
     // `eemacs-gui ARGS` starts (start_backend), on a copy of DIR's config (a
     // user's custom.el / init.el; none: a first launch), then KEYS and TEXT,
     // then MS of idle time for timers
     if (which == "startup") {
-        std::string config, keys, text, probe, expect;
+        std::string config, keys, text, probe, expect, before;   // before: a form evaluated ahead of KEYS
         int wait_ms = 0;
         std::string then_keys;   // keys after TEXT (C-c C-c to finish a commit message)
         std::string expect_eval; // a form that must evaluate to t at the end
@@ -241,6 +241,7 @@ int main(int argc, char** argv) {
             else if (a == "--keys" && i + 1 < argc) keys = argv[++i];
             else if (a == "--type" && i + 1 < argc) text = argv[++i];
             else if (a == "--eval" && i + 1 < argc) probe = argv[++i];
+            else if (a == "--before" && i + 1 < argc) before = argv[++i];
             else if (a == "--wait" && i + 1 < argc) wait_ms = std::atoi(argv[++i]);
             else if (a == "--then" && i + 1 < argc) then_keys = argv[++i];
             else if (a == "--emacs-init" && i + 1 < argc) eemacs::app::g_emacs_init = std::filesystem::absolute(argv[++i]);
@@ -282,6 +283,7 @@ int main(int argc, char** argv) {
                 if (!issues.empty()) std::printf("%s", mayag::layout::format_issues(issues, 20).c_str());
             };
             shot("startup");
+            if (!before.empty()) (void)e.eval(before);
             if (!keys.empty() || !text.empty()) {
                 // idle time (which-key, eldoc timers; a command's async work, like
                 // magit's commit buffer arriving from git): a person's pause

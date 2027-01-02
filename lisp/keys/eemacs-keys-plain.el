@@ -255,12 +255,7 @@ but this very line, the project is searched for the name as a word."
     ('vc (eemacs-git) t)
     ('position (call-interactively #'goto-line) t)
     ('problems (eemacs-problems) t)
-    ('encoding
-     (let ((s (symbol-name (or buffer-file-coding-system 'utf-8))))
-       (message "Text encoding %s, %s line endings"
-                (upcase (replace-regexp-in-string "\\`undecided\\|\\`prefer-utf-8" "utf-8" (replace-regexp-in-string "-\\(unix\\|dos\\|mac\\)\\'" "" s)))
-                (if (string-suffix-p "-dos" s) "Windows" "Unix")))
-     t)))
+    ('encoding (eemacs--encoding-menu) t)))
 
 (provide 'eemacs-keys-plain)
 ;;; eemacs-keys-plain.el ends here

@@ -73,6 +73,10 @@ Node Status::view(const Ctx& c) const {
         seg(ModeSeg::vc,
             IconText{.look = l, .icon = Icon::git_branch, .text = *s.buffer.vc_branch, .icon_ink = face::fg_success}.view(c),
             "Git branch \u2014 click for commit, push, pull", kIcon + 5.0f + wide(*s.buffer.vc_branch), 3);
+    // (said when it isn't what every file is in)
+    if (const std::string in = plain_encoding(s.buffer); !s.page && s.language && !in.empty())
+        seg(ModeSeg::encoding, (text_owned(in) | font(l.ui_small) | fg(face::fg_dim)).build(),
+            "What this file is written in \u2014 click to change it", wide(in), 2);
     if (!s.page && s.language)
         seg(ModeSeg::major_mode,
             (text_owned(s.buffer.major_mode) | font(l.ui_small) | semibold | fg(face::fg_accent)).build(),

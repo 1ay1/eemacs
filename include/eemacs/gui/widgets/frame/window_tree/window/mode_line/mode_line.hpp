@@ -41,6 +41,9 @@ struct BufferInfo {
     std::optional<std::string> which_function;  // header-line leaf
 };
 
+/// Its encoding and line ends for a beginner: "" when they are UTF-8 and LF, "CRLF", "Windows-1252 CRLF".
+[[nodiscard]] std::string plain_encoding(const BufferInfo& b);
+
 struct ModeLine {
     WindowId    window{};
     Look        look{};

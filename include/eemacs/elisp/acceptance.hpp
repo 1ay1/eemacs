@@ -530,6 +530,32 @@ inline void scenario_prompt(Run& r) {
 /// What Zed has around the text (lisp/editor/): folds, history, preview tabs, find's options.
 inline void scenario_zed(Run& r) {
     if (!r.beginner) return;
+    r.title("what a selection, a bracket and a search leave the cursor at, as every editor does");
+    r.reset();
+    {
+        // ^ is the cursor; a line ends with /
+        const auto check = [&](const char* what, std::string_view mode, std::string text, std::string_view keys, const std::string& want) {
+            const auto at = text.find('^');
+            text.erase(at, 1);
+            (void)r.lisp("(progn (deactivate-mark) (erase-buffer) (" + std::string(mode) + ") (insert " + Run::str(text) + ") (goto-char " + std::to_string(at + 1) + ") (setq buffer-undo-list nil))");
+            r.h.settle();
+            r.keys(keys);
+            auto s = r.lisp("(string-replace \"\n\" \"/\" (concat (buffer-substring-no-properties 1 (point)) \"^\" (buffer-substring-no-properties (point) (point-max))))");
+            if (s.size() >= 2) s = s.substr(1, s.size() - 2);
+            r.expect(s == want, what, s);
+        };
+        check("Right ends a selection at its end", "text-mode", "^abc def\n", "C-S-<right> <right> X", "abcX^ def/");
+        check("Left at its start", "text-mode", "abc^ def\n", "S-<left> S-<left> <left> X", "aX^bc def/");
+        check("at every cursor", "text-mode", "^foo bar foo\n", "C-d C-d <right> X", "fooX bar fooX^/");
+        check("Up leaves it from its first line", "text-mode", "a\nb\n^c\nd\n", "S-<down> <up> X", "a/X^b/c/d/");
+        check("a bracket goes around it, and the next around that", "js-mode", "^abc d\n", "C-S-<right> ( [", "([abc^]) d/");
+        check("and typing takes its place", "js-mode", "^abc\n", "C-S-<right> ( x", "(x^)/");
+        check("Escape leaves the match found selected", "text-mode", "^one two one two\n", "C-f t w o <escape> X", "one X^ one two/");
+        check("a third quote brings three", "python-mode", "x = ^\n", "\" \" \" a", "x = \\\"\\\"\\\"a^\\\"\\\"\\\"/");
+        check("a shell's fi goes under its if", "sh-mode", "if a; then\n    b\n    ^\n", "f i", "if a; then/    b/fi^/");
+        check("and back when it was a find", "sh-mode", "if a; then\n    b\n    ^\n", "f i n d", "if a; then/    b/    find^/");
+        r.sound("typing");
+    }
     r.title("folding, back and forward, preview tabs, find options");
     r.reset();
     (void)r.lisp("(progn (erase-buffer) (insert \"def f():\\n    a = 1\\n    if a:\\n        b = 2\\n    return a\\n\\nint g() {\\n    x;\\n}\\nend\\n\")"

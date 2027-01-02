@@ -18,7 +18,7 @@
     kill-word backward-kill-word kill-line transpose-chars upcase-word downcase-word capitalize-word
     yank eemacs-paste eemacs-cut eemacs-tab eemacs-backtab indent-for-tab-command
     eemacs-delete-line eemacs-comment eemacs-duplicate-line-down eemacs-duplicate-line-up
-    eemacs-newline-below eemacs-newline-above)
+    eemacs-newline-below eemacs-newline-above eemacs-selection-start eemacs-selection-end)
   "Commands that run at every cursor (the rest run once, at point).")
 
 (defconst eemacs-mc--motion
@@ -203,7 +203,18 @@ modes' electric keys carry `delete-selection', as self-insert does."
   "Plain arrows end a selection (as in every editor), shifted ones extend it."
   (when (and (use-region-p) (or (memq this-command eemacs-mc--motion) (memq this-command eemacs-mc--each-more))
              (not this-command-keys-shift-translated))
-    (deactivate-mark)))
+    (pcase this-command
+      ;; to the selection's own end, not one further from the cursor
+      ((or 'right-char 'forward-char) (setq this-command 'eemacs-selection-end))
+      ((or 'left-char 'backward-char) (setq this-command 'eemacs-selection-start))
+      ;; up from its first line, down from its last
+      ((or 'previous-line 'eemacs-row-up) (goto-char (region-beginning)) (deactivate-mark))
+      ((or 'next-line 'eemacs-row-down) (goto-char (region-end)) (deactivate-mark))
+      (_ (deactivate-mark)))))
+(defun eemacs-selection-end () "To the end of the selection, with nothing selected." (interactive)
+  (when (use-region-p) (goto-char (region-end))) (deactivate-mark))
+(defun eemacs-selection-start () "To the start of the selection, with nothing selected." (interactive)
+  (when (use-region-p) (goto-char (region-beginning))) (deactivate-mark))
 
 (provide 'eemacs-cursors)
 ;;; eemacs-cursors.el ends here

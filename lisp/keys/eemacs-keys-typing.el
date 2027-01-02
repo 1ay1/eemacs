@@ -18,9 +18,40 @@
          (and (memq (char-syntax (or (char-before) ?\s)) '(?w ?_))
               (not (looking-back "\\(?:^\\|[^[:alnum:]_]\\)\\(?:[bBrRuUfFtTL]\\{1,2\\}\\|u8\\)" (max (point-min) (- (point) 3))))
               (not (nth 3 (syntax-ppss)))))))   ; (in a string it ends one)
+;; A bracket or a quote typed over a selection goes around it, and it stays
+;; selected: the next one goes around that, and what is typed then takes its place.
+(defun eemacs--wrap-selection ()
+  "Put the opener just typed, and what closes it, around the selection; nil when it is no opener."
+  (when-let* (((and (bound-and-true-p eemacs-beginner) electric-pair-mode (use-region-p) (characterp last-command-event)
+                    (eq (char-before) last-command-event)))
+              (info (electric-pair-syntax-info last-command-event))
+              ((memq (car info) '(?\( ?\" ?$))) (close (cadr info)))
+    (delete-char -1)
+    (let ((beg (region-beginning)) (end (region-end)) (back (< (point) (mark))))
+      (goto-char end) (insert close) (goto-char beg) (insert last-command-event)
+      (set-mark (if back (1+ end) (1+ beg)))
+      (goto-char (if back (1+ beg) (1+ end)))
+      (setq deactivate-mark nil))
+    t))
+;; The third quote of a """ text brings the three that end it (Emacs's own way of
+;; it waits for a pair that `electric-pair-inhibit-predicate' has refused by then)
+(defun eemacs--triple-quoted-p ()
+  (or (derived-mode-p 'python-base-mode 'julia-mode 'elixir-ts-mode 'java-ts-mode 'java-mode 'csharp-mode 'csharp-ts-mode 'kotlin-mode 'swift-mode 'scala-mode 'toml-ts-mode 'conf-toml-mode)
+      (member (bound-and-true-p eemacs--code-language) '("kotlin" "swift" "scala" "julia" "elixir" "toml" "dart" "groovy" "gdscript" "java" "csharp"))))
+(defun eemacs--triple-quote ()
+  "Close the triple quote just begun; nil when none was."
+  (let ((c last-command-event) (at (point)))
+    (when (and (bound-and-true-p eemacs-beginner) electric-pair-mode (memq c '(?\" ?\')) (> at (+ (point-min) 2))
+               (eq (char-before) c) (eq (char-before (- at 1)) c) (eq (char-before (- at 2)) c) (not (eq (char-before (- at 3)) c))
+               (memq (char-after) '(nil ?\n ?\s ?\) ?, ?\] ?\}))
+               (eemacs--triple-quoted-p)
+               (not (nth 3 (save-excursion (syntax-ppss (- at 3))))))
+      ;; (Python's own mode adds the last two where it finds the first)
+      (save-excursion (insert (make-string (if (memq 'python-electric-pair-string-delimiter post-self-insert-hook) 1 3) c)))
+      t)))
 (advice-add 'electric-pair-post-self-insert-function :around
             (lambda (f &rest args)
-              (when (and (or (not (characterp last-command-event))
+              (when (and (not (eemacs--wrap-selection)) (not (eemacs--triple-quote)) (or (not (characterp last-command-event))
                              (memq (char-syntax last-command-event) '(?\( ?\) ?\" ?$))
                              (assq last-command-event electric-pair-pairs) (assq last-command-event electric-pair-text-pairs))
                          (not (eemacs--apostrophe-p)))
@@ -28,6 +59,17 @@
                   ;; as the text was last parsed: near enough to pair a bracket
                   (let ((syntax-propertize--done most-positive-fixnum)) (apply f args)))))
             '((name . eemacs-quick)))
+;; Backspace in a pair takes both of it, which `electric-pair-mode-map' finds out by
+;; having the text parsed from its start (2.5 s at the end of a 280 MB log), before
+;; anything else is asked.  Nothing closes where a line, a space or a word comes next.
+(with-eval-after-load 'elec-pair
+  (let* ((binding (lookup-key electric-pair-mode-map "\177")) (filter (and (eq (car-safe binding) 'menu-item) (plist-get (nthcdr 3 binding) :filter))))
+    (when filter
+      (define-key electric-pair-mode-map "\177"
+                  `(menu-item "" ,(nth 2 binding)
+                              :filter ,(lambda (cmd) (and (char-before) (char-after) (not (memq (char-after) '(?\n ?\s ?\t)))
+                                                          (not (memq (char-syntax (char-after)) '(?w ?_)))
+                                                          (funcall filter cmd))))))))
 
 ;;; What is read as one character is one to the cursor: a letter and its
 ;;; accents, a face and its skin tone, the people a joiner makes a family.  They
@@ -116,6 +158,14 @@
                        nil)
                       (t (eemacs--indent-like-above))))
               '((name . eemacs-quick))))
+
+;; A shell's `fi', `done' and `esac' go under what they end as they are typed, not
+;; only once the next line is begun; and back when the word goes on ("find")
+(defun eemacs--shell-electric (_)
+  (let ((line (buffer-substring-no-properties (pos-bol) (point))))
+    (string-match-p "\\`[ \t]*\\(?:fi\\|done\\|esac\\|else\\|elif\\)\\(?:\\sw\\|\\s_\\)?\\'" line)))
+(add-hook 'sh-base-mode-hook
+          (lambda () (when (bound-and-true-p eemacs-beginner) (add-hook 'electric-indent-functions #'eemacs--shell-electric nil t))))
 
 (provide 'eemacs-keys-typing)
 ;;; eemacs-keys-typing.el ends here

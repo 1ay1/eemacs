@@ -226,7 +226,8 @@ FIND: `eemacs--find-state' in the selected window."
                             ;; the file's name may not say (Change Language)
                             (bound-and-true-p eemacs--code-language)
                             ;; it can be shown as something else: the button that does
-                            (and eemacs-beginner (fboundp 'eemacs--preview-offer) (eemacs--preview-offer)))))
+                            (and eemacs-beginner (fboundp 'eemacs--preview-offer) (eemacs--preview-offer))
+                            (and (fboundp 'eemacs--coding-name) (eemacs--coding-name)))))
                   (nreverse bufs))
           (and mini
                (with-current-buffer (window-buffer mini)

@@ -66,6 +66,7 @@ Element EchoArea::view() const {
         add(ModeSeg::position, std::move(pos));
         if (s.buffer.vc_branch)
             add(ModeSeg::vc, Runs().add(glyph::branch, Face::mode_line_vc).add(" " + *s.buffer.vc_branch, Face::mode_line_dim));
+        if (const std::string in = plain_encoding(s.buffer); !in.empty()) add(ModeSeg::encoding, Runs().add(in, Face::mode_line_dim));
         add(ModeSeg::major_mode, Runs().add(s.buffer.major_mode, Face::mode_line_mode));
         if (s.buffer.modified)
             add(ModeSeg::modified, Runs().add(glyph::modified, Face::mode_line_modified).add(" Unsaved", Face::mode_line_dim));

@@ -329,10 +329,10 @@ named for them, and the rest of Emacs under names that read as words."
     `(;; the keys of a page, a list or a field: nothing anyone asks for by name
       ("-\\(?:-\\|\\(?:complete\\|popup\\|ext\\|settings\\|snippet\\|panel\\|find-page\\|row\\)-\\)" . nil)
       ("-web-find-" . nil)
-      (,(funcall any "-find-" "copy" "cut" "delete-forward" "end" "enter" "home" "left" "right" "other-field" "replace-one" "replace-all"
+      (,(funcall any "-find-" "copy" "cut" "delete-forward" "end" "enter" "home" "leave" "left" "right" "other-field" "replace-one" "replace-all"
                  "select-all" "select-end" "select-home" "select-left" "select-right") . nil)
       (,(funcall any "-markdown-" "wrap" "tab" "backtab" "enter" "follow-link" "preview" "beside") . nil)   ; (the last two are others' second names)
-      (,(funcall any "-" "tab" "backtab" "escape" "no-shortcut" "load-theme" "install-queued" "show-page" "page-up" "page-down" "mc-clear"
+      (,(funcall any "-" "tab" "backtab" "escape" "no-shortcut" "load-theme" "install-queued" "show-page" "page-up" "page-down" "mc-clear" "selection-start" "selection-end"
                  "about" "choose-theme" "files-open") . nil)   ; (these three: others' second names)
       ;; what only one kind of file or program has
       ("-archive-" . (derived-mode-p 'eemacs-archive-mode))
@@ -397,6 +397,10 @@ The first that finds one decides; one that none finds is offered everywhere.")
     (eemacs-files-panel "Go to Project Panel" . "The arrows move among the files, Enter opens one")
     (eemacs-close-window "Close Window or Workspace" . "Close this workspace; the last one closes the window")
     (eemacs-save-as-is "Save without Formatting" . "Save the file just as it is")
+    (eemacs-reopen-encoding "Reopen with Encoding…" . "Read this file again as another encoding: for when its letters are wrong")
+    (eemacs-save-encoding "Save with Encoding…" . "Write this file in another encoding")
+    (eemacs-line-ends-lf "Line Ends: LF (Linux, macOS)" . "End this file's lines as Linux and macOS do")
+    (eemacs-line-ends-crlf "Line Ends: CRLF (Windows)" . "End this file's lines as Windows does")
     (eemacs-view-bytes "Show as Bytes" . "Look at the file as the bytes it is made of")
     (eemacs-stage-change "Stage This Change" . "Only the changed lines here go in the next commit")
     (eemacs-git-commit "Commit What Is Ticked" . "Commit the files ticked in the Git panel, or every change when none is")

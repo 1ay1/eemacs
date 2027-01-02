@@ -65,6 +65,8 @@ struct BufferView {
     bool          modified = false;
     bool          read_only = false;
     std::string   mode;          // "C++", "ELisp/l"
+    std::string   encoding = "UTF-8";   // what its file is written in, and how its lines end:
+    int           eol = 0;       // 0 LF, 1 CRLF, 2 CR
     Document      doc;           // its text: copying is O(1)
     std::vector<DiagnosticView> diagnostics;
     bool          lsp = false;   // a language server manages it (eglot)
