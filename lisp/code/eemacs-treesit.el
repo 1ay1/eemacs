@@ -314,6 +314,10 @@ background; the file (and later ones) switch to tree-sitter when it's done."
                         sources (treesit-query-compile-many lang sources)))))))
      '((name . eemacs-at-once)))))
 (eemacs--hook-safely 'find-file-hook #'eemacs--ts-maybe-install)
+;; ... and at the next start with such a file, while Lisp is still loading.
+(declare-function treesit-note-queries "treesit_ahead.cpp")
+(add-hook 'eemacs--at-start-hook
+          (lambda () (when (fboundp 'treesit-note-queries) (run-with-idle-timer 0.5 nil #'treesit-note-queries))))
 
 (provide 'eemacs-treesit)
 ;;; eemacs-treesit.el ends here

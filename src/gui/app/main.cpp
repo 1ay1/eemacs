@@ -24,7 +24,9 @@
 #include "editor/web_net.hpp"
 #include "launch.hpp"
 
+#include <chrono>
 #include <cstdio>
+#include <functional>
 #include <future>
 #include <string>
 #include <variant>
@@ -85,6 +87,9 @@ int main(int argc, char** argv) {
     // Lisp starts on a thread of its own while this one opens the window (the
     // connection, the surface, the swapchain): neither needs the other, and
     // nothing is on screen until the first frame, which waits for both.
+#if EEMACS_HAVE_ELISP
+    if (!args.empty() && !eemacs::app::g_config_path.empty()) eemacs::elisp::prepare_for(args.back());
+#endif
     eemacs::app::g_caret_blinks = true;
     eemacs::app::g_warm_allowed = true;
     eemacs::app::shell::g_allowed = true;   // the terminal panel's shells are the window's own
@@ -98,13 +103,24 @@ int main(int argc, char** argv) {
     cfg.font_loader = &eemacs::app::fonts;
     // Settings › Window opacity below Solid: the window is opened able to be seen
     // through (a desktop composes an opaque one faster, so only then)
-    if (!eemacs::app::g_config_path.empty())
-        if (const auto v = eemacs::core::load_custom(eemacs::app::g_config_path).get("eemacs-window-opacity"); v && *v != "1.0")
+    if (!eemacs::app::g_config_path.empty()) {
+        const auto saved = eemacs::core::load_custom(eemacs::app::g_config_path);
+        if (const auto v = saved.get("eemacs-window-opacity"); v && *v != "1.0")
             cfg.transparent = true;
+        // ... and at once, in the background the first frame will have: Lisp is
+        // still starting, and the desktop takes two refreshes to place a window
+        cfg.map_early = true;
+        if (const auto v = saved.get("eemacs-gui-theme")) {
+            const auto i = eemacs::gui::themes::index_of(std::string_view(*v).substr(v->starts_with('\'') ? 1 : 0));
+            if (i) cfg.theme = eemacs::gui::themes::at(*i).chrome;
+            else cfg.map_early = false;   // (a colour we don't know would flash)
+        }
+    }
     if (!std::getenv("MAYAG_PHOTON"))   // its report is printed on the way out
         eemacs::app::g_exit = [] { std::fflush(nullptr); eemacs::app::launch::leaving(0); eemacs::app::shell::leave_all(); eemacs::app::pages_leave(); std::_Exit(0); };
     // the window is open: the program starts once Lisp is up too
-    const auto ready = [&backend](const std::shared_ptr<mayag::typo::FontStack>&) -> std::monostate {
+    const auto ready = [&backend](const std::shared_ptr<mayag::typo::FontStack>&, const std::function<void()>& pump) -> std::monostate {
+        while (backend.valid() && backend.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready) pump();
         if (backend.valid() && !backend.get()) {
             std::fprintf(stderr,
                          "eemacs: no Emacs Lisp to run. eemacs runs Emacs's own Lisp (elispp) and needs an\n"

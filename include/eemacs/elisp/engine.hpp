@@ -48,6 +48,9 @@ struct EngineOptions {
 /// eemacs's own as the startup snapshot is made and kept in it. Set before the
 /// engine is made: another text is another snapshot.
 inline std::string g_preload_lisp;
+/// FILE is about to be opened: what its kind of file compiled last time is made
+/// ready on other cores while Lisp starts. Before the engine is asked for.
+void prepare_for(std::string_view file);
 
 /// How wide the frontend draws `text` in a CSS font-family, in pixels: what
 /// the browser lays pages out with (eemacs--web-measure). Set before Lisp runs.

@@ -277,6 +277,18 @@ void open_heap() {
 
 } // namespace
 
+void prepare_for(std::string_view file) {
+    file = file.substr(file.rfind('/') + 1);
+    file = file.substr(0, file.find(':'));   // (FILE:LINE)
+    const auto dot = file.rfind('.');
+    if (dot == file.npos || dot + 1 == file.size() || file.size() - dot > 12) return;
+    std::filesystem::path base;
+    if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x) base = x;
+    else if (const char* h = std::getenv("HOME"); h && *h) base = std::filesystem::path(h) / ".cache";
+    else return;
+    elispp::prepare_queries((base / "eemacs" / "queries" / file.substr(dot + 1)).string());
+}
+
 // ── Impl ────────────────────────────────────────────────────────────────
 
 struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
