@@ -38,17 +38,26 @@
 
 ;;; ── Which files ─────────────────────────────────────────────────────────
 
-(defconst eemacs--bytes-most (* 400 1024 1024) "A file larger than this is never read into a buffer whole, text or not.")
+(defconst eemacs--bytes-most (* 2000 1024 1024) "A file larger than this is never read into a buffer whole, text or not.")
+(defun eemacs--bytes-free ()
+  "How much memory there is for a file, in bytes; nil when this system doesn't say."
+  (ignore-errors
+    (with-temp-buffer
+      (insert-file-contents-literally "/proc/meminfo")
+      (and (re-search-forward "^MemAvailable: *\\([0-9]+\\) kB" nil t) (* 1024 (string-to-number (match-string 1)))))))
+(defun eemacs--bytes-needed (file size)
+  "About how much memory FILE, of SIZE bytes, takes as text, a change made in it: twice its size, or seven times where not all of it is ASCII."
+  (let ((plain (with-temp-buffer
+                 (set-buffer-multibyte nil)
+                 (dolist (part '(0 1 2 3)) (let ((from (* part (/ (max 0 (- size 65536)) 3)))) (insert-file-contents-literally file nil from (min size (+ from 65536)))))
+                 (goto-char (point-min)) (not (re-search-forward "[\x80-\xff]" nil t)))))
+    (if plain (/ (* size 11) 5) (* size 7))))
 (defun eemacs--bytes-too-large-p (file)
-  "Is FILE more than can be read into a buffer whole?  That takes ten times its size: with little memory free, less can."
-  (let ((size (or (file-attribute-size (file-attributes (file-truename file))) 0)))   ; (a link's own size says nothing)
+  "Is FILE more than can be read into a buffer whole, with the memory that is free?"
+  (let* ((file (file-truename file)) (size (or (file-attribute-size (file-attributes file)) 0)))   ; (a link's own size says nothing)
     (and (> size 20000000)
-         (> size (min eemacs--bytes-most
-                      (or (ignore-errors
-                            (with-temp-buffer
-                              (insert-file-contents-literally "/proc/meminfo")
-                              (and (re-search-forward "^MemAvailable: *\\([0-9]+\\) kB" nil t) (/ (* 1024 (string-to-number (match-string 1))) 16))))
-                          eemacs--bytes-most))))))
+         (or (> size eemacs--bytes-most)
+             (when-let* ((free (eemacs--bytes-free))) (ignore-errors (> (eemacs--bytes-needed file size) free)))))))
 (defun eemacs--bytes-p (file)
   "Is FILE, one that no row of `eemacs-previews' is for, no text?  `database' when it is one of SQLite's."
   (and (not eemacs--bytes-as-text) (not (find-file-name-handler file 'insert-file-contents)) (file-readable-p file)
@@ -104,18 +113,21 @@
              (when (> eemacs--bytes-size 0) (eemacs--bytes-to (min at (1- eemacs--bytes-size)) length))
              (setq header-line-format (eemacs--bytes-line))
              (force-mode-line-update))))))))
+(defvar-local eemacs--bytes-why nil "Why a file of text is shown as its bytes.")
 (defun eemacs--bytes-line ()
   (let ((more (> eemacs--bytes-size eemacs--bytes-piece)))
     `(" " ,@(eemacs--header-acts `(("Go To…" . eemacs-bytes-go) ("Find…" . eemacs-bytes-find) ("Open as Text" . eemacs-bytes-text)
                                    ,@(when (> eemacs--bytes-from 0) '(("Earlier" . eemacs-bytes-earlier)))
                                    ,@(when (and more (< (+ eemacs--bytes-from eemacs--bytes-piece) eemacs--bytes-size)) '(("Later" . eemacs-bytes-later)))))
       ,(string-replace "%" "%%" (concat "   " (if (equal eemacs--bytes-kind "") "" (concat eemacs--bytes-kind ", ")) (file-size-human-readable eemacs--bytes-size 'si " " "B")
-                                        (if more (format ". Shown: from %d%%" (/ (* 100 eemacs--bytes-from) eemacs--bytes-size)) ""))))))
+                                        (if more (format ". Shown: from %d%%" (/ (* 100 eemacs--bytes-from) eemacs--bytes-size)) "") (if eemacs--bytes-why (concat ". " eemacs--bytes-why) ""))))))
 (defun eemacs--bytes-show ()
   "Show this buffer's file as its bytes, where it was."
   (unless (derived-mode-p 'eemacs-bytes-mode) (eemacs-bytes-mode))
   (let ((at (if (> eemacs--bytes-size 0) (eemacs--bytes-at) 0)))
-    (setq eemacs--bytes-size 0)
+    (setq eemacs--bytes-size 0
+          eemacs--bytes-why (and (eemacs--bytes-too-large-p buffer-file-name)
+                                 (if (> (file-attribute-size (file-attributes (file-truename buffer-file-name))) eemacs--bytes-most) "Too large to open as text" "Not enough memory is free to open it as text")))
     (eemacs--bytes-look at)))
 
 ;;; ── Going through it ────────────────────────────────────────────────────
@@ -158,7 +170,7 @@
 (defun eemacs-bytes-text ()
   "Open this file as text."
   (interactive)
-  (when (eemacs--bytes-too-large-p buffer-file-name) (user-error "This file is %s: too large to open as text" (file-size-human-readable eemacs--bytes-size 'si " " "B")))
+  (when (eemacs--bytes-too-large-p buffer-file-name) (user-error "This file is %s: %s" (file-size-human-readable eemacs--bytes-size 'si " " "B") (if (> eemacs--bytes-size eemacs--bytes-most) "too large to open as text" "not enough memory is free to open it as text")))
   (let ((file buffer-file-name) (b (current-buffer)) (eemacs--bytes-as-text t))
     (when (or (< eemacs--bytes-size 20000000) (yes-or-no-p (format "This file is %s. Open all of it as text? " (file-size-human-readable eemacs--bytes-size 'si " " "B"))))
       (setq buffer-file-name nil)   ; (it is no longer this buffer's)

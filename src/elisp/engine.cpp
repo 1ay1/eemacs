@@ -715,6 +715,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         return double(ts.tv_sec) * 1e3 + double(ts.tv_nsec) / 1e6;
     }
     double busy_cpu = 0;
+    static constexpr const char* kTimers = "a timer or a process";
     void busy(std::string with) {
         busy_since = std::chrono::steady_clock::now();
         busy_cpu = thread_cpu_ms();
@@ -733,10 +734,11 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
         static const bool log = ::isatty(STDERR_FILENO) == 0;
         // (how much of it this thread worked: the rest it waited, for a process's
         // answer or for its turn on a busy machine; a child process, which installs a
-        // package, keeps nobody waiting: its last line is why it failed)
-        if (ms >= 100 && log && el::find_symbol_value(el::intern("noninteractive")) != Qt)
-            std::fprintf(stderr, "eemacs: slow Lisp: %.120s took %.0f ms (%.0f ms of work) -- input waited for it\n", busy_with.c_str(), ms,
-                         thread_cpu_ms() - busy_cpu);
+        // package, keeps nobody waiting: its last line is why it failed). Between timers
+        // it waits for a process or a key, whichever is first: held up is only who came.
+        const double worked = thread_cpu_ms() - busy_cpu;
+        if (ms >= 100 && log && (worked >= 100 || busy_with != kTimers || input_pending()) && el::find_symbol_value(el::intern("noninteractive")) != Qt)
+            std::fprintf(stderr, "eemacs: slow Lisp: %.120s took %.0f ms (%.0f ms of work) -- input waited for it\n", busy_with.c_str(), ms, worked);
     }
 
     /// A command asked the frame for something of its own (`eemacs--run-in-frontend':
@@ -805,7 +807,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                     }
                     const bool got = cv.wait_until(lk, deadline, [&] { return !queue.empty(); });
                     if (!got) {
-                        busy("a timer or a process");
+                        busy(kTimers);
                         return std::nullopt;
                     }
                 }
@@ -825,7 +827,7 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
                         else cv.wait_until(lk, held_until, has_answer);
                         if (clock::now() >= deadline) {
                             lk.unlock();
-                            busy("a timer or a process");
+                            busy(kTimers);
                             return std::nullopt;
                         }
                         continue;

@@ -34,6 +34,7 @@
   (expand-file-name "tree-sitter" (or (bound-and-true-p eemacs-data-directory)
                                       (locate-user-emacs-file ""))))
 
+(declare-function eemacs--bytes-free "eemacs-preview-bytes")
 (defun eemacs--ts-ready (lang)
   (and (treesit-available-p) (treesit-language-available-p lang)))
 
@@ -53,6 +54,15 @@
     (pcase-dolist (`(,re ,ts ,lang) eemacs--ts-files)
       (when (and (fboundp ts) (eemacs--ts-ready lang))
         (add-to-list 'auto-mode-alist (cons re ts))))))
+
+(defun eemacs--ts-within-memory (setup &rest args)
+  "The tree of a file is some forty times its size: with less memory free than that, a large one gets the mode that needs none."
+  (let ((major-mode-remap-alist
+         (if (and (> (buffer-size) 20000000) (when-let* ((free (eemacs--bytes-free))) (> (* 40 (buffer-size)) free)))
+             (cl-remove-if (lambda (e) (string-suffix-p "-ts-mode" (format "%s" (cdr e)))) major-mode-remap-alist)
+           major-mode-remap-alist)))
+    (apply setup args)))
+(advice-add 'set-auto-mode :around #'eemacs--ts-within-memory)
 
 (defvar eemacs--ts-installing nil "Languages whose grammar is being built.")
 (defvar eemacs--ts-failed nil "Grammars that could not be built: not tried again before a restart.")

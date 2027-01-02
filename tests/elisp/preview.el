@@ -132,5 +132,16 @@
   (pv-is "all of a file" (with-temp-buffer (insert-file-contents f) (list (buffer-size) (char-before (point-max)))) '(70000 ?é)))
 (let ((f (pv-file "part" "0123456789")))
   (pv-is "a part of a file" (with-temp-buffer (insert-file-contents f nil 3 6) (list (buffer-string) (progn (erase-buffer) (cadr (insert-file-contents f nil 8 100))) (progn (erase-buffer) (cadr (insert-file-contents f nil 20 30))))) '("345" 2 0)))
+;; a log of 30 MB is text when its memory is there, twice its size; bytes when it isn't; one that isn't all ASCII takes more; a large file gets no tree there is no room for
+(let* ((line (concat (make-string 99 ?x) "\n")) (f (pv-file "large.log" (apply #'concat (make-list 300000 line)))) (g (pv-file "large.txt" (concat (apply #'concat (make-list 300000 line)) "é")))
+       (with (lambda (free file) (cl-letf (((symbol-function (quote eemacs--bytes-free)) (lambda () (and free (* free 1000000))))) (eemacs--bytes-too-large-p file)))))
+  (pv-is "large as text" (mapcar (lambda (c) (and (funcall with (car c) (cdr c)) t)) `((70 . ,f) (60 . ,f) (220 . ,g) (200 . ,g) (nil . ,f)))
+         '(nil t nil t nil))
+  (with-temp-buffer
+    (insert-file-contents f)
+    (let ((major-mode-remap-alist '((a . json-ts-mode) (b . c-mode))) seen)
+      (dolist (free '(1000 2000)) (cl-letf (((symbol-function 'eemacs--bytes-free) (lambda () (* free 1000000)))) (eemacs--ts-within-memory (lambda () (push (length major-mode-remap-alist) seen)))))
+      (pv-is "a tree for a large file" seen '(2 1))))
+  (delete-file f) (delete-file g))
 
 (mapconcat #'identity (nreverse pv-bad) "\n")
