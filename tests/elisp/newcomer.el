@@ -404,4 +404,12 @@
   (eemacs-undo-selection)
   (nc-is "and then nothing selected" mark-active nil))
 
+;;; ── A change takes the colours of its lines, and of no others ────────────
+(with-temp-buffer
+  (insert "one\ntwo\nthree\nfour\n") (font-lock-mode 1) (setq-local jit-lock-mode t jit-lock-context-unfontify-pos 20)
+  (let ((lost (lambda (from to) (put-text-property (point-min) (point-max) 'fontified t) (jit-lock-after-change from to 0) (text-property-any (point-min) (point-max) 'fontified nil))))
+    (nc-is "what changed is coloured again" (funcall lost 6 7) 6)
+    (put-text-property (point-min) (point-max) 'fontified nil) (setq jit-lock-context-unfontify-pos 20) (jit-lock-after-change 6 7 0)
+    (nc-is "and with no colours yet, what follows still is" (list (text-property-any (point-min) (point-max) 'fontified t) jit-lock-context-unfontify-pos) '(nil 5))))
+
 (mapconcat #'identity (nreverse nc-bad) "")

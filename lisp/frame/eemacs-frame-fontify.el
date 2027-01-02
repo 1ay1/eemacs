@@ -106,6 +106,18 @@ characters waits for a pause (`eemacs--fontify-later-p')."
         (when (< 0 did 1000)
           (setq eemacs--fontify-cost (cons (- (float-time) t0) (car eemacs--fontify-cost)))))))))
 
+;; a change among lines that have no colours yet takes none from them: a hundred
+;; thousand replacements marked as many lines uncoloured that were, each in 2 µs
+(defvar jit-lock-mode) (defvar jit-lock-context-unfontify-pos)
+(defun eemacs--uncolour-p (start end _len)
+  "Has the text changed between START and END, or its lines, colours to lose?"
+  (save-excursion
+    (let ((b (progn (goto-char start) (line-beginning-position))) (e (progn (goto-char end) (min (point-max) (1+ (line-end-position))))))
+      (or (not jit-lock-mode) (text-property-not-all b e 'fontified nil)
+          (progn (when jit-lock-context-unfontify-pos (setq jit-lock-context-unfontify-pos (min jit-lock-context-unfontify-pos b)))
+                 nil)))))
+(advice-add 'jit-lock-after-change :before-while #'eemacs--uncolour-p '((name . eemacs)))
+
 (defun eemacs--fontify-lines (buffer starts)
   "Colour the lines of BUFFER that begin at STARTS now: the lines pinned over a
 window's text (sticky scroll) are drawn though they aren't on screen.  Nil
