@@ -329,4 +329,10 @@
       (nc-is "saving over it is asked about once" (list asked (string-search "mine" (nc-read "disk.txt")) (buffer-modified-p)) (list 1 (string-search "mine" (buffer-string)) nil)))
     (nc-gone b)))
 
+;;; ── Backspace's pair isn't looked for by parsing the whole file ──────────
+(let ((electric-pair-mode t) (parsed 0) (del (lambda (text at) (with-temp-buffer (insert text) (goto-char at) (lookup-key electric-pair-mode-map "\177")))))
+  (cl-letf* ((info (symbol-function 'electric-pair-syntax-info)) ((symbol-function 'electric-pair-syntax-info) (lambda (c) (cl-incf parsed) (funcall info c))))
+    (nc-is "at the end, before a line's end, a space, a word" (list (funcall del "ab" 3) (funcall del "a\nb" 2) (funcall del "( )" 2) (funcall del "(b)" 2) parsed) '(nil nil nil nil 0))
+    (nc-is "in a pair" (list (funcall del "()" 2) parsed) '(electric-pair-delete-pair 1))))
+
 (mapconcat #'identity (nreverse nc-bad) "")

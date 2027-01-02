@@ -63,7 +63,8 @@
 ;; having the text parsed from its start (2.5 s at the end of a 280 MB log), before
 ;; anything else is asked.  Nothing closes where a line, a space or a word comes next.
 (with-eval-after-load 'elec-pair
-  (let* ((binding (lookup-key electric-pair-mode-map "\177")) (filter (and (eq (car-safe binding) 'menu-item) (plist-get (nthcdr 3 binding) :filter))))
+  (let* ((binding (cdr (assq ?\177 (cdr electric-pair-mode-map))))   ; (`lookup-key' would run the filter)
+         (filter (and (eq (car-safe binding) 'menu-item) (plist-get (nthcdr 3 binding) :filter))))
     (when filter
       (define-key electric-pair-mode-map "\177"
                   `(menu-item "" ,(nth 2 binding)
