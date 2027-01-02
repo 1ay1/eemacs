@@ -123,7 +123,7 @@ last Expand Selection, or the selection itself."
         (t (condition-case nil (backward-up-list nil t t) (error (message "No bracket around the cursor"))))))
 (defun eemacs-indent-lines () "Indent the line, or the selected lines." (interactive)
   (let ((r (eemacs--line-range)) (rg (use-region-p)))
-    (indent-rigidly (car r) (cdr r) (eemacs--indent-width))
+    (eemacs--indent-by r (eemacs--indent-width))
     (when rg (setq deactivate-mark nil))))
 (defun eemacs-subword-left () "Back to the start of a word's part (camelCase)." (interactive "^") (require 'subword) (subword-backward 1))
 (defun eemacs-subword-right () "To the end of a word's part (camelCase)." (interactive "^") (require 'subword) (subword-forward 1))

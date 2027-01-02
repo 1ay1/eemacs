@@ -600,6 +600,8 @@ struct Engine::Impl final : elispp::Host, elispp::BufferObserver {
             const std::string out = g_canvas(static_cast<int>(num(id)), all, str(ask));
             return out.empty() ? Qnil : el::make_string(out, false);
         });
+        // a timer's word that it did nothing anyone can see: no frame is made for it
+        DEFUN("eemacs--nothing-to-show", () -> Value { if (el::timer_runs > 0) --el::timer_runs; return Qnil; });
         DEFUN("eemacs--indexed-p", (Value root) -> bool { return indexes.contains(str(root)); });
         // (ROOT QUERY LIMIT) → ((PATH MATCH...)...), best first
         DEFUN("eemacs--rank-files", (Value root, Value query, Value limit) -> Value {

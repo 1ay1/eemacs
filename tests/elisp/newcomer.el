@@ -419,7 +419,7 @@
     (while (search-forward "ab" nil t) (replace-match "c" t t)) (undo-boundary)
     (let ((t0 (float-time)) (last-command 'ignore))
       (undo-only) (undo-boundary) (let ((back (buffer-substring 1 12))) (undo-redo)
-        (nc-is "all brought back at once, the cursor after the last" (list back (buffer-size) (point) (< (- (float-time) t0) 4)) (list "  ab;\n  ab;" (* 5 n) (1- (* 5 n)) t))))
+        (nc-is "all brought back at once, the cursor at the first (not at the end of the file)" (list back (buffer-size) (point) (< (- (float-time) t0) 4)) (list "  ab;\n  ab;" (* 5 n) 3 t))))
     (undo-boundary) (push-mark (point-min) t t) (goto-char (point-max))
     (let ((t0 (float-time)))
       (eemacs-join-lines)
@@ -455,7 +455,8 @@
         (undo-boundary) (setq many t) (funcall say "at once") (setq many (> n eemacs--many-changes))
         (let ((new (buffer-string)) (last-command 'ignore))
           (undo-only) (undo-boundary) (nc-is "undone" (buffer-string) was) (funcall say "undone")
-          (undo-redo) (undo-boundary) (nc-is "redone" (buffer-string) new) (funcall say "redone")
+          (let ((eemacs-beginner t)) (undo-redo)) (undo-boundary) (nc-is "redone" (buffer-string) new) (funcall say "redone")
+          (when (> n eemacs--many-changes) (nc-is "and the cursor at the first" (line-number-at-pos) 2))
           (setq last-command 'ignore) (undo-only) (nc-is "undone again" (buffer-string) was) (funcall say "undone again"))))))
 (with-temp-buffer
   (buffer-enable-undo) (dotimes (_ 900) (insert "x\n")) (undo-boundary) (let ((was (buffer-string)))
@@ -465,5 +466,41 @@
     (widen) (setq buffer-read-only t)
     (nc-is "a read-only text stays" (condition-case nil (eemacs--at-once 1 5 (lambda () (delete-region 1 5))) (buffer-read-only 'said)) 'said)
     (setq buffer-read-only nil) (let ((last-command 'ignore)) (undo-only)) (nc-is "and the undo after" (buffer-string) was)))
+
+;; "Replace all" replaces the matches that are marked, few or many, and one undo brings back text and markers
+(dolist (n '(20 2000))
+  (with-temp-buffer
+    (switch-to-buffer (current-buffer))
+    (buffer-enable-undo) (dotimes (_ n) (insert "xxcät\n")) (undo-boundary)
+    (let ((was (buffer-string)) (told 0) (mark (copy-marker 9)) (isearch-mode t) (inhibit-message t))
+      (add-hook 'after-change-functions (lambda (&rest _) (setq told (1+ told))) nil t)
+      (cl-letf (((symbol-function 'eemacs--find-regexp) (lambda () "^x")) ((symbol-function 'eemacs--find-fold) #'ignore)
+                ((symbol-function 'eemacs--find-pattern-p) #'always) ((symbol-function 'eemacs--find-replacement) (lambda () ""))
+                ((symbol-function 'eemacs--find-changed) #'ignore) ((symbol-function 'isearch-search) #'ignore)
+                ((symbol-function 'isearch-push-state) #'ignore) ((symbol-function 'isearch-update) #'ignore))
+        (let ((isearch-string "^x") (isearch-opoint 1) (eemacs--find-replace "") (eemacs--find-in nil)) (eemacs-find-replace-all)))
+      (nc-is (format "replace all, %d: one x of each line" n) (equal (buffer-string) (replace-regexp-in-string "^x" "" was)) t)
+      (when (> n eemacs--many-changes) (nc-is "told once" told 1))
+      (undo-boundary) (let ((last-command 'ignore)) (undo-only))
+      (nc-is (format "replace all, %d, undone" n) (list (equal (buffer-string) was) (marker-position mark)) '(t 9)))))
+
+;; ... and so are the lines of a big selection, commented out or indented
+(dolist (n '(20 2000))
+  (with-temp-buffer
+    (switch-to-buffer (current-buffer))
+    (setq-local comment-start "// " comment-end "" eemacs-beginner nil indent-tabs-mode nil)
+    (buffer-enable-undo) (dotimes (_ n) (insert "  a;\n")) (undo-boundary)
+    (let* ((was (buffer-string)) (told 0) (inhibit-message t) (one (lambda (what) (when (> n eemacs--many-changes) (nc-is (concat what ", told once") told 1)) (setq told 0) (undo-boundary))))
+      (add-hook 'after-change-functions (lambda (&rest _) (setq told (1+ told))) nil t)
+      (let ((all (lambda () (goto-char (point-min)) (push-mark (point-max) t t))))
+        (funcall all) (eemacs-comment) (nc-is (format "%d lines commented" n) (buffer-string) (replace-regexp-in-string "a" "// a" was)) (funcall one "commented")
+        (funcall all) (eemacs-comment) (nc-is (format "%d lines uncommented" n) (buffer-string) was) (funcall one "uncommented")
+        (funcall all) (eemacs-tab) (nc-is (format "%d lines indented" n) (length (buffer-string)) (+ (length was) (* n (eemacs--indent-width)))) (funcall one "indented")
+        (funcall all) (eemacs-backtab) (nc-is (format "%d lines back" n) (buffer-string) was)))))
+(when (require 'eglot nil t)
+  (with-temp-buffer
+    (dolist (n '(900 1500))
+      (setq-local eglot--recent-changes (make-list n (list 1 2 0 "x"))) (eemacs--eglot-only-made-changes)
+      (nc-is (format "%d changes for a language server" n) (if (consp eglot--recent-changes) 'each eglot--recent-changes) (if (= n 900) 'each :emacs-messup)))))
 
 (mapconcat #'identity (nreverse nc-bad) "")

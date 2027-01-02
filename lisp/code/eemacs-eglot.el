@@ -258,7 +258,11 @@ note of it as an edit: markers, which are not JSON, so the send fails, the note
 stays, and the server hears nothing more about the file."
   (when (consp eglot--recent-changes)
     (setq eglot--recent-changes
-          (cl-delete-if-not (lambda (c) (numberp (nth 2 c))) eglot--recent-changes))))
+          (cl-delete-if-not (lambda (c) (numberp (nth 2 c))) eglot--recent-changes))
+    ;; Thousands of them (a command that changed every line) are more to send, and to
+    ;; take in, than the file is: it is sent whole.  Putting a hundred thousand
+    ;; into one message held the keys for ten seconds.
+    (when (nthcdr 1000 eglot--recent-changes) (setq eglot--recent-changes :emacs-messup))))
 
 (with-eval-after-load 'eglot
   (advice-add 'eglot--signal-textDocument/didChange :before #'eemacs--eglot-only-made-changes)

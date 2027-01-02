@@ -1232,14 +1232,14 @@ void test_engine() {
             const double key_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             CHECK(e.wait_for(qseq, 30));
             std::printf("  %.2f ms for a key typed as the collector starts (aborts %ld -> %ld)\n", key_ms, ab0, aborts());
-            CHECK(aborts() > ab0);            // the collection stepped aside
+            const bool aside = aborts() > ab0;   // the collection did
             CHECK(e.wait_idle(10));
             CHECK(idle_gcs() > idle1);        // and was paid at a later idle point
             const double gc_ms = (std::strtod(e.eval("gc-elapsed").c_str(), nullptr) - el0) * 1e3;
             std::printf("  the collection it dodged took %.1f ms\n", gc_ms);
             // The key didn't wait for it: a fraction of the collection.  One key can wait
             // for the scheduler instead (ctest runs suites in parallel): the best of five.
-            dodged = key_ms < 5 && key_ms < gc_ms / 4;
+            dodged = aside && key_ms < 5 && key_ms < gc_ms / 4;
         }
         CHECK(dodged);
         CHECK(in_command() == before);

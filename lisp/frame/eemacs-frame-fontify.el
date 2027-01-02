@@ -46,9 +46,18 @@ the text shows at once, its colours a moment later, and nobody waits."
       t)))
 
 (defvar-local eemacs--parsed-once nil "The parser that has parsed this buffer whole.")
+(defvar treesit-range-settings)
 (defun eemacs--parse-taken (parser)
   (let ((changed (treesit-take-background parser)))
-    (when changed (treesit--font-lock-mark-ranges-to-fontify changed)))   ; what to colour again
+    (when changed   ; what to colour again
+      ;; The languages in its comments and strings are looked for in a stretch when
+      ;; that is coloured, too: looking in all of a file just opened, or changed from
+      ;; end to end, held the keys for a third of a second.
+      (let ((treesit-range-settings
+             (if (> (apply #'+ (mapcar (lambda (r) (- (cdr r) (car r))) changed)) 100000)
+                 (seq-remove (lambda (s) (and (not (functionp (car s))) (nth 2 s))) treesit-range-settings)
+               treesit-range-settings)))
+        (treesit--font-lock-mark-ranges-to-fontify changed))))
   ;; how to query it, which treesit.el would walk the whole tree to tell
   (when-let* (((eq (bound-and-true-p treesit--font-lock-fast-mode) 'unspecified))
               (shape (treesit-background-shape parser)))
@@ -63,14 +72,17 @@ the text shows at once, its colours a moment later, and nobody waits."
 
 (defun eemacs--parse-poll ()
   "Take the trees that are done."
-  (setq eemacs--parses
-        (seq-filter (lambda (p)
-                      (when (buffer-live-p (car p))
-                        (condition-case nil
-                            (or (treesit-background-busy-p (cdr p))
-                                (with-current-buffer (car p) (eemacs--parse-taken (cdr p)) nil))
-                          (error nil))))
-                    eemacs--parses))
+  (let ((were (length eemacs--parses)))
+    (setq eemacs--parses
+          (seq-filter (lambda (p)
+                        (when (buffer-live-p (car p))
+                          (condition-case nil
+                              (or (treesit-background-busy-p (cdr p))
+                                  (with-current-buffer (car p) (eemacs--parse-taken (cdr p)) nil))
+                            (error nil))))
+                      eemacs--parses))
+    ;; (the window was drawn again at each look, a hundred times a second, for as long as the parser took)
+    (when (and (= were (length eemacs--parses)) (fboundp 'eemacs--nothing-to-show)) (eemacs--nothing-to-show)))
   (unless eemacs--parses
     (when (timerp eemacs--parse-timer) (cancel-timer eemacs--parse-timer))
     (setq eemacs--parse-timer nil)))

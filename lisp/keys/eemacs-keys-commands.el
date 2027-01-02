@@ -177,7 +177,7 @@ came back as `/ doc'.)  Nil when no line there has text."
          (insert (string-trim-right comment-start) " ") (save-excursion (insert " " (string-trim-left comment-end))))   ; an empty line: a comment begins
         ((not (string-empty-p (or comment-end "")))   ; comments with two ends (CSS, HTML): Emacs's way
          (comment-or-uncomment-region (car r) (max (car r) (1- (cdr r)))))
-        ((eemacs--toggle-line-comments (car r) (cdr r)))
+        ((eemacs--at-lines r (lambda () (eemacs--toggle-line-comments (car r) (cdr r)))))
         ((not rg) (insert (string-trim-right comment-start) " ")))
   (when rg (setq deactivate-mark nil)))
 
@@ -243,7 +243,7 @@ selection end on the lower copy with DOWN, stay on the upper one without."
   (interactive)
   (if (use-region-p)
       (let ((r (eemacs--line-range)))
-        (indent-rigidly (car r) (cdr r) (eemacs--indent-width))
+        (eemacs--indent-by r (eemacs--indent-width))
         (setq deactivate-mark nil))
     (if indent-tabs-mode
         (insert "\t")
@@ -253,7 +253,7 @@ selection end on the lower copy with DOWN, stay on the upper one without."
   "Outdent the line (or the selected lines)."
   (interactive)
   (let ((r (eemacs--line-range)) (rg (use-region-p)))
-    (indent-rigidly (car r) (cdr r) (- (eemacs--indent-width)))
+    (eemacs--indent-by r (- (eemacs--indent-width)))
     (when rg (setq deactivate-mark nil))))
 
 (defvar-local eemacs--untitled nil "Non-nil in a new file not yet saved (it has a tab).")

@@ -7,6 +7,8 @@
 
 (defvar eemacs--many-changes 500 "As many changes as this by one command are told of as one.")
 
+(defvar eemacs--at-once-p nil "Is what the change hooks are told of many changes?")
+
 (defun eemacs--at-once (beg end f)
   "Call F, which changes nothing outside BEG..END; the change hooks run once, for all of it."
   (if inhibit-modification-hooks (funcall f)
@@ -20,7 +22,14 @@
       (let ((inhibit-modification-hooks t)) (run-hook-with-args 'before-change-functions beg end))
       (unwind-protect (let ((inhibit-modification-hooks t)) (funcall f))
         (syntax-ppss-flush-cache beg)   ; (F may have asked about the syntax between its changes)
-        (let ((inhibit-modification-hooks t)) (run-hook-with-args 'after-change-functions beg (- (1+ (buffer-size)) after) (- end beg)))))))
+        (let ((inhibit-modification-hooks t) (eemacs--at-once-p t)) (run-hook-with-args 'after-change-functions beg (- (1+ (buffer-size)) after) (- end beg)))))))
+
+(defun eemacs--at-lines (r f)
+  "Call F, which changes each of the lines R (BEG . END); what listens is told once when they are many."
+  (if (> (count-lines (car r) (cdr r)) eemacs--many-changes) (eemacs--at-once (car r) (cdr r) f) (funcall f)))
+(defun eemacs--indent-by (r n)
+  "Indent the lines R (BEG . END) by N columns more."
+  (eemacs--at-lines r (lambda () (indent-rigidly (car r) (cdr r) n))))
 
 (defun eemacs--undo-span (n list)
   "(BEG . END): what the first N changes of LIST, an undo list, are all in, when they are many; nil: few, or not known."
@@ -44,7 +53,14 @@
 (defun eemacs--undo-at-once (f n list)
   (let ((span (and (not inhibit-modification-hooks) (nthcdr eemacs--many-changes list) (eemacs--undo-span n list))))
     (if (null span) (funcall f n list)
-      (let (left) (eemacs--at-once (car span) (cdr span) (lambda () (setq left (funcall f n list)))) left))))
+      (let ((left list))
+        (eemacs--at-once (car span) (cdr span)
+                         (lambda ()
+                           ;; (made in one pass over the text, as far as they are plain ones; the rest one by one)
+                           (when (fboundp 'elispp-undo-run)
+                             (let (was) (while (not (eq was left)) (setq was left left (elispp-undo-run left)))))
+                           (setq left (funcall f n left))))
+        left))))
 (advice-add 'primitive-undo :around #'eemacs--undo-at-once '((name . eemacs-at-once)))
 
 (provide 'eemacs-at-once)

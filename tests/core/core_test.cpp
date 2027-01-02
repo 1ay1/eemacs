@@ -345,6 +345,31 @@ void test_table() {
         bool same3 = true;
         for (int i = 0; same3 && i < fresh3.line_count(); ++i) same3 = std::ranges::equal(fresh3.syntax(i), d3.syntax(i));
         CHECK(same3);
+        {   // read anew after any number of changes: what it would be read fresh, and a line that is as it was is the same line
+            const auto as_fresh = [](const Document& d, const std::string& text) {
+                const Document f = Document::from(text, d.lang());
+                std::set<std::uint32_t> ids;
+                if (d.text() != text || d.line_count() != f.line_count()) return false;
+                for (int i = 0; i < f.line_count(); ++i)
+                    if (!std::ranges::equal(f.syntax(i), d.syntax(i)) || !ids.insert(d.stamp(i).id).second) return false;
+                return true;
+            };
+            const std::vector<std::string> texts = {"", "\n", "one", src, src + "\n", "// first\n" + src, src.substr(0, 4000) + "/*\n" + src.substr(4000),
+                                                    src.substr(0, 900) + src.substr(3000), src.substr(src.size() - 500), "int f0() { return 0; } // c\nint f0() { return 0; } // c"};
+            for (const auto& from : texts)
+                for (const auto& to : texts) {
+                    const Document was = Document::from(from, Lang::cpp);
+                    CHECK(as_fresh(was.reread(to), to) && as_fresh(was.reread(to).reread(from), from));
+                }
+            const Document down = d0.reread("// first\n" + src), off = d0.reread(src.substr(src.find('\n') + 1));
+            CHECK(down.stamp(1) == d0.stamp(0) && down.stamp(302) == d0.stamp(301) && off.stamp(0) == d0.stamp(1) && off.stamp(301) == d0.stamp(302));
+            // where the colours are Lisp's: they stay around what changed
+            const Document theirs = Document::from("x = handle(1);\ny = \"é\";\nz", Lang::cpp).with_external_syntax()
+                .with_syntax(0, {{{0, 1, Syntax::property, 3}, {4, 10, Syntax::function, 5}, {11, 12, Syntax::number}}, {{4, 8, Syntax::string}}});
+            const Document then = theirs.reread("x = things2(1);\ny = \"è\";\nz");
+            CHECK(std::ranges::equal(then.syntax(0), std::vector<SyntaxSpan>{{0, 1, Syntax::property, 3}, {4, 11, Syntax::function, 5}, {12, 13, Syntax::number}}));
+            CHECK(std::ranges::equal(then.syntax(1), theirs.syntax(1)) && then.stamp(0) == (LineStamp{theirs.stamp(0).id, theirs.stamp(0).version + 1}) && then.stamp(2) == theirs.stamp(2));
+        }
         {   // a server's colours over the lexer's: the lexer's stay where the server said nothing
             const Document lexed = Document::from("const total = \"a\"; // c\n/* x", Lang::typescript);
             const Document over = lexed.with_syntax_over(0, {{{6, 11, Syntax::function, 7}, {15, 16, Syntax::text, 9}}});

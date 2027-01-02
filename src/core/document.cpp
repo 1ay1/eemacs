@@ -273,14 +273,81 @@ void Document::walk_lines(void (*f)(void*, std::string_view), void* g) const {
 
 bool Document::same(const Document& o) const noexcept { return groups_ == o.groups_; }
 
-Document Document::from(std::string_view text, Lang lang) { return read(text, lang, nullptr); }
-Document Document::reread(std::string_view text) const { return read(text, lang_, external_ ? this : nullptr); }
+namespace {
+/// The colours of the line `was`, on the text `now` it became: what changed in
+/// it is between what they begin and end with alike. Nothing, where that is less
+/// than half of either (another line).
+[[nodiscard]] std::optional<std::vector<SyntaxSpan>> carried(std::string_view was, std::string_view now, const std::vector<SyntaxSpan>& spans) {
+    const std::size_t most = std::min(was.size(), now.size());
+    auto head = static_cast<std::size_t>(std::mismatch(was.begin(), was.begin() + static_cast<std::ptrdiff_t>(most), now.begin()).first - was.begin());
+    std::size_t tail = 0;
+    while (tail < most - head && was[was.size() - 1 - tail] == now[now.size() - 1 - tail]) ++tail;
+    const auto inside = [&](std::size_t at) { return at < now.size() && (static_cast<unsigned char>(now[at]) & 0xC0) == 0x80; };   // (of a character)
+    while (head > 0 && inside(head)) --head;
+    while (tail > 0 && inside(now.size() - tail)) --tail;
+    if ((head + tail) * 2 < std::max(was.size(), now.size())) return std::nullopt;
+    const std::size_t was_to = was.size() - tail, now_to = now.size() - tail;
+    std::vector<SyntaxSpan> out;
+    out.reserve(spans.size());
+    for (SyntaxSpan s : spans) {
+        if (s.beg > head) s.beg = static_cast<std::uint32_t>(s.beg >= was_to ? s.beg - was_to + now_to : now_to);
+        if (s.end > head) s.end = static_cast<std::uint32_t>(s.end >= was_to ? s.end - was_to + now_to : head);
+        if (s.end > s.beg) out.push_back(s);
+    }
+    return out;
+}
+}  // namespace
 
-Document Document::read(std::string_view text, Lang lang, const Document* had) {
+Document Document::from(std::string_view text, Lang lang) {
     Document d;
     d.lang_ = lang;
-    d.external_ = had != nullptr;
-    int i = 0;
+    d.read(text, nullptr);
+    return d;
+}
+
+Document Document::reread(std::string_view text) const {
+    Document d = *this;
+    d.stale_from_.reset();
+    d.read(text, this);
+    return d;
+}
+
+void Document::read(std::string_view text, const Document* had) {
+    // what it had: lines that are as they were are shared, not made again
+    std::vector<const std::shared_ptr<const Line>*> old;
+    int ahead = 0;   // lines more than it had, from the first after `same_to`
+    std::size_t same_to = 0, tail_from = static_cast<std::size_t>(-1);   // (old lines before, and from there on, are the text's first and last)
+    if (had) {
+        old.reserve(static_cast<std::size_t>(had->count_));
+        for (const auto& g : *had->groups_)
+            for (const auto& c : g->chunks)
+                for (const auto& l : c->lines) old.push_back(&l);
+        ahead = static_cast<int>(std::ranges::count(text, '\n')) + 1 - had->count_;
+        if (ahead != 0) {
+            for (std::size_t at = 0; same_to < old.size(); ++same_to) {
+                const std::string& l = (*old[same_to])->text;
+                if (text.substr(at, l.size()) != l || (at + l.size() < text.size() && text[at + l.size()] != '\n')) break;
+                at += l.size() + 1;
+                if (at > text.size()) break;
+            }
+            tail_from = old.size();
+            const std::size_t least = std::max(same_to, static_cast<std::size_t>(std::max(0, static_cast<int>(same_to) - ahead)));
+            for (std::size_t end = text.size(); tail_from > least; --tail_from) {
+                const std::string& l = (*old[tail_from - 1])->text;
+                if (end < l.size() || text.substr(end - l.size(), l.size()) != l || (end > l.size() && text[end - l.size() - 1] != '\n')) break;
+                if (end == l.size()) { --tail_from; break; }
+                end -= l.size() + 1;
+            }
+        }
+    }
+    const auto was_at = [&](std::size_t i) -> const std::shared_ptr<const Line>* {
+        if (!had) return nullptr;
+        if (ahead == 0) return old[i];
+        const auto from_tail = static_cast<std::ptrdiff_t>(i) - ahead;
+        if (from_tail >= static_cast<std::ptrdiff_t>(tail_from)) return old[static_cast<std::size_t>(from_tail)];
+        return i < tail_from ? old[i] : nullptr;
+    };
+    std::size_t i = 0;
     std::vector<ChunkPtr> chunks;
     auto chunk = std::make_shared<Chunk>();
     chunk->lines.reserve(kChunk);
@@ -288,17 +355,24 @@ Document Document::read(std::string_view text, Lang lang, const Document* had) {
     Carry carry{};
     for (std::size_t at = 0;;) {
         const std::size_t nl = text.find('\n', at);
-        auto line = std::make_shared<Line>();
-        line->text = text.substr(at, nl == std::string_view::npos ? std::string_view::npos : nl - at);
-        line->in = carry;
-        if (!had) carry = lex(lang, line->text, carry, line->spans, scratch);
-        else if (i < had->count_) {
-            const Line& was = had->at(i++);
-            if (!was.spans.empty()) line->spans = was.text == line->text ? was.spans : colours_of(lang, line->text);
+        const std::string_view s = text.substr(at, nl == std::string_view::npos ? std::string_view::npos : nl - at);
+        const auto* was = was_at(i++);
+        if (was && (*was)->text == s && (external_ || (*was)->in == carry)) {
+            carry = (*was)->out;
+            chunk->lines.push_back(*was);
+        } else {
+            auto line = std::make_shared<Line>();
+            line->text = s;
+            line->in = carry;
+            if (!external_) carry = lex(lang_, s, carry, line->spans, scratch);
+            else if (was && !(*was)->spans.empty()) {
+                auto kept = carried((*was)->text, s, (*was)->spans);
+                line->spans = kept ? std::move(*kept) : colours_of(lang_, s);
+            }
+            line->out = carry;
+            line->stamp = was ? LineStamp{(*was)->stamp.id, (*was)->stamp.version + 1} : LineStamp{next_id_++, 1};
+            chunk->lines.push_back(std::move(line));
         }
-        line->out = carry;
-        line->stamp = {d.next_id_++, 1};
-        chunk->lines.push_back(std::move(line));
         if (static_cast<int>(chunk->lines.size()) == kChunk) {
             chunks.push_back(std::move(chunk));
             chunk = std::make_shared<Chunk>();
@@ -314,10 +388,8 @@ Document Document::read(std::string_view text, Lang lang, const Document* had) {
         groups.push_back(make_group<Group>(std::vector<ChunkPtr>(chunks.begin() + static_cast<std::ptrdiff_t>(i),
                                                                  chunks.begin() + static_cast<std::ptrdiff_t>(end))));
     }
-    d.set_groups(std::move(groups));
-    return d;
+    set_groups(std::move(groups));
 }
-
 
 Document Document::apply(const TextEdit& e, int* relexed, int lex_through) const {
     if (relexed) *relexed = 0;
